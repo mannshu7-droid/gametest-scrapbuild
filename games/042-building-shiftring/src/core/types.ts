@@ -1,0 +1,171 @@
+/** 042-building-shiftring の型（040-building-braidring からフォーク）。GameState は JSON.stringify 可能（docs/ai-interface.md） */
+
+export type Dir = 'up' | 'down' | 'left' | 'right';
+/** 敵の来る辺: 0=北 1=東 2=南 3=西（夜ごとに1辺） */
+export type Side = 0 | 1 | 2 | 3;
+/** 向きの変わり方: fixed=6夜とも同じ辺（最初から見える）、seen=夜ごとに変わり昼に次の夜の辺が見える、hidden=夜ごとに変わり夜が来るまで見えない */
+export type ShiftMode = 'fixed' | 'seen' | 'hidden';
+/** 地盤: 単独で立てられる高さ（自由長の上限）が変わる */
+export type Ground = 'rock' | 'soil' | 'marsh';
+
+export type Action =
+  | { type: 'wait' }
+  | { type: 'move'; dir: Dir }
+  /** 隣（チェビシェフ1以内）の台座の塔を1段積む */
+  | { type: 'raise' }
+  /** 隣の台座から、輪の隣（cw=時計回り / ccw=反時計回り）の台座へ梁を架ける（架け直しは今より高い時だけ） */
+  | { type: 'beam'; side: 'cw' | 'ccw' }
+  /** 隣の台座から輪の隣への梁を外す（材が1本戻る。お金は戻らない。2秒）。外すと両塔の自由長が伸びる */
+  | { type: 'unbeam'; side: 'cw' | 'ccw' };
+
+export interface TowerState {
+  id: number;
+  x: number;
+  y: number;
+  h: number;
+  /** この塔に架かる梁の最高の高さ */
+  beamTop: number;
+  /** 自由長 = h − beamTop */
+  free: number;
+  /** 自由長の上限（地盤で決まる）を超えた段数 */
+  over: number;
+  range: number;
+  cooldown: number;
+  /** 最後に撃った相手の方向（描画用） */
+  aim: number;
+}
+
+export interface BeamState {
+  /** 辺の番号: 台座 i と i+1（mod 8）を結ぶ */
+  edge: number;
+  a: number;
+  b: number;
+  /** 0 = 梁なし */
+  h: number;
+  hp: number;
+  maxHp: number;
+}
+
+export interface EnemyState {
+  id: number;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  /** walker=拠点へ歩く（梁に止められる）、archer=拠点から siegeR の所で止まって撃つ */
+  kind: 'walker' | 'archer';
+  /** archer が立ち止まって撃っている */
+  siege: boolean;
+  /** 梁に止められている時はその辺の番号、歩いている時は -1 */
+  holdEdge: number;
+  hitCd: number;
+  /** 射手が最後に撃ったtick（-1=まだ）と的（-1=拠点、0〜7=梁の辺）。矢の線の描画用 */
+  shotAt: number;
+  shotEdge: number;
+}
+
+export interface PlayerState {
+  x: number;
+  y: number;
+  /** 作業中の残りtick（0=自由） */
+  busy: number;
+  busyKind: '' | 'raise' | 'beam' | 'unbeam';
+  busyTarget: number;
+  moveCd: number;
+  face: number;
+}
+
+export interface Metrics {
+  score: number;
+  gold: number;
+  earned: number;
+  income: number;
+  bounty: number;
+  spent: number;
+  plunder: number;
+  /** 射手に撃たれて拠点が失った額（plunder の内数） */
+  arrowLoss: number;
+  kills: number;
+  leaks: number;
+  fled: number;
+  spawned: number;
+  collapses: number;
+  lostLevels: number;
+  beamBreaks: number;
+  beamsBuilt: number;
+  raises: number;
+  /** 梁に止められていた敵のtickの合計 */
+  heldTicks: number;
+  maxH: number;
+  sumH: number;
+  /** 梁を外した回数（架け替えの数） */
+  unbeams: number;
+  /** 夜の始まりに、その夜の辺の2辺とも梁が架かっていた夜の数 */
+  facedNights: number;
+  /** 夜の向きが前の夜と変わった回数 */
+  shifts: number;
+}
+
+export interface GameState {
+  tick: number;
+  maxTicks: number;
+  seed: number;
+  day: number;
+  night: boolean;
+  /** 今の昼/夜の残りtick */
+  phaseLeft: number;
+  mode: ShiftMode;
+  /** 今夜（昼なら直前の夜）の辺。まだ夜が来ていなければ -1 */
+  side: number;
+  /** 次の夜の辺。見えなければ -1（hidden の昼・seen の夜） */
+  nextSide: number;
+  ground: Ground;
+  /** 梁の材の数（同時に架けられる梁の本数の上限） */
+  beamMax: number;
+  /** 今架かっている梁の本数 */
+  beamsUp: number;
+  /** 地盤による自由長の上限 */
+  slender: number;
+  /** 今夜の射手の割合 */
+  archerShare: number;
+  gold: number;
+  player: PlayerState;
+  towers: TowerState[];
+  beams: BeamState[];
+  enemies: EnemyState[];
+  /** 今夜の残りの出現数 */
+  toSpawn: number;
+  /** 今夜の突風の予定tick（夜の始まりから、-1=もう吹いた/昼） */
+  gustIn: number;
+  /** 直近の出来事（描画・ログ用、最大8件） */
+  events: string[];
+  over: boolean;
+  metrics: Metrics;
+  /** 盤面の大きさ */
+  w: number;
+  h: number;
+  baseX: number;
+  baseY: number;
+}
+
+export interface ActionSpecEntry {
+  type: Action['type'];
+  params?: Record<string, string>;
+  description: string;
+}
+
+export const ACTION_SPEC: ActionSpecEntry[] = [
+  { type: 'wait', description: '何もしない（1tick）' },
+  { type: 'move', params: { dir: 'up|down|left|right' }, description: '1マス移動（移動の後1tickは動けない）' },
+  { type: 'raise', description: '隣の台座の塔を1段積む（費用 10+3×新しい高さ、2秒）' },
+  {
+    type: 'beam',
+    params: { side: 'cw|ccw' },
+    description: '隣の台座から輪の隣の台座へ梁を架ける（高さ=2塔の低い方、費用 15+3×高さ、3秒、材を1本使う＝同時に beamMax 本まで）。梁は敵を止める壁になり、両塔の自由長を梁の高さから数え直す',
+  },
+  {
+    type: 'unbeam',
+    params: { side: 'cw|ccw' },
+    description: '隣の台座から輪の隣への梁を外す（材が1本戻る、お金は戻らない、2秒）。両塔の自由長が伸び、上限を超えると次の突風で折れうる',
+  },
+];
