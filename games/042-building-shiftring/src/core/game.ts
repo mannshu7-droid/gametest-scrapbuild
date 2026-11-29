@@ -29,8 +29,8 @@ export const TUNE = {
   beamMax: 5,
   /** 梁を外す作業のtick。042 新規 */
   unbeamTicks: 20,
-  /** 梁を外した時に戻るお金（梁の費用に対する割合、0=戻らない）。042 新規 */
-  unbeamRefund: 0,
+  /** 梁を外した時に戻るお金（梁の費用に対する割合、0=戻らない）。042 新規。v0.2.0 で 0→0.5（80シードで見る型が hidden でも同等以上、大差の全勝 8→6/9） */
+  unbeamRefund: 0.5,
   /** 向きが変わる時に反対の辺へ行く重み（隣の辺2つはそれぞれ1。1=3辺から一様）。042 新規 */
   oppositeWeight: 1,
   plunder: 15,
@@ -84,6 +84,10 @@ export const TUNE = {
   fallBeamDmg: 0,
   /** 梁が壊された時、その場で折れの判定をする強さ（040 は 1）。042 新規 */
   breakK: 1,
+  /** 輪の内側に入った歩兵は拠点でなく一番近い塔へ行って叩き、この回数で1段崩す（0=無し＝v0.1.0 と同じく拠点へ）。042 v0.2.0 で採用（3/5/2/4・敵の数6・足0.11 を20シードで比較） */
+  towerHits: 3,
+  /** 内側の歩兵が塔を叩く間隔（tick） */
+  towerHitTicks: 10,
   gustMin: 0.6,
   gustMax: 1.4,
   maxH: 12,
@@ -222,8 +226,10 @@ export class Game {
       unbeams: 0,
       facedNights: 0,
       shifts: 0,
+      chewed: 0,
+      innerTicks: 0,
     };
-    const towers: TowerState[] = PLOTS.map(([x, y], id) => ({ id, x, y, h: 0, beamTop: 0, free: 0, over: 0, range: 0, cooldown: 0, aim: -Math.PI / 2 }));
+    const towers: TowerState[] = PLOTS.map(([x, y], id) => ({ id, x, y, h: 0, beamTop: 0, free: 0, over: 0, range: 0, cooldown: 0, aim: -Math.PI / 2, chew: 0 }));
     const beams: BeamState[] = PLOTS.map((_, edge) => ({ edge, a: edge, b: (edge + 1) % 8, h: 0, hp: 0, maxHp: 0 }));
     this.s = {
       tick: 0,
@@ -585,7 +591,7 @@ export class Game {
       while (this.spawnQueue.length && this.spawnQueue[0].at <= nt) {
         const q = this.spawnQueue.shift()!;
         const hp = TUNE.enemyHp0 + TUNE.enemyHpPerNight * (s.day - 1);
-        s.enemies.push({ id: this.nextId++, kind: q.archer ? 'archer' : 'walker', siege: false, x: q.x, y: q.y, hp, maxHp: hp, holdEdge: -1, hitCd: q.archer ? TUNE.archerShotTicks : TUNE.beamHitTicks, shotAt: -1, shotEdge: -1 });
+        s.enemies.push({ id: this.nextId++, kind: q.archer ? 'archer' : 'walker', siege: false, x: q.x, y: q.y, hp, maxHp: hp, holdEdge: -1, hitCd: q.archer ? TUNE.archerShotTicks : TUNE.beamHitTicks, shotAt: -1, shotEdge: -1, chewTower: -1 });
         s.metrics.spawned++;
         s.toSpawn--;
       }
@@ -618,6 +624,45 @@ export class Game {
             this.archerShot(e);
           }
           continue;
+        }
+        // 042 v0.2.0: 輪の内側に入った歩兵は一番近い塔を叩く（梁の壁が無い辺から入られると、内側の塔が崩される）
+        if (e.kind === 'walker' && TUNE.towerHits > 0 && Math.abs(e.x - BASE_X) < 3 && Math.abs(e.y - BASE_Y) < 3) {
+          s.metrics.innerTicks++;
+          let ti = e.chewTower;
+          if (ti < 0 || s.towers[ti].h <= 0) {
+            ti = -1;
+            let bd = Infinity;
+            for (const t of s.towers) {
+              if (t.h <= 0) continue;
+              const dd = (t.x - e.x) ** 2 + (t.y - e.y) ** 2;
+              if (dd < bd) {
+                bd = dd;
+                ti = t.id;
+              }
+            }
+            e.chewTower = ti;
+            e.hitCd = TUNE.towerHitTicks;
+          }
+          if (ti >= 0) {
+            const t = s.towers[ti];
+            const tx = t.x - e.x;
+            const ty = t.y - e.y;
+            const td = Math.hypot(tx, ty);
+            if (td > 0.7) {
+              e.x += (tx / td) * TUNE.enemySpeed;
+              e.y += (ty / td) * TUNE.enemySpeed;
+            } else if (--e.hitCd <= 0) {
+              e.hitCd = TUNE.towerHitTicks;
+              if (++t.chew >= TUNE.towerHits) {
+                t.chew = 0;
+                t.h--;
+                s.metrics.chewed++;
+                this.log(`歩兵が塔${t.id + 1}を1段崩した`);
+                this.refreshTowers();
+              }
+            }
+            continue;
+          }
         }
         const dx = BASE_X - e.x;
         const dy = BASE_Y - e.y;
