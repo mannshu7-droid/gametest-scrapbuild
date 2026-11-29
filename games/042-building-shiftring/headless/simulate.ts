@@ -11,7 +11,8 @@
  *   npm run simulate -- --fromRuns a.jsonl,b.jsonl    … 保存したランを読んで要約だけ出す（シードの組ごとに --label で分けられる）
  *   npm run simulate -- --json                        … 要約を JSON で出す
  *   npm run simulate -- --brief                       … セルごとに1行の要約
- *   npm run simulate -- --removal never               … 全戦略で梁を外さない（架け替えの得を測る対照）
+ *   npm run simulate -- --removal never               … 全戦略で梁を外さない（架け替えの得を測る対照。v0.2.0 から梁の無い塔は上限で止める）
+ *   npm run simulate -- --holdOver                    … 全戦略で上限を超える段を積まない（比較用）
  *
  * 判定（仕様書「AI評価の観点」、040/041 の cells 集計を移植）: セルごとに総当たり（同じシードで score が上なら勝ち、過半数のシードで勝てば「勝ち越し」）。
  * 全勝 = 他の全戦略に勝ち越し。僅差の全勝 = 全勝で1〜2位の差1%未満、大差の全勝 = 全勝で差3%以上。差3%以内のセルも数える。
@@ -37,6 +38,8 @@ export interface Persona {
   plan: (k: number, L: number) => Task[];
   /** 梁の耐久がこの割合を下回ったら架け直す（修理） */
   repair: number;
+  /** v0.2.0: 積むと自由長の上限を超える段は積まない（梁が架かるまで上限で止める）。p02 と `--removal never` の対照で使う */
+  holdOver?: boolean;
 }
 
 const ALL = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -130,6 +133,7 @@ export const PERSONAS: Persona[] = [
     look: 'live',
     removal: 'safe',
     repair: 0.7,
+    holdOver: true,
     plan: (k, L) => {
       const m = L - 1;
       if (k < 0) return rr(ALL, 0, m);
@@ -218,7 +222,11 @@ export class Bot {
     for (const t of this.tasks) if (t.k === 'beam') keep.add(t.edge);
     for (const t of this.tasks) {
       if (this.done(s, t)) continue;
-      if (t.k === 'raise') return { k: 'raise', plot: t.plot };
+      if (t.k === 'raise') {
+        const tw = s.towers[t.plot];
+        if (this.persona.holdOver && tw.h + 1 - tw.beamTop > s.slender) continue;
+        return { k: 'raise', plot: t.plot };
+      }
       const b = s.beams[t.edge];
       if (b.h > 0 || s.beamsUp < s.beamMax) return { k: 'beam', edge: t.edge };
       const rm = this.pickRemoval(s, keep);
@@ -278,6 +286,8 @@ export interface RunResult {
   heldTicks: number;
   maxH: number;
   sumH: number;
+  chewed: number;
+  innerTicks: number;
   label?: string;
 }
 
@@ -308,6 +318,8 @@ export function runOne(persona: Persona, seed: number, mode: ShiftMode, ground: 
     heldTicks: m.heldTicks,
     maxH: m.maxH,
     sumH: m.sumH,
+    chewed: m.chewed,
+    innerTicks: m.innerTicks,
   };
 }
 
@@ -330,6 +342,8 @@ export interface Row {
   beamBreaks: number;
   unbeams: number;
   facedNights: number;
+  chewed: number;
+  heldTicks: number;
   wins: number;
   beatenBy: string[];
   /** 同じ score の並びで除いた戦略 */
@@ -403,6 +417,8 @@ export function summarize(results: RunResult[], strats: string[], mode: ShiftMod
       beamBreaks: mean(n, (r) => r.beamBreaks),
       unbeams: mean(n, (r) => r.unbeams),
       facedNights: mean(n, (r) => r.facedNights),
+      chewed: mean(n, (r) => r.chewed ?? 0),
+      heldTicks: mean(n, (r) => r.heldTicks),
       wins: others.filter((o) => beats(n, o)).length,
       beatenBy: others.filter((o) => beats(o, n)),
       same: same[n],
@@ -453,7 +469,7 @@ export function printCells(cells: CellSummary[], header: string, brief = false):
     if (brief) {
       const sv = c.shiftVsFixed;
       console.log(
-        `${(c.label ? c.label + ':' : '') + c.mode + '/' + c.ground}  ${c.rows.slice(0, 4).map((r) => `${r.strat} ${r.mean.toFixed(0)}(撃${r.kills.toFixed(0)}荒${r.leaks.toFixed(1)}外${r.unbeams.toFixed(1)})`).join(' > ')}  全勝=${c.sweep ?? 'なし'}${c.bigSweep ? '(大差)' : c.narrowSweep ? '(僅差)' : ''} 差${pct(c.gap)}${sv ? ` 見る型${sv.look}−固定${sv.best}=${pct(sv.diff)}` : ''} bare${c.bareBeats.length}`,
+        `${(c.label ? c.label + ':' : '') + c.mode + '/' + c.ground}  ${c.rows.slice(0, 4).map((r) => `${r.strat} ${r.mean.toFixed(0)}(撃${r.kills.toFixed(0)}荒${r.leaks.toFixed(1)}崩${r.chewed.toFixed(1)}止${(r.heldTicks / 100).toFixed(0)}外${r.unbeams.toFixed(1)})`).join(' > ')}  全勝=${c.sweep ?? 'なし'}${c.bigSweep ? '(大差)' : c.narrowSweep ? '(僅差)' : ''} 差${pct(c.gap)}${sv ? ` 見る型${sv.look}−固定${sv.best}=${pct(sv.diff)}` : ''} bare${c.bareBeats.length}`,
       );
       continue;
     }
@@ -500,7 +516,9 @@ function main(): void {
   const grounds = (args.ground ? args.ground.split(',') : GROUNDS) as Ground[];
   let personas = args.strat ? PERSONAS.filter((p) => args.strat.split(',').includes(p.name)) : PERSONAS;
   // --removal never: 全戦略で梁を外さない（架け替えの得を測る対照。材が足りなければその梁は架けない）
-  if (args.removal) personas = personas.map((p) => ({ ...p, removal: args.removal as Removal }));
+  if (args.removal) personas = personas.map((p) => ({ ...p, removal: args.removal as Removal, holdOver: p.holdOver || args.removal === 'never' }));
+  // --holdOver: 全戦略で上限を超える段を積まない（比較用）
+  if (args.holdOver) personas = personas.map((p) => ({ ...p, holdOver: true }));
   const names = personas.map((p) => p.name);
   const t0 = Date.now();
   let results: RunResult[] = [];

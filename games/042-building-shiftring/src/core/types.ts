@@ -33,6 +33,8 @@ export interface TowerState {
   cooldown: number;
   /** 最後に撃った相手の方向（描画用） */
   aim: number;
+  /** 内側の歩兵に叩かれた回数（towerHits に達すると1段崩れて0に戻る）。042 v0.2.0 */
+  chew: number;
 }
 
 export interface BeamState {
@@ -62,6 +64,8 @@ export interface EnemyState {
   /** 射手が最後に撃ったtick（-1=まだ）と的（-1=拠点、0〜7=梁の辺）。矢の線の描画用 */
   shotAt: number;
   shotEdge: number;
+  /** 輪の内側で叩いている塔（-1=拠点へ歩く）。042 v0.2.0 */
+  chewTower: number;
 }
 
 export interface PlayerState {
@@ -104,6 +108,10 @@ export interface Metrics {
   facedNights: number;
   /** 夜の向きが前の夜と変わった回数 */
   shifts: number;
+  /** 輪の内側の歩兵に叩き崩された塔の段数（042 v0.2.0） */
+  chewed: number;
+  /** 歩兵が輪の内側にいたtickの合計（042 v0.2.0） */
+  innerTicks: number;
 }
 
 export interface GameState {

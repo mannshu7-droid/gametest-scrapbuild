@@ -200,7 +200,7 @@ export class Renderer {
       const ex = e.x * CELL + CELL / 2;
       const ey = e.y * CELL + CELL / 2;
       if (e.kind === 'archer') drawEnemy(ctx, ex, ey, CELL * 0.85, 'archer', '#9b59b6', e.x < s.baseX ? 1 : -1);
-      else drawEnemy(ctx, ex, ey, CELL * 0.85, 'grunt', e.holdEdge >= 0 ? '#e67e22' : '#c0392b', e.x < s.baseX ? 1 : -1);
+      else drawEnemy(ctx, ex, ey, CELL * 0.85, 'grunt', e.holdEdge >= 0 ? '#e67e22' : e.chewTower >= 0 ? '#7b241c' : '#c0392b', e.x < s.baseX ? 1 : -1);
       ctx.fillStyle = '#000';
       ctx.fillRect(ex - 12, ey - 22, 24, 4);
       ctx.fillStyle = '#5f5';
@@ -244,7 +244,7 @@ export class Renderer {
     line(`地盤: ${GROUND_JA[s.ground]}   梁の材 ${s.beamsUp}/${s.beamMax}本   外した${s.metrics.unbeams}`, '#cfe8c8', 13);
     line(`単独で立つ高さ（自由長の上限）: ${s.slender}段`, '#cfe8c8', 13);
     line(`撃破${s.metrics.kills}  荒らされ${s.metrics.leaks}  矢−${s.metrics.arrowLoss}`, '#dfe6ee', 13);
-    line(`折れた塔${s.metrics.collapses}  壊れた梁${s.metrics.beamBreaks}`, '#dfe6ee', 13);
+    line(`折れた塔${s.metrics.collapses}  壊れた梁${s.metrics.beamBreaks}  崩された段${s.metrics.chewed}`, '#dfe6ee', 13);
     if (s.night) line(`残りの敵 ${s.enemies.length + s.toSpawn}${s.gustIn >= 0 ? '  突風が来る' : ''}`, '#ffb0b0', 14);
     y += 4;
     line('塔  高さ 梁 自由長/上限 射程', '#9aa4b0', 12);
@@ -271,7 +271,8 @@ export class Renderer {
     const items: LegendItem[] = [
       { label: '自分', draw: (c, x, y, s) => drawPlayer(c, x + s / 2, y + s / 2, s, { tool: 'pick' }) },
       { label: '歩兵（梁で止まる）', draw: (c, x, y, s) => drawEnemy(c, x + s / 2, y + s / 2, s, 'grunt', '#c0392b') },
-      { label: '射手（7マス・湿地は6マスで止まり撃つ）', draw: (c, x, y, s) => drawEnemy(c, x + s / 2, y + s / 2, s, 'archer', '#9b59b6') },
+      { label: '内側で塔を叩く歩兵', draw: (c, x, y, s) => drawEnemy(c, x + s / 2, y + s / 2, s, 'grunt', '#7b241c') },
+      { label: '射手（7マス・湿地6で撃つ）', draw: (c, x, y, s) => drawEnemy(c, x + s / 2, y + s / 2, s, 'archer', '#9b59b6') },
       { label: '塔', draw: (c, x, y, s) => drawTurret(c, x, y, s) },
       {
         label: '梁',
@@ -286,7 +287,7 @@ export class Renderer {
         },
       },
       {
-        label: '矢（赤=拠点へ 橙=梁へ）',
+        label: '矢（赤=拠点 橙=梁）',
         draw: (c, x, y, s) => {
           c.strokeStyle = '#ff3c3c';
           c.lineWidth = 2;
