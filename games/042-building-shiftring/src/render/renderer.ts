@@ -10,7 +10,7 @@ const LEGEND_H = 64;
 const H = BOARD + LEGEND_H;
 
 const MODE_JA: Record<string, string> = { fixed: '固定（変わらない）', seen: '夜ごとに変わる・昼に見える', hidden: '夜ごとに変わる・夜まで見えない' };
-const GROUND_JA: Record<string, string> = { rock: '岩', soil: '土', marsh: '湿地' };
+const GROUND_JA: Record<string, string> = { rock: '岩', soil: '土', marsh: '湿地', mixed: '辺ごとに違う' };
 
 /**
  * 真上から見た盤面（17×17マス、1マス36px）。右に HUD、下に凡例。
@@ -29,11 +29,16 @@ export class Renderer {
     const ctx = this.ctx;
     const x = tx * CELL;
     const y = ty * CELL;
-    if (s.ground === 'rock') {
+    // v0.3.0: 辺ごとの地盤（拠点から見て上下左右の4つの三角）。一様な地盤なら4つとも同じ
+    const dx = tx - s.baseX;
+    const dy = ty - s.baseY;
+    const side = Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 0 : 2) : dx > 0 ? 1 : 3;
+    const g = s.sideGround[side];
+    if (g === 'rock') {
       tileRock(ctx, x, y, CELL, tx, ty, '#6f6f73');
     } else {
       tileDirt(ctx, x, y, CELL, tx, ty);
-      if (s.ground === 'marsh') {
+      if (g === 'marsh') {
         ctx.fillStyle = 'rgba(70,165,175,0.36)';
         ctx.fillRect(x, y, CELL, CELL);
         if ((tx * 7 + ty * 3) % 5 === 0) {
@@ -74,7 +79,7 @@ export class Renderer {
     ctx.fillRect(gx - 1, y + CELL - 3 - t.h * seg, 12, t.h * seg + 2);
     for (let i = 0; i < t.h; i++) {
       const lvl = i + 1;
-      ctx.fillStyle = lvl <= t.beamTop ? '#8a8f98' : lvl - t.beamTop <= s.slender ? '#3fa2ff' : '#ff4040';
+      ctx.fillStyle = lvl <= t.beamTop ? '#8a8f98' : lvl - t.beamTop <= t.limit ? '#3fa2ff' : '#ff4040';
       ctx.fillRect(gx, y + CELL - 2 - (i + 1) * seg, 10, seg - 1);
     }
     ctx.font = 'bold 12px sans-serif';
@@ -242,15 +247,19 @@ export class Renderer {
     const nxt = s.nextSide >= 0 ? SIDE_JA[s.nextSide] : '？';
     line(s.night ? `今夜は${now}から  次の夜: ${s.mode === 'fixed' ? nxt : '夜明けに' + (s.mode === 'seen' ? '見える' : '？')}` : `次の夜は${nxt}から（前の夜: ${now}）`, '#ffd23c', 15);
     line(`地盤: ${GROUND_JA[s.ground]}   梁の材 ${s.beamsUp}/${s.beamMax}本   外した${s.metrics.unbeams}`, '#cfe8c8', 13);
-    line(`単独で立つ高さ（自由長の上限）: ${s.slender}段`, '#cfe8c8', 13);
-    line(`撃破${s.metrics.kills}  荒らされ${s.metrics.leaks}  矢−${s.metrics.arrowLoss}`, '#dfe6ee', 13);
+    if (s.ground === 'mixed') {
+      line(`辺の地盤: ${s.sideGround.map((g, k) => SIDE_JA[k] + GROUND_JA[g]).join(' ')}`, '#cfe8c8', 13);
+      line('上限 岩5・土4・湿地3（角は小さい方）', '#cfe8c8', 12);
+    } else line(`単独で立つ高さ（自由長の上限）: ${s.slender}段`, '#cfe8c8', 13);
+    // v0.3.0: 荒らしはほぼ起きない（歩兵は内側の塔を叩く）ので、失った額をまとめて出し、荒らしは起きた時だけ添える
+    line(`撃破${s.metrics.kills}  失った額 −${Math.round(s.metrics.plunder)}（矢${s.metrics.arrowLoss}${s.metrics.leaks > 0 ? `・荒らし${s.metrics.leaks}回` : ''}）`, '#dfe6ee', 13);
     line(`折れた塔${s.metrics.collapses}  壊れた梁${s.metrics.beamBreaks}  崩された段${s.metrics.chewed}`, '#dfe6ee', 13);
     if (s.night) line(`残りの敵 ${s.enemies.length + s.toSpawn}${s.gustIn >= 0 ? '  突風が来る' : ''}`, '#ffb0b0', 14);
     y += 4;
     line('塔  高さ 梁 自由長/上限 射程', '#9aa4b0', 12);
     for (const t of s.towers) {
       const col = t.over > 0 ? '#ff7070' : t.h > 0 ? '#dfe6ee' : '#6c7580';
-      line(`${t.id + 1}   h${t.h}   ${t.beamTop || '-'}   ${t.free}/${s.slender}${t.over > 0 ? '超' : ''}   ${t.range.toFixed(1)}`, col, 12);
+      line(`${t.id + 1}   h${t.h}   ${t.beamTop || '-'}   ${t.free}/${t.limit}${t.over > 0 ? '超' : ''}   ${t.range.toFixed(1)}`, col, 12);
     }
     y += 4;
     ctx.font = '11px sans-serif';

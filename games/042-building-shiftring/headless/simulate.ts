@@ -2,7 +2,8 @@
  * 042-building-shiftring のヘッドレス自動プレイ。描画なしで core を回し、バランス指標を出す。
  *
  * 使い方（games/042-building-shiftring で）:
- *   npm run simulate                                  … 9戦略×9条件（向きの変わり方3×地盤3）×20シードの要約
+ *   npm run simulate                                  … 10戦略×12条件（向きの変わり方3×地盤4: 岩・土・湿地・辺ごとに違う mixed）×20シードの要約
+ *   npm run simulate -- --p02Mid 1                    … p02 に「来る辺の真ん中だけは上限まで」を足す（v0.3.0 の比較）
  *   npm run simulate -- --seeds 80 --seedFrom 81      … シード81〜160
  *   npm run simulate -- --mode seen --ground marsh    … 条件を絞る（カンマ区切りで複数可）
  *   npm run simulate -- --strat shift,weaveAlt        … 戦略を絞る
@@ -34,8 +35,8 @@ export interface Persona {
   name: string;
   look: Look;
   removal: Removal;
-  /** 辺 k（-1=まだ分からない）と自由長の上限 L から建てる順番を作る */
-  plan: (k: number, L: number) => Task[];
+  /** 辺 k（-1=まだ分からない）と台座ごとの自由長の上限 Ls（長さ8、v0.3.0）から建てる順番を作る */
+  plan: (k: number, Ls: number[]) => Task[];
   /** 梁の耐久がこの割合を下回ったら架け直す（修理） */
   repair: number;
   /** v0.2.0: 積むと自由長の上限を超える段は積まない（梁が架かるまで上限で止める）。p02 と `--removal never` の対照で使う */
@@ -45,38 +46,53 @@ export interface Persona {
 const ALL = [0, 1, 2, 3, 4, 5, 6, 7];
 const ALT = [0, 2, 4, 6];
 const cap = (h: number) => Math.min(TUNE.maxH, h);
-function rr(plots: number[], from: number, to: number): Task[] {
+/**
+ * v0.3.0: 計画は台座ごとの上限 Ls（長さ8）を受け取る。高さは「上限の何倍」の関数 (L) => 高さ で書き、台座ごとに評価する
+ * （地盤が一様なら v0.2.0 と同じタスク列になる）
+ */
+type HF = (L: number) => number;
+const c = (n: number): HF => () => n;
+const x1: HF = (L) => L;
+const x2: HF = (L) => 2 * L;
+/** plots を下から1段ずつ順に積む（段 h ごとに plots を回る）。各台座は from(L) より上、to(L) まで */
+function rr(Ls: number[], plots: number[], from: HF, to: HF): Task[] {
   const out: Task[] = [];
-  for (let h = from + 1; h <= cap(to); h++) for (const p of plots) out.push({ k: 'raise', plot: p, to: h });
+  const hi = Math.max(...plots.map((p) => cap(to(Ls[p]))));
+  for (let h = 1; h <= hi; h++) for (const p of plots) if (h > from(Ls[p]) && h <= cap(to(Ls[p]))) out.push({ k: 'raise', plot: p, to: h });
   return out;
 }
-function beams(edges: number[], h: number): Task[] {
-  return edges.map((e) => ({ k: 'beam', edge: e, h: cap(h) }) as Task);
+/** 梁の高さ = 両端の台座の hf(L) の小さい方 */
+function beams(Ls: number[], edges: number[], hf: HF): Task[] {
+  return edges.map((e) => ({ k: 'beam', edge: e, h: cap(Math.min(hf(Ls[e]), hf(Ls[(e + 1) % 8]))) }) as Task);
 }
 /** 来る辺を編む計画（shift・weaveFirst・towerFirst の芯）: 来る辺の3台座を上限→2辺に梁→上限の2倍→梁→残りを上限→来る辺を最高まで */
-function weaveSide(k: number, L: number): Task[] {
-  if (k < 0) return rr(ALL, 0, L);
+function weaveSide(k: number, Ls: number[]): Task[] {
+  if (k < 0) return rr(Ls, ALL, c(0), x1);
   const F = sidePlots(k);
   const E = sideEdges(k);
-  return [...rr(F, 0, L), ...beams(E, L), ...rr(F, L, 2 * L), ...beams(E, 2 * L), ...rr(ALL, 0, L), ...rr(F, 2 * L, 12)];
+  return [...rr(Ls, F, c(0), x1), ...beams(Ls, E, x1), ...rr(Ls, F, x1, x2), ...beams(Ls, E, x2), ...rr(Ls, ALL, c(0), x1), ...rr(Ls, F, x2, c(12))];
 }
+const weaveAltPlan = (Ls: number[]): Task[] => [
+  ...rr(Ls, ALL, c(0), x1),
+  ...beams(Ls, ALT, x1),
+  ...rr(Ls, ALL, x1, x2),
+  ...beams(Ls, ALT, x2),
+  ...rr(Ls, ALL, x2, c(12)),
+];
+
+/** v0.3.0: p02 の「来る辺の真ん中だけは上限まで積む」（--p02Mid 1 で比較） */
+let P02_MID = 0;
 
 /** 戦略の一覧（v0.1.0） */
 export const PERSONAS: Persona[] = [
   /** 向きを見て架け替える: 次の夜の辺を編む。材が足りなければ前の辺の梁を外して架け替える（折れない梁を先に外す） */
   { name: 'shift', look: 'live', removal: 'any', repair: 0.5, plan: weaveSide },
   /** 塔が先で梁は後: 全台座を上限まで積んでから、次の夜の辺を編む（架け替えもする） */
-  { name: 'towerFirst', look: 'live', removal: 'any', repair: 0.5, plan: (k, L) => [...rr(ALL, 0, L), ...weaveSide(k, L)] },
+  { name: 'towerFirst', look: 'live', removal: 'any', repair: 0.5, plan: (k, Ls) => [...rr(Ls, ALL, c(0), x1), ...weaveSide(k, Ls)] },
   /** 最初の辺だけを編む（固定の向きの最良の型の候補）: 最初に分かった辺を編み、梁は動かさない */
   { name: 'weaveFirst', look: 'first', removal: 'never', repair: 0.5, plan: weaveSide },
   /** 全部編む（材4本で全塔に1本ずつ）: 全台座を上限→1辺おきの4辺に梁→全部を上限の2倍→梁→最高まで。向きを見ない */
-  {
-    name: 'weaveAlt',
-    look: 'none',
-    removal: 'never',
-    repair: 0.5,
-    plan: (_k, L) => [...rr(ALL, 0, L), ...beams(ALT, L), ...rr(ALL, L, 2 * L), ...beams(ALT, 2 * L), ...rr(ALL, 2 * L, 12)],
-  },
+  { name: 'weaveAlt', look: 'none', removal: 'never', repair: 0.5, plan: (_k, Ls) => weaveAltPlan(Ls) },
   /**
    * 1本おきに編み、来る辺を先に・余った材で来る辺を塞ぐ（向きを見て架け替える型の2つ目）: 行き着く形は weaveAlt と同じだが、
    * 次の夜の辺の3台座を先に積み、材が beamMax−4 本余る分を来る辺のもう1辺に架ける。向きが変わればその梁を外して新しい辺へ（両端の塔は1本おきの梁で支えたまま）
@@ -86,28 +102,28 @@ export const PERSONAS: Persona[] = [
     look: 'live',
     removal: 'any',
     repair: 0.5,
-    plan: (k, L) => {
-      if (k < 0) return [...rr(ALL, 0, L), ...beams(ALT, L), ...rr(ALL, L, 2 * L), ...beams(ALT, 2 * L), ...rr(ALL, 2 * L, 12)];
+    plan: (k, Ls) => {
+      if (k < 0) return weaveAltPlan(Ls);
       const F = sidePlots(k);
       const E = sideEdges(k);
       return [
-        ...rr(F, 0, L),
-        ...beams(E, L),
-        ...rr(ALL, 0, L),
-        ...beams(ALT, L),
-        ...rr(F, L, 2 * L),
-        ...beams(E, 2 * L),
-        ...rr(ALL, L, 2 * L),
-        ...beams(ALT, 2 * L),
-        ...rr(F, 2 * L, 12),
-        ...rr(ALL, 2 * L, 12),
+        ...rr(Ls, F, c(0), x1),
+        ...beams(Ls, E, x1),
+        ...rr(Ls, ALL, c(0), x1),
+        ...beams(Ls, ALT, x1),
+        ...rr(Ls, F, x1, x2),
+        ...beams(Ls, E, x2),
+        ...rr(Ls, ALL, x1, x2),
+        ...beams(Ls, ALT, x2),
+        ...rr(Ls, F, x2, c(12)),
+        ...rr(Ls, ALL, x2, c(12)),
       ];
     },
   },
   /** 梁なしの全基: 全台座を上限まで */
-  { name: 'spireAll', look: 'none', removal: 'never', repair: 0.5, plan: (_k, L) => rr(ALL, 0, L) },
+  { name: 'spireAll', look: 'none', removal: 'never', repair: 0.5, plan: (_k, Ls) => rr(Ls, ALL, c(0), x1) },
   /** 梁なしで上限を超える: 全台座を上限+2（突風で折れうる、折れたら積み直す） */
-  { name: 'tall', look: 'none', removal: 'never', repair: 0.5, plan: (_k, L) => rr(ALL, 0, L + 2) },
+  { name: 'tall', look: 'none', removal: 'never', repair: 0.5, plan: (_k, Ls) => rr(Ls, ALL, c(0), (L) => L + 2) },
   /**
    * P01（野望型）: 来る辺の真ん中に1本の大塔。両隣を上限→梁→真ん中を上限の2倍→残りを上限→両隣も2倍→梁→真ん中を最高まで。
    * 向きが変わればそちらへ架け替える（折れてもよい）
@@ -117,16 +133,24 @@ export const PERSONAS: Persona[] = [
     look: 'live',
     removal: 'any',
     repair: 0.5,
-    plan: (k, L) => {
-      if (k < 0) return rr(ALL, 0, L);
-      const [a, c, b] = sidePlots(k);
+    plan: (k, Ls) => {
+      if (k < 0) return rr(Ls, ALL, c(0), x1);
+      const [a, m, b] = sidePlots(k);
       const E = sideEdges(k);
-      return [...rr([a, b, c], 0, L), ...beams(E, L), ...rr([c], L, 2 * L), ...rr(ALL, 0, L), ...rr([a, b], L, 2 * L), ...beams(E, 2 * L), ...rr([c], 2 * L, 12)];
+      return [
+        ...rr(Ls, [a, b, m], c(0), x1),
+        ...beams(Ls, E, x1),
+        ...rr(Ls, [m], x1, x2),
+        ...rr(Ls, ALL, c(0), x1),
+        ...rr(Ls, [a, b], x1, x2),
+        ...beams(Ls, E, x2),
+        ...rr(Ls, [m], x2, c(12)),
+      ];
     },
   },
   /**
    * P02（あき型）: 上限の1段下（折れない）で全部→来る辺に梁→来る辺を少しずつ。修理は早め。
-   * 架け替えは「外しても折れない梁」だけ
+   * 架け替えは「外しても折れない梁」だけ。--p02Mid 1 で「来る辺の真ん中だけは上限まで」を先に足す（v0.3.0 の比較）
    */
   {
     name: 'p02',
@@ -134,17 +158,40 @@ export const PERSONAS: Persona[] = [
     removal: 'safe',
     repair: 0.7,
     holdOver: true,
-    plan: (k, L) => {
-      const m = L - 1;
-      if (k < 0) return rr(ALL, 0, m);
+    plan: (k, Ls) => {
+      const m: HF = (L) => L - 1;
+      if (k < 0) return rr(Ls, ALL, c(0), m);
       const F = sidePlots(k);
       const E = sideEdges(k);
-      return [...rr(ALL, 0, m), ...beams(E, m), ...rr(F, m, 2 * m), ...beams(E, 2 * m), ...rr(F, 2 * m, 3 * m), ...beams(E, 3 * m)];
+      // --p02Mid 1: 来る辺の真ん中だけは先に上限まで。--p02Mid 2: 来る辺の3台座は上限まで（他は1段下）
+      const mid: Task[] = P02_MID === 1 ? rr(Ls, [F[1]], c(0), x1) : P02_MID === 2 ? rr(Ls, F, c(0), x1) : [];
+      return [
+        ...mid,
+        ...rr(Ls, ALL, c(0), m),
+        ...beams(Ls, E, m),
+        ...rr(Ls, F, m, (L) => 2 * (L - 1)),
+        ...beams(Ls, E, (L) => 2 * (L - 1)),
+        ...rr(Ls, F, (L) => 2 * (L - 1), (L) => 3 * (L - 1)),
+        ...beams(Ls, E, (L) => 3 * (L - 1)),
+      ];
     },
+  },
+  /**
+   * 地盤を見て型を替える（v0.3.0）: 来る辺の真ん中の台座の上限が湿地（3）以下なら altShift、岩・土なら p01 の計画。
+   * 辺ごとに地盤が違う条件で「夜ごとに最良の手が変わる」を拾えるかを測る（一様な地盤では altShift か p01 と同じ動き）
+   */
+  {
+    name: 'groundShift',
+    look: 'live',
+    removal: 'any',
+    repair: 0.5,
+    plan: (k, Ls) => (k >= 0 && Ls[sidePlots(k)[1]] > TUNE.slenderMarsh ? PERSONAS_BY.p01 : PERSONAS_BY.altShift).plan(k, Ls),
   },
   /** 対照群: 何も建てない */
   { name: 'bare', look: 'none', removal: 'never', repair: 0.5, plan: () => [] },
 ];
+
+const PERSONAS_BY: Record<string, Persona> = Object.fromEntries(PERSONAS.map((p) => [p.name, p]));
 
 /** 計画の正規形: 前に同じタスクがある重複を除く（ボットは最初の未完了タスクを選ぶので、後ろの重複は決して先に選ばれない＝動きは同じ） */
 export function normPlan(tasks: Task[]): Task[] {
@@ -164,7 +211,7 @@ function overAfterRemoval(s: GameState, edge: number): number {
   for (const ti of [b.a, b.b]) {
     let top = 0;
     for (const o of s.beams) if (o.edge !== edge && o.h > 0 && (o.a === ti || o.b === ti)) top = Math.max(top, o.h);
-    over += Math.max(0, s.towers[ti].h - top - s.slender);
+    over += Math.max(0, s.towers[ti].h - top - s.towers[ti].limit);
   }
   return over;
 }
@@ -215,7 +262,7 @@ export class Bot {
   private nextStep(s: GameState): Step | null {
     const k = this.target(s);
     if (k !== this.cacheK) {
-      this.tasks = normPlan(this.persona.plan(k, s.slender));
+      this.tasks = normPlan(this.persona.plan(k, s.towers.map((t) => t.limit)));
       this.cacheK = k;
     }
     const keep = new Set<number>();
@@ -224,7 +271,7 @@ export class Bot {
       if (this.done(s, t)) continue;
       if (t.k === 'raise') {
         const tw = s.towers[t.plot];
-        if (this.persona.holdOver && tw.h + 1 - tw.beamTop > s.slender) continue;
+        if (this.persona.holdOver && tw.h + 1 - tw.beamTop > tw.limit) continue;
         return { k: 'raise', plot: t.plot };
       }
       const b = s.beams[t.edge];
@@ -329,7 +376,7 @@ export const NARROW_GAP = 0.01;
 /** 向きを動かさない型（「固定の向きの最良の型」の候補） */
 export const FIXED_TYPES = ['weaveFirst', 'weaveAlt', 'spireAll', 'tall'];
 /** 向きを見て架け替える型 */
-export const LOOK_TYPES = ['shift', 'altShift', 'towerFirst', 'p01', 'p02'];
+export const LOOK_TYPES = ['shift', 'altShift', 'towerFirst', 'p01', 'p02', 'groundShift'];
 
 export interface Row {
   strat: string;
@@ -460,7 +507,7 @@ function parseArgs(argv: string[]): Record<string, string> {
 }
 
 const MODE_JA: Record<string, string> = { fixed: '固定', seen: '変わる・昼に見える', hidden: '変わる・見えない' };
-const G_JA: Record<string, string> = { rock: '岩', soil: '土', marsh: '湿地' };
+const G_JA: Record<string, string> = { rock: '岩', soil: '土', marsh: '湿地', mixed: '辺ごとに違う' };
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 
 export function printCells(cells: CellSummary[], header: string, brief = false): void {
@@ -475,7 +522,7 @@ export function printCells(cells: CellSummary[], header: string, brief = false):
     }
     const sv = c.shiftVsFixed;
     console.log(
-      `\n■ ${c.label ? c.label + ' ' : ''}向き=${MODE_JA[c.mode]}・地盤=${G_JA[c.ground]}（上限${c.L}、${c.n}シード）  全勝=${c.sweep ?? 'なし'}${c.bigSweep ? '（大差）' : c.narrowSweep ? '（僅差）' : ''}  1〜2位の差=${pct(c.gap)}  bareが勝ち越す相手=${c.bareBeats.length ? c.bareBeats.join(',') : '0'}${sv ? `  見る型の最良(${sv.look})−固定の最良(${sv.best})=${pct(sv.diff)}` : ''}`,
+      `\n■ ${c.label ? c.label + ' ' : ''}向き=${MODE_JA[c.mode]}・地盤=${G_JA[c.ground]}（上限${c.ground === 'mixed' ? '辺ごと3〜5' : c.L}、${c.n}シード）  全勝=${c.sweep ?? 'なし'}${c.bigSweep ? '（大差）' : c.narrowSweep ? '（僅差）' : ''}  1〜2位の差=${pct(c.gap)}  bareが勝ち越す相手=${c.bareBeats.length ? c.bareBeats.join(',') : '0'}${sv ? `  見る型の最良(${sv.look})−固定の最良(${sv.best})=${pct(sv.diff)}` : ''}`,
     );
     console.log('  順位 戦略        score   撃破  荒らし  建築費  折れ  失段  梁壊  外した 編めた夜 勝ち越し');
     c.rows.forEach((r, i) =>
@@ -512,6 +559,7 @@ function main(): void {
     }
     setTune(patch);
   }
+  if (args.p02Mid) P02_MID = Number(args.p02Mid);
   const modes = (args.mode ? args.mode.split(',') : MODES) as ShiftMode[];
   const grounds = (args.ground ? args.ground.split(',') : GROUNDS) as Ground[];
   let personas = args.strat ? PERSONAS.filter((p) => args.strat.split(',').includes(p.name)) : PERSONAS;

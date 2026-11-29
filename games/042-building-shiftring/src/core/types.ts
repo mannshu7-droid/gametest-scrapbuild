@@ -5,8 +5,10 @@ export type Dir = 'up' | 'down' | 'left' | 'right';
 export type Side = 0 | 1 | 2 | 3;
 /** 向きの変わり方: fixed=6夜とも同じ辺（最初から見える）、seen=夜ごとに変わり昼に次の夜の辺が見える、hidden=夜ごとに変わり夜が来るまで見えない */
 export type ShiftMode = 'fixed' | 'seen' | 'hidden';
-/** 地盤: 単独で立てられる高さ（自由長の上限）が変わる */
-export type Ground = 'rock' | 'soil' | 'marsh';
+/** 地盤: 単独で立てられる高さ（自由長の上限）が変わる。mixed=辺ごとに違う（4辺に岩・土・湿地をシードで割り当てる、042 v0.3.0） */
+export type Ground = 'rock' | 'soil' | 'marsh' | 'mixed';
+/** 1辺の地盤（mixed の割り当て先） */
+export type SideGround = 'rock' | 'soil' | 'marsh';
 
 export type Action =
   | { type: 'wait' }
@@ -27,7 +29,9 @@ export interface TowerState {
   beamTop: number;
   /** 自由長 = h − beamTop */
   free: number;
-  /** 自由長の上限（地盤で決まる）を超えた段数 */
+  /** この台座の自由長の上限（地盤で決まる。mixed では辺ごと、角の台座は両辺の小さい方）。042 v0.3.0 */
+  limit: number;
+  /** 自由長の上限を超えた段数 */
   over: number;
   range: number;
   cooldown: number;
@@ -132,8 +136,10 @@ export interface GameState {
   beamMax: number;
   /** 今架かっている梁の本数 */
   beamsUp: number;
-  /** 地盤による自由長の上限 */
+  /** 地盤による自由長の上限（mixed では全台座の最小。台座ごとの値は towers[i].limit） */
   slender: number;
+  /** 4辺（北・東・南・西）の地盤。mixed 以外は4つとも ground と同じ。042 v0.3.0 */
+  sideGround: SideGround[];
   /** 今夜の射手の割合 */
   archerShare: number;
   gold: number;
