@@ -20,7 +20,6 @@
  * 同じシードで全く同じ score の並びになる戦略（例: fixed では shift と weaveFirst）はセルの中で先の1つだけ残す。
  * 042 新規: 「向きを見て架け替える型」（shift）と「向きを動かさない型」（weaveFirst・weaveAlt・spireAll・tall）の最良との差、架け替えた梁の数。
  */
-import { readFileSync } from 'node:fs';
 import { Game, PLOTS, TUNE, setTune, MODES, GROUNDS, slenderOf, sidePlots, sideEdges, type Tune } from '../src/core/game';
 import type { Action, GameState, Ground, ShiftMode } from '../src/core/types';
 
@@ -549,7 +548,10 @@ export function printCells(cells: CellSummary[], header: string, brief = false):
     );
 }
 
-function main(): void {
+/** 文字列を変数にして esbuild に束ねさせない */
+const NODE_FS = 'node:fs';
+
+async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (args.tune) {
     const patch: Partial<Tune> = {};
@@ -571,6 +573,8 @@ function main(): void {
   const t0 = Date.now();
   let results: RunResult[] = [];
   if (args.fromRuns) {
+    // node:fs は動的に読む（ブラウザ用に esbuild でボットを束ねる時に node:fs を含めないため）
+    const { readFileSync } = (await import(/* @vite-ignore */ NODE_FS)) as typeof import('node:fs');
     for (const f of args.fromRuns.split(','))
       for (const line of readFileSync(f, 'utf-8').split('\n')) if (line.startsWith('{')) results.push(JSON.parse(line) as RunResult);
   } else {
@@ -602,4 +606,4 @@ function main(): void {
   printCells(cells, `042-building-shiftring simulate: ${results.length}ラン、${((Date.now() - t0) / 1000).toFixed(1)}秒`, !!args.brief);
 }
 
-if (typeof process !== 'undefined' && process.argv?.[1]?.includes('simulate')) main();
+if (typeof process !== 'undefined' && process.argv?.[1]?.includes('simulate')) void main();
