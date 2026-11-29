@@ -13,7 +13,7 @@
  * - 敵の来る向き（北だけ／北と南／全周）と地盤（岩／土／湿地）が条件。スコアは守りの稼ぎ（撃破報酬−荒らされた額）
  */
 import { mulberry32, type Rng } from './rng';
-import type { Action, BeamState, EnemyState, GameState, Ground, Metrics, ShiftMode, TowerState } from './types';
+import type { Action, BeamState, EnemyState, GameState, Ground, Metrics, ShiftMode, SideGround, TowerState } from './types';
 
 export const TUNE = {
   dayTicks: 500,
@@ -123,7 +123,29 @@ export function sideEdges(k: number): number[] {
 }
 export const SIDE_JA = ['北', '東', '南', '西'];
 export const MODES: ShiftMode[] = ['fixed', 'seen', 'hidden'];
-export const GROUNDS: Ground[] = ['rock', 'soil', 'marsh'];
+export const GROUNDS: Ground[] = ['rock', 'soil', 'marsh', 'mixed'];
+const SIDE_GROUNDS: SideGround[] = ['rock', 'soil', 'marsh'];
+
+/** 4辺の地盤。mixed は岩・土・湿地を必ず1辺ずつ含み、残り1辺はシードで抽選して並べ替える（他の乱数と独立）。042 v0.3.0 */
+export function sideGrounds(seed: number, ground: Ground): SideGround[] {
+  if (ground !== 'mixed') return [ground, ground, ground, ground];
+  const r = mulberry32(seed * 1543 + 29);
+  const a: SideGround[] = [...SIDE_GROUNDS, SIDE_GROUNDS[Math.floor(r() * 3)]];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+/** 台座ごとの自由長の上限: 辺の真ん中はその辺の地盤、角は両辺の小さい方 */
+export function plotLimits(sg: SideGround[]): number[] {
+  const out: number[] = [];
+  for (let k = 0; k < 4; k++) {
+    out.push(Math.min(slenderOf(sg[k]), slenderOf(sg[(k + 3) % 4])));
+    out.push(slenderOf(sg[k]));
+  }
+  return out;
+}
 
 export interface GameOptions {
   mode?: ShiftMode;
@@ -146,6 +168,7 @@ export function sideSequence(seed: number, mode: ShiftMode, nights: number): num
 }
 
 export function slenderOf(g: Ground): number {
+  if (g === 'mixed') return TUNE.slenderMarsh;
   return g === 'rock' ? TUNE.slenderRock : g === 'soil' ? TUNE.slenderSoil : TUNE.slenderMarsh;
 }
 /** 夜n の撃破報酬 */
@@ -153,7 +176,7 @@ export function bountyOf(day: number): number {
   return TUNE.bounty + TUNE.bountyPerNight * (day - 1);
 }
 /** 射手が止まる拠点からの距離（地盤で変わる） */
-export function siegeROf(g: Ground): number {
+export function siegeROf(g: Ground | SideGround): number {
   return g === 'marsh' && TUNE.siegeRMarsh > 0 ? TUNE.siegeRMarsh : TUNE.siegeR;
 }
 export function rangeOf(h: number): number {
@@ -200,8 +223,10 @@ export class Game {
     this.runMix = this.mixRng() * 2 - 1;
     // 条件を指定しなければシードで決める（人が遊ぶ時に毎回違う条件になる）
     const mode = opts.mode ?? MODES[seed % 3];
-    const ground = opts.ground ?? GROUNDS[Math.floor(seed / 3) % 3];
+    const ground = opts.ground ?? GROUNDS[Math.floor(seed / 3) % GROUNDS.length];
     this.sides = sideSequence(seed, mode, TUNE.days);
+    const sg = sideGrounds(seed, ground);
+    const limits = plotLimits(sg);
     const metrics: Metrics = {
       score: 0,
       gold: TUNE.startGold,
@@ -229,7 +254,7 @@ export class Game {
       chewed: 0,
       innerTicks: 0,
     };
-    const towers: TowerState[] = PLOTS.map(([x, y], id) => ({ id, x, y, h: 0, beamTop: 0, free: 0, over: 0, range: 0, cooldown: 0, aim: -Math.PI / 2, chew: 0 }));
+    const towers: TowerState[] = PLOTS.map(([x, y], id) => ({ id, x, y, h: 0, beamTop: 0, free: 0, limit: limits[id], over: 0, range: 0, cooldown: 0, aim: -Math.PI / 2, chew: 0 }));
     const beams: BeamState[] = PLOTS.map((_, edge) => ({ edge, a: edge, b: (edge + 1) % 8, h: 0, hp: 0, maxHp: 0 }));
     this.s = {
       tick: 0,
@@ -245,7 +270,8 @@ export class Game {
       beamMax: TUNE.beamMax,
       beamsUp: 0,
       archerShare: TUNE.archerMode === 2 ? Math.max(0, Math.min(1, TUNE.archerShare + TUNE.archerSwing * this.runMix)) : TUNE.archerShare,
-      slender: slenderOf(ground),
+      slender: Math.min(...limits),
+      sideGround: sg,
       gold: TUNE.startGold,
       player: { x: BASE_X, y: BASE_Y + 1, busy: 0, busyKind: '', busyTarget: -1, moveCd: 0, face: 1 },
       towers,
@@ -302,7 +328,7 @@ export class Game {
     let sumH = 0;
     for (const t of s.towers) {
       t.free = t.h - t.beamTop;
-      t.over = Math.max(0, t.free - s.slender);
+      t.over = Math.max(0, t.free - t.limit);
       t.range = rangeOf(t.h);
       maxH = Math.max(maxH, t.h);
       sumH += t.h;
@@ -316,7 +342,7 @@ export class Game {
     if (t.over <= 0) return;
     const p = Math.min(1, TUNE.gustK * t.over * k);
     if (this.fallRng() >= p) return;
-    const keep = t.beamTop + this.s.slender;
+    const keep = t.beamTop + t.limit;
     const lost = t.h - keep;
     t.h = keep;
     this.s.metrics.collapses++;
@@ -667,7 +693,7 @@ export class Game {
         const dx = BASE_X - e.x;
         const dy = BASE_Y - e.y;
         const d = Math.hypot(dx, dy);
-        if (e.kind === 'archer' && d <= siegeROf(s.ground)) {
+        if (e.kind === 'archer' && d <= siegeROf(s.sideGround[s.side])) {
           e.siege = true;
           continue;
         }
