@@ -31,7 +31,7 @@ const BUY_KEYS: Record<string, ShopItemId> = {
  * V=鑑定購入（020新規、建材ロットの品質が見える精度を上げる）、Z/X=使用する建材ロットの選択を前/次へ
  * （020新規、鑑定Lv1以上のときだけ選択が有効。Lv0ではロットの中身が見えないため常に先頭を消費する）、
  * H長押し=向いている方向のタレットを1段積み増す（024新規）、G長押し=向いている方向のタレットから隣の塔へ梁を架ける（024新規）、
- * K長押し=今いるマスに支柱を建てる（032新規）。何も押さない＝休む（回廊・塔のレーンで揺れが下がり、帰還の宣言になる）
+ * K長押し=今いるマスに支柱を建てる（032新規）、U長押し=向いている方向の塔の梁の組を外す（043 2回目）。何も押さない＝休む（回廊・塔のレーンで揺れが下がり、帰還の宣言になる）
  */
 export class Input {
   private pressed = new Set<string>();
@@ -75,6 +75,8 @@ export class Input {
     // （作業は毎tickアクションを送り続ける必要があるため、単発キューではなく押下状態で判定する）
     if (this.pressed.has('h')) return { type: 'raise', dir: this.facing };
     if (this.pressed.has('g')) return { type: 'beam', dir: this.facing };
+    // 043 2回目（v1軽微#8）: U長押し=向いている方向の塔に架かる梁の組を外す（足場は残り、柵だけが外れる）
+    if (this.pressed.has('u')) return { type: 'unbeam', dir: this.facing };
     // 032新規: K長押し=今いるマスに支柱を建てる（毎tick送り続ける作業）
     if (this.pressed.has('k')) return { type: 'prop' };
     // 036新規: Shiftを押しながら移動すると走る（効くかどうかはcoreが決める: 固めた坑道の上で揺れが上限未満の時だけ）

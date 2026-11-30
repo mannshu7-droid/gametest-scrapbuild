@@ -60,7 +60,9 @@ function sideText(s: GameState): string {
   if (s.sideMode <= 0) return '';
   const band = s.phase === 'day' ? (s.nextSide >= 0 ? `  次の夜は${SIDE_NAME[s.nextSide]}から` : '  次の夜は？') : s.side >= 0 ? `  今夜は${SIDE_NAME[s.side]}から` : '';
   const pairs = s.towerRules.beamPairsPerBase > 0 ? ` 梁は拠点ごとに${s.towerRules.beamPairsPerBase}組` : '';
-  return `${band}${pairs} 外した${s.metrics.unbeams} 崩された段${s.metrics.segmentsRazed}`;
+  // 2回目: 外しても足場は残る（unbeamGrace）。U長押しで外す
+  const keep = (s.towerRules.unbeamGrace ?? 0) > 0 ? '（U:外しても足場は残る）' : '';
+  return `${band}${pairs} 外した${s.metrics.unbeams}${keep} 崩された段${s.metrics.segmentsRazed}`;
 }
 function drawArrow(c: CanvasRenderingContext2D, x: number, y: number, sz: number, fill: string): void {
   c.fillStyle = fill;

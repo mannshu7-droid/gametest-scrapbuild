@@ -138,6 +138,9 @@ export interface Turret {
   raiseProgress: number;
   /** この塔に架かっている梁の最高高さ（024新規、梁が無ければ0=地面）。getState()で算出 */
   topBeamLevel?: number;
+  /** 043 2回目: 外した梁の仮の支えの高さと、それが切れるtick（unbeamGrace）。自由長はこの高さからも測る */
+  propLevel?: number;
+  propUntil?: number;
   /** 自由長＝height-topBeamLevel（024新規、023の細長さ）。slenderLimitを超えた分だけ崩落リスクが生じる */
   freeLength?: number;
   /** 自由長の安全上限（024新規、041 で地盤ごと: 岩5・土4・湿地3） */
@@ -328,6 +331,10 @@ export interface Metrics {
   unbeamRefunded: number;
   /** 043: 拠点圏に入ったレイダーが塔を叩いた回数・崩された段 */
   towerHitsTaken: number;
+  /** 043 2回目: 梁を外して仮の支えを残した回数（unbeamGrace） */
+  unbeamProps: number;
+  /** 043 2回目: 救助された日の荒らし（rescueRaidMult が掛かった打撃）の回数 */
+  raidRescuedHits: number;
   segmentsRazed: number;
   /** 043: 拠点圏に入ったレイダーの数と、そのうち今夜の帯のレーンで入った数 */
   raidArrivals: number;
@@ -686,6 +693,7 @@ export interface GameState {
     beamPairsPerBase: number;
     unbeamTicks: number;
     towerHits: number;
+    unbeamGrace?: number;
   };
   /** 次の夜（夜中は今夜）に塔が呼び寄せる追加の襲撃者数（v2新規、拠点ごとの塔の高さ合計÷lureRaidStepの和） */
   lureRaidCount: number;
