@@ -531,9 +531,20 @@ export const TUNE = {
    */
   towerHitPlunder: 1,
   /**
-   * 043 2回目（v1重大#4）: 救助された日（夜明けから次の夜明けまで）は、拠点の荒らしが ×rescueRaidMult（運ばれる間は拠点を守れない）。1で v0.1.0。選別（1.5・2）で 1.5
+   * 043 2回目（v1重大#4）: 救助された日（夜明けから次の夜明けまで）は、拠点の荒らしが ×rescueRaidMult（運ばれる間は拠点を守れない）。1で v0.1.0。選別（1.5・2）で 1.5。
+   * 3回目（v2重大#3）: 20シードで 2.5・3 を比べ pusher −0.8% だったが、80シード（1〜40）では 2.5 で pusher 4734→4804・p01 4411→4655 と
+   * 逆に上がった（荒らしでお金が減るとボットの買い物が変わる、非単調）ので不採用。1.5 のまま
    */
   rescueRaidMult: 1.5,
+  /**
+   * 043 3回目（v2重大#1の候補(a)）: プレイヤーがその拠点圏にいる時に塔を叩いたレイダーの荒らし×towerHitHomePlunder（1で v0.2.0）。
+   * 0なら「拠点で見張っていれば、塔が叩かれてもお金は取られない」
+   */
+  towerHitHomePlunder: 1,
+  /**
+   * 043 3回目（v2重大#1の候補(c)）: 叩かれた塔の高さ（叩かれる前）がこれ以下なら荒らさない（低い柵は人の手で守れる）。0で v0.2.0
+   */
+  towerHitLowFree: 0,
 };
 /** 043新規: `--preset 041`（041-flagship-braidvent v0.3.0 と同じ規則＝帯なし・梁の組の上限なし・塔を叩かない） */
 export const PRESET_041: Partial<typeof TUNE> = {
@@ -545,6 +556,8 @@ export const PRESET_041: Partial<typeof TUNE> = {
   unbeamGrace: 0,
   towerHitPlunder: 0,
   rescueRaidMult: 1,
+  towerHitHomePlunder: 1,
+  towerHitLowFree: 0,
 };
 /** 041新規: `--preset 039`（039-flagship-hpvent v0.3.0 と同じ規則＝(a)(b)あり・全部土・梁は壁にならない） */
 export const PRESET_039: Partial<typeof TUNE> = {
@@ -564,6 +577,8 @@ export const PRESET_039: Partial<typeof TUNE> = {
   unbeamGrace: 0,
   towerHitPlunder: 0,
   rescueRaidMult: 1,
+  towerHitHomePlunder: 1,
+  towerHitLowFree: 0,
 };
 export type Ground = 'rock' | 'soil' | 'marsh';
 const GROUND_ORDER: Ground[] = ['rock', 'soil', 'marsh'];
@@ -1311,6 +1326,8 @@ export class Game {
   /** v2: 夜明けからの稼ぎ（救助費の基準） */
   private todayEarned = 0;
   private rescuesToday = 0;
+  /** 043 3回目: 前の夜の始まりから梁を外した拠点（x） */
+  private unbeamedBases = new Set<number>();
   private lastRescueCargoLost = 0;
   private lastRescueFee = 0;
   /** このtickに掘削を進めたか（026新規、回廊で揺れが下がるのは掘らずにいる時だけ） */
@@ -1470,6 +1487,8 @@ export class Game {
     sideFallbacks: 0,
     sideBaseNights: 0,
     facedNights: 0,
+    unbeamBareNights: 0,
+    raidLowFreeHits: 0,
     unbeams: 0,
     unbeamBeams: 0,
     unbeamRefunded: 0,
@@ -2973,19 +2992,23 @@ export class Game {
     refund = Math.round(refund);
     this.player.money += refund;
     this.metrics.unbeams++;
+    // 3回目: 外した拠点を覚え、次の夜の始まりにその拠点に梁が1本も無ければ「外したのに架けられずに来た夜」と数える
+    const ub = this.allBases().find((o) => Math.abs(a.x - o.x) <= this.radiusFor(o));
+    if (ub) this.unbeamedBases.add(ub.x);
     this.metrics.unbeamBeams += gone.length;
     this.metrics.unbeamRefunded += refund;
   }
-  /** 043: 拠点圏に入ったレイダーが塔を叩く。towerHits 回で1段崩す。叩けた（塔があった）なら true */
-  private hitTowerAt(base: Base): boolean {
-    if (TUNE.towerHits <= 0) return false;
+  /** 043: 拠点圏に入ったレイダーが塔を叩く。towerHits 回で1段崩す。叩いた塔の（叩かれる前の）高さを返す（塔が無ければ 0） */
+  private hitTowerAt(base: Base): number {
+    if (TUNE.towerHits <= 0) return 0;
     const r = this.radiusFor(base);
     let best: Turret | null = null;
     for (const t of this.turrets) {
       if (t.height <= 0 || Math.abs(t.x - base.x) > r) continue;
       if (!best || t.height > best.height || (t.height === best.height && t.id < best.id)) best = t;
     }
-    if (!best) return false;
+    if (!best) return 0;
+    const hBefore = best.height;
     this.metrics.towerHitsTaken++;
     const n = (this.towerHitCount.get(best.id) ?? 0) + 1;
     if (n >= TUNE.towerHits) {
@@ -3000,7 +3023,7 @@ export class Game {
         this.metrics.beamsLost += fallen.length;
       }
     } else this.towerHitCount.set(best.id, n);
-    return true;
+    return hBefore;
   }
   /** 梁の架設（024新規）。開始時に費用を払い、BEAM_TICKSの作業で完成 */
   private applyBeam(dir: Dir, partnerId?: number): void {
@@ -3321,6 +3344,7 @@ export class Game {
         if (!this.turrets.some((t) => t.height > 0 && Math.abs(t.x - base.x) <= this.radiusFor(base))) continue;
         this.metrics.sideBaseNights++;
         if (this.wallCoversBand(base, lo, hi)) this.metrics.facedNights++;
+        if (this.unbeamedBases.has(base.x) && this.beamPairsAt(base.x).size === 0) this.metrics.unbeamBareNights++;
       }
     }
     if (candidates.length === 0) return;
@@ -3769,8 +3793,14 @@ export class Game {
         if (base && Math.abs(e.x - base.x) <= this.radiusFor(base)) {
           e.atkCd = ENEMY_DEFS[e.type].atkCdMax;
           // 043: 塔のある拠点では、入ったレイダーは一番高い塔を叩く（拠点は削られず荒らしも無い）
-          const hitTower = this.hitTowerAt(base);
+          const hitH = this.hitTowerAt(base);
+          const hitTower = hitH > 0;
           if (hitTower && TUNE.towerHitPlunder <= 0) continue;
+          // 043 3回目: 低い塔は叩かれても荒らされない（towerHitLowFree）
+          if (hitTower && TUNE.towerHitLowFree > 0 && hitH <= TUNE.towerHitLowFree) {
+            this.metrics.raidLowFreeHits++;
+            continue;
+          }
           if (!hitTower) {
             base.hp -= e.atk;
             this.metrics.baseDamageTaken += e.atk;
@@ -3783,7 +3813,8 @@ export class Game {
             // 043 2回目: 救助された日は荒らしが重い（rescueRaidMult）
             const rescued = this.rescuesToday > 0 && TUNE.rescueRaidMult !== 1;
             if (rescued) this.metrics.raidRescuedHits++;
-            const mult = TUNE.raidPlunder * (away ? TUNE.raidAbsentMult : TUNE.raidHomeMult) * (rescued ? TUNE.rescueRaidMult : 1);
+            const homeMult = hitTower ? TUNE.raidHomeMult * TUNE.towerHitHomePlunder : TUNE.raidHomeMult;
+            const mult = TUNE.raidPlunder * (away ? TUNE.raidAbsentMult : homeMult) * (rescued ? TUNE.rescueRaidMult : 1);
             const loss = Math.min(Math.max(0, this.player.money), Math.round(e.atk * mult));
             this.player.money -= loss;
             this.metrics.raidPlunder += loss;
@@ -4294,6 +4325,7 @@ export class Game {
         this.phase = 'night';
         this.phaseTicksLeft = NIGHT_LENGTH;
         this.spawnRaidWave();
+        this.unbeamedBases.clear();
         // 予告は解決済みなので夜の間は空にする（014新規）
         this.baseForecasts = [];
       } else {
@@ -4724,6 +4756,11 @@ export class Game {
         ...b,
         grounds: Array.from({ length: LANE_COUNT }, (_, y) => groundOf(this.seed, b.x, y)),
         slenders: Array.from({ length: LANE_COUNT }, (_, y) => (TUNE.groundMode === 0 ? SLENDER_LIMIT : slenderOfGround(groundOf(this.seed, b.x, y)))),
+        // 3回目: 昼に、塔のある拠点の柵が次の夜の帯を全部塞いでいるか（HUD の「柵なし」）。夜・帯なし・塔なしは null
+        fenceNext:
+          this.phase === 'day' && TUNE.sideMode > 0 && this.turrets.some((t) => t.height > 0 && Math.abs(t.x - b.x) <= this.radiusFor(b))
+            ? this.wallCoversBand(b, SIDE_LANES[Math.max(0, sideAt(this.seed, this.metrics.nightsSurvived))][0], SIDE_LANES[Math.max(0, sideAt(this.seed, this.metrics.nightsSurvived))][1])
+            : null,
       })),
       beamWalls: this.beamWallsNow(),
       baseForecasts: this.baseForecasts.map((f) => ({ ...f })),

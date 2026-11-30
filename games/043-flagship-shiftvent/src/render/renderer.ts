@@ -62,7 +62,10 @@ function sideText(s: GameState): string {
   const pairs = s.towerRules.beamPairsPerBase > 0 ? ` 梁は拠点ごとに${s.towerRules.beamPairsPerBase}組` : '';
   // 2回目: 外しても足場は残る（unbeamGrace）。U長押しで外す
   const keep = (s.towerRules.unbeamGrace ?? 0) > 0 ? '（U:外しても足場は残る）' : '';
-  return `${band}${pairs} 外した${s.metrics.unbeams}${keep} 崩された段${s.metrics.segmentsRazed}`;
+  // 3回目: 次の夜の帯を柵が塞いでいない拠点の数
+  const bare = s.bases.filter((b) => b.fenceNext === false).length;
+  const warn = bare > 0 ? `  柵なし${bare}拠点!` : '';
+  return `${band}${warn}${pairs} 外した${s.metrics.unbeams}${keep} 崩された段${s.metrics.segmentsRazed}`;
 }
 function drawArrow(c: CanvasRenderingContext2D, x: number, y: number, sz: number, fill: string): void {
   c.fillStyle = fill;
@@ -220,7 +223,13 @@ export class Renderer {
       ctx.fillStyle = '#e67e22';
       ctx.fillRect(gx - 3, sy + TILE_PX - 2 - top * segH - 1, 8, 2);
     }
-    const capY = sy + TILE_PX - 2 - Math.min(maxHeight, top + limit) * segH;
+    // 043 3回目: 外した梁の足場（unbeamGrace の仮の支え）を薄い線で描く（梁より高い時だけ）
+    const prop = (t.propUntil ?? 0) > 0 ? (t.propLevel ?? 0) : 0;
+    if (prop > top) {
+      ctx.fillStyle = 'rgba(230,126,34,0.45)';
+      ctx.fillRect(gx - 3, sy + TILE_PX - 2 - prop * segH - 1, 8, 2);
+    }
+    const capY = sy + TILE_PX - 2 - Math.min(maxHeight, Math.max(top, prop) + limit) * segH;
     ctx.strokeStyle = '#fff';
     ctx.setLineDash([2, 2]);
     ctx.lineWidth = 1;
@@ -375,6 +384,12 @@ export class Renderer {
       }
       // 2026-11-24: 拠点は家の絵（ホームは青い屋根、前哨は緑の屋根）
       SP.drawHouse(ctx, sx, fieldTop + viewH - 2, TILE_PX * 0.9, base.isHome ? '#3498db' : '#2ecc71');
+      // 043 3回目: 昼に柵が次の夜の帯を塞いでいない拠点に赤い「柵なし」
+      if (base.fenceNext === false) {
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillStyle = '#ff4d4d';
+        ctx.fillText('柵なし', sx - 18, fieldTop + viewH - TILE_PX * 0.9 - 6);
+      }
       // 拠点HPバー（保護帯の上端）
       ctx.fillStyle = '#000';
       ctx.fillRect(sx - r * TILE_PX, fieldTop, r * 2 * TILE_PX, 4);

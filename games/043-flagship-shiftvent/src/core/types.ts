@@ -184,6 +184,8 @@ export interface Base {
   grounds?: ('rock' | 'soil' | 'marsh')[];
   /** 041: この拠点の自由長の上限（レーンごと） */
   slenders?: number[];
+  /** 043 3回目: 昼に、柵が次の夜の帯を全部塞いでいるか（夜・帯なし・塔なしは null） */
+  fenceNext?: boolean | null;
 }
 
 /** 041: 梁の柵（拠点圏の境目で、レーン lo〜hi を塞ぐ。叩かれるのは beamId） */
@@ -325,6 +327,10 @@ export interface Metrics {
   /** 043: 夜の始まりに塔のある拠点の数（延べ）と、そのうち柵が今夜の帯を全部塞いでいた数 */
   sideBaseNights: number;
   facedNights: number;
+  /** 043 3回目: 前の夜から梁を外した拠点に、夜の始まりで梁が1本も無かった数（外したのに架けられずに来た夜） */
+  unbeamBareNights: number;
+  /** 043 3回目: 低い塔が叩かれて荒らしが無かった打撃の数（towerHitLowFree） */
+  raidLowFreeHits: number;
   /** 043: 外した梁の組の数・外した梁の本数・戻ったお金 */
   unbeams: number;
   unbeamBeams: number;

@@ -94,6 +94,12 @@ let P02_FENCE = 4;
 let P02_SHIFT = true;
 /** 043: `--noUnbeam` でボットは梁を外さない（shift・p02 は最初に架けた組をずっと使う）。架け替えの得の対照 */
 let NO_UNBEAM = false;
+/**
+ * 043 3回目（v2重大#2の候補）: `--unbeamGate` で shift・p02 は「新しい組に梁を架けるお金がある（組の低い方の高さ≥1、所持金≥梁の費用×予算倍率）」時だけ外す。
+ * 80シード×2組で架け替えの得は正 2/4→3/4（平均 −0.1%→+0.3%）だが shift の差は組で −70〜+132 とノイズ並み、全勝のいるセルが 2/4→4/4 に増え、
+ * 「外したのに架けられずに来た夜」はどちらも 0.01〜0.08/ランで仮説の損が無かったので既定にしない（既定は v0.2.0 のすぐ外すボット）
+ */
+let UNBEAM_GATE = false;
 /** 032: `--props auto|none|all`（auto＝bare以外は建てる。規則に支柱が無ければ建てない） */
 let PROPS_DEFAULT: 'auto' | 'none' | 'all' = 'auto';
 /** 032: 戦略名（`weave+P`・`bare-P`）を、元の戦略と支柱を建てるかに分ける */
@@ -672,8 +678,12 @@ function plannedSide(s: GameState): number {
 /**
  * 043: 架け替え。target の組以外に梁が架かっていれば、その組の（target に含まれない方の）塔から梁を外す作業を返す
  */
-function unbeamJob(s: GameState, towers: Turret[], target: [Turret, Turret]): { kind: 'unbeam'; t: Turret } | null {
+function unbeamJob(s: GameState, towers: Turret[], target: [Turret, Turret], needH = 1): { kind: 'unbeam'; t: Turret } | null {
   const key = pairKey(target[0], target[1]);
+  if (UNBEAM_GATE) {
+    const level = Math.min(target[0].height, target[1].height);
+    if (level < Math.max(1, needH) || s.player.money < (10 + 2 * level) * TOWER_BUDGET_MULT) return null;
+  }
   for (const [k, [a, b]] of beamedPairs(s, towers)) {
     if (k === key) continue;
     const t = target.some((o) => o.id === a.id) ? b : a;
@@ -767,7 +777,8 @@ function nextFenceJob(s: GameState, base: { x: number; radius: number }, h: numb
     const held = [...beamedPairs(s, towers).values()][0];
     if (NO_UNBEAM && held) pair = held;
     if (pair) {
-      const un = unbeamJob(s, towers, pair);
+      const limOf = (t: Turret) => t.slenderLimit ?? s.towerRules.slenderLimit;
+      const un = unbeamJob(s, towers, pair, Math.min(h, limOf(pair[0]), limOf(pair[1])));
       if (un) return un;
     }
   }
@@ -1438,6 +1449,8 @@ interface RunResult {
   facedNights?: number;
   unbeams?: number;
   unbeamBeams?: number;
+  unbeamBareNights?: number;
+  raidLowFreeHits?: number;
   unbeamRefunded?: number;
   towerHitsTaken?: number;
   segmentsRazed?: number;
@@ -1694,6 +1707,8 @@ function runOne(seed: number, strategy: string, maxTicks: number): RunResult {
     facedNights: s.metrics.facedNights ?? 0,
     unbeams: s.metrics.unbeams ?? 0,
     unbeamBeams: s.metrics.unbeamBeams ?? 0,
+    unbeamBareNights: s.metrics.unbeamBareNights ?? 0,
+    raidLowFreeHits: s.metrics.raidLowFreeHits ?? 0,
     unbeamRefunded: s.metrics.unbeamRefunded ?? 0,
     towerHitsTaken: s.metrics.towerHitsTaken ?? 0,
     segmentsRazed: s.metrics.segmentsRazed ?? 0,
@@ -1845,6 +1860,7 @@ DEPART_REL = Number(argVal('departRel') ?? 0);
 P02_FENCE = Number(argVal('p02Fence') ?? (PRESET === null || PRESET === '041' ? 4 : 0));
 P02_SHIFT = argVal('p02Shift') !== '0';
 NO_UNBEAM = args.includes('--noUnbeam');
+UNBEAM_GATE = args.includes('--unbeamGate') && PRESET === null;
 // `--preset 026/028`では帰還線をその版のまま（028と全フィールド一致させる）
 if ((PRESET !== null && PRESET !== '030' && PRESET !== '032' && PRESET !== '034' && PRESET !== 'v1' && PRESET !== '038' && PRESET !== '039' && PRESET !== '041') || argVal('lines') === 'none') for (const k of Object.keys(BOT_LINES)) delete BOT_LINES[k];
 const propsArg = argVal('props');
@@ -2010,6 +2026,7 @@ function cellSummary(label: string, names: string[], all: Record<string, RunResu
         rescues: f((r) => r.rescues, 2),
         // 043: 架け替え・帯
         unbeams: f((r) => r.unbeams ?? 0),
+        bareNights: f((r) => r.unbeamBareNights ?? 0, 2),
         faced: +(rs.reduce((a, r) => a + (r.facedNights ?? 0), 0) / Math.max(1, rs.reduce((a, r) => a + (r.sideBaseNights ?? 0), 0))).toFixed(2),
         razed: f((r) => r.segmentsRazed ?? 0),
         towerHits: f((r) => r.towerHitsTaken ?? 0),
