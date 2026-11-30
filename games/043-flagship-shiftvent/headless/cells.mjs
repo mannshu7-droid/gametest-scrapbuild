@@ -53,16 +53,16 @@ for (const [cond, cs] of byCond) {
     .map((n) => {
       const xs = cs.map((c) => c.rows.find((r) => r.name === n));
       const m = (k) => xs.reduce((a, r) => a + r[k] * 1, 0) / xs.length;
-      return { name: n, score: m('score'), plunder: m('plunder'), holds: m('holds'), collapses: m('collapses'), hEnd: m('hEnd'), unbeams: m('unbeams'), faced: m('faced'), razed: m('razed'), rescues: m('rescues'), band: m('band') };
+      return { name: n, score: m('score'), plunder: m('plunder'), holds: m('holds'), collapses: m('collapses'), hEnd: m('hEnd'), unbeams: m('unbeams'), faced: m('faced'), razed: m('razed'), rescues: m('rescues'), band: m('band'), bareNights: m('bareNights') };
     })
     .sort((a, b) => b.score - a.score);
   totals.set(cond, avg);
   console.log(`| ${cond}（${cs.length}組） | ${avg.map((r, i) => `${i + 1}.${r.name} ${r.score.toFixed(0)}`).join(' / ')} |`);
 }
-console.log('\n| 条件 | 戦略 | 荒らされ | 柵で止めた | 崩落 | 塔の高さ（終わり） | 外した組 | 帯を塞いだ割合 | 崩された段 | 救助 | 帯で入った割合 |');
-console.log('|---|---|---|---|---|---|---|---|---|---|---|');
+console.log('\n| 条件 | 戦略 | 荒らされ | 柵で止めた | 崩落 | 塔の高さ（終わり） | 外した組 | 帯を塞いだ割合 | 崩された段 | 救助 | 帯で入った割合 | 外して柵なしの夜 |');
+console.log('|---|---|---|---|---|---|---|---|---|---|---|---|');
 for (const [cond, avg] of totals) {
-  for (const r of avg) if (['weave', 'shift', 'p02', 'pusher', 'p01', 'spireAll'].includes(r.name)) console.log(`| ${cond} | ${r.name} | ${r.plunder.toFixed(0)} | ${r.holds.toFixed(1)} | ${r.collapses.toFixed(2)} | ${r.hEnd.toFixed(2)} | ${(r.unbeams ?? 0).toFixed(1)} | ${(r.faced ?? 0).toFixed(2)} | ${(r.razed ?? 0).toFixed(1)} | ${(r.rescues ?? 0).toFixed(2)} | ${(r.band ?? 0).toFixed(2)} |`);
+  for (const r of avg) if (['weave', 'shift', 'p02', 'pusher', 'p01', 'spireAll'].includes(r.name)) console.log(`| ${cond} | ${r.name} | ${r.plunder.toFixed(0)} | ${r.holds.toFixed(1)} | ${r.collapses.toFixed(2)} | ${r.hEnd.toFixed(2)} | ${(r.unbeams ?? 0).toFixed(1)} | ${(r.faced ?? 0).toFixed(2)} | ${(r.razed ?? 0).toFixed(1)} | ${(r.rescues ?? 0).toFixed(2)} | ${(r.band ?? 0).toFixed(2)} | ${Number.isFinite(r.bareNights) ? r.bareNights.toFixed(2) : '-'} |`);
 }
 // 迷いの罰（X_r3 / X_d0）
 for (const [cond, avg] of totals) {
