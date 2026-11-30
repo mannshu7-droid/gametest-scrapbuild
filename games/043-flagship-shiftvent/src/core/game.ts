@@ -519,6 +519,21 @@ export const TUNE = {
    * 掘った坑道の形でレーンがずれて、帯の外から拠点に入るのを減らす。0で寄らない
    */
   sideHold: 8,
+  /**
+   * 043 2回目（v1致命#1）: 梁を外した塔の「仮の支え」。外した梁の高さを unbeamGrace tick の間だけ支えとして残す
+   * （その間に新しい梁を架ければ折れない、架けなければ猶予が切れた後に上限を超えた分が折れうる）。0で v0.1.0（すぐ支えが消える）。
+   * 2回目の選別（20シード: 0・1700・3400・999999）で 999999（ラン中ずっと＝外しても足場は残り、柵だけが外れる）を既定にした
+   */
+  unbeamGrace: 999999,
+  /**
+   * 043 2回目（v1重大#2）: 1なら、塔を叩いたレイダーも 041 と同じく荒らす（打撃×raidPlunder を所持金から失う。拠点は削られない）。
+   * 0で v0.1.0（塔を叩けば荒らしは無い＝塔が荒らしの盾）
+   */
+  towerHitPlunder: 1,
+  /**
+   * 043 2回目（v1重大#4）: 救助された日（夜明けから次の夜明けまで）は、拠点の荒らしが ×rescueRaidMult（運ばれる間は拠点を守れない）。1で v0.1.0。選別（1.5・2）で 1.5
+   */
+  rescueRaidMult: 1.5,
 };
 /** 043新規: `--preset 041`（041-flagship-braidvent v0.3.0 と同じ規則＝帯なし・梁の組の上限なし・塔を叩かない） */
 export const PRESET_041: Partial<typeof TUNE> = {
@@ -527,6 +542,9 @@ export const PRESET_041: Partial<typeof TUNE> = {
   beamMaxDy: 0,
   towerHits: 0,
   sideHold: 0,
+  unbeamGrace: 0,
+  towerHitPlunder: 0,
+  rescueRaidMult: 1,
 };
 /** 041新規: `--preset 039`（039-flagship-hpvent v0.3.0 と同じ規則＝(a)(b)あり・全部土・梁は壁にならない） */
 export const PRESET_039: Partial<typeof TUNE> = {
@@ -543,6 +561,9 @@ export const PRESET_039: Partial<typeof TUNE> = {
   beamPairsPerBase: 0,
   beamMaxDy: 0,
   towerHits: 0,
+  unbeamGrace: 0,
+  towerHitPlunder: 0,
+  rescueRaidMult: 1,
 };
 export type Ground = 'rock' | 'soil' | 'marsh';
 const GROUND_ORDER: Ground[] = ['rock', 'soil', 'marsh'];
@@ -1453,6 +1474,8 @@ export class Game {
     unbeamBeams: 0,
     unbeamRefunded: 0,
     towerHitsTaken: 0,
+    unbeamProps: 0,
+    raidRescuedHits: 0,
     segmentsRazed: 0,
     raidArrivals: 0,
     bandArrivals: 0,
@@ -2628,8 +2651,14 @@ export class Game {
     for (const b of this.beams) if ((b.aId === t.id || b.bId === t.id) && b.level > m) m = b.level;
     return m;
   }
+  /** 043 2回目: 自由長を測る支えの高さ＝最も高い梁と、外した梁の仮の支え（unbeamGrace の間）の高い方 */
+  private supportLevel(t: Turret): number {
+    const top = this.topBeamLevel(t);
+    if (t.propUntil !== undefined && this.tick < t.propUntil && (t.propLevel ?? 0) > top) return Math.min(t.propLevel ?? 0, t.height);
+    return top;
+  }
   private freeLengthOf(t: Turret): number {
-    return t.height - this.topBeamLevel(t);
+    return t.height - this.supportLevel(t);
   }
   private overstressOf(t: Turret): number {
     return Math.max(0, this.freeLengthOf(t) - this.slenderOf(t));
@@ -2732,7 +2761,7 @@ export class Game {
    * 塔自身も損傷し、隣接していたプレイヤーは落下物でダメージを受ける
    */
   private collapseTower(t: Turret, cascade: boolean): void {
-    const keep = this.topBeamLevel(t) + this.slenderOf(t);
+    const keep = this.supportLevel(t) + this.slenderOf(t);
     const lost = t.height - keep;
     if (lost <= 0) return;
     t.height = keep;
@@ -2930,6 +2959,17 @@ export class Game {
     this.beams = this.beams.filter((b) => !gone.includes(b));
     let refund = 0;
     for (const b of gone) refund += this.beamCostOf(b.level) * TUNE.unbeamRefund;
+    // 2回目: 外した梁の高さを、両方の塔に unbeamGrace tick の仮の支えとして残す
+    if (TUNE.unbeamGrace > 0 && gone.length) {
+      const lv = Math.max(...gone.map((b) => b.level));
+      for (const id of [x, y]) {
+        const t = this.turretById(id);
+        if (!t) continue;
+        if (t.propUntil === undefined || this.tick >= t.propUntil || (t.propLevel ?? 0) < lv) t.propLevel = lv;
+        t.propUntil = this.tick + TUNE.unbeamGrace;
+      }
+      this.metrics.unbeamProps++;
+    }
     refund = Math.round(refund);
     this.player.money += refund;
     this.metrics.unbeams++;
@@ -3729,15 +3769,21 @@ export class Game {
         if (base && Math.abs(e.x - base.x) <= this.radiusFor(base)) {
           e.atkCd = ENEMY_DEFS[e.type].atkCdMax;
           // 043: 塔のある拠点では、入ったレイダーは一番高い塔を叩く（拠点は削られず荒らしも無い）
-          if (this.hitTowerAt(base)) continue;
-          base.hp -= e.atk;
-          this.metrics.baseDamageTaken += e.atk;
+          const hitTower = this.hitTowerAt(base);
+          if (hitTower && TUNE.towerHitPlunder <= 0) continue;
+          if (!hitTower) {
+            base.hp -= e.atk;
+            this.metrics.baseDamageTaken += e.atk;
+          }
           // 041: 拠点に着いたレイダーは荒らす（040 の plunder）。所持金から 打撃×raidPlunder を失う（0未満にはしない）
           if (TUNE.raidPlunder > 0) {
             // 2回目: その拠点圏にプレイヤーがいなければ ×raidAbsentMult（拠点を空けた型ほど荒らされる）
             const away = Math.abs(this.player.x - base.x) > this.radiusFor(base);
             if (away) this.metrics.raidPlunderAway++;
-            const mult = TUNE.raidPlunder * (away ? TUNE.raidAbsentMult : TUNE.raidHomeMult);
+            // 043 2回目: 救助された日は荒らしが重い（rescueRaidMult）
+            const rescued = this.rescuesToday > 0 && TUNE.rescueRaidMult !== 1;
+            if (rescued) this.metrics.raidRescuedHits++;
+            const mult = TUNE.raidPlunder * (away ? TUNE.raidAbsentMult : TUNE.raidHomeMult) * (rescued ? TUNE.rescueRaidMult : 1);
             const loss = Math.min(Math.max(0, this.player.money), Math.round(e.atk * mult));
             this.player.money -= loss;
             this.metrics.raidPlunder += loss;
@@ -4666,6 +4712,7 @@ export class Game {
         beamPairsPerBase: TUNE.beamPairsPerBase,
         unbeamTicks: TUNE.unbeamTicks,
         towerHits: TUNE.towerHits,
+        unbeamGrace: TUNE.unbeamGrace,
       },
       sideMode: TUNE.sideMode,
       side: this.phase === 'night' ? sideAt(this.seed, this.metrics.nightsSurvived) : this.metrics.nightsSurvived > 0 ? sideAt(this.seed, this.metrics.nightsSurvived - 1) : -1,
