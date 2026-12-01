@@ -128,6 +128,10 @@ export interface Metrics {
   rainLost: number;
   /** 夜の始まりに、雨の辺の塔が1つも上限を超えていなかった雨の夜の数（044） */
   dryNights: number;
+  /** 雨の夜の始まりに、来る辺の2本と雨で上限を超える塔の支えを全部架けるには材が足りなかった夜の数（支えか壁かを選ぶ夜、044 v0.2.0） */
+  squeezeNights: number;
+  /** 夜の始まりの雨の判定（rainCheck）で折れた塔の数（044 v0.2.0） */
+  rainBreaks: number;
 }
 
 export interface GameState {
@@ -156,6 +160,10 @@ export interface GameState {
   weather: Weather;
   /** 今夜の雨の辺（-1=雨なし／昼）。雨の辺は湿地になる（上限3・射手は6マス）。044 */
   rainSide: number;
+  /** 今夜の雨の辺の全部（rainSides=2 で2辺。空=雨なし／昼）。044 v0.2.0 */
+  rainSides: number[];
+  /** 次の夜の雨の辺の全部（空=晴れ／分からない）。044 v0.2.0 */
+  nextRains: number[];
   /** 次の夜の雨の辺（-1=晴れ）。rainKnown が false なら分からない。044 */
   nextRain: number;
   rainKnown: boolean;

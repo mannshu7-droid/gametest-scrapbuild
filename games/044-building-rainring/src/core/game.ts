@@ -101,6 +101,14 @@ export const TUNE = {
   /** 雨で上限が下がった塔が折れる時、上限よりさらに余分に崩れる段数（ぬかるみで足元から崩れる。0=上限まで、99=梁の高さまで全部）。
    *  044 v0.1.0: 0→99（40シードで 0 は雨を見ない型が見る型より上＝雨が効かず、2 は seen/rain で altShift の全勝、99 は全勝なし。3 は 99 と同じ） */
   rainDrop: 99,
+  /** 雨の辺の選び方（044 v0.2.0）: 0=4辺から一様（v0.1.0）、1=その夜の来る辺以外の3辺から（壁と支えが重ならない） */
+  rainAvoid: 0,
+  /** 雨の降る辺の数（044 v0.2.0）: 1（v0.1.0）か2（2辺目は1辺目と別の辺。rainAvoid=1 なら来る辺とも別）。
+   *  v0.2.0 で 1→2（rainCheck 1 と組で採用。80シード×2組で見える・雨の1位が組で入れ替わり、見える−見えないが +22〜46点） */
+  rainSides: 2,
+  /** 雨の夜の始まりに、雨で上限を超えた塔の折れの判定をする（044 v0.2.0）: 0=しない（突風を待つ、v0.1.0）、1=夜の始まりに強さ1で判定。
+   *  v0.2.0 で 0→1（昼のうちに支えないと間に合わない＝昼に見える値打ち） */
+  rainCheck: 1,
   gustMin: 0.6,
   gustMax: 1.4,
   maxH: 12,
@@ -152,26 +160,63 @@ export function sideGrounds(seed: number, ground: Ground): SideGround[] {
   }
   return a;
 }
-/** 6夜の雨の辺（-1=晴れ）。他の乱数と独立（weather=still でも乱数は消費しない＝042 と同じ） */
-export function rainSequence(seed: number, nights: number): number[] {
+/**
+ * 6夜の雨の辺（空=晴れ、1〜2辺）。他の乱数と独立（weather=still でも乱数は消費しない＝042 と同じ）。
+ * sides=6夜の来る辺（rainAvoid=1 で来る辺を避ける）。rainAvoid=0・rainSides=1 は v0.1.0 と同じ並び
+ */
+export function rainSequence(seed: number, nights: number, sides: number[] = []): number[][] {
   const r = mulberry32(seed * 6007 + 41);
-  const out: number[] = [];
+  const out: number[][] = [];
   for (let n = 0; n < nights; n++) {
     const u = r();
-    const k = Math.floor(r() * 4);
-    out.push(u < TUNE.rainChance ? k : -1);
+    const v = r();
+    const avoid = TUNE.rainAvoid > 0 && sides[n] !== undefined ? sides[n] : -1;
+    const pool = [0, 1, 2, 3].filter((k) => k !== avoid);
+    const k = pool[Math.floor(v * pool.length)];
+    const list = [k];
+    if (TUNE.rainSides >= 2) {
+      const rest = pool.filter((x) => x !== k);
+      list.push(rest[Math.floor(r() * rest.length)]);
+      list.sort((a, b) => a - b);
+    }
+    out.push(u < TUNE.rainChance ? list : []);
   }
   return out;
 }
 /** 雨の辺 rain（-1=晴れ）を湿地にした4辺の地盤（射手の止まる距離に使う） */
-export function rainedGrounds(sg: SideGround[], rain: number): SideGround[] {
-  return sg.map((g, k) => (k === rain ? 'marsh' : g));
+export function rainedGrounds(sg: SideGround[], rain: number[]): SideGround[] {
+  return sg.map((g, k) => (rain.includes(k) ? 'marsh' : g));
 }
 /** 雨の夜の台座ごとの上限: 雨の辺の3台座（角を含む）は rainLimit 以下 */
-export function rainLimits(sg: SideGround[], rain: number): number[] {
+export function rainLimits(sg: SideGround[], rain: number[]): number[] {
   const l = plotLimits(sg);
-  if (rain >= 0) for (const p of sidePlots(rain)) l[p] = Math.min(l[p], TUNE.rainLimit);
+  for (const k of rain) for (const p of sidePlots(k)) l[p] = Math.min(l[p], TUNE.rainLimit);
   return l;
+}
+/**
+ * 044 v0.2.0「支えか壁かを選ぶ夜」の判定: 来る辺の2本の梁と、雨で上限を超える塔の支え（その塔に架けられる高さの梁）を
+ * 全部架けるのに要る梁の最小本数（塔の高さだけで決まる＝今どこに梁が架かっているかには依らない）
+ */
+export function needBeams(heights: number[], limits: number[], bases: number[], side: number): number {
+  const wall = side >= 0 ? sideEdges(side) : [];
+  const need: Array<[number, number]> = [];
+  for (let i = 0; i < 8; i++) if (limits[i] < bases[i] && heights[i] > limits[i]) need.push([i, heights[i] - limits[i]]);
+  let best = 99;
+  for (let m = 0; m < 256; m++) {
+    let ok = wall.every((e) => m & (1 << e));
+    if (!ok) continue;
+    for (const [i, req] of need) {
+      const can = [i, (i + 7) % 8].some((e) => m & (1 << e) && Math.min(heights[e], heights[(e + 1) % 8]) >= req);
+      // 架けても支えきれない塔は数えない
+      const any = [i, (i + 7) % 8].some((e) => Math.min(heights[e], heights[(e + 1) % 8]) >= req);
+      if (any && !can) ok = false;
+    }
+    if (!ok) continue;
+    let c = 0;
+    for (let e = 0; e < 8; e++) if (m & (1 << e)) c++;
+    best = Math.min(best, c);
+  }
+  return best;
 }
 /** 台座ごとの自由長の上限: 辺の真ん中はその辺の地盤、角は両辺の小さい方 */
 export function plotLimits(sg: SideGround[]): number[] {
@@ -248,7 +293,7 @@ export class Game {
   private mixRng: Rng;
   private runMix = 0;
   private sides: number[] = [];
-  private rains: number[] = [];
+  private rains: number[][] = [];
   private baseLimits: number[] = [];
   private spawnQueue: Array<{ at: number; x: number; y: number; archer: boolean }> = [];
   private nextId = 1;
@@ -267,7 +312,7 @@ export class Game {
     const ground = opts.ground ?? 'mixed';
     const weather = opts.weather ?? WEATHERS[Math.floor(seed / 2) % 2];
     this.sides = sideSequence(seed, mode, TUNE.days);
-    this.rains = weather === 'still' ? Array(TUNE.days).fill(-1) : rainSequence(seed, TUNE.days);
+    this.rains = weather === 'still' ? Array.from({ length: TUNE.days }, () => []) : rainSequence(seed, TUNE.days, this.sides);
     const sg = sideGrounds(seed, ground);
     const limits = plotLimits(sg);
     this.baseLimits = limits;
@@ -301,6 +346,8 @@ export class Game {
       rainNights: 0,
       rainLost: 0,
       dryNights: 0,
+      squeezeNights: 0,
+      rainBreaks: 0,
     };
     const towers: TowerState[] = PLOTS.map(([x, y], id) => ({ id, x, y, h: 0, beamTop: 0, free: 0, limit: limits[id], base: limits[id], nextLimit: nextLim[id], over: 0, range: 0, cooldown: 0, aim: -Math.PI / 2, chew: 0 }));
     const beams: BeamState[] = PLOTS.map((_, edge) => ({ edge, a: edge, b: (edge + 1) % 8, h: 0, hp: 0, maxHp: 0 }));
@@ -322,7 +369,9 @@ export class Game {
       sideGround: sg,
       weather,
       rainSide: -1,
-      nextRain: weather === 'rain' ? this.rains[0] : -1,
+      rainSides: [],
+      nextRain: weather === 'rain' ? (this.rains[0][0] ?? -1) : -1,
+      nextRains: weather === 'rain' ? [...this.rains[0]] : [],
       rainKnown: weather === 'rain',
       gold: TUNE.startGold,
       player: { x: BASE_X, y: BASE_Y + 1, busy: 0, busyKind: '', busyTarget: -1, moveCd: 0, face: 1 },
@@ -430,15 +479,25 @@ export class Game {
     s.nextSide = s.mode === 'fixed' ? s.side : -1;
     if (sideEdges(s.side).every((e) => s.beams[e].h > 0)) s.metrics.facedNights++;
     // 044: 今夜の雨（雨の辺は湿地＝上限が下がる。次の夜の雨は夜明けに見える）
-    s.rainSide = this.rains[n - 1];
+    s.rainSides = [...this.rains[n - 1]];
+    s.rainSide = s.rainSides[0] ?? -1;
     s.nextRain = -1;
+    s.nextRains = [];
     s.rainKnown = false;
     if (s.rainSide >= 0) {
       s.metrics.rainNights++;
-      const lim = rainLimits(s.sideGround, s.rainSide);
+      const lim = rainLimits(s.sideGround, s.rainSides);
       for (const t of s.towers) t.limit = lim[t.id];
       this.refreshTowers();
       if (s.towers.every((t) => t.over <= 0)) s.metrics.dryNights++;
+      // v0.2.0: 来る辺の壁と雨の支えを全部架けるのに材が足りない夜
+      if (needBeams(s.towers.map((t) => t.h), lim, this.baseLimits, s.side) > s.beamMax) s.metrics.squeezeNights++;
+      // v0.2.0 rainCheck: 雨の夜は夜の始まりに折れの判定（昼のうちに支えていないと間に合わない）
+      if (TUNE.rainCheck > 0) for (const t of s.towers) if (t.limit < t.base && t.over > 0) {
+        const before = s.metrics.rainLost;
+        this.collapseCheck(t, TUNE.rainCheck, '雨');
+        if (s.metrics.rainLost > before) s.metrics.rainBreaks++;
+      }
     }
     for (const t of s.towers) t.nextLimit = t.limit;
     const q: Array<{ at: number; x: number; y: number; archer: boolean }> = [];
@@ -459,7 +518,7 @@ export class Game {
     s.toSpawn = count;
     s.gustIn = 50 + Math.floor(this.gustRng() * (TUNE.nightTicks - 100));
     this.gustK = TUNE.gustMin + this.gustRng() * (TUNE.gustMax - TUNE.gustMin);
-    this.log(`夜${n}: 敵${count}体（${SIDE_JA[s.side]}から${prev >= 0 && prev !== s.side ? '・向きが変わった' : ''}${s.rainSide >= 0 ? `・${SIDE_JA[s.rainSide]}に雨` : ''}）`);
+    this.log(`夜${n}: 敵${count}体（${SIDE_JA[s.side]}から${prev >= 0 && prev !== s.side ? '・向きが変わった' : ''}${s.rainSides.length ? `・${s.rainSides.map((k) => SIDE_JA[k]).join('と')}に雨` : ''}）`);
   }
   private gustK = 1;
 
@@ -480,13 +539,15 @@ export class Game {
     }
     // 044: 雨が上がり元の地盤に戻る。weather=rain は次の夜の雨の辺が見える
     s.rainSide = -1;
+    s.rainSides = [];
     for (const t of s.towers) t.limit = this.baseLimits[t.id];
     if (s.weather === 'rain' && s.day < TUNE.days) {
-      s.nextRain = this.rains[s.day];
+      s.nextRains = [...this.rains[s.day]];
+      s.nextRain = s.nextRains[0] ?? -1;
       s.rainKnown = true;
-      this.log(s.nextRain >= 0 ? `次の夜は${SIDE_JA[s.nextRain]}に雨` : '次の夜は晴れ');
+      this.log(s.nextRain >= 0 ? `次の夜は${s.nextRains.map((k) => SIDE_JA[k]).join('と')}に雨` : '次の夜は晴れ');
     }
-    const nl = s.rainKnown ? rainLimits(s.sideGround, s.nextRain) : this.baseLimits;
+    const nl = s.rainKnown ? rainLimits(s.sideGround, s.nextRains) : this.baseLimits;
     for (const t of s.towers) t.nextLimit = nl[t.id];
     this.refreshTowers();
   }
@@ -771,7 +832,7 @@ export class Game {
         const dx = BASE_X - e.x;
         const dy = BASE_Y - e.y;
         const d = Math.hypot(dx, dy);
-        if (e.kind === 'archer' && d <= siegeROf(s.side === s.rainSide ? 'marsh' : s.sideGround[s.side])) {
+        if (e.kind === 'archer' && d <= siegeROf(s.rainSides.includes(s.side) ? 'marsh' : s.sideGround[s.side])) {
           e.siege = true;
           continue;
         }
