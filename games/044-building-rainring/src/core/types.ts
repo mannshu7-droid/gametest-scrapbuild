@@ -132,6 +132,12 @@ export interface Metrics {
   squeezeNights: number;
   /** 夜の始まりの雨の判定（rainCheck）で折れた塔の数（044 v0.2.0） */
   rainBreaks: number;
+  /** 雨の夜の始まりに、来る辺の2本の梁がそろっていなかった夜の数（壁を諦めた夜、044 v0.3.0） */
+  wallMissNights: number;
+  /** 雨の夜の始まりに、雨で上限を超えた塔が残っていた夜の数（支えを諦めた夜、044 v0.3.0） */
+  coverMissNights: number;
+  /** 雨の夜の始まりに、壁と支えのどちらか片方だけを諦めていた夜の数（時間とお金で「選んだ夜」、044 v0.3.0） */
+  choseNights: number;
 }
 
 export interface GameState {

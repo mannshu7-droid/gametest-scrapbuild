@@ -348,6 +348,9 @@ export class Game {
       dryNights: 0,
       squeezeNights: 0,
       rainBreaks: 0,
+      wallMissNights: 0,
+      coverMissNights: 0,
+      choseNights: 0,
     };
     const towers: TowerState[] = PLOTS.map(([x, y], id) => ({ id, x, y, h: 0, beamTop: 0, free: 0, limit: limits[id], base: limits[id], nextLimit: nextLim[id], over: 0, range: 0, cooldown: 0, aim: -Math.PI / 2, chew: 0 }));
     const beams: BeamState[] = PLOTS.map((_, edge) => ({ edge, a: edge, b: (edge + 1) % 8, h: 0, hp: 0, maxHp: 0 }));
@@ -492,6 +495,12 @@ export class Game {
       if (s.towers.every((t) => t.over <= 0)) s.metrics.dryNights++;
       // v0.2.0: 来る辺の壁と雨の支えを全部架けるのに材が足りない夜
       if (needBeams(s.towers.map((t) => t.h), lim, this.baseLimits, s.side) > s.beamMax) s.metrics.squeezeNights++;
+      // v0.3.0: 日暮れに壁（来る辺の2本）か支え（雨で上限を超えた塔）のどちらを諦めていたか（時間とお金の縛り）
+      const wallMiss = !sideEdges(s.side).every((e) => s.beams[e].h > 0);
+      const coverMiss = s.towers.some((t) => t.limit < t.base && t.over > 0);
+      if (wallMiss) s.metrics.wallMissNights++;
+      if (coverMiss) s.metrics.coverMissNights++;
+      if (wallMiss !== coverMiss) s.metrics.choseNights++;
       // v0.2.0 rainCheck: 雨の夜は夜の始まりに折れの判定（昼のうちに支えていないと間に合わない）
       if (TUNE.rainCheck > 0) for (const t of s.towers) if (t.limit < t.base && t.over > 0) {
         const before = s.metrics.rainLost;

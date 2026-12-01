@@ -1,7 +1,7 @@
 # 仕様書: 044-building-rainring（レインリング — 夜ごとに1辺に雨が降り、梁で支えるか壁にするかを決め直す輪）
 
 - 作成日: 2026-11-30
-- ステータス: **v0.2.0**（サイクル50・2回目 FIX+REVIEW、[v2レビュー](../../reviews/044-building-rainring-v2.md)）。v0.1.0（1回目、[v1レビュー](../../reviews/044-building-rainring-v1.md)）
+- ステータス: **v0.3.0**（サイクル50・3回目 FIX only、規則の既定は v0.2.0 のまま・指標とボットを追加）。v0.2.0（2回目、[v2レビュー](../../reviews/044-building-rainring-v2.md)）。v0.1.0（1回目、[v1レビュー](../../reviews/044-building-rainring-v1.md)）
 - 元になったレビュー: [reviews/043-flagship-shiftvent-final.md](../../reviews/043-flagship-shiftvent-final.md) 提案(1)（[042-building-shiftring-final](../../reviews/042-building-shiftring-final.md)・043 の次点を3回持ち越した案）
 - 土台: [042-building-shiftring](../042-building-shiftring/spec.md) v0.3.0 をフォーク（8台座の輪・塔の高さ＝威力・梁の材5本・梁を外す（返金0.5）・内側の歩兵が塔を叩く・辺ごとに違う地盤 mixed・夜ごとに来る辺が変わる）
 - 要素: **建築（building）単体**
@@ -62,7 +62,7 @@
 
 - `GameState.weather`（still/rain/rainHidden）・`rainSides`（今夜の雨の辺の全部、v0.2.0）・`nextRains`（次の夜の雨の辺の全部、v0.2.0）・`rainSide`／`nextRain`（その1辺目、-1＝晴れ）・`rainKnown`（次の夜の雨が分かっているか）
 - `TowerState.base`（雨の無い上限）・`limit`（今の上限、夜は雨を含む）・`nextLimit`（次の夜の上限、昼は見えている雨を含む）
-- `metrics.rainNights`・`rainLost`（雨で崩れて失った段、lostLevels の内数）・`dryNights`（雨の夜の始まりに上限を超える塔が無かった夜）・`squeezeNights`（選んだ夜、v0.2.0）・`rainBreaks`（日暮れの判定で折れた塔、v0.2.0）
+- `metrics.rainNights`・`rainLost`（雨で崩れて失った段、lostLevels の内数）・`dryNights`（雨の夜の始まりに上限を超える塔が無かった夜）・`squeezeNights`（選んだ夜、v0.2.0）・`rainBreaks`（日暮れの判定で折れた塔、v0.2.0）・`wallMissNights`（雨の夜の始まりに来る辺の2本がそろっていなかった夜）・`coverMissNights`（雨で上限を超えた塔が残っていた夜）・`choseNights`（そのどちらか片方だけを諦めた夜＝時間とお金で選んだ夜、v0.3.0）
 - `?seed=N`: 向き＝N の偶奇（0 固定・1 見える）、天気＝⌊N÷2⌋ の偶奇（0 雨なし・1 雨が見える）、地盤はいつも辺ごとに違う
 - `weather: 'still'` では 042 v0.3.0 と全フィールド一致（660ラン、向き3×地盤 岩・mixed×11戦略×10シードで確認）
 
@@ -91,9 +91,20 @@
 | **rainLate**（新規、「その夜の辺と地盤で毎夜配り直す」） | 見る | 来る辺の最初の2本の梁が架かってから | shift と同じ |
 | rainAlt（新規） | 見る | 先に | altShift と同じ（1本おき＋余り1本） |
 | p01Rain（v0.2.0） | 見る | 来る辺の最初の2本の後 | p01 と同じ（大塔を次の夜の上限で立てる） |
+| p01Dodge（v0.3.0） | 見る | 来る辺の最初の2本の後 | 来る辺の真ん中が上限3以下（雨か湿地）なら、大塔を両端の角・隣の辺の真ん中のうち上限の一番高い台座へ寄せる（それ以外は p01Rain と同じ） |
 | groundShift（早見表の検出器） | 見る（型を選ぶだけ） | しない | 来る辺の真ん中の今夜の上限が3以下なら altShift、岩・土なら p01 |
 | p02（あき型） | 見る（雨の夜に上限を超える段は積まない） | しない（`--p02Cover 1` で来る辺の2本の後に支える、v0.2.0 の比較） | 042 と同じ |
 | その他の 042 の型 | 見ない | しない | 042 と同じ |
+
+## v0.3.0（サイクル50・3回目 FIX only）で変えたこと
+
+v2 改善点への対応。**規則の既定は v0.2.0 のまま**（既存15戦略×4セル×20シードの `npm run simulate` の出力が v0.2.0 と全く同じことを確認）。
+
+1. **重大(1) 見える・雨の全勝**: 雨の候補を7案（A 既定・B `rainCheck 0.5`・C `rainChance 0.5`・D `rainLimit 4`・E B＋C・F B＋D・G C＋D）×向き 固定・見える×天気 雨・雨が見えない×16戦略×**80シード×4組（1〜320）**（143360ラン、4並列）で比べた。**どの案も見える・雨の全勝を消せない**（4組で全勝 4/4 の案が大半）。既定 A は4組で全勝の型が rainShift（僅差）・rainAlt・rainLate・rainAlt（僅差）と組ごとに替わり、1位も rainLate×3・rainAlt×1＝上位3型（rainLate・rainShift・rainAlt）は1%前後で並ぶ。日暮れの判定を弱める（B）・雨を減らす（C・E）は昼に見える値打ちを下げ（rainLate +73〜141 → +9〜90）、C・E は rainLate の全勝を固める。上限4（D・F・G）は全勝を僅差に寄せるが見える値打ちが +5〜18 に落ち、雨が主題でなくなる。**既定は据え置き**
+2. **重大(2) 時間の縛りの指標**: `metrics.wallMissNights`・`coverMissNights`・`choseNights`（雨の夜の始まりに壁と支えの片方だけを諦めていた夜）を足した。見える・雨（4組平均、/ラン）: 選んだ夜 rainLate 0.57・rainShift 0.68・rainAlt 0.22・p01Rain 0.83・groundShift 1.14・p02 1.70・shift 1.73・p01 2.19。**上位の型は6夜のうち5夜以上で壁と支えを両方間に合わせている**。rainLate・rainShift が諦めるのは壁（0.49・0.78）、p01Rain・groundShift が諦めるのは支え（0.82・1.13）
+3. P01: `p01Dodge` を足した。固定・雨では p01Rain と同じか上（4組で 394〜419 対 391〜403）だが、**見える・雨では 217〜303（8〜10位）と p01Rain（409〜431、4〜5位）より大きく下**（大塔を来る辺から外すと崩され 34〜44段/ラン）。既定の P01 のボットは p01Rain のまま
+4. 平均1位を4組で（見える・雨）: rainLate 1.25・rainAlt 2.00・rainShift 2.75・p01Rain 4.25・groundShift 5.00
+5. `mobile.json` を rainring 用に書き直した（観戦の戦略に雨を見る型、遊び方に雨と日暮れの折れ、シードの条件）
 
 ## AI評価の観点
 
