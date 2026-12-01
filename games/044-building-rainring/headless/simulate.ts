@@ -88,6 +88,29 @@ const weaveAltPlan = (Ls: number[]): Task[] => [
   ...rr(Ls, ALL, x2, c(12)),
 ];
 
+/** 044 v0.3.0: p01Dodge の計画（大塔の台座 c を上限の高い方へ寄せる。c が来る辺の真ん中なら p01 と同じタスク列） */
+function p01DodgePlan(k: number, Ls: number[]): Task[] {
+  if (k < 0) return rr(Ls, ALL, c(0), x1);
+  const [a, m, b] = sidePlots(k);
+  let big = m;
+  // 来る辺の真ん中が雨か湿地（上限3以下）の時だけ寄せる
+  if (Ls[m] <= TUNE.rainLimit) for (const p of [a, b, (a + 7) % 8, (b + 1) % 8]) if (Ls[p] > Ls[big]) big = p;
+  const nb = [(big + 7) % 8, (big + 1) % 8];
+  const ce = [(big + 7) % 8, big];
+  const E = sideEdges(k);
+  return [
+    ...rr(Ls, [...nb, big], c(0), x1),
+    ...beams(Ls, ce, x1),
+    ...rr(Ls, [a, m, b], c(0), x1),
+    ...beams(Ls, E, x1),
+    ...rr(Ls, [big], x1, x2),
+    ...rr(Ls, ALL, c(0), x1),
+    ...rr(Ls, nb, x1, x2),
+    ...beams(Ls, ce, x2),
+    ...rr(Ls, [big], x2, c(12)),
+  ];
+}
+
 /** v0.3.0: p02 の「来る辺の真ん中だけは上限まで積む」（--p02Mid 1 で比較） */
 let P02_MID = 0;
 
@@ -208,6 +231,12 @@ export const PERSONAS: Persona[] = [
    * 044 v0.2.0 P01（野望型）の雨版: p01 の大塔の計画を次の夜の上限（雨を見る）で立て、来る辺の2本の後で雨の辺を支える
    */
   { name: 'p01Rain', look: 'live', removal: 'any', repair: 0.5, rain: true, cover: true, coverAfter: 2, plan: (k, Ls) => PERSONAS_BY.p01.plan(k, Ls) },
+  /**
+   * 044 v0.3.0 P01（野望型）の雨よけ: 大塔を来る辺の真ん中→両端の角→隣の辺の真ん中の順で、次の夜の上限が一番高い台座に置く
+   * （来る辺の真ん中が雨か湿地＝上限3以下の時だけ、雨の来ない近くの台座へ寄せる）。大塔の両側の梁と来る辺の2本を架け、支えは来る辺の2本の後。
+   * 来る辺の真ん中の上限が4以上なら p01Rain と同じ動き
+   */
+  { name: 'p01Dodge', look: 'live', removal: 'any', repair: 0.5, rain: true, cover: true, coverAfter: 2, plan: p01DodgePlan },
   /** 044: rainShift の支えを「来る辺の最初の2本の梁の後」にした型 */
   { name: 'rainLate', look: 'live', removal: 'any', repair: 0.5, rain: true, cover: true, coverAfter: 2, plan: weaveSide },
   /** 044: 雨を見る altShift（1本おきの4辺＋余った1本。雨の辺に上限を超える塔があれば余りの1本をそちらへ） */
@@ -423,6 +452,9 @@ export interface RunResult {
   dryNights: number;
   squeezeNights: number;
   rainBreaks: number;
+  wallMissNights: number;
+  coverMissNights: number;
+  choseNights: number;
   label?: string;
 }
 
@@ -461,6 +493,9 @@ export function runOne(persona: Persona, seed: number, mode: ShiftMode, ground: 
     dryNights: m.dryNights,
     squeezeNights: m.squeezeNights,
     rainBreaks: m.rainBreaks,
+    wallMissNights: m.wallMissNights,
+    coverMissNights: m.coverMissNights,
+    choseNights: m.choseNights,
   };
 }
 
@@ -470,9 +505,9 @@ export const NARROW_GAP = 0.01;
 /** 向きを動かさない型（「固定の向きの最良の型」の候補） */
 export const FIXED_TYPES = ['weaveFirst', 'weaveAlt', 'spireAll', 'tall'];
 /** 向きを見て架け替える型 */
-export const LOOK_TYPES = ['shift', 'altShift', 'towerFirst', 'p01', 'p02', 'groundShift', 'rainShift', 'rainLate', 'rainAlt', 'p01Rain'];
+export const LOOK_TYPES = ['shift', 'altShift', 'towerFirst', 'p01', 'p02', 'groundShift', 'rainShift', 'rainLate', 'rainAlt', 'p01Rain', 'p01Dodge'];
 /** 044: 雨を見る型と見ない型 */
-export const RAIN_TYPES = ['rainShift', 'rainLate', 'rainAlt', 'groundShift', 'p02', 'p01Rain'];
+export const RAIN_TYPES = ['rainShift', 'rainLate', 'rainAlt', 'groundShift', 'p02', 'p01Rain', 'p01Dodge'];
 export const BLIND_TYPES = ['shift', 'altShift', 'towerFirst', 'p01', 'weaveFirst', 'weaveAlt', 'spireAll', 'tall'];
 
 export interface Row {
@@ -490,6 +525,9 @@ export interface Row {
   heldTicks: number;
   rainLost: number;
   squeezeNights: number;
+  wallMissNights: number;
+  coverMissNights: number;
+  choseNights: number;
   wins: number;
   beatenBy: string[];
   /** 同じ score の並びで除いた戦略 */
@@ -570,6 +608,9 @@ export function summarize(results: RunResult[], strats: string[], mode: ShiftMod
       heldTicks: mean(n, (r) => r.heldTicks),
       rainLost: mean(n, (r) => r.rainLost ?? 0),
       squeezeNights: mean(n, (r) => r.squeezeNights ?? 0),
+      wallMissNights: mean(n, (r) => r.wallMissNights ?? 0),
+      coverMissNights: mean(n, (r) => r.coverMissNights ?? 0),
+      choseNights: mean(n, (r) => r.choseNights ?? 0),
       wins: others.filter((o) => beats(n, o)).length,
       beatenBy: others.filter((o) => beats(o, n)),
       same: same[n],
@@ -622,7 +663,7 @@ export function printCells(cells: CellSummary[], header: string, brief = false):
     if (brief) {
       const sv = c.shiftVsFixed;
       console.log(
-        `${cellName(c)}  ${c.rows.slice(0, 4).map((r) => `${r.strat} ${r.mean.toFixed(0)}(崩${r.chewed.toFixed(1)}雨折${r.rainLost.toFixed(1)}外${r.unbeams.toFixed(1)}選${r.squeezeNights.toFixed(1)})`).join(' > ')}  全勝=${c.sweep ?? 'なし'}${c.bigSweep ? '(大差)' : c.narrowSweep ? '(僅差)' : ''} 差${pct(c.gap)}${c.rainVsBlind ? ` 雨を見る${c.rainVsBlind.look}−見ない${c.rainVsBlind.best}=${pct(c.rainVsBlind.diff)}` : ''}${sv && c.mode !== 'fixed' ? ` 向きを見る${sv.look}−固定${sv.best}=${pct(sv.diff)}` : ''} bare${c.bareBeats.length}`,
+        `${cellName(c)}  ${c.rows.slice(0, 4).map((r) => `${r.strat} ${r.mean.toFixed(0)}(崩${r.chewed.toFixed(1)}雨折${r.rainLost.toFixed(1)}外${r.unbeams.toFixed(1)}選${r.choseNights.toFixed(1)})`).join(' > ')}  全勝=${c.sweep ?? 'なし'}${c.bigSweep ? '(大差)' : c.narrowSweep ? '(僅差)' : ''} 差${pct(c.gap)}${c.rainVsBlind ? ` 雨を見る${c.rainVsBlind.look}−見ない${c.rainVsBlind.best}=${pct(c.rainVsBlind.diff)}` : ''}${sv && c.mode !== 'fixed' ? ` 向きを見る${sv.look}−固定${sv.best}=${pct(sv.diff)}` : ''} bare${c.bareBeats.length}`,
       );
       continue;
     }
@@ -631,10 +672,10 @@ export function printCells(cells: CellSummary[], header: string, brief = false):
       `\n■ ${c.label ? c.label + ' ' : ''}向き=${MODE_JA[c.mode]}・天気=${W_JA[c.weather]}・地盤=${G_JA[c.ground]}（上限${c.ground === 'mixed' ? '辺ごと3〜5' : c.L}、${c.n}シード）  全勝=${c.sweep ?? 'なし'}${c.bigSweep ? '（大差）' : c.narrowSweep ? '（僅差）' : ''}  1〜2位の差=${pct(c.gap)}  bareが勝ち越す相手=${c.bareBeats.length ? c.bareBeats.join(',') : '0'}${sv ? `  見る型の最良(${sv.look})−固定の最良(${sv.best})=${pct(sv.diff)}` : ''}`,
     );
     if (c.rainVsBlind) console.log(`  雨を見る型の最良(${c.rainVsBlind.look})−見ない型の最良(${c.rainVsBlind.best})=${pct(c.rainVsBlind.diff)}`);
-    console.log('  順位 戦略        score   撃破  荒らし  建築費  折れ  失段 雨で失段 崩され 外した 編めた夜 選んだ夜 勝ち越し');
+    console.log('  順位 戦略        score   撃破  荒らし  建築費  折れ  失段 雨で失段 崩され 外した 編めた夜 選んだ夜 壁なし 支えなし 勝ち越し');
     c.rows.forEach((r, i) =>
       console.log(
-        `  ${String(i + 1).padStart(2)}  ${r.strat.padEnd(11)} ${r.mean.toFixed(0).padStart(6)} ${r.kills.toFixed(1).padStart(6)} ${r.leaks.toFixed(1).padStart(6)} ${r.spent.toFixed(0).padStart(7)} ${r.collapses.toFixed(2).padStart(5)} ${r.lostLevels.toFixed(1).padStart(5)} ${r.rainLost.toFixed(1).padStart(6)} ${r.chewed.toFixed(1).padStart(6)} ${r.unbeams.toFixed(1).padStart(6)} ${r.facedNights.toFixed(1).padStart(7)} ${r.squeezeNights.toFixed(1).padStart(7)}   ${r.wins}/${c.rows.length - 1}${r.same.length ? `  （同じ動き: ${r.same.join(',')}）` : ''}`,
+        `  ${String(i + 1).padStart(2)}  ${r.strat.padEnd(11)} ${r.mean.toFixed(0).padStart(6)} ${r.kills.toFixed(1).padStart(6)} ${r.leaks.toFixed(1).padStart(6)} ${r.spent.toFixed(0).padStart(7)} ${r.collapses.toFixed(2).padStart(5)} ${r.lostLevels.toFixed(1).padStart(5)} ${r.rainLost.toFixed(1).padStart(6)} ${r.chewed.toFixed(1).padStart(6)} ${r.unbeams.toFixed(1).padStart(6)} ${r.facedNights.toFixed(1).padStart(7)} ${r.choseNights.toFixed(1).padStart(7)} ${r.wallMissNights.toFixed(1).padStart(6)} ${r.coverMissNights.toFixed(1).padStart(7)}   ${r.wins}/${c.rows.length - 1}${r.same.length ? `  （同じ動き: ${r.same.join(',')}）` : ''}`,
       ),
     );
   }
