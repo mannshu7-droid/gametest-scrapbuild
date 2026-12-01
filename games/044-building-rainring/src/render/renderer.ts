@@ -1,5 +1,5 @@
 import type { GameState, TowerState } from '../core/types';
-import { SIDE_JA } from '../core/game';
+import { SIDE_JA, TUNE } from '../core/game';
 import { drawEnemy, drawHouse, drawLegend, drawPlayer, drawTurret, tileDirt, tileRock, type LegendItem } from './sprites';
 
 const CELL = 36;
@@ -11,7 +11,7 @@ const H = BOARD + LEGEND_H;
 
 const MODE_JA: Record<string, string> = { fixed: '固定（変わらない）', seen: '夜ごとに変わる・昼に見える', hidden: '夜ごとに変わる・夜まで見えない' };
 const GROUND_JA: Record<string, string> = { rock: '岩', soil: '土', marsh: '湿地', mixed: '辺ごとに違う' };
-const WEATHER_JA: Record<string, string> = { still: '雨なし', rain: '夜ごとに1辺に雨・昼に見える', rainHidden: '夜ごとに1辺に雨・夜まで見えない' };
+const WEATHER_JA: Record<string, string> = { still: '雨なし', rain: `夜ごとに${TUNE.rainSides}辺に雨・昼に見える`, rainHidden: `夜ごとに${TUNE.rainSides}辺に雨・夜まで見えない` };
 
 /**
  * 真上から見た盤面（17×17マス、1マス36px）。右に HUD、下に凡例。
@@ -167,8 +167,8 @@ export class Renderer {
     ctx.fillRect(0, 0, W, H);
     for (let ty = 0; ty < s.h; ty++) for (let tx = 0; tx < s.w; tx++) this.ground(s, tx, ty);
     // 044: 雨（今夜の雨の辺＝青い雨の筋、昼は次の夜の雨の辺に雲と点線）
-    if (s.night && s.rainSide >= 0) this.rain(s, s.rainSide, true);
-    if (!s.night && s.rainKnown && s.nextRain >= 0) this.rain(s, s.nextRain, false);
+    if (s.night) for (const k of s.rainSides ?? []) this.rain(s, k, true);
+    if (!s.night && s.rainKnown) for (const k of s.nextRains ?? []) this.rain(s, k, false);
 
     const c = (v: number) => v * CELL + CELL / 2;
     // 梁の通り道（輪）の下書き
@@ -322,13 +322,13 @@ export class Renderer {
     // 044: 雨
     const rainTxt = s.night
       ? s.rainSide >= 0
-        ? `今夜は${SIDE_JA[s.rainSide]}に雨（上限3、超えると梁まで崩れる）`
+        ? `今夜は${s.rainSides.map((k) => SIDE_JA[k]).join('と')}に雨（上限3・梁まで崩れる）`
         : '今夜は晴れ'
       : s.weather === 'still'
         ? '雨は降らない'
         : s.rainKnown
           ? s.nextRain >= 0
-            ? `次の夜は${SIDE_JA[s.nextRain]}に雨（上限3）`
+            ? `次の夜は${s.nextRains.map((k) => SIDE_JA[k]).join('と')}に雨（上限3${TUNE.rainCheck > 0 ? '・日暮れに崩れる' : ''}）`
             : '次の夜は晴れ'
           : '次の夜の雨: 夜まで分からない';
     line(rainTxt, '#8fb8ff', 13);
