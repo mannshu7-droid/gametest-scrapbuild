@@ -4,10 +4,21 @@
 
 ## 現在位置
 
+- サイクル: 51
+- 要素: **本命ゲーム統合フェーズ（flagship）: 043-flagship-shiftvent に 044-rainring の「昼に見える雨（雨の帯は上限が下がり、日暮れに上限を超えた塔が梁の高さまで崩れる）」を入れ、雨を拠点の塔と遠征の道（雨の帯のレーンは運ぶ速さが落ちる）の両方に当てる**（044-final提案(1)。043 の次点「遠征側の部品で pusher と p02 を動かす」を兼ねる）
+- 対象ゲーム番号: **045-flagship-rainvent**（specs/045-flagship-rainvent/spec.md、games/045-flagship-rainvent/。043-flagship-shiftvent v0.3.0 からフォークし、044 の `rainSides`・`rainCheck`・`rainDrop`・`rainLimit` と雨の HUD を持ち込む。`--preset 043`（雨なし）で 043 と全フィールド一致を保つ）
+- 次に行う回: **1回目（BUILD+REVIEW）**
+- ねらい: 044 で予報の値打ちは大きい（rainLate +84〜109、雨を見ない型は半分の点）が、上位の型は昼の時間で壁と支えの両方を間に合わせ、諦める夜が 0.1〜0.8/ラン と少なかった。本命では昼の時間を遠征と取り合うので「予報を見て帰って支える／遠征を雨の無い帯へ」の選択が増えるはず。043 で建築の規則が当たらなかった塔を建てない型（pusher・p01）にも雨の道として当たる
+- 検証: 043 の10戦略＋「予報を見て遠征の帯を選ぶ／支えに帰る」ボット×80シード×4組、天気（雨なし・雨が見える・雨が見えない）×見える帯。全勝・組で1位が入れ替わるか、予報の値打ち（見える−見えない）を型ごとに（pusher・p01 にも当たるか）、「壁なし／支えなしの夜」、`--preset 043` 一致
+- 合格線: 雨が見えるセルで全勝が半分以下、4組で1位が入れ替わる、予報の値打ちが塔を建てない型（pusher・p01）でも正、諦めた夜が上位型で 1/ラン 以上、bare 0
+- 次点: 045-building-*（建築単体）「来る辺が固定でも答えが1つにならない輪」（044 の固定セルは大差の全勝×4。雨の辺の数が夜ごとに 1〜3 で揺れる等）
+- 学び（044 final）: 新しい4組で前の版の表を再現できたら接戦は本物。全勝の型が組ごとに替わるなら「8組での1位の内訳」で読む。予報の値打ちは型ごとに出す（rainLate +84〜109、rainAlt +4〜24）。架け替えの得は形で決まる（輪・材5本は正、拠点ごとに1組・4レーンは 0 の周り）。接戦＝悩ましい、ではない（諦めた夜を別に数える）。044 は1ラン約8ms で4組を絞らずに回せた（043 は重いので nproc=4 では組を絞ることになる）
+
+## 過去のサイクル50（完了・アーカイブ）
+
 - サイクル: 50
 - 要素: **建築（building）単体**。主題は043-final提案(1)（042-final・043 から持ち越した次点）「**見える×辺ごとの地盤だけに絞り、地盤の割り当ても夜ごとに変わり昼に見える**（雨で同じ辺が湿地＝上限3、晴れで戻る）」
 - 対象ゲーム番号: **044-building-rainring**（specs/044-building-rainring/spec.md、games/044-building-rainring/。042-building-shiftring v0.3.0 をフォークするのが早い）
-- 次に行う回: **4回目（FINAL REVIEW）**
 - ねらい: 042 の全勝 24/24 は「条件を見たら型が決まる早見表」で、崩れたのは見える×辺ごとの地盤（mixed）だけ。来る辺とその辺の地盤が毎夜変われば、型の名前でなく「その夜の辺と地盤」で材5本の配り方を決める。043 で本命の架け替えの得は 0 の周り（正 2/8）だったので、架け替えの深さは建築単体（材の本数×辺）で伸ばす
 - 検証: 042 の11戦略＋「その夜の辺と地盤で毎夜配り直す」ボット＋groundShift（早見表の検出器）×80シード×2組、地盤の変わり方（固定・夜ごとに変わり見える）×向き（固定・見える）。全勝・僅差／大差・差3%以内、2組で1位が入れ替わるか、架け替えの得（`--removal never` 対照）、groundShift の平均順位
 - 合格線: 全勝のいるセルが半分以下、2組で1位が入れ替わるセルが半分以上、架け替えの得が正、groundShift が平均1位でない、bare 0
@@ -25,6 +36,10 @@
   (2) 重大: 時間の縛りの指標 `wallMissNights`・`coverMissNights`・`choseNights`（雨の夜の始まりに壁か支えの片方だけを諦めていた夜）を追加。見える・雨（4組平均/ラン）: rainLate 0.57・rainShift 0.68・rainAlt 0.22・p01Rain 0.83・groundShift 1.14・p02 1.70・shift 1.73・p01 2.19。**上位型は6夜中5夜以上で両方を間に合わせる**（諦めるのは rainLate・rainShift は壁、p01Rain・groundShift は支え）。
   (4) p01Dodge（来る辺の真ん中が上限3以下なら大塔を雨の来ない台座へ寄せる）: 固定・雨は p01Rain と同等以上（394〜419 対 391〜403）だが見える・雨は 217〜303（8〜10位、崩され 34〜44段）で不採用。(5) p02Cover は既定にしない（据え置き）。(6) mobile.json を rainring 用に書き直した（4回目は `node tools/mobile-html.mjs games/044-building-rainring` から）。(7) 見える・雨の平均順位（4組）: rainLate 1.25・rainAlt 2.00・rainShift 2.75・p01Rain 4.25・groundShift 5.00。
   **4回目への引き継ぎ**: 既定は v0.2.0 と同じ。final は新しい組（321〜480 等）で4セル＋rainHidden＋`--removal never` を回し、v2 の表が再現するかを見る。総括の論点: 見える・雨の全勝は「上位3型が1%前後で並ぶ中の組ごとの勝ち越し」で、雨の強さの調整では消えない（雨を弱めると昼に見える値打ちが消える）。時間の縛りで選ぶ夜は上位型で 0.2〜0.7/ラン と少なく、悩みの量は足りない
+- サイクル50・4回目（FINAL REVIEW、reviews/044-building-rainring-final.md）で最終総括し判定**FIX**（P01約3.7/5・P02約3.4/5）。クラウドのルーチンで実行（nproc=4 の4並列）。規則は無変更。新しい組 321〜400・401〜480・481〜560・561〜640 の16戦略×4セル＋雨が見えない対照＋`--removal never`（40960ラン・約1分半、絞らず）。ブラウザ（Playwright Chromium）4/4一致。
+  **見える・雨の1位は rainAlt・rainAlt・rainLate・rainLate**（8組で rainLate×5・rainAlt×3、全勝 3/4・大差0、全勝の型は組ごとに替わる）、昼に見える値打ち rainLate +84〜109（見えない対照は rainAlt の大差×4・p02 2〜3位）、**架け替えの得 40/40 正**（対照では rainShift の僅差の全勝×4）、groundShift 平均3.44位（1位 rainLate 1.44）、bare 0。全勝 13/16（固定2セルは大差×4）、入れ替わり 2/4。合格線 2〜5 達成、1 未達。上位型の「壁か支えを諦めた夜」は 0.1〜0.8/ラン で悩みの量は少ない。
+  本命採用は昼に見える雨（上限が下がり日暮れに梁の高さまで崩れる）・梁は壁と支えの2役・雨の HUD。次サイクルは045-flagship-rainvent を提案、次点は045-building-*（固定でも答えが1つにならない輪）
+- **スマホ確認ページ公開済み**: https://claude.ai/artifact/2AsBWSPPi9GsHZhNf9FXCU
 
 ## 過去のサイクル49（完了・アーカイブ）
 
@@ -1782,3 +1797,4 @@ specs/006-combat-mining-building-ironkeep/spec.mdに「v3で検討し、変更�
 | 2026-11-30 | 50 | 1（BUILD+REVIEW） | クラウドのルーチンで実行（nproc=4 の4並列）。044-building-rainring v0.1.0 を新規作成（042-building-shiftring v0.3.0 のフォーク、夜ごとに1辺に雨＝上限3・超えたら梁の高さまで崩れる、昼に見える）。weather=still で 042 と 660/660 一致、ブラウザ（Playwright Chromium）3/3一致。雨の強さを6候補×40シードで選別し `rainDrop 99` を採用。14戦略×4セル×80シード×2組＋rainHidden＋`--removal never`（15680ラン）で v1 レビュー（判定FIX、P01約3.5/5・P02約3.3/5）: 全勝 8/8・入れ替わり 0/4（見える・雨は rainLate の全勝×2）、雨を見る型＞見ない型 4/4、架け替えの得 18/18 正、groundShift 平均3.88位、bare 0。npm run build 正常。specs/044・reviews/044-v1・games/README.md を追加し、routine-state.md を2回目へ進めた | cycle50-run1-build-rainring |
 | 2026-12-01 | 50 | 2（FIX+REVIEW） | クラウドのルーチンで実行（nproc=4 の4並列）。044-building-rainring v0.2.0: v1 重大2つに対応。雨の候補（来る辺を避ける・雨2辺・日暮れの判定・材4/3本）を40シードで9案→80シード×2組で6案を比べ、**雨2辺＋日暮れに折れの判定**を採用。見える・雨の1位が組で入れ替わる（rainLate｜rainAlt、全勝 rainAlt 差1.2%｜0.5%）、昼に見える値打ち +95〜141、架け替えの得 20/20 正、groundShift 3.50位。指標「選んだ夜」は全案で約0（材の本数では選ばせられない）。p01Rain・`--p02Cover` を追加。reviews/044-building-rainring-v2.md（判定**FIX**、P01約3.7/5・P02約3.4/5）。ブラウザAIPはクラウド実行のため未実施（Playwright Chromium で3/3一致）。平均順位は2組に絞った | #202 |
 | 2026-12-01 | 50 | 3（FIX only） | クラウドのルーチンで実行（nproc=4 の4並列）。044-building-rainring v0.3.0: 規則の既定は v0.2.0 のまま（出力が完全一致）。v2 重大(1) 雨の候補7案×80シード×4組（143360ラン）でも見える・雨の全勝は消えず（既定は全勝の型が組ごとに替わる）据え置き。重大(2) 時間の縛りの指標 wallMiss/coverMiss/choseNights を追加（上位型 0.2〜0.7/ラン）。p01Dodge を追加（見える・雨 8〜10位で不採用）。mobile.json を rainring 用に更新。npm run build・simulate 正常。レビューは書かない（修正内容はPR本文） | cycle50-run3-fix-rainring |
+| 2026-12-01 | 50 | 4（FINAL REVIEW） | クラウドのルーチンで実行（nproc=4 の4並列）。044-building-rainring FINAL REVIEW（判定**FIX**、P01約3.7/5・P02約3.4/5、reviews/044-building-rainring-final.md）。規則は無変更、新しい組 321〜640（80シード×4組、40960ラン、絞らず）。見える・雨の1位が組で入れ替わる（rainAlt×2・rainLate×2）、見える値打ち +84〜109、架け替えの得 40/40 正、groundShift 3.44位、bare 0、全勝 13/16（固定は大差）。ブラウザ（Playwright Chromium）4/4一致。スマホ確認ページを Artifact で公開（https://claude.ai/artifact/2AsBWSPPi9GsHZhNf9FXCU）。次サイクル51は045-flagship-rainvent | cycle50-run4-final-rainring |
