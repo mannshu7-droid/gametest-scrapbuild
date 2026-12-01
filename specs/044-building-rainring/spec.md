@@ -1,7 +1,7 @@
 # 仕様書: 044-building-rainring（レインリング — 夜ごとに1辺に雨が降り、梁で支えるか壁にするかを決め直す輪）
 
 - 作成日: 2026-11-30
-- ステータス: **v0.3.0**（サイクル50・3回目 FIX only、規則の既定は v0.2.0 のまま・指標とボットを追加）。v0.2.0（2回目、[v2レビュー](../../reviews/044-building-rainring-v2.md)）。v0.1.0（1回目、[v1レビュー](../../reviews/044-building-rainring-v1.md)）
+- ステータス: **final**（サイクル50完了、判定FIX、[finalレビュー](../../reviews/044-building-rainring-final.md)、規則は v0.3.0 のまま）。v0.3.0（サイクル50・3回目 FIX only、規則の既定は v0.2.0 のまま・指標とボットを追加）。v0.2.0（2回目、[v2レビュー](../../reviews/044-building-rainring-v2.md)）。v0.1.0（1回目、[v1レビュー](../../reviews/044-building-rainring-v1.md)）
 - 元になったレビュー: [reviews/043-flagship-shiftvent-final.md](../../reviews/043-flagship-shiftvent-final.md) 提案(1)（[042-building-shiftring-final](../../reviews/042-building-shiftring-final.md)・043 の次点を3回持ち越した案）
 - 土台: [042-building-shiftring](../042-building-shiftring/spec.md) v0.3.0 をフォーク（8台座の輪・塔の高さ＝威力・梁の材5本・梁を外す（返金0.5）・内側の歩兵が塔を叩く・辺ごとに違う地盤 mixed・夜ごとに来る辺が変わる）
 - 要素: **建築（building）単体**
