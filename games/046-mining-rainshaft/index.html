@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Rainshaft (046)</title>
+    <style>
+      body {
+        margin: 0;
+        background: #0b0b0f;
+        color: #ddd;
+        font-family: sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        padding: 12px;
+      }
+      canvas {
+        border: 1px solid #333;
+        max-width: 100%;
+      }
+      .help {
+        max-width: 640px;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      WASD/矢印: 移動・採掘 ｜ 1〜8: 地上で購入 ｜ Space/B: 送り籠 ｜ H: 巻き上げ（Shift+Hで固めた縦坑を走る） ｜ P: 足場 ｜ <b>T: 樋を据える</b> ｜ R: もう一度（8日の後）<br />
+      【046 の雨】1日30秒×8日。2日目から、日ごとに西（左4列）か東（右4列）に一日中雨が降ることがある（真ん中の縦坑は屋根）。<b>昼のうちに明日の雨の帯が点線の枠と雲で見える</b>。
+      雨の帯の坑道の先に<b>樋</b>を据えておくと（1日2つ・¥20）、明日その帯に雨が降り出した時、樋のまわりの壁が<b>濡れた鉱脈</b>（青く光る・深いほど高い）になる。
+      降り出してから寄っても濡れた鉱脈は出ない。雨の帯は泥で、進むのに2倍・掘るのに1.5倍かかり走れない。濡れた鉱脈はその日の終わりに乾く。
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,48 @@
+import { Game, setRules } from './core/game';
+import { Renderer } from './render/renderer';
+import { Input } from './render/input';
+import { createAIP } from './aip';
+import { startLoop } from './render/juice';
+
+const TICK_MS = 100; // 10 tps
+
+const canvas = document.getElementById('game') as HTMLCanvasElement;
+const renderer = new Renderer(canvas);
+const input = new Input();
+
+const params = new URLSearchParams(location.search);
+// 046: ?weather=hidden で翌日の雨が見えない（対照）、?weather=none で雨なし。?wetFrom=yesterday で樋なし（前の日の坑道の先に出る対照）
+if (params.get('weather') === 'none') setRules({ weather: 0 });
+else if (params.get('weather') === 'hidden') setRules({ weather: 2 });
+const wf = params.get('wetFrom');
+if (wf === 'yesterday' || wf === 'before' || wf === 'today') setRules({ wetFrom: wf });
+let game = new Game(Number(params.get('seed') ?? 1));
+let aiControlled = false;
+
+window.__AIP__ = createAIP({
+  getGame: () => game,
+  setGame: (g) => (game = g),
+  render: () => renderer.draw(game.getState()),
+  setAiControlled: (on) => (aiControlled = on),
+});
+(window as unknown as { __renderer__: Renderer }).__renderer__ = renderer;
+
+// R キーでリスタート（同じシード）
+window.addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() === 'r' && game.over) game = new Game(game.seed);
+});
+
+// 2026-12-02: ロジックは 10tps のまま、描画は毎フレーム（補間・粒子・揺れ・明かり）。AIP が操っている間はロジックを進めない
+let state = game.getState();
+startLoop({
+  tickMs: TICK_MS,
+  paused: () => aiControlled || game.over,
+  step: () => {
+    game.step(input.poll());
+    state = game.getState();
+  },
+  draw: (_dt, now) => {
+    if (aiControlled || state.tick !== game.tick) state = game.getState();
+    renderer.draw(state, now);
+  },
+});
