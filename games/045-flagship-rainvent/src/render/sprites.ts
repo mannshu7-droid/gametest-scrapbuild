@@ -1,6 +1,9 @@
 /**
  * 共通スプライト（Canvas 2D で手続き的に描く。画像ファイルを使わない）
  *
+ * 2026-12-02: キャラクターにアニメの引数（PlayerLook の walk/swing/flash/squash/idle、drawEnemy の anim）と足元の影 drawShadow を足した。
+ * 動きは juice.ts（補間・粒子・数字のポップ・揺れ・明かり）と組で使う。改良したらこのテンプレートへ戻す
+ *
  * 目的: レビュー・観戦で「キャラクター／敵／土／石／鉱石／建物」が一目で分かること。
  * 単色の円や四角（ドット）だけで描かない（2026-11-24、ユーザー指摘「すべてがドットでわからない」への対応）。
  *
@@ -17,10 +20,24 @@ export function hash01(x: number, y: number, k = 0): number {
   return (h >>> 0) / 4294967296;
 }
 
-function shade(hex: string, f: number): string {
+export function shade(hex: string, f: number): string {
   const n = parseInt(hex.slice(1), 16);
   const c = (v: number) => Math.max(0, Math.min(255, Math.round(f >= 0 ? v + (255 - v) * f : v * (1 + f))));
   return `rgb(${c((n >> 16) & 255)},${c((n >> 8) & 255)},${c(n & 255)})`;
+}
+/** 2026-12-02: 被弾の白フラッシュ用。hex 色を白へ k（0〜1）だけ寄せる */
+function whiten(hex: string, k: number): string {
+  return k > 0 ? shade(hex, Math.min(1, k)) : hex;
+}
+
+/** 2026-12-02: 足元の影（キャラクターを地面に置く。cx・足元の y・幅 w） */
+export function drawShadow(ctx: CanvasRenderingContext2D, cx: number, footY: number, w: number, alpha = 0.35): void {
+  ctx.save();
+  ctx.fillStyle = `rgba(0,0,0,${alpha})`;
+  ctx.beginPath();
+  ctx.ellipse(cx, footY, w / 2, w / 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 // ───────────── 地形タイル（左上 x,y・一辺 s、tx,ty はタイル座標＝模様の種） ─────────────
@@ -183,12 +200,31 @@ export interface PlayerLook {
   lamp?: boolean;
   /** 目立たせる外周の光（ダッシュ可能など） */
   glow?: string | null;
+  /** 2026-12-02 アニメ: 歩きの位相（0〜1、動いている間だけ進める）。0 で立ち姿 */
+  walk?: number;
+  /** 2026-12-02 アニメ: 振り（0〜1、攻撃・掘るの1振り。0 で構え） */
+  swing?: number;
+  /** 2026-12-02 アニメ: 白フラッシュ（0〜1、被弾） */
+  flash?: number;
+  /** 2026-12-02 アニメ: 伸び縮み（+で縦に伸び、−で潰れる。着地・作業の弾み） */
+  squash?: number;
+  /** 2026-12-02 アニメ: 待機の呼吸（時刻ms。省略で止まる） */
+  idle?: number;
 }
 
-/** プレイヤー: 頭（顔と目）・ヘルメット・胴・足・道具を持った人の形。白い縁取りで地形から浮かせる */
+/**
+ * プレイヤー: 頭（顔と目）・ヘルメット・胴・足・道具を持った人の形。白い縁取りで地形から浮かせる。
+ * 2026-12-02: walk（足を交互に振り、体が上下に弾む）・swing（道具を振り下ろす）・flash（被弾で白く）・squash・idle（呼吸）
+ */
 export function drawPlayer(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, look: PlayerLook = {}): void {
   const f = look.face ?? 1;
   const u = size / 10;
+  const walk = look.walk ?? 0;
+  const ph = walk * Math.PI * 2;
+  const step = walk > 0 ? Math.sin(ph) : 0;
+  const bob = walk > 0 ? -Math.abs(Math.sin(ph)) * u * 0.9 : look.idle !== undefined ? Math.sin(look.idle / 420) * u * 0.25 : 0;
+  const sq = (look.squash ?? 0) + (look.idle !== undefined && walk === 0 ? Math.sin(look.idle / 420) * 0.02 : 0);
+  const fl = look.flash ?? 0;
   ctx.save();
   if (look.glow) {
     ctx.fillStyle = look.glow;
@@ -196,8 +232,20 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, cx: number, cy: number
     ctx.arc(cx, cy, size * 0.62, 0, Math.PI * 2);
     ctx.fill();
   }
+  // 伸び縮みは足元を支点に
+  const foot = cy + u * 4.6;
+  ctx.translate(cx, foot + bob);
+  ctx.scale(1 - sq * 0.5, 1 + sq);
+  ctx.translate(-cx, -foot);
   ctx.lineJoin = 'round';
-  // 道具（体の後ろ側から前へ）
+  ctx.lineCap = 'round';
+  // 道具（肩を軸に回す。swing 0→1 で振りかぶり→振り下ろし）
+  const sw = look.swing ?? 0;
+  const swingA = sw > 0 ? (sw < 0.35 ? -(sw / 0.35) * 1.1 : -1.1 + ((sw - 0.35) / 0.65) * 2.3) : walk > 0 ? step * 0.15 : 0;
+  ctx.save();
+  ctx.translate(cx + f * u * 1.6, cy + u * 0.2);
+  ctx.rotate(f * swingA);
+  ctx.translate(-(cx + f * u * 1.6), -(cy + u * 0.2));
   ctx.strokeStyle = '#8a5a2b';
   ctx.lineWidth = Math.max(1.5, u * 0.8);
   ctx.beginPath();
@@ -205,7 +253,7 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, cx: number, cy: number
   ctx.lineTo(cx + f * u * 4.2, cy - u * 2.5);
   ctx.stroke();
   if ((look.tool ?? 'pick') === 'pick') {
-    ctx.strokeStyle = '#d8dde3';
+    ctx.strokeStyle = whiten('#d8dde3', fl);
     ctx.lineWidth = Math.max(1.5, u * 0.9);
     ctx.beginPath();
     ctx.moveTo(cx + f * u * 2.6, cy - u * 3.6);
@@ -219,17 +267,26 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, cx: number, cy: number
     ctx.lineTo(cx + f * u * 5.4, cy - u * 5);
     ctx.stroke();
   }
-  // 足
+  // 振りの残像（振り下ろしの間だけ）
+  if (sw > 0.35 && sw < 0.9) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = u * 1.2;
+    ctx.beginPath();
+    ctx.arc(cx + f * u * 1.6, cy + u * 0.2, u * 5.2, f > 0 ? -1.9 : Math.PI + 1.9 - 1.4, f > 0 ? -1.9 + 1.4 : Math.PI + 1.9);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // 足（歩きで交互に前後）
   ctx.strokeStyle = '#2b2f3a';
   ctx.lineWidth = Math.max(1.5, u * 1.1);
   ctx.beginPath();
   ctx.moveTo(cx - u * 1, cy + u * 2);
-  ctx.lineTo(cx - u * 1.3, cy + u * 4.6);
+  ctx.lineTo(cx - u * 1.3 + step * u * 1.4, cy + u * 4.6 - Math.max(0, step) * u * 0.6);
   ctx.moveTo(cx + u * 1, cy + u * 2);
-  ctx.lineTo(cx + u * 1.3, cy + u * 4.6);
+  ctx.lineTo(cx + u * 1.3 - step * u * 1.4, cy + u * 4.6 - Math.max(0, -step) * u * 0.6);
   ctx.stroke();
   // 胴（服）
-  ctx.fillStyle = look.body ?? '#2f7fd8';
+  ctx.fillStyle = whiten(look.body ?? '#2f7fd8', fl);
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = Math.max(1, u * 0.5);
   ctx.beginPath();
@@ -241,13 +298,13 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, cx: number, cy: number
   ctx.fill();
   ctx.stroke();
   // 頭（肌色の顔）
-  ctx.fillStyle = '#f2c9a0';
+  ctx.fillStyle = whiten('#f2c9a0', fl);
   ctx.beginPath();
   ctx.arc(cx, cy - u * 2.8, u * 1.9, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   // ヘルメット
-  ctx.fillStyle = '#f1c40f';
+  ctx.fillStyle = whiten('#f1c40f', fl);
   ctx.beginPath();
   ctx.arc(cx, cy - u * 3.1, u * 2.05, Math.PI, 0);
   ctx.closePath();
@@ -258,11 +315,41 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, cx: number, cy: number
     ctx.arc(cx + f * u * 1.2, cy - u * 4.1, u * 0.6, 0, Math.PI * 2);
     ctx.fill();
   }
-  // 目（向いている側に寄せる）
+  // 目（向いている側に寄せる。被弾中は「><」）
   ctx.fillStyle = '#1a1a1a';
-  ctx.fillRect(cx + f * u * 0.4 - u * 0.35, cy - u * 2.7, u * 0.7, u * 0.8);
-  ctx.fillRect(cx + f * u * 1.3 - u * 0.35, cy - u * 2.7, u * 0.7, u * 0.8);
+  if (fl > 0.3) {
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.lineWidth = Math.max(1, u * 0.4);
+    for (const ex of [cx + f * u * 0.4, cx + f * u * 1.3]) {
+      ctx.beginPath();
+      ctx.moveTo(ex - u * 0.35, cy - u * 2.8);
+      ctx.lineTo(ex + u * 0.35, cy - u * 2.4);
+      ctx.moveTo(ex - u * 0.35, cy - u * 2.0);
+      ctx.lineTo(ex + u * 0.35, cy - u * 2.4);
+      ctx.stroke();
+    }
+  } else {
+    // まばたき（idle の時刻で約3秒に1回）
+    const blink = look.idle !== undefined && look.idle % 3100 < 110;
+    const eh = blink ? u * 0.15 : u * 0.8;
+    ctx.fillRect(cx + f * u * 0.4 - u * 0.35, cy - u * 2.7 + (u * 0.8 - eh) / 2, u * 0.7, eh);
+    ctx.fillRect(cx + f * u * 1.3 - u * 0.35, cy - u * 2.7 + (u * 0.8 - eh) / 2, u * 0.7, eh);
+  }
   ctx.restore();
+}
+
+/** 2026-12-02: 敵のアニメ（すべて省略可。省略で止まった絵＝前と同じ） */
+export interface EnemyAnim {
+  /** 歩き・待機の位相（0〜1、くり返し） */
+  bob?: number;
+  /** 白フラッシュ（0〜1、被弾） */
+  flash?: number;
+  /** 伸び縮み（+縦に伸びる、−潰れる） */
+  squash?: number;
+  /** 突き出し（0〜1、攻撃の瞬間に向いている側へ寄る） */
+  lunge?: number;
+  /** 振りかぶり（0〜1、重兵の予兆で後ろへ反る） */
+  windup?: number;
 }
 
 export type EnemyShape = 'grunt' | 'runner' | 'brute' | 'archer';
@@ -282,9 +369,23 @@ export function drawEnemy(
   shape: EnemyShape,
   color: string,
   face = -1,
+  anim: EnemyAnim = {},
 ): void {
   const u = size / 10;
   ctx.save();
+  // 2026-12-02: アニメ（弾み・突き出し・振りかぶり・伸び縮み・白フラッシュ）
+  {
+    const b = anim.bob ?? 0;
+    const hop = b > 0 ? -Math.abs(Math.sin(b * Math.PI * 2)) * u * 0.8 : 0;
+    const lx = face * ((anim.lunge ?? 0) * u * 2.2 - (anim.windup ?? 0) * u * 1.2);
+    const foot = cy + u * 4.6;
+    const sq = (anim.squash ?? 0) + (b > 0 ? Math.sin(b * Math.PI * 4) * 0.05 : 0);
+    ctx.translate(cx + lx, foot + hop);
+    ctx.rotate(-face * (anim.windup ?? 0) * 0.25);
+    ctx.scale(1 - sq * 0.5, 1 + sq);
+    ctx.translate(-cx, -foot);
+    if (anim.flash) color = whiten(color, anim.flash);
+  }
   ctx.lineJoin = 'round';
   const dark = shade(color, -0.55);
   ctx.strokeStyle = dark;
