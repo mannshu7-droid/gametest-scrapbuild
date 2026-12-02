@@ -571,6 +571,12 @@ export const TUNE = {
   rainDigTicks: 3,
   /** 045 2回目（v1重大#1の候補(b)）: 雨の降るレーンで掘った鉱石・割れ目の売値に ×(1+rainOreBonus)（濡れた鉱脈）。0で v0.1.0。v0.2.0 で 0.5 */
   rainOreBonus: 0.5,
+  /** 045 3回目（バグ修正の切り替え）: 1＝揺れ版（既定の遊び方）でも鉱石に濡れた鉱脈の上乗せが付く。
+   *  v0.2.0 は揺れ版の鉱石の分岐に上乗せが無く、割れ目だけに付いていた（0＝v0.2.0 の動き）。v0.3.0 で 1 */
+  rainOreTremor: 1,
+  /** 045 3回目（v2重大#1の候補）: 1日に濡れた鉱脈の上乗せが付く数（鉱石＋割れ目）。0＝上限なし。掘る量でなく「雨の帯へ行ったか」に比例させる。
+   *  v0.3.0 の選別（20シード×7案→80シード×3案、見える）: 修正＋上限なし（pusher 1位 4545・差0.2%）、掘る×4（pusher 全勝 差2.2%）に対し、修正＋上限4 は rain 4510・weave・shift・pusher が 1% に並ぶので 4 */
+  rainOreCap: 4,
 };
 /** 045新規: `--preset 043`（043-flagship-shiftvent v0.3.0 と同じ規則＝雨なし） */
 export const PRESET_043: Partial<typeof TUNE> = {
@@ -1389,6 +1395,10 @@ export class Game {
   private rainMud = 0;
   /** 045 2回目: 雨のレーンで掘った手数（rainDigTicks に届くと掘りが1進む） */
   private rainDigMud = 0;
+  /** 045 3回目: 今日、濡れた鉱脈の上乗せが付いた数（rainOreCap） */
+  private wetToday = 0;
+  /** 045 3回目: 雨の夜、塔のある拠点ごとに「今夜の帯の柵があったか」（夜明けに空にする）。荒らし・崩された段を拠点ごとに分ける */
+  private rainWallOf = new Map<Base, boolean>();
   private lastRescueCargoLost = 0;
   private lastRescueFee = 0;
   /** このtickに掘削を進めたか（026新規、回廊で揺れが下がるのは掘らずにいる時だけ） */
@@ -1560,6 +1570,11 @@ export class Game {
     rainSlowTicks: 0,
     rainDigSlowTicks: 0,
     rainOreValue: 0,
+    rainOrePieces: 0,
+    wallMissPlunder: 0,
+    wallKeptPlunder: 0,
+    wallMissRazed: 0,
+    wallKeptRazed: 0,
     raidLowFreeHits: 0,
     unbeams: 0,
     unbeamBeams: 0,
@@ -2104,11 +2119,7 @@ export class Game {
       value = Math.round(value + up);
     }
     // 045 2回目: 雨の降るレーンの割れ目も売値が上がる
-    if (TUNE.rainOreBonus > 0 && p.cargoUnits < this.maxCapacity() && this.rainFalling().includes(rainZoneOfLane(y))) {
-      const wet = Math.round(value * TUNE.rainOreBonus);
-      this.metrics.rainOreValue += wet;
-      value += wet;
-    }
+    if (p.cargoUnits < this.maxCapacity()) value += this.wetBonus(value, y);
     if (p.cargoUnits < this.maxCapacity()) {
       p.cargoUnits++;
       p.cargoValue += value;
@@ -2443,6 +2454,28 @@ export class Game {
     return best;
   }
   /** 拠点（ホーム or 前線拠点）の保護範囲内か（008パターン#3） */
+  /** 045 3回目: 雨でも歩く速さが落ちない屋根の下か（rainHomeFree 1＝拠点圏、2＝塔のある拠点の圏だけ） */
+  private rainRoofAt(x: number): boolean {
+    if (TUNE.rainHomeFree <= 0) return false;
+    for (const b of this.allBases()) {
+      const r = this.radiusFor(b);
+      if (Math.abs(x - b.x) > r) continue;
+      if (TUNE.rainHomeFree < 2 || this.turrets.some((t) => t.height > 0 && Math.abs(t.x - b.x) <= r)) return true;
+    }
+    return false;
+  }
+  /** 045 3回目: 濡れた鉱脈の上乗せ（雨の降るレーン y で掘った売値 value に足す分。1日の上限 rainOreCap を数える） */
+  private wetBonus(value: number, y: number): number {
+    if (TUNE.rainOreBonus <= 0 || !this.rainFalling().includes(rainZoneOfLane(y))) return 0;
+    if (TUNE.rainOreCap > 0) {
+      if (this.wetToday >= TUNE.rainOreCap) return 0;
+      this.wetToday++;
+    }
+    const wet = Math.round(value * TUNE.rainOreBonus);
+    this.metrics.rainOreValue += wet;
+    this.metrics.rainOrePieces++;
+    return wet;
+  }
   private inBaseRadius(x: number): boolean {
     for (const b of this.allBases()) {
       if (Math.abs(x - b.x) <= this.radiusFor(b)) return true;
@@ -2830,6 +2863,7 @@ export class Game {
       const wallMiss = side >= 0 && !this.wallCoversBand(base, SIDE_LANES[side][0], SIDE_LANES[side][1]);
       const coverMiss = towers.some((t) => zones.includes(rainZoneOfLane(t.y)) && this.overstressOf(t) > 0);
       if (wallMiss) this.metrics.wallMissNights++;
+      this.rainWallOf.set(base, !wallMiss);
       if (coverMiss) this.metrics.coverMissNights++;
       if (wallMiss !== coverMiss) this.metrics.choseNights++;
       if (!wallMiss && !coverMiss) this.metrics.bothNights++;
@@ -3157,6 +3191,9 @@ export class Game {
       best.height--;
       best.raiseProgress = 0;
       this.metrics.segmentsRazed++;
+      const walled = this.rainWallOf.get(base);
+      if (walled === true) this.metrics.wallKeptRazed++;
+      else if (walled === false) this.metrics.wallMissRazed++;
       // 梁の高さより低くなった塔の梁は落ちる（相手の塔は自由長が伸びる）
       const fallen = this.beams.filter((b) => (b.aId === best!.id || b.bId === best!.id) && b.level > best!.height);
       if (fallen.length) {
@@ -3959,6 +3996,9 @@ export class Game {
             const loss = Math.min(Math.max(0, this.player.money), Math.round(e.atk * mult));
             this.player.money -= loss;
             this.metrics.raidPlunder += loss;
+            const walled = this.rainWallOf.get(base);
+            if (walled === true) this.metrics.wallKeptPlunder += loss;
+            else if (walled === false) this.metrics.wallMissPlunder += loss;
           }
           if (base.hp <= 0) this.destroyBase(base);
         }
@@ -4006,7 +4046,7 @@ export class Game {
 
     if (t === TILE.FLOOR) {
       // 045: 雨の降るレーンで積荷を抱えて歩くと、1マスに rainMoveTicks tick かかる（走れない）
-      if (TUNE.rainMoveTicks > 1 && this.player.cargoUnits > 0 && this.rainFalling().includes(rainZoneOfLane(this.player.y)) && !(TUNE.rainHomeFree > 0 && this.inBaseRadius(this.player.x))) {
+      if (TUNE.rainMoveTicks > 1 && this.player.cargoUnits > 0 && this.rainFalling().includes(rainZoneOfLane(this.player.y)) && !this.rainRoofAt(this.player.x)) {
         this.rainMud++;
         if (this.rainMud < TUNE.rainMoveTicks) {
           this.metrics.rainSlowTicks++;
@@ -4110,15 +4150,15 @@ export class Game {
         const base = oreValue(type, band);
         if (this.resource === 'tremor') {
           // 026新規: 掘った瞬間の揺れで売値が上がる（最大+60%）
-          const v = Math.round(base * (1 + tremorBonusOf(this.player.tremor) + this.glowUp()));
+          let v = Math.round(base * (1 + tremorBonusOf(this.player.tremor) + this.glowUp()));
+          // 045 3回目: 揺れ版の鉱石にも濡れた鉱脈（v0.2.0 は割れ目だけだった）
+          if (TUNE.rainOreTremor > 0) v += this.wetBonus(base, y);
           this.metrics.carryEarned += base * (TUNE.glowMode > 0 ? this.glowUp() : tremorBonusOf(Math.min(this.player.carryLeft, this.player.tremor)));
           this.metrics.tremorBonusValue += v - base;
           this.player.cargoValue += v;
         } else {
           // 045 2回目: 雨の降るレーンの鉱石は売値が上がる（濡れた鉱脈）
-          const wet = TUNE.rainOreBonus > 0 && this.rainFalling().includes(rainZoneOfLane(y)) ? Math.round(base * TUNE.rainOreBonus) : 0;
-          this.metrics.rainOreValue += wet;
-          this.player.cargoValue += base + wet;
+          this.player.cargoValue += base + this.wetBonus(base, y);
         }
         this.metrics.oreMined++;
         // 018新規: 共鳴チャージへの蓄積（鉱石階層に比例。chargeLv=0ならmaxChargeが0のためclampで常に0のまま）
@@ -4497,6 +4537,8 @@ export class Game {
         this.phase = 'day';
         this.phaseTicksLeft = DAY_LENGTH;
         this.metrics.nightsSurvived++;
+        this.wetToday = 0;
+        this.rainWallOf.clear();
         // 041 2回目: 柵の杭は夜明けに戻る
         if (TUNE.wallStakes > 0) for (const b of this.beams) b.stakeHp = b.maxHp;
         this.todayEarned = 0;
@@ -4924,6 +4966,8 @@ export class Game {
         rainHomeFree: TUNE.rainHomeFree,
         rainDigTicks: TUNE.rainDigTicks,
         rainOreBonus: TUNE.rainOreBonus,
+        rainOreTremor: TUNE.rainOreTremor,
+        rainOreCap: TUNE.rainOreCap,
       },
       sideMode: TUNE.sideMode,
       side: this.phase === 'night' ? sideAt(this.seed, this.metrics.nightsSurvived) : this.metrics.nightsSurvived > 0 ? sideAt(this.seed, this.metrics.nightsSurvived - 1) : -1,
@@ -4935,6 +4979,7 @@ export class Game {
       nextRain,
       rainKnown: TUNE.weather === 1 && this.phase === 'day',
       rainLanes: RAIN_LANES.map((x) => [...x] as [number, number]),
+      rainWetLeft: TUNE.rainOreBonus <= 0 ? 0 : TUNE.rainOreCap > 0 ? Math.max(0, TUNE.rainOreCap - this.wetToday) : -1,
       rainRoadIn: TUNE.weather > 0 && this.phase === 'day' ? Math.max(0, this.phaseTicksLeft - TUNE.rainRoadLead) : -1,
       lureRaidCount: this.lureRaidCount(),
       outposts: this.outposts.map((o) => o.x),

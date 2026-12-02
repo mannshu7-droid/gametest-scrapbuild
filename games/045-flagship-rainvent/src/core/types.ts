@@ -349,6 +349,14 @@ export interface Metrics {
   rainDigSlowTicks: number;
   /** 045 2回目: 雨のレーンの鉱石・割れ目の上乗せの合計 */
   rainOreValue: number;
+  /** 045 3回目: 濡れた鉱脈の上乗せが付いた数（鉱石＋割れ目） */
+  rainOrePieces: number;
+  /** 045 3回目: 雨の夜、塔のある拠点で今夜の帯の柵が無かった（壁を諦めた）拠点の荒らされた額／柵があった拠点の荒らされた額 */
+  wallMissPlunder: number;
+  wallKeptPlunder: number;
+  /** 045 3回目: 同じく、崩された段（内側の敵が塔を叩いて削った段） */
+  wallMissRazed: number;
+  wallKeptRazed: number;
   /** 043 3回目: 低い塔が叩かれて荒らしが無かった打撃の数（towerHitLowFree） */
   raidLowFreeHits: number;
   /** 043: 外した梁の組の数・外した梁の本数・戻ったお金 */
@@ -729,6 +737,8 @@ export interface GameState {
     rainHomeFree?: number;
     rainDigTicks?: number;
     rainOreBonus?: number;
+    rainOreTremor?: number;
+    rainOreCap?: number;
   };
   /** 次の夜（夜中は今夜）に塔が呼び寄せる追加の襲撃者数（v2新規、拠点ごとの塔の高さ合計÷lureRaidStepの和） */
   lureRaidCount: number;
@@ -751,6 +761,8 @@ export interface GameState {
   rainKnown: boolean;
   rainLanes: [number, number][];
   rainRoadIn: number;
+  /** 045 3回目: 今日あと何個、濡れた鉱脈の上乗せが付くか（-1＝上限なし、0＝使い切った・上乗せなし） */
+  rainWetLeft: number;
   /** 拠点ごとの今夜の脅威予告（014新規）。昼フェーズ中のみ算出、夜フェーズ中は空配列（予告は解決済み） */
   baseForecasts: BaseForecast[];
   shop: ShopItemState[];

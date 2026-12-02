@@ -358,6 +358,55 @@ export class Light {
 // ─────────────── 時間の管理 ───────────────
 
 /**
+ * 2026-12-02（045 3回目）: マスを光る枠で囲む（値打ちのあるタイル・危ないタイルを「掘る前に」見せる）。
+ * pulse は 0〜1（例: 0.5+0.5*sin(now/260)）。dashed なら予告（まだ効いていない）として点線で薄く
+ */
+export function glowFrame(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string, pulse: number, dashed = false): void {
+  ctx.save();
+  if (dashed) {
+    ctx.globalAlpha = 0.75;
+    ctx.strokeStyle = color;
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  } else {
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 6 + 8 * clamp01(pulse);
+    ctx.globalAlpha = 0.55 + 0.4 * clamp01(pulse);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
+  }
+  ctx.restore();
+}
+
+/**
+ * 2026-12-02（045 3回目）: 足跡（泥・雪・血など、歩いた跡が数秒残って消える）。
+ * step(x, y, now) を毎フレーム呼ぶと minGap マス進むごとに左右交互の跡を足す。draw で世界座標→画面の関数を渡して描く
+ */
+export class Footprints {
+  private list: { x: number; y: number; at: number; side: number }[] = [];
+  constructor(private life = 4000, private max = 40, private minGap = 0.45) {}
+  step(x: number, y: number, now: number): void {
+    const last = this.list[this.list.length - 1];
+    if (last && Math.abs(last.x - x) <= this.minGap && Math.abs(last.y - y) <= this.minGap) return;
+    this.list.push({ x, y, at: now, side: last ? -last.side : 1 });
+    if (this.list.length > this.max) this.list.shift();
+  }
+  draw(ctx: CanvasRenderingContext2D, now: number, toScreen: (x: number, y: number) => { x: number; y: number }, rgb = '74,52,34', size = 3.2): void {
+    this.list = this.list.filter((m) => now - m.at < this.life);
+    for (const m of this.list) {
+      const a = 1 - (now - m.at) / this.life;
+      const p = toScreen(m.x, m.y);
+      ctx.fillStyle = `rgba(${rgb},${0.55 * a})`;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + m.side * 3, size, size * 0.56, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/**
  * 固定の tick（ロジック）と可変の描画をつなぐループ。step() はロジックを1tick進め、draw(alpha, dt, now) を毎フレーム呼ぶ。
  * タブが裏に回って戻った時に tick を溜め込みすぎない（最大 maxCatchUp tick）
  */

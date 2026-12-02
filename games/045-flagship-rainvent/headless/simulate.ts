@@ -1552,6 +1552,11 @@ interface RunResult {
   rainSlowTicks?: number;
   rainDigSlowTicks?: number;
   rainOreValue?: number;
+  rainOrePieces?: number;
+  wallMissPlunder?: number;
+  wallKeptPlunder?: number;
+  wallMissRazed?: number;
+  wallKeptRazed?: number;
   rainReturns?: number;
   rainDeparts?: number;
   unbeamRefunded?: number;
@@ -1825,6 +1830,11 @@ function runOne(seed: number, strategy: string, maxTicks: number): RunResult {
           rainSlowTicks: s.metrics.rainSlowTicks,
           rainDigSlowTicks: s.metrics.rainDigSlowTicks,
           rainOreValue: s.metrics.rainOreValue,
+          rainOrePieces: s.metrics.rainOrePieces,
+          wallMissPlunder: s.metrics.wallMissPlunder,
+          wallKeptPlunder: s.metrics.wallKeptPlunder,
+          wallMissRazed: s.metrics.wallMissRazed,
+          wallKeptRazed: s.metrics.wallKeptRazed,
           rainReturns: bot.rainReturns,
           rainDeparts: bot.rainDeparts,
         }
