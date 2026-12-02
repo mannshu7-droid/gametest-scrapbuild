@@ -719,6 +719,11 @@ function rainCoverPair(s: GameState, towers: Turret[]): { pair: [Turret, Turret]
 }
 /** 045: 雨の道を読む（予報を見て雨の無いレーンから出る・雨が降り出す前に帰る）。`--noRainRead` で読まない */
 let RAIN_READ = true;
+/**
+ * 045 2回目: 雨の道の読み方（`--rainRead full|lane|wet`）。full＝v0.1.0（雨の無いレーンから出る＋降り出す前に帰る）、
+ * lane＝帰らずにレーンだけ選ぶ（雨の無いレーンから出る）、wet＝雨の帯の鉱石が高い時に次の夜の雨のレーンから出て、帰らない
+ */
+let RAIN_MODE: 'full' | 'lane' | 'wet' = 'wet';
 /** 045: 雨で帰るのは積荷が容量×これ以上の時だけ（`--rainRetCargo`、0＝積荷があれば帰る） */
 let RAIN_RET_CARGO = 0;
 /** 045: 帰りの見積もり（拠点までの距離×RAIN_RET_MULT＋RAIN_RET_PAD tick）が雨の降り出しまでの tick 以上なら帰る */
@@ -729,7 +734,7 @@ function rainZoneOf(y: number): number {
 }
 /** 045: 今のレーンに雨が降る（降っている・予報がある）なら、降り出す前に帰る */
 function rainReturnNow(s: GameState): boolean {
-  if (!RAIN_READ || s.weather <= 0 || s.phase !== 'day') return false;
+  if (!RAIN_READ || RAIN_MODE !== 'full' || s.weather <= 0 || s.phase !== 'day') return false;
   const p = s.player;
   if (p.cargoUnits <= 0 || p.cargoUnits < p.maxCapacity * RAIN_RET_CARGO) return false;
   const z = rainZoneOf(p.y);
@@ -742,11 +747,13 @@ function rainReturnNow(s: GameState): boolean {
 function rainDepartDir(s: GameState): Dir | null {
   if (!RAIN_READ || s.weather <= 0 || s.phase !== 'day') return null;
   const wet = new Set([...(s.nextRain ?? []), ...(s.rainFalling ?? [])]);
-  if (!wet.size || !wet.has(rainZoneOf(s.player.y))) return null;
+  // wet: 雨のレーンを目指す（今いるレーンが雨なら動かない）
+  const want = RAIN_MODE === 'wet';
+  if (!wet.size || wet.has(rainZoneOf(s.player.y)) === want) return null;
   let best: Dir | null = null;
   let bestD = Infinity;
   for (let y = 0; y < LANE_COUNT; y++) {
-    if (wet.has(rainZoneOf(y))) continue;
+    if (wet.has(rainZoneOf(y)) !== want) continue;
     const d = Math.abs(y - s.player.y);
     if (d < bestD) {
       bestD = d;
@@ -1543,6 +1550,8 @@ interface RunResult {
   rainBreaks?: number;
   rainLost?: number;
   rainSlowTicks?: number;
+  rainDigSlowTicks?: number;
+  rainOreValue?: number;
   rainReturns?: number;
   rainDeparts?: number;
   unbeamRefunded?: number;
@@ -1814,6 +1823,8 @@ function runOne(seed: number, strategy: string, maxTicks: number): RunResult {
           rainBreaks: s.metrics.rainBreaks,
           rainLost: s.metrics.rainLost,
           rainSlowTicks: s.metrics.rainSlowTicks,
+          rainDigSlowTicks: s.metrics.rainDigSlowTicks,
+          rainOreValue: s.metrics.rainOreValue,
           rainReturns: bot.rainReturns,
           rainDeparts: bot.rainDeparts,
         }
@@ -1981,6 +1992,11 @@ NO_UNBEAM = args.includes('--noUnbeam');
   else if (w !== undefined) throw new Error(`unknown --weather: ${w}`);
 }
 RAIN_READ = !args.includes('--noRainRead');
+{
+  const m = argVal('rainRead') ?? 'wet';
+  if (m !== 'full' && m !== 'lane' && m !== 'wet') throw new Error(`unknown --rainRead: ${m}`);
+  RAIN_MODE = m;
+}
 RAIN_RET_CARGO = Number(argVal('rainRetCargo') ?? RAIN_RET_CARGO);
 RAIN_COVER_MIN = Number(argVal('rainCover') ?? RAIN_COVER_MIN);
 UNBEAM_GATE = args.includes('--unbeamGate') && (PRESET === null || PRESET === '043');
@@ -2163,6 +2179,8 @@ function cellSummary(label: string, names: string[], all: Record<string, RunResu
         chose: f((r) => r.choseNights ?? 0, 2),
         both: f((r) => r.bothNights ?? 0, 2),
         rainSlow: f((r) => r.rainSlowTicks ?? 0, 0),
+        rainDigSlow: f((r) => r.rainDigSlowTicks ?? 0, 0),
+        rainOre: f((r) => r.rainOreValue ?? 0, 0),
         rainRet: f((r) => r.rainReturns ?? 0, 2),
         rainDep: f((r) => r.rainDeparts ?? 0, 1),
       };

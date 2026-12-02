@@ -565,6 +565,12 @@ export const TUNE = {
   rainRoadLead: 600,
   /** 045: 雨の降るレーンで積荷を抱えて床を歩くと、1マスに rainMoveTicks tick かかる（走れない）。1＝遅くならない。v0.1.0 の選別で 2→3 */
   rainMoveTicks: 3,
+  /** 045 2回目（v1重大#2の候補）: 1＝拠点圏の中は雨でも歩く速さが落ちない（屋根の下）。0で v0.1.0。v0.2.0 の選別（20シード×4案）で 1 */
+  rainHomeFree: 1,
+  /** 045 2回目（v1重大#1の候補(a)）: 雨の降るレーンのタイルを掘ると、掘る1手に rainDigTicks tick かかる。1＝遅くならない（v0.1.0）。v0.2.0 で 3 */
+  rainDigTicks: 3,
+  /** 045 2回目（v1重大#1の候補(b)）: 雨の降るレーンで掘った鉱石・割れ目の売値に ×(1+rainOreBonus)（濡れた鉱脈）。0で v0.1.0。v0.2.0 で 0.5 */
+  rainOreBonus: 0.5,
 };
 /** 045新規: `--preset 043`（043-flagship-shiftvent v0.3.0 と同じ規則＝雨なし） */
 export const PRESET_043: Partial<typeof TUNE> = {
@@ -1381,6 +1387,8 @@ export class Game {
   private unbeamedBases = new Set<number>();
   /** 045: 雨のレーンで歩いた手数（rainMoveTicks に届くと1マス進む） */
   private rainMud = 0;
+  /** 045 2回目: 雨のレーンで掘った手数（rainDigTicks に届くと掘りが1進む） */
+  private rainDigMud = 0;
   private lastRescueCargoLost = 0;
   private lastRescueFee = 0;
   /** このtickに掘削を進めたか（026新規、回廊で揺れが下がるのは掘らずにいる時だけ） */
@@ -1550,6 +1558,8 @@ export class Game {
     rainBreaks: 0,
     rainLost: 0,
     rainSlowTicks: 0,
+    rainDigSlowTicks: 0,
+    rainOreValue: 0,
     raidLowFreeHits: 0,
     unbeams: 0,
     unbeamBeams: 0,
@@ -2092,6 +2102,12 @@ export class Game {
       const up = TUNE.glowMode > 0 ? value * this.glowUp() : value * tremorBonusOf(Math.min(p.carryLeft, p.tremor)) * TUNE.riftGlow;
       if (p.cargoUnits < this.maxCapacity()) this.metrics.carryEarned += up;
       value = Math.round(value + up);
+    }
+    // 045 2回目: 雨の降るレーンの割れ目も売値が上がる
+    if (TUNE.rainOreBonus > 0 && p.cargoUnits < this.maxCapacity() && this.rainFalling().includes(rainZoneOfLane(y))) {
+      const wet = Math.round(value * TUNE.rainOreBonus);
+      this.metrics.rainOreValue += wet;
+      value += wet;
     }
     if (p.cargoUnits < this.maxCapacity()) {
       p.cargoUnits++;
@@ -3990,7 +4006,7 @@ export class Game {
 
     if (t === TILE.FLOOR) {
       // 045: 雨の降るレーンで積荷を抱えて歩くと、1マスに rainMoveTicks tick かかる（走れない）
-      if (TUNE.rainMoveTicks > 1 && this.player.cargoUnits > 0 && this.rainFalling().includes(rainZoneOfLane(this.player.y))) {
+      if (TUNE.rainMoveTicks > 1 && this.player.cargoUnits > 0 && this.rainFalling().includes(rainZoneOfLane(this.player.y)) && !(TUNE.rainHomeFree > 0 && this.inBaseRadius(this.player.x))) {
         this.rainMud++;
         if (this.rainMud < TUNE.rainMoveTicks) {
           this.metrics.rainSlowTicks++;
@@ -4043,6 +4059,15 @@ export class Game {
       const remaining = saved !== undefined ? Math.min(saved, total) : total;
       this.player.digging = { x: targetX, y: targetY, remaining, total };
     }
+    // 045 2回目: 雨の降るレーンを掘ると、掘る1手に rainDigTicks tick かかる
+    if (TUNE.rainDigTicks > 1 && this.rainFalling().includes(rainZoneOfLane(targetY))) {
+      this.rainDigMud++;
+      if (this.rainDigMud < TUNE.rainDigTicks) {
+        this.metrics.rainDigSlowTicks++;
+        return;
+      }
+      this.rainDigMud = 0;
+    }
     this.spendDig();
     this.player.digging.remaining--;
     if (this.player.digging.remaining <= 0) {
@@ -4090,7 +4115,10 @@ export class Game {
           this.metrics.tremorBonusValue += v - base;
           this.player.cargoValue += v;
         } else {
-          this.player.cargoValue += base;
+          // 045 2回目: 雨の降るレーンの鉱石は売値が上がる（濡れた鉱脈）
+          const wet = TUNE.rainOreBonus > 0 && this.rainFalling().includes(rainZoneOfLane(y)) ? Math.round(base * TUNE.rainOreBonus) : 0;
+          this.metrics.rainOreValue += wet;
+          this.player.cargoValue += base + wet;
         }
         this.metrics.oreMined++;
         // 018新規: 共鳴チャージへの蓄積（鉱石階層に比例。chargeLv=0ならmaxChargeが0のためclampで常に0のまま）
@@ -4893,6 +4921,9 @@ export class Game {
         rainCheck: TUNE.rainCheck,
         rainRoadLead: TUNE.rainRoadLead,
         rainMoveTicks: TUNE.rainMoveTicks,
+        rainHomeFree: TUNE.rainHomeFree,
+        rainDigTicks: TUNE.rainDigTicks,
+        rainOreBonus: TUNE.rainOreBonus,
       },
       sideMode: TUNE.sideMode,
       side: this.phase === 'night' ? sideAt(this.seed, this.metrics.nightsSurvived) : this.metrics.nightsSurvived > 0 ? sideAt(this.seed, this.metrics.nightsSurvived - 1) : -1,
