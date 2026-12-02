@@ -7,7 +7,8 @@
 
 ```
 docs/            仕組みのドキュメント（workflow.md, ai-interface.md, routine.md）
-templates/       仕様書・レビューのテンプレート、render/sprites.ts（共通の絵: 人・敵・土・石・鉱石・建物・凡例）
+templates/       仕様書・レビューのテンプレート、render/sprites.ts（共通の絵: 人・敵・土・石・鉱石・建物・凡例・アニメ）、
+                 render/juice.ts（共通の手触り: 補間・粒子・数字のポップ・揺れ・明かり・描画ループ）
 personas/        AIゲーマーのペルソナ定義（pNN-name.md）。実在プレイヤーの分析から作る
 specs/NNN-*/     ゲームごとの仕様書（連番）
 games/NNN-*/     ゲーム実装（specs と同じ連番・名前）。索引は games/README.md
@@ -42,6 +43,9 @@ mobile/          スマホ確認用のページ（mobile/NNN-*.html、ボット�
 - **AI Play Interface (AIP)**: 全ゲームは `window.__AIP__` を公開する。契約は docs/ai-interface.md 参照
 - **見た目の最低限**: 自分・敵・地形（土／石／鉱石）・建物をドット（単色の円や四角）だけで描かない。`templates/render/sprites.ts` を
   `src/render/` にコピーして人の形・怪物・土や石のタイルで描き、凡例を出す（レビューする人が何が何かを見分けられること）
+- **見た目・操作感・アニメーション（2026-12-02、最大限こだわる）**: `templates/render/juice.ts` も `src/render/` にコピーし、
+  描画は requestAnimationFrame（`startLoop`）でロジックの tick（10tps）と分ける。位置の補間・歩き/振り/被弾のアニメ・粒子・数字のポップ・
+  画面の揺れ・夜の明かり・節目の帯の文字を入れる。毎回1段ずつ良くし、良くした部品は templates へ戻す（詳細は docs/routine.md の該当節）
 - 将来のiPad/Android移植は Capacitor 前提。タッチ入力は移植時に `src/render/` へ追加する（core は触らない）
 
 ## よく使うコマンド（各 games/NNN-*/ 内で）

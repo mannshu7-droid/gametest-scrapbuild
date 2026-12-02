@@ -35,6 +35,8 @@ const BUY_KEYS: Record<string, ShopItemId> = {
  */
 export class Input {
   private pressed = new Set<string>();
+  /** 2026-12-02 操作感: 次の tick までに押して離したキーも1回は効かせる（10tps の間の短いタップを落とさない） */
+  private tapped = new Set<string>();
   private queued: string[] = [];
   private facing: Dir = 'right';
   /** 次のバリケード/タレット設置で使う建材ロットのindex（020新規） */
@@ -53,6 +55,7 @@ export class Input {
         e.preventDefault();
       }
       this.pressed.add(k);
+      this.tapped.add(k);
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
     });
     window.addEventListener('keyup', (e) => this.pressed.delete(e.key.toLowerCase()));
@@ -60,6 +63,13 @@ export class Input {
 
   /** このティックで実行するアクションを返す */
   poll(): Action {
+    const held = this.pressed;
+    const down = (k: string) => held.has(k) || this.tapped.has(k);
+    const act = this.pollInner(down);
+    this.tapped.clear();
+    return act;
+  }
+  private pollInner(down: (k: string) => boolean): Action {
     const single = this.queued.shift();
     if (single === ' ') return { type: 'attack' };
     if (single === 'r') return { type: 'dash', dir: this.facing };
@@ -73,27 +83,27 @@ export class Input {
 
     // 024新規: H長押し=向いている方向のタレットを積み増す、G長押し=向いている方向のタレットから梁を架ける
     // （作業は毎tickアクションを送り続ける必要があるため、単発キューではなく押下状態で判定する）
-    if (this.pressed.has('h')) return { type: 'raise', dir: this.facing };
-    if (this.pressed.has('g')) return { type: 'beam', dir: this.facing };
+    if (down('h')) return { type: 'raise', dir: this.facing };
+    if (down('g')) return { type: 'beam', dir: this.facing };
     // 043 2回目（v1軽微#8）: U長押し=向いている方向の塔に架かる梁の組を外す（足場は残り、柵だけが外れる）
-    if (this.pressed.has('u')) return { type: 'unbeam', dir: this.facing };
+    if (down('u')) return { type: 'unbeam', dir: this.facing };
     // 032新規: K長押し=今いるマスに支柱を建てる（毎tick送り続ける作業）
-    if (this.pressed.has('k')) return { type: 'prop' };
+    if (down('k')) return { type: 'prop' };
     // 036新規: Shiftを押しながら移動すると走る（効くかどうかはcoreが決める: 固めた坑道の上で揺れが上限未満の時だけ）
-    const run = this.pressed.has('shift');
-    if (this.pressed.has('w') || this.pressed.has('arrowup')) {
+    const run = down('shift');
+    if (down('w') || down('arrowup')) {
       this.facing = 'up';
       return { type: 'move', dir: 'up', run };
     }
-    if (this.pressed.has('s') || this.pressed.has('arrowdown')) {
+    if (down('s') || down('arrowdown')) {
       this.facing = 'down';
       return { type: 'move', dir: 'down', run };
     }
-    if (this.pressed.has('a') || this.pressed.has('arrowleft')) {
+    if (down('a') || down('arrowleft')) {
       this.facing = 'left';
       return { type: 'move', dir: 'left', run };
     }
-    if (this.pressed.has('d') || this.pressed.has('arrowright')) {
+    if (down('d') || down('arrowright')) {
       this.facing = 'right';
       return { type: 'move', dir: 'right', run };
     }

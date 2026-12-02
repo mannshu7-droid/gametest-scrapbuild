@@ -2,6 +2,7 @@ import { Game, TUNE, PRESET_043, PRESET_026, PRESET_028, PRESET_030, PRESET_032,
 import { Renderer } from './render/renderer';
 import { Input } from './render/input';
 import { createAIP } from './aip';
+import { startLoop } from './render/juice';
 
 const TICK_MS = 100; // 10 tps
 
@@ -56,12 +57,10 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-setInterval(() => {
-  if (aiControlled) return; // AIPが step() で進める
-  const state = game.getState();
-  if (!state.over) game.step(input.poll());
-  // 3回目: 救助の手当て（朝まで）はcoreが同じstepの中で飛ばす（rescueSkip）。v2の×12早送りは不要になった
-  renderer.draw(game.getState(), input.selectedLot);
-}, TICK_MS);
-
-renderer.draw(game.getState(), input.selectedLot);
+// 2026-12-02: ロジックは 10tps のまま、描画は毎フレーム（補間・粒子・揺れ・明かり）。AIP が操っている間はロジックを進めない
+startLoop({
+  tickMs: TICK_MS,
+  paused: () => aiControlled || game.over,
+  step: () => game.step(input.poll()),
+  draw: (_dt, now) => renderer.draw(game.getState(), input.selectedLot, now),
+});

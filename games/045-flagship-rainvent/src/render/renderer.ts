@@ -1,6 +1,7 @@
 import { DAY_LENGTH, FIELD_WIDTH, LANE_COUNT, LENGTH, NIGHT_LENGTH, TUNE } from '../core/game';
 import { TILE, type GameState } from '../core/types';
 import * as SP from './sprites';
+import * as JU from './juice';
 
 // 2026-11-24: 28→40px（人・敵・土・石が見分けられる大きさ）。絵は sprites.ts（templates/render/sprites.ts のコピー）
 const TILE_PX = 40;
@@ -227,6 +228,19 @@ export class Renderer {
   /** 2026-11-24: プレイヤーの向き（最後に動いた向き） */
   private face = 1;
   private lastPx = 0;
+  // 2026-12-02 手触り（描画だけ。core は触らない）: 補間・粒子・数字のポップ・揺れ・フラッシュ・明かり・なめらかなカメラ
+  private interp = new JU.Interp(100);
+  private parts = new JU.Particles(1000);
+  private floats = new JU.Floaters();
+  private shake = new JU.Shake();
+  private flash = new JU.Flash();
+  private light = new JU.Light();
+  private cam = new JU.SmoothValue(9, 6);
+  private prev: GameState | null = null;
+  private swingAt = -1e9;
+  private hurtAt = -1e9;
+  private banner: { text: string; sub: string; color: string; at: number } | null = null;
+  private lastNow = 0;
 
   /** バリケード/タレットの品質・連携表示（020新規）。品質は左下の小さな四角の色、連携中はシアンの枠 */
   private drawObstacleMarks(sx: number, sy: number, quality: number, linked: boolean, shielded = false): void {
@@ -312,10 +326,26 @@ export class Renderer {
     return '#bdc3c7';
   }
 
-  draw(s: GameState, selectedLot = 0): void {
+  /**
+   * 2026-12-02: 毎フレーム呼ぶ（requestAnimationFrame）。now は performance.now()。
+   * tick が進んだフレームで前の state と比べて出来事（掘った・当てた・倒した・稼いだ・崩れた）を拾い、粒子・数字・揺れを出す
+   */
+  draw(s: GameState, selectedLot = 0, now = performance.now()): void {
     const ctx = this.ctx;
     const viewH = LANE_COUNT * TILE_PX;
-    const camLeft = Math.max(0, Math.min(LENGTH - VIEW_W, s.player.x - Math.floor(VIEW_W / 3)));
+    const dt = this.lastNow ? Math.min(0.1, (now - this.lastNow) / 1000) : 0;
+    this.lastNow = now;
+    if (!this.prev || this.prev.tick !== s.tick) {
+      this.detectEvents(this.prev, s, now);
+      this.prev = s;
+    }
+    this.parts.update(dt);
+    this.floats.update(dt);
+    this.shake.update(dt);
+    const pPos = this.interp.get('player', s.player.x, s.player.y, now);
+    const camTarget = Math.max(0, Math.min(LENGTH - VIEW_W, pPos.x - Math.floor(VIEW_W / 3)));
+    const camLeft = this.cam.update(camTarget, dt);
+    const camC0 = Math.floor(camLeft);
 
     // 昼夜フェーズバー（画面最上部。残りtickの割合を表示し、夜警告時は点滅）
     const phaseTotal = s.phase === 'day' ? DAY_LENGTH : NIGHT_LENGTH;
@@ -327,10 +357,18 @@ export class Renderer {
     ctx.fillRect(0, 0, VIEW_W * TILE_PX * phaseRatio, PHASE_BAR_PX);
 
     const fieldTop = PHASE_BAR_PX;
+    // 2026-12-02: 盤面だけを切り抜き、画面の揺れをかける（HUD は揺らさない）
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, fieldTop, VIEW_W * TILE_PX, viewH);
+    ctx.clip();
+    const sh = this.shake.offset(now, 9);
+    ctx.translate(sh.x, sh.y);
 
     // タイル（未採掘の地形）
-    for (let col = 0; col < VIEW_W; col++) {
-      const x = camLeft + col;
+    for (let i = 0; i <= VIEW_W; i++) {
+      const x = camC0 + i;
+      const col = x - camLeft;
       if (x >= LENGTH) continue;
       for (let y = 0; y < LANE_COUNT; y++) {
         const t = s.map.tiles[x * LANE_COUNT + y];
@@ -583,10 +621,13 @@ export class Renderer {
     }
 
     // 敵（夜間レイダーは赤い外枠で通常の前線敵と区別する）
+    this.interp.keep(['player', ...s.enemies.map((e) => `e${e.id}`)]);
     for (const e of s.enemies) {
-      const sx = (e.x - camLeft) * TILE_PX;
+      const ep = this.interp.get(`e${e.id}`, e.x, e.y, now);
+      const sx = (ep.x - camLeft) * TILE_PX;
       if (sx < -TILE_PX || sx > VIEW_W * TILE_PX) continue;
-      const sy = fieldTop + e.y * TILE_PX;
+      const sy = fieldTop + ep.y * TILE_PX;
+      SP.drawShadow(ctx, sx + TILE_PX / 2, sy + TILE_PX * 0.93, TILE_PX * (e.type === 'brute' ? 0.8 : 0.6));
       if (e.isRaider) {
         // 夜のレイダーは赤い光の輪
         ctx.fillStyle = 'rgba(231,76,60,0.35)';
@@ -594,7 +635,17 @@ export class Renderer {
         ctx.arc(sx + TILE_PX / 2, sy + TILE_PX / 2, TILE_PX * 0.55, 0, Math.PI * 2);
         ctx.fill();
       }
-      SP.drawEnemy(ctx, sx + TILE_PX / 2, sy + TILE_PX * 0.48, TILE_PX * 0.92, ENEMY_SHAPE[e.type] ?? 'grunt', ENEMY_COLOR[e.type] ?? '#999', e.x > s.player.x ? -1 : 1);
+      {
+        const wm = Math.max(1, e.windupMax ?? 1);
+        const atkK = JU.clamp01(1 - (now - (this.enemyHitAt.get(e.id) ?? -1e9)) / 180);
+        SP.drawEnemy(ctx, sx + TILE_PX / 2, sy + TILE_PX * 0.48, TILE_PX * 0.92, ENEMY_SHAPE[e.type] ?? 'grunt', ENEMY_COLOR[e.type] ?? '#999', e.x > s.player.x ? -1 : 1, {
+          bob: ep.moving ? ep.walk : ((now / 900 + e.id * 0.37) % 1) * 0.35,
+          flash: this.flash.level(`e${e.id}`, now, 140),
+          lunge: atkK,
+          windup: (e.windup ?? 0) > 0 ? 1 - (e.windup ?? 0) / wm : 0,
+          squash: (e.stun ?? 0) > 0 ? -0.15 : 0,
+        });
+      }
       // 041: 梁の柵で止められて梁を叩いているレイダーは橙の輪
       if (e.heldBy !== undefined) {
         ctx.strokeStyle = '#ff9f1a';
@@ -665,15 +716,30 @@ export class Renderer {
       ctx.fillText('空振り', sx - 4, sy);
     }
     // プレイヤー
-    const psx = (s.player.x - camLeft) * TILE_PX;
-    const psy = fieldTop + s.player.y * TILE_PX;
+    const psx = (pPos.x - camLeft) * TILE_PX;
+    const psy = fieldTop + pPos.y * TILE_PX;
     // 2026-11-24: プレイヤーは人の形（黄色いヘルメット・青い服・つるはし）。ダッシュ可能な時は黄色い光
+    // 2026-12-02: 補間した位置で歩き、掘る・叩く時はつるはしを振る、被弾で白く光り目が「><」
     if (s.player.x !== this.lastPx) this.face = s.player.x > this.lastPx ? 1 : -1;
     this.lastPx = s.player.x;
+    if (s.player.digging) this.face = s.player.digging.x > s.player.x ? 1 : s.player.digging.x < s.player.x ? -1 : this.face;
+    const digging = !!s.player.digging || !!s.player.towerWork;
+    const swingK = (now - this.swingAt) / 260;
+    const swing = swingK >= 0 && swingK < 1 ? swingK : digging ? (now / 320) % 1 : 0;
+    SP.drawShadow(ctx, psx + TILE_PX / 2, psy + TILE_PX * 0.95, TILE_PX * 0.6);
     SP.drawPlayer(ctx, psx + TILE_PX / 2, psy + TILE_PX * 0.5, TILE_PX * 0.95, {
       face: this.face,
       glow: s.player.dashCd === 0 ? 'rgba(241,196,15,0.28)' : 'rgba(255,255,255,0.12)',
+      walk: pPos.moving ? pPos.walk : 0,
+      swing,
+      flash: this.flash.level('player', now, 160),
+      squash: swing > 0.6 && swing < 0.8 ? -0.08 : 0,
+      idle: now,
     });
+    // 雨の道で積荷が重い時は足元に水しぶき
+    if (pPos.moving && s.player.cargoUnits > 0 && (s.rainFalling ?? []).some((z) => s.rainLanes[z][0] <= s.player.y && s.player.y <= s.rainLanes[z][1]) && JU.fxRand() < 0.5) {
+      this.parts.emit((pPos.x + 0.5) * TILE_PX, (s.player.y + 0.95) * TILE_PX, { count: 2, colors: ['#9cc8ff', '#d9ecff'], speed: [30, 80], angle: -Math.PI / 2, spread: 1.1, life: [0.2, 0.4], size: [1.5, 2.5], gravity: 500, shape: 'circle' });
+    }
     // 028: 踏ん張りの発動中は青い輪と残り秒数
     if (s.player.gritTicks > 0) {
       ctx.strokeStyle = '#4da6ff';
@@ -687,10 +753,56 @@ export class Renderer {
       ctx.fillText(`踏ん張り ${(s.player.gritTicks / 10).toFixed(1)}s`, psx - 10, psy - 4);
     }
 
-    // 夜間は視界全体をわずかに青暗くティントする
-    if (s.phase === 'night') {
-      ctx.fillStyle = 'rgba(10,10,40,0.28)';
+    // 2026-12-02: 粒子（破片・火花・雨粒）と数字のポップ。ワールド座標 → 画面（camLeft と盤面の上端）
+    this.drawRainParticles(s, camLeft, dt);
+    this.parts.draw(ctx, camLeft * TILE_PX, -fieldTop);
+
+    // 2026-12-02: 夜と夕暮れの暗さ。自分のランプ・拠点・塔のまわりだけ明るい（夜間の青暗いティントの置き換え）
+    {
+      const dusk = s.phase === 'day' && s.phaseTicksLeft < 300 ? (300 - s.phaseTicksLeft) / 300 : 0;
+      const dawn = s.phase === 'night' && s.phaseTicksLeft < 80 ? s.phaseTicksLeft / 80 : 1;
+      const dark = s.phase === 'night' ? 0.62 * dawn + 0.1 : dusk * 0.35;
+      const rainDim = (s.rainFalling ?? []).length ? 0.06 : 0;
+      const spots: JU.LightSpot[] = [{ x: psx + TILE_PX / 2, y: psy + TILE_PX * 0.3 - fieldTop, r: TILE_PX * 2.8, flicker: 0.04 }];
+      for (const b of s.bases) spots.push({ x: (b.x + 0.5 - camLeft) * TILE_PX, y: viewH * 0.55, r: TILE_PX * (b.isHome ? 4.2 : 3.2), power: 0.9, flicker: 0.08 });
+      for (const t of s.turrets) if (t.height > 0) spots.push({ x: (t.x + 0.5 - camLeft) * TILE_PX, y: (t.y + 0.3) * TILE_PX, r: TILE_PX * (1.2 + t.height * 0.12), power: 0.75, flicker: 0.12 });
+      this.light.draw(ctx, 0, fieldTop, VIEW_W * TILE_PX, viewH, Math.min(0.85, dark + rainDim), '#070a1e', spots, now);
+    }
+    // 数字のポップは暗さの上に（夜でも読める）
+    this.floats.draw(ctx, camLeft * TILE_PX, -fieldTop);
+    // 被弾した瞬間は盤面の縁が赤く
+    const hurtK = 1 - (now - this.hurtAt) / 350;
+    if (hurtK > 0) {
+      const g = ctx.createRadialGradient(VIEW_W * TILE_PX / 2, fieldTop + viewH / 2, viewH * 0.4, VIEW_W * TILE_PX / 2, fieldTop + viewH / 2, VIEW_W * TILE_PX * 0.6);
+      g.addColorStop(0, 'rgba(255,0,0,0)');
+      g.addColorStop(1, `rgba(255,30,30,${0.45 * hurtK})`);
+      ctx.fillStyle = g;
       ctx.fillRect(0, fieldTop, VIEW_W * TILE_PX, viewH);
+    }
+    ctx.restore();
+    // 日暮れ・夜明けの帯（盤面の真ん中に大きく、弾んで出て消える）
+    if (this.banner) {
+      const k = (now - this.banner.at) / 1800;
+      if (k >= 1) this.banner = null;
+      else {
+        const a = k < 0.15 ? JU.easeOutBack(k / 0.15) : 1;
+        ctx.save();
+        ctx.globalAlpha = k > 0.75 ? 1 - (k - 0.75) / 0.25 : 1;
+        const cy = fieldTop + viewH / 2;
+        ctx.fillStyle = 'rgba(0,0,0,0.55)';
+        ctx.fillRect(0, cy - 30 * a, VIEW_W * TILE_PX, 60 * a);
+        ctx.textAlign = 'center';
+        ctx.font = `bold ${Math.round(30 * a)}px sans-serif`;
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = '#000';
+        ctx.strokeText(this.banner.text, VIEW_W * TILE_PX / 2, cy + 4);
+        ctx.fillStyle = this.banner.color;
+        ctx.fillText(this.banner.text, VIEW_W * TILE_PX / 2, cy + 4);
+        ctx.font = '13px sans-serif';
+        ctx.fillStyle = '#ddd';
+        ctx.fillText(this.banner.sub, VIEW_W * TILE_PX / 2, cy + 22);
+        ctx.restore();
+      }
     }
 
     // 3回目（v2中#1）: 救助は待たせずに夜明けまで飛ばすので、その間に起きたことを6秒だけ報告する
@@ -834,6 +946,138 @@ export class Renderer {
   }
 
   /** 幅に収まるまでフォントを小さくして描く（狭い画面で見出しの右端が欠けないように。029-final軽微#2） */
+  private enemyHitAt = new Map<number, number>();
+  /** 2026-12-02: 前の tick の state と比べて出来事を拾い、粒子・数字・揺れ・フラッシュを出す（描画だけ） */
+  private detectEvents(a: GameState | null, b: GameState, now: number): void {
+    if (!a || b.tick < a.tick || b.tick - a.tick > 50) return;
+    const T = TILE_PX;
+    const p = b.player;
+    // 掘った: 土・石・鉱石のマスが床になった
+    for (let i = 0; i < b.map.tiles.length; i++) {
+      const was = a.map.tiles[i];
+      if (was === b.map.tiles[i] || b.map.tiles[i] !== TILE.FLOOR || was === TILE.UNSCANNED) continue;
+      const x = Math.floor(i / LANE_COUNT);
+      const y = i % LANE_COUNT;
+      const ore = was === TILE.ORE_COPPER || was === TILE.ORE_IRON || was === TILE.ORE_GOLD;
+      const col = TILE_COLOR[was] ?? '#777';
+      this.parts.emit((x + 0.5) * T, (y + 0.5) * T, { count: ore ? 16 : 10, colors: [col, SP.shade(col.startsWith('#') ? col : '#777777', -0.3), '#2b2118'], speed: [60, 190], life: [0.35, 0.8], size: [2.5, 5], floor: (y + 0.95) * T, jitter: T * 0.25 });
+      this.parts.emit((x + 0.5) * T, (y + 0.7) * T, { count: 4, colors: ['#8b7a66'], speed: [10, 40], life: [0.5, 0.9], size: [5, 9], gravity: -30, shape: 'smoke' });
+      if (ore) {
+        this.parts.emit((x + 0.5) * T, (y + 0.5) * T, { count: 10, colors: ['#fff6c0', col], speed: [80, 220], life: [0.25, 0.5], size: [2, 3], gravity: 150, shape: 'spark' });
+        this.floats.add((x + 0.5) * T, (y + 0.2) * T, '鉱石!', '#ffe680', 13, 0.7);
+      }
+      this.shake.add(ore ? 0.12 : 0.06);
+      if (Math.abs(x - p.x) <= 1 && Math.abs(y - p.y) <= 1) this.swingAt = now;
+    }
+    // 敵: 当てた（体力が減った）・倒した（消えた）
+    const before = new Map(a.enemies.map((e) => [e.id, e]));
+    const after = new Set(b.enemies.map((e) => e.id));
+    for (const e of b.enemies) {
+      const o = before.get(e.id);
+      if (o && e.hp < o.hp) {
+        this.flash.hit(`e${e.id}`, now, 140);
+        this.floats.add((e.x + 0.5) * T, e.y * T, `${Math.round(o.hp - e.hp)}`, '#ffffff', 15);
+        this.parts.emit((e.x + 0.5) * T, (e.y + 0.5) * T, { count: 7, colors: ['#fff3c4', '#ffd166'], speed: [90, 240], life: [0.15, 0.35], size: [1.5, 2.5], gravity: 0, shape: 'spark' });
+        if (Math.abs(e.x - p.x) <= 1 && Math.abs(e.y - p.y) <= 1) {
+          this.swingAt = now;
+          this.shake.add(0.08);
+        }
+      }
+      // 敵の攻撃の瞬間（攻撃の待ちが満タンに戻った）で前へ突き出す
+      if (o && (e.atkCd ?? 0) > (o.atkCd ?? 0)) this.enemyHitAt.set(e.id, now);
+    }
+    for (const o of a.enemies) {
+      if (after.has(o.id)) continue;
+      const col = ENEMY_COLOR[o.type] ?? '#999';
+      const cx = (o.x + 0.5) * T;
+      const cy = (o.y + 0.5) * T;
+      if (b.phase === a.phase || b.phase === 'night') {
+        this.parts.emit(cx, cy, { count: 22, colors: [col, '#ffffff', SP.shade(col, -0.4)], speed: [80, 260], life: [0.35, 0.8], size: [3, 6], floor: (o.y + 0.95) * T });
+        this.parts.emit(cx, cy, { count: 1, colors: ['#ffffff'], life: [0.35, 0.35], size: [6, 6], gravity: 0, shape: 'ring' });
+        this.floats.add(cx, o.y * T - 6, o.type === 'brute' ? '重兵撃破!' : '撃破', '#ffb347', 16, 1.0);
+        this.shake.add(o.type === 'brute' ? 0.35 : 0.15);
+      } else {
+        this.parts.emit(cx, cy, { count: 6, colors: ['#556'], speed: [10, 40], life: [0.5, 0.9], size: [6, 10], gravity: -40, shape: 'smoke' });
+      }
+    }
+    // 自分: 被弾・稼ぎ
+    if (p.hp < a.player.hp - 0.5) {
+      const d = a.player.hp - p.hp;
+      this.flash.hit('player', now, 160);
+      this.hurtAt = now;
+      this.floats.add((p.x + 0.5) * T, p.y * T, `-${Math.round(d)}`, '#ff6b6b', 16);
+      this.parts.emit((p.x + 0.5) * T, (p.y + 0.5) * T, { count: 8, colors: ['#ff5a5a', '#a01818'], speed: [60, 180], life: [0.25, 0.5], size: [2, 4], floor: (p.y + 0.95) * T });
+      this.shake.add(Math.min(0.5, 0.12 + d / 60));
+    }
+    if (p.money > a.player.money + 4 && p.cargoUnits < a.player.cargoUnits) {
+      const d = p.money - a.player.money;
+      this.floats.add((p.x + 0.5) * T, p.y * T - 8, `+¥${d}`, '#ffd84a', 18, 1.2);
+      this.parts.emit((p.x + 0.5) * T, (p.y + 0.3) * T, { count: Math.min(24, 6 + Math.floor(d / 20)), colors: ['#ffd84a', '#fff2a8', '#e0a800'], speed: [100, 230], angle: -Math.PI / 2, spread: 0.9, life: [0.5, 0.9], size: [3, 4.5], shape: 'circle', floor: (p.y + 0.95) * T });
+    }
+    // 塔: 積んだ・崩れた
+    const tb = new Map(a.turrets.map((t) => [t.id, t]));
+    for (const t of b.turrets) {
+      const o = tb.get(t.id);
+      if (!o) {
+        this.parts.emit((t.x + 0.5) * T, (t.y + 0.9) * T, { count: 10, colors: ['#bba58a'], speed: [30, 90], angle: -Math.PI / 2, spread: 1.4, life: [0.4, 0.8], size: [5, 8], gravity: -20, shape: 'smoke' });
+        continue;
+      }
+      if (t.height > o.height) {
+        this.floats.add((t.x + 0.5) * T, t.y * T, `+${t.height - o.height}段`, '#9fd3ff', 13);
+        this.parts.emit((t.x + 0.5) * T, (t.y + 0.2) * T, { count: 10, colors: ['#9fd3ff', '#ffffff'], speed: [40, 120], life: [0.3, 0.6], size: [1.5, 2.5], gravity: 60, shape: 'spark' });
+      } else if (t.height < o.height) {
+        const lost = o.height - t.height;
+        const rain = (b.metrics.rainLost ?? 0) > (a.metrics.rainLost ?? 0);
+        this.floats.add((t.x + 0.5) * T, t.y * T - 10, `${rain ? '雨で' : ''}崩れた −${lost}段`, rain ? '#f39c12' : '#ff6b6b', 15, 1.4);
+        this.parts.emit((t.x + 0.5) * T, (t.y + 0.2) * T, { count: 12 + lost * 4, colors: ['#8d8d8d', '#6b4a2f', '#bdbdbd'], speed: [60, 200], angle: -Math.PI / 2, spread: 1.6, life: [0.5, 1.1], size: [3, 7], floor: (t.y + 0.95) * T });
+        this.parts.emit((t.x + 0.5) * T, (t.y + 0.8) * T, { count: 8, colors: ['#9a8f80'], speed: [20, 70], life: [0.7, 1.2], size: [8, 14], gravity: -15, shape: 'smoke' });
+        this.shake.add(Math.min(0.7, 0.2 + lost * 0.06));
+      }
+    }
+    if (b.beams.length > a.beams.length) {
+      for (const bm of b.beams) {
+        if (a.beams.some((o) => o.id === bm.id)) continue;
+        const ta = b.turrets.find((t) => t.id === bm.aId);
+        const tb2 = b.turrets.find((t) => t.id === bm.bId);
+        if (!ta || !tb2) continue;
+        for (let k = 0; k <= 4; k++) {
+          const x = (ta.x + (tb2.x - ta.x) * (k / 4) + 0.5) * T;
+          const y = (ta.y + (tb2.y - ta.y) * (k / 4) + 0.3) * T;
+          this.parts.emit(x, y, { count: 3, colors: ['#ffb347', '#fff'], speed: [30, 90], life: [0.3, 0.6], size: [1.5, 2.5], gravity: 80, shape: 'spark' });
+        }
+        this.floats.add(((ta.x + tb2.x) / 2 + 0.5) * T, Math.min(ta.y, tb2.y) * T, `梁${bm.level}`, '#ffb347', 13);
+      }
+    }
+    // 日暮れ・夜明け
+    if (a.phase !== b.phase) {
+      const names = ['北', '真ん中', '南'];
+      if (b.phase === 'night') {
+        const rain = b.rainZones.length ? `${b.rainZones.map((z) => names[z]).join('と')}に雨` : '晴れ';
+        const side = b.side >= 0 ? `${b.side === 0 ? '北' : '南'}から来る` : '';
+        this.banner = { text: '夜が来た', sub: `${side}  ${rain}`, color: '#ff8a7a', at: now };
+        this.shake.add(0.2);
+      } else {
+        this.banner = { text: '夜明け', sub: `夜${b.metrics.nightsSurvived}回生き延びた`, color: '#ffe680', at: now };
+      }
+    }
+  }
+  /** 2026-12-02: 降っている雨を粒で描く（帯の上から斜めに落ち、床で小さく跳ねる） */
+  private drawRainParticles(s: GameState, camLeft: number, dt: number): void {
+    const zones = s.rainFalling ?? [];
+    if (!zones.length || dt <= 0) return;
+    const T = TILE_PX;
+    for (const z of zones) {
+      const [lo, hi] = s.rainLanes[z];
+      const n = Math.round(60 * dt * (hi - lo + 1) * VIEW_W / 10);
+      for (let i = 0; i < n; i++) {
+        const x = (camLeft + JU.fxRand() * (VIEW_W + 2)) * T;
+        const lane = lo + Math.floor(JU.fxRand() * (hi - lo + 1));
+        this.parts.emit(x, lane * T + 2, { count: 1, colors: ['rgba(170,205,255,0.8)'], speed: [380, 460], angle: Math.PI / 2 + 0.25, spread: 0.02, life: [0.08, 0.1], size: [1, 1], gravity: 0, drag: 0, shape: 'drop' });
+        if (JU.fxRand() < 0.25) this.parts.emit(x + T * 0.3, (lane + 0.95) * T, { count: 2, colors: ['rgba(200,225,255,0.8)'], speed: [20, 50], angle: -Math.PI / 2, spread: 0.9, life: [0.12, 0.2], size: [1, 1.5], gravity: 300, shape: 'circle' });
+      }
+    }
+  }
+
   private fitText(text: string, x: number, y: number, maxW: number, size = 12): void {
     const ctx = this.ctx;
     let px = size;
