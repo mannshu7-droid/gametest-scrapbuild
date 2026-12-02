@@ -86,7 +86,7 @@ export function rainLine(s: GameState): string {
   const rules = [
     (r.rainHomeFree ?? 0) > 0 ? '拠点圏は雨でも速い' : '',
     (r.rainDigTicks ?? 1) > 1 ? `雨の帯は掘るのも×${r.rainDigTicks}` : '',
-    (r.rainOreBonus ?? 0) > 0 ? `雨の帯の鉱石+${Math.round((r.rainOreBonus ?? 0) * 100)}%` : '',
+    (r.rainOreBonus ?? 0) > 0 ? `雨の帯の鉱石+${Math.round((r.rainOreBonus ?? 0) * 100)}%${s.rainWetLeft >= 0 ? `(今日あと${s.rainWetLeft}個)` : ''}` : '',
   ].filter(Boolean);
   return `☂ ${rainText(s)}${rules.length ? `  (${rules.join('・')})` : ''}`;
 }
@@ -168,6 +168,17 @@ const LEGEND: SP.LegendItem[] = [
   { label: '土', draw: (c, x, y, s) => SP.tileDirt(c, x, y, s, 1, 2) },
   { label: '石', draw: (c, x, y, s) => SP.tileRock(c, x, y, s, 3, 1) },
   { label: '鉱石', draw: (c, x, y, s) => SP.tileOre(c, x, y, s, 2, 2, '#ffd84a') },
+  {
+    // 045 3回目: 雨の降るレーンの鉱石（濡れた鉱脈＝高く売れる）は青く光る
+    label: '濡れた鉱脈',
+    draw: (c, x, y, s) => {
+      SP.tileOre(c, x, y, s, 2, 2, '#ffd84a');
+      c.strokeStyle = '#8cc8ff';
+      c.lineWidth = 2;
+      c.strokeRect(x + 1, y + 1, s - 2, s - 2);
+      c.lineWidth = 1;
+    },
+  },
   { label: '崩れ', draw: (c, x, y, s) => SP.tileUnstable(c, x, y, s, 1, 1) },
   { label: '柵', draw: (c, x, y, s) => SP.drawBarricade(c, x, y, s) },
   { label: '砲台', draw: (c, x, y, s) => SP.drawTurret(c, x, y, s, -Math.PI / 3) },
@@ -239,6 +250,10 @@ export class Renderer {
   /** 2026-11-24: プレイヤーの向き（最後に動いた向き） */
   private face = 1;
   private lastPx = 0;
+  /** 045 3回目: 雨の帯の泥の足跡（4秒で消える） */
+  private mudPrints = new JU.Footprints(4000, 40, 0.45);
+  /** 045 3回目: 泥の中のつるはしの振りが土を打った回数（振りの周期ごとに泥はねを1回） */
+  private mudBeat = -1;
   // 2026-12-02 手触り（描画だけ。core は触らない）: 補間・粒子・数字のポップ・揺れ・フラッシュ・明かり・なめらかなカメラ
   private interp = new JU.Interp(100);
   private parts = new JU.Particles(1000);
@@ -621,6 +636,42 @@ export class Renderer {
       }
     }
 
+    // 045 3回目: 濡れた鉱脈を掘る前に見せる。雨の降るレーンの鉱石は青く脈打つ光と水滴、昼の予報（次の夜の雨）の帯の鉱石は青い点線の縁
+    {
+      const zonesNow = s.rainFalling ?? [];
+      const zonesNext = s.rainKnown && s.phase === 'day' ? (s.nextRain ?? []).filter((z) => !zonesNow.includes(z)) : [];
+      const zoneOf = (y: number, zs: number[]) => zs.some((z) => s.rainLanes[z][0] <= y && y <= s.rainLanes[z][1]);
+      if (zonesNow.length || zonesNext.length) {
+        const pulse = 0.5 + 0.5 * Math.sin(now / 260);
+        for (let i = 0; i <= VIEW_W; i++) {
+          const x = camC0 + i;
+          if (x >= LENGTH) continue;
+          const sx = (x - camLeft) * TILE_PX;
+          for (let y = 0; y < LANE_COUNT; y++) {
+            const t = s.map.tiles[x * LANE_COUNT + y];
+            if (t !== TILE.ORE_COPPER && t !== TILE.ORE_IRON && t !== TILE.ORE_GOLD) continue;
+            const sy = fieldTop + y * TILE_PX;
+            if (zoneOf(y, zonesNow) && s.rainWetLeft !== 0) {
+              JU.glowFrame(ctx, sx + 2, sy + 2, TILE_PX - 4, TILE_PX - 4, '#8cc8ff', pulse);
+              // 水滴が鉱石の上を伝う
+              const ph = ((now / 900 + (x * 7 + y * 3) * 0.13) % 1);
+              ctx.fillStyle = 'rgba(200,232,255,0.9)';
+              ctx.beginPath();
+              ctx.ellipse(sx + TILE_PX * (0.3 + ((x + y) % 3) * 0.2), sy + TILE_PX * (0.15 + 0.7 * ph), 1.6, 2.4, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#d9ecff';
+              ctx.font = 'bold 9px sans-serif';
+              ctx.fillText('+', sx + TILE_PX - 9, sy + 10);
+            } else if (zoneOf(y, zonesNext) && s.rainWetLeft !== 0) {
+              JU.glowFrame(ctx, sx + 2, sy + 2, TILE_PX - 4, TILE_PX - 4, '#6fa8ff', 0, true);
+            }
+          }
+        }
+      }
+      // 泥の足跡（雨の帯で積荷を抱えて歩いた跡、4秒で消える）
+      this.mudPrints.draw(ctx, now, (x, y) => ({ x: (x - camLeft) * TILE_PX, y: fieldTop + y * TILE_PX }));
+    }
+
     // 041: 梁の柵（拠点圏の両端の境目、塞いでいるレーンに杭の列）
     for (const w of s.beamWalls ?? []) {
       const ratio = Math.max(0, w.hp / Math.max(1, w.maxHp));
@@ -736,8 +787,23 @@ export class Renderer {
     this.lastPx = s.player.x;
     if (s.player.digging) this.face = s.player.digging.x > s.player.x ? 1 : s.player.digging.x < s.player.x ? -1 : this.face;
     const digging = !!s.player.digging || !!s.player.towerWork;
-    const swingK = (now - this.swingAt) / 260;
-    const swing = swingK >= 0 && swingK < 1 ? swingK : digging ? (now / 320) % 1 : 0;
+    // 045 3回目: 雨の帯（泥）で掘る・積荷を抱えて歩く間は重い。振りの周期を rainDigTicks 倍近くまで伸ばし、打った瞬間に沈み込んで泥がはねる
+    const inRain = (s.rainFalling ?? []).some((z) => s.rainLanes[z][0] <= s.player.y && s.player.y <= s.rainLanes[z][1]);
+    const digY = s.player.digging ? s.player.digging.y : s.player.y;
+    const mudDig = !!s.player.digging && (s.towerRules.rainDigTicks ?? 1) > 1 && (s.rainFalling ?? []).some((z) => s.rainLanes[z][0] <= digY && digY <= s.rainLanes[z][1]);
+    const period = mudDig ? 320 * Math.max(1.6, (s.towerRules.rainDigTicks ?? 1) * 0.75) : 320;
+    const swingK = (now - this.swingAt) / (mudDig ? 420 : 260);
+    const swing = swingK >= 0 && swingK < 1 ? swingK : digging ? (now / period) % 1 : 0;
+    if (mudDig && s.player.digging) {
+      const beat = Math.floor(now / period);
+      if (beat !== this.mudBeat && (now / period) % 1 > 0.65) {
+        this.mudBeat = beat;
+        const d = s.player.digging;
+        this.parts.emit((d.x + 0.5) * TILE_PX - (d.x > s.player.x ? TILE_PX * 0.35 : d.x < s.player.x ? -TILE_PX * 0.35 : 0), (d.y + 0.75) * TILE_PX, { count: 7, colors: ['#5a4030', '#7a5a40', '#9cc8ff'], speed: [40, 120], angle: -Math.PI / 2, spread: 1.3, life: [0.3, 0.6], size: [2, 3.5], gravity: 420, shape: 'circle' });
+        this.shake.add(0.03);
+      }
+    }
+    const heavy = inRain && s.player.cargoUnits > 0 && pPos.moving;
     SP.drawShadow(ctx, psx + TILE_PX / 2, psy + TILE_PX * 0.95, TILE_PX * 0.6);
     SP.drawPlayer(ctx, psx + TILE_PX / 2, psy + TILE_PX * 0.5, TILE_PX * 0.95, {
       face: this.face,
@@ -745,13 +811,15 @@ export class Renderer {
       walk: pPos.moving ? pPos.walk : 0,
       swing,
       flash: this.flash.level('player', now, 160),
-      squash: swing > 0.6 && swing < 0.8 ? -0.08 : 0,
+      squash: mudDig ? (swing > 0.6 && swing < 0.9 ? -0.14 : 0.02) : heavy ? -0.06 + 0.04 * Math.sin(now / 90) : swing > 0.6 && swing < 0.8 ? -0.08 : 0,
       idle: now,
     });
     // 雨の道で積荷が重い時は足元に水しぶき
     if (pPos.moving && s.player.cargoUnits > 0 && (s.rainFalling ?? []).some((z) => s.rainLanes[z][0] <= s.player.y && s.player.y <= s.rainLanes[z][1]) && JU.fxRand() < 0.5) {
-      this.parts.emit((pPos.x + 0.5) * TILE_PX, (s.player.y + 0.95) * TILE_PX, { count: 2, colors: ['#9cc8ff', '#d9ecff'], speed: [30, 80], angle: -Math.PI / 2, spread: 1.1, life: [0.2, 0.4], size: [1.5, 2.5], gravity: 500, shape: 'circle' });
+      this.parts.emit((pPos.x + 0.5) * TILE_PX, (s.player.y + 0.95) * TILE_PX, { count: 2, colors: ['#9cc8ff', '#d9ecff', '#6b4a32'], speed: [30, 80], angle: -Math.PI / 2, spread: 1.1, life: [0.2, 0.4], size: [1.5, 2.5], gravity: 500, shape: 'circle' });
     }
+    // 3回目: 泥の足跡を残す（1歩ごと、左右交互）
+    if (heavy) this.mudPrints.step(pPos.x + 0.5, s.player.y + 0.9, now);
     // 028: 踏ん張りの発動中は青い輪と残り秒数
     if (s.player.gritTicks > 0) {
       ctx.strokeStyle = '#4da6ff';
@@ -985,7 +1053,7 @@ export class Renderer {
         const got = p.cargoUnits > a.player.cargoUnits;
         this.floats.add((x + 0.5) * T, (y + 0.2) * T, got ? '鉱石!' : '積荷が満杯', got ? '#ffe680' : '#ff9f80', 13, 0.7);
         if (got) this.floats.add((p.x + 0.5) * T, p.y * T - 14, `◆ 積荷${p.cargoUnits}/${p.maxCapacity}`, col, 12, 0.9);
-        if ((b.metrics.rainOreValue ?? 0) > (a.metrics.rainOreValue ?? 0)) this.floats.add((p.x + 0.5) * T, p.y * T - 28, `濡れた鉱脈 +¥${b.metrics.rainOreValue - a.metrics.rainOreValue}`, '#6fb6ff', 13, 1.0);
+        if ((b.metrics.rainOreValue ?? 0) > (a.metrics.rainOreValue ?? 0)) this.floats.add((p.x + 0.5) * T, p.y * T - 28, `濡れた鉱脈 +¥${b.metrics.rainOreValue - a.metrics.rainOreValue}${b.rainWetLeft >= 0 ? `（今日あと${b.rainWetLeft}）` : ''}`, '#6fb6ff', 13, 1.0);
       }
       this.shake.add(ore ? 0.12 : 0.06);
       if (Math.abs(x - p.x) <= 1 && Math.abs(y - p.y) <= 1) this.swingAt = now;
