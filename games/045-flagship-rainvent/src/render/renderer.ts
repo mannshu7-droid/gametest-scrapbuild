@@ -6,7 +6,7 @@ import * as JU from './juice';
 // 2026-11-24: 28→40px（人・敵・土・石が見分けられる大きさ）。絵は sprites.ts（templates/render/sprites.ts のコピー）
 const TILE_PX = 40;
 const VIEW_W = 20;
-const HUD_PX = 152;
+const HUD_PX = 170;
 /** 凡例の帯（盤面の下・HUDの上） */
 const LEGEND_PX = 54;
 const PHASE_BAR_PX = 8;
@@ -78,6 +78,17 @@ export function rainText(s: GameState): string {
   else if (s.rainKnown) head = s.nextRain.length ? `次の夜は${names(s.nextRain)}に雨${s.rainFalling.length ? '(降っている・積荷は遅い)' : `(あと${Math.ceil(s.rainRoadIn / 10)}秒で道に降る)`}` : '次の夜は晴れ';
   else head = s.rainFalling.length ? `${names(s.rainFalling)}に雨が降り出した(積荷は遅い)` : '雨の予報なし';
   return `${head} 雨で崩れた段${s.metrics.rainLost}`;
+}
+/** 045 2回目（v1中#4）: HUD の雨の行（3行目から分けた）。雨の規則の一言を添える */
+export function rainLine(s: GameState): string {
+  if (!s.weather) return '';
+  const r = s.towerRules;
+  const rules = [
+    (r.rainHomeFree ?? 0) > 0 ? '拠点圏は雨でも速い' : '',
+    (r.rainDigTicks ?? 1) > 1 ? `雨の帯は掘るのも×${r.rainDigTicks}` : '',
+    (r.rainOreBonus ?? 0) > 0 ? `雨の帯の鉱石+${Math.round((r.rainOreBonus ?? 0) * 100)}%` : '',
+  ].filter(Boolean);
+  return `☂ ${rainText(s)}${rules.length ? `  (${rules.join('・')})` : ''}`;
 }
 /** 045: 雨の雲（点線は次の夜の予報、実線は降っている雨） */
 function drawCloud(c: CanvasRenderingContext2D, x: number, y: number, sz: number, dashed: boolean): void {
@@ -576,7 +587,7 @@ export class Renderer {
       }
     }
 
-    // 045: 雨。降っている帯は青い筋、昼の予報（次の夜の雨）は帯を点線で囲み盤面の右端（帯の矢の左）に点線の雲
+    // 045: 雨。降っている帯は青い筋、昼の予報（次の夜の雨）は帯を点線で囲み盤面の左端に点線の雲（2回目: 右端の帯の矢と重ねない）
     {
       const W0 = VIEW_W * TILE_PX;
       for (const z of s.rainFalling ?? []) {
@@ -594,7 +605,8 @@ export class Renderer {
             ctx.stroke();
           }
         }
-        drawCloud(ctx, W0 - 74, fieldTop + lo * TILE_PX + 2, 28, false);
+        // 2回目（v1軽#5）: 雨雲は盤面の左端に（右端は敵の来る帯の矢）
+        drawCloud(ctx, 4, fieldTop + lo * TILE_PX + 2, 28, false);
       }
       if (s.rainKnown) {
         for (const z of s.nextRain) {
@@ -604,7 +616,7 @@ export class Renderer {
           ctx.setLineDash([4, 4]);
           ctx.strokeRect(1, fieldTop + lo * TILE_PX + 1, W0 - 2, (hi - lo + 1) * TILE_PX - 2);
           ctx.setLineDash([]);
-          drawCloud(ctx, W0 - 74, fieldTop + lo * TILE_PX + 2, 28, true);
+          drawCloud(ctx, 4, fieldTop + lo * TILE_PX + 2, 28, true);
         }
       }
     }
@@ -887,11 +899,16 @@ export class Renderer {
     ctx.fillStyle = s.phase === 'day' ? (s.nightWarning ? '#ff9f43' : '#f1c40f') : '#7f9cf5';
     const forecast = s.baseForecasts.map((f) => `${f.isHome ? '本' : '前'}${f.level === 'danger' ? '危' : f.level === 'caution' ? '注' : '安'}`).join(' ');
     this.fitText(
-      `${s.phase === 'day' ? '昼' : '夜'} 残り${Math.ceil(s.phaseTicksLeft / 10)}秒 ${rainText(s)}  夜${s.metrics.nightsSurvived}回生存${s.nightWarning ? '  夜が近い!' : ''}  今夜: ${forecast || '-'}  誘引+${s.lureRaidCount}${p.coveringTowers > 0 ? `  援護${p.coveringTowers}` : ''}${TUNE.raidPlunder > 0 ? `  荒らされ¥${s.metrics.raidPlunder}` : ''}${TUNE.beamWall > 0 ? `  柵で止めた${s.metrics.beamHolds}${TUNE.wallStakes > 0 ? ` 杭が尽きた${s.metrics.stakesBroken}` : ''}` : ''}${sideText(s)}`,
+      `${s.phase === 'day' ? '昼' : '夜'} 残り${Math.ceil(s.phaseTicksLeft / 10)}秒  夜${s.metrics.nightsSurvived}回生存${s.nightWarning ? '  夜が近い!' : ''}  今夜: ${forecast || '-'}  誘引+${s.lureRaidCount}${p.coveringTowers > 0 ? `  援護${p.coveringTowers}` : ''}${TUNE.raidPlunder > 0 ? `  荒らされ¥${s.metrics.raidPlunder}` : ''}${TUNE.beamWall > 0 ? `  柵で止めた${s.metrics.beamHolds}${TUNE.wallStakes > 0 ? ` 杭が尽きた${s.metrics.stakesBroken}` : ''}` : ''}${sideText(s)}`,
       6,
       hudY + 94,
       W - 12,
     );
+    // 045 2回目: 雨の行（雨が降っていれば青を濃く）
+    if (s.weather) {
+      ctx.fillStyle = (s.rainFalling ?? []).length ? '#6fb6ff' : '#a9c9ef';
+      this.fitText(rainLine(s), 6, hudY + 111, W - 12);
+    }
     // 4行目: 建てる物と、いちばん近い塔
     const tw = [...s.turrets].sort((a, b) => Math.abs(a.x - p.x) - Math.abs(b.x - p.x))[0];
     const work = p.towerWork;
@@ -906,7 +923,7 @@ export class Renderer {
             ? `塔#${tw.id}${tw.ground ? `(${tw.ground === 'rock' ? '岩' : tw.ground === 'marsh' ? '湿地' : '土'})` : ''} h${tw.height} 自由長${tw.freeLength}/${tw.slenderLimit} 圏${tw.patrolRange}${tw.topBeamLevel ? ` 梁${tw.topBeamLevel}` : ''}`
             : '塔なし'),
       6,
-      hudY + 111,
+      hudY + 128,
       W - 12,
     );
     // 5行目: 記録と建材ロット（鑑定Lv1以上）
@@ -915,11 +932,11 @@ export class Renderer {
     this.fitText(
       `撃破${s.metrics.kills} 鉱石${s.metrics.oreMined} 割れ目${s.metrics.riftsMined}/${s.metrics.riftsOpened} 救助${s.metrics.rescues}  score ${s.metrics.score}${lotText}`,
       6,
-      hudY + 128,
+      hudY + 145,
       W - 12,
     );
     ctx.fillStyle = '#777';
-    this.fitText('1攻 2機 3耐 4ドリル 5支保 6速 7灯 8耐危 9積 0転送 Q防 Eスキャン Cチャージ V鑑定 F防具 P砲 B柵 O前哨 H積む G梁 K支柱 Shift+移動=走る R=ダッシュ (止まる=休む)', 6, hudY + 144, W - 12, 10);
+    this.fitText('1攻 2機 3耐 4ドリル 5支保 6速 7灯 8耐危 9積 0転送 Q防 Eスキャン Cチャージ V鑑定 F防具 P砲 B柵 O前哨 H積む G梁 K支柱 Shift+移動=走る R=ダッシュ (止まる=休む)', 6, hudY + 162, W - 12, 10);
 
     // 2回目（v1中#5）: 拠点の中では余熱を画面の上に大きく出す（次の遠征の始まりの揺れ）
     if (!s.over && TUNE.carryFrac > 0 && p.estTremorAtReturn === null && p.glow >= 1) {
@@ -964,7 +981,11 @@ export class Renderer {
       this.parts.emit((x + 0.5) * T, (y + 0.7) * T, { count: 4, colors: ['#8b7a66'], speed: [10, 40], life: [0.5, 0.9], size: [5, 9], gravity: -30, shape: 'smoke' });
       if (ore) {
         this.parts.emit((x + 0.5) * T, (y + 0.5) * T, { count: 10, colors: ['#fff6c0', col], speed: [80, 220], life: [0.25, 0.5], size: [2, 3], gravity: 150, shape: 'spark' });
-        this.floats.add((x + 0.5) * T, (y + 0.2) * T, '鉱石!', '#ffe680', 13, 0.7);
+        // 2回目: 積荷に入ったことを自分の頭の上に（◆と積荷の数）。雨の帯の鉱石は上乗せを青で
+        const got = p.cargoUnits > a.player.cargoUnits;
+        this.floats.add((x + 0.5) * T, (y + 0.2) * T, got ? '鉱石!' : '積荷が満杯', got ? '#ffe680' : '#ff9f80', 13, 0.7);
+        if (got) this.floats.add((p.x + 0.5) * T, p.y * T - 14, `◆ 積荷${p.cargoUnits}/${p.maxCapacity}`, col, 12, 0.9);
+        if ((b.metrics.rainOreValue ?? 0) > (a.metrics.rainOreValue ?? 0)) this.floats.add((p.x + 0.5) * T, p.y * T - 28, `濡れた鉱脈 +¥${b.metrics.rainOreValue - a.metrics.rainOreValue}`, '#6fb6ff', 13, 1.0);
       }
       this.shake.add(ore ? 0.12 : 0.06);
       if (Math.abs(x - p.x) <= 1 && Math.abs(y - p.y) <= 1) this.swingAt = now;
@@ -1047,6 +1068,11 @@ export class Renderer {
         }
         this.floats.add(((ta.x + tb2.x) / 2 + 0.5) * T, Math.min(ta.y, tb2.y) * T, `梁${bm.level}`, '#ffb347', 13);
       }
+    }
+    // 2回目: 昼に雨が降り出した瞬間の帯（道の雨は日暮れの前から）
+    if (a.phase === 'day' && b.phase === 'day' && (a.rainFalling ?? []).length === 0 && (b.rainFalling ?? []).length > 0) {
+      const names = ['北', '真ん中', '南'];
+      this.banner = { text: '雨が降り出した', sub: `${b.rainFalling.map((z) => names[z]).join('と')}  積荷を抱えると遅い`, color: '#8fc1ff', at: now };
     }
     // 日暮れ・夜明け
     if (a.phase !== b.phase) {

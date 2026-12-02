@@ -345,6 +345,10 @@ export interface Metrics {
   rainBreaks: number;
   rainLost: number;
   rainSlowTicks: number;
+  /** 045 2回目: 雨のレーンを掘って遅れた tick */
+  rainDigSlowTicks: number;
+  /** 045 2回目: 雨のレーンの鉱石・割れ目の上乗せの合計 */
+  rainOreValue: number;
   /** 043 3回目: 低い塔が叩かれて荒らしが無かった打撃の数（towerHitLowFree） */
   raidLowFreeHits: number;
   /** 043: 外した梁の組の数・外した梁の本数・戻ったお金 */
@@ -722,6 +726,9 @@ export interface GameState {
     rainCheck?: number;
     rainRoadLead?: number;
     rainMoveTicks?: number;
+    rainHomeFree?: number;
+    rainDigTicks?: number;
+    rainOreBonus?: number;
   };
   /** 次の夜（夜中は今夜）に塔が呼び寄せる追加の襲撃者数（v2新規、拠点ごとの塔の高さ合計÷lureRaidStepの和） */
   lureRaidCount: number;
