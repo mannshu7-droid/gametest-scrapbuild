@@ -59,7 +59,7 @@
  * 地上ではなく足場へ戻って休み、揺れが下がったら掘りに戻る。--noScaffold で足場を買わない対照群になる
  * --seeds は 1,2,3 と 1..40 の両方の書き方を受け付ける
  */
-import { Game, WIDTH, DEPTH, CORE_TREMOR_MULT, digTicks, tremorRate, ORE_VALUE, isOre, caveInDamageAt, tremorBonus, UPGRADES, upgradeCost, setRules, RULES, RULES_V1, RULES_V2, RULES_029, RULES_T1, RULES_T2, DAYS, DAY_TICKS, bandOf } from '../src/core/game';
+import { Game, WIDTH, DEPTH, CORE_TREMOR_MULT, digTicks, tremorRate, ORE_VALUE, isOre, caveInDamageAt, tremorBonus, UPGRADES, upgradeCost, setRules, RULES, RULES_V1, RULES_V2, RULES_029, RULES_T1, RULES_T2, RULES_046V1, DAYS, DAY_TICKS, bandOf } from '../src/core/game';
 import { TILE, type Action, type Dir, type GameState, type UpgradeId } from '../src/core/types';
 
 interface BotConfig {
@@ -85,6 +85,12 @@ interface BotConfig {
   prep?: number;
   /** 046: 今日の雨の帯の鉱石の点の上乗せ（降り出してから寄る） */
   chase?: number;
+}
+
+/** 046 v0.2.0: 予報が見えない時の樋の張り方（--hiddenBet split|none|double）。split=西と東に半分ずつ（v1）／none=張らない／double=片方に全部 */
+export let HIDDEN_BET: 'split' | 'none' | 'double' = 'split';
+export function setHiddenBet(m: 'split' | 'none' | 'double'): void {
+  HIDDEN_BET = m;
 }
 
 /** 029: 反応遅延（--delay N）。帰還条件が成り立ってからN回の判断は気付かずに掘り続ける */
@@ -258,7 +264,8 @@ export class Bot {
     const full = p.cargoUnits >= p.maxCapacity;
     // 046: 今日の雨の帯（泥）・濡れた鉱脈の値・予報（prep）と降り出し（chase）の上乗せ
     const w = s.weather;
-    const wetRain = (x: number, y: number) => w.rainToday !== null && y >= 1 && bandOf(x) === w.rainToday;
+    const wetRain = (x: number, y: number) =>
+      w.rainToday !== null && y >= 1 && bandOf(x) === w.rainToday && !(w.troughDry > 0 && w.dry.some((d) => Math.abs(d.x - x) + Math.abs(d.y - y) <= w.troughDry));
     const wetVal = new Map<number, number>();
     for (const e of s.map.wets) wetVal.set(e.y * WIDTH + e.x, e.value);
     // 046: 予報の帯に樋を据えきっていない間だけ、その帯の鉱石に寄る（夕方の残り200tick）
@@ -509,6 +516,12 @@ export class Bot {
     if (walls < 2) return null;
     if (!w.forecastHidden) {
       if (w.rainTomorrow !== b) return null;
+    } else if (HIDDEN_BET === 'none') {
+      // 046 v0.2.0: 見えない時は張らない
+      return null;
+    } else if (HIDDEN_BET === 'double') {
+      // 046 v0.2.0: 見えない時は片方（最初に据えた帯）に上限まで賭ける
+      if (s.map.troughs.some((t) => t.day === w.day && bandOf(t.x) !== b)) return null;
     } else {
       // 見えない: 帯ごとに上限の半分まで（両方に張る）
       const mine = s.map.troughs.filter((t) => t.day === w.day && bandOf(t.x) === b).length;
@@ -794,6 +807,7 @@ export interface RunResult {
   troughsPlaced: number;
   troughsHit: number;
   troughSpend: number;
+  rainBasketTremor: number;
 }
 
 /** 029: 稼ぎを比べる固定tick（--horizon） */
@@ -894,6 +908,7 @@ export function runOne(seed: number, cfg: BotConfig, maxTicks: number): RunResul
     troughsPlaced: m.troughsPlaced,
     troughsHit: m.troughsHit,
     troughSpend: m.troughSpend,
+    rainBasketTremor: m.rainBasketTremor,
   };
 }
 
@@ -973,6 +988,8 @@ if (isMain) {
   if (preset === 't1') setRules(RULES_T1);
   // 035 v0.3.0: --preset t2 は v0.2.0（割れ目帯の下限なし）
   if (preset === 't2') setRules(RULES_T2);
+  // 046 v0.2.0: --preset 046v1 は v0.1.0 の樋（壁2つ・1日2つ・泥は軽くならない・雨の送り籠も同じ）
+  if (preset === '046v1') setRules(RULES_046V1);
   // 掃引用: --rule key=value（riftLine=65, riftValue=flat|height, wedge=life|max|chance|steep, riftNeedSpace=true|false）
   for (let i = 0; i < args.length; i++) {
     if (args[i] !== '--rule' && args[i] !== '--tune') continue;
@@ -985,6 +1002,8 @@ if (isMain) {
   const wf = argVal('wetFrom');
   if (wf === 'yesterday' || wf === 'before' || wf === 'today') setRules({ wetFrom: wf });
   const jsonl = args.includes('--jsonl');
+  const hb = argVal('hiddenBet');
+  if (hb === 'none' || hb === 'double' || hb === 'split') setHiddenBet(hb);
   // --ignoreRifts: ボットが割れ目を見ない（対照群lineと同じ。掃引でlineの山を測る）
   const ignoreRifts = args.includes('--ignoreRifts');
   const noWedge = preset === '025' || args.includes('--noWedge');

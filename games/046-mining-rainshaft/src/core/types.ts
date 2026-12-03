@@ -130,6 +130,8 @@ export interface Metrics {
   troughsPlaced: number;
   troughsHit: number;
   troughSpend: number;
+  /** 046 v0.2.0: 雨の帯で送り籠を下ろして増えた揺れ */
+  rainBasketTremor: number;
   score: number;
 }
 
@@ -158,6 +160,9 @@ export interface WeatherState {
   troughMax: number;
   troughCost: number;
   troughMinY: number;
+  /** 046 v0.2.0: 今日当たった樋と、そのまわりの泥にならない距離（マンハッタン） */
+  dry: { x: number; y: number }[];
+  troughDry: number;
 }
 
 export interface GameState {

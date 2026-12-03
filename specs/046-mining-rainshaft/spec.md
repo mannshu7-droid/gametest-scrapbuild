@@ -59,16 +59,25 @@
 |---|---|---|
 | DAY_TICKS / DAYS | 300 / 8 | 1日30秒×8日 |
 | rainChance | 0.7 | 2日目以降、雨が降る確率（帯は西か東） |
-| troughMax / troughCost / troughMinY | 2 / 20 / 5 | 樋の1日の上限・値段・最も浅い深さ |
-| wetPerTunnel | 2 | 樋1つで濡れる壁の数 |
+| troughMax / troughCost / troughMinY | 3（v0.1.0は2） / 20 / 5 | 樋の1日の上限・値段・最も浅い深さ |
+| wetPerTunnel | 3（v0.1.0は2） | 樋1つで濡れる壁の数 |
+| troughDry | 2（v0.2.0新規） | 当たった樋のまわり（マンハッタン距離2以内）は雨の日でも泥にならない（水が樋へ流れる） |
+| rainBasketTremor | 20（v0.2.0新規） | 雨の帯（泥の中）で送り籠を下ろすと揺れがさらに+20 |
+| wetMult | 1（v0.2.0新規、選別で×1.5は全勝が戻り不採用） | 濡れた鉱脈の売値の倍率 |
 | wetBase / wetPerY | 15 / 0.5 | 濡れた鉱脈の売値 |
 | rainWalk / rainDig | 2 / 1.5 | 雨の帯の泥（進むtick・掘るtickの倍率） |
 | wetFrom | trough | 濡れた鉱脈の元。対照: `yesterday`（樋なし、前の日に掘った床の塊の先、1日3本まで）・`before`・`today`（045型: 雨の間に雨の帯で掘った鉱石がその場で濡れる、1日6個まで） |
 
+### v0.2.0 の変更（v1レビュー重大#1・#2）
+
+- 20シードで8案（壁3つ・売値×1.5・1日3つ・泥が軽い・雨の送り籠の揺れ+20・組み合わせ3つ）を選別し、**壁3つ＋1日3つ＋樋のまわりは泥にならない＋雨の送り籠は揺れ+20** を既定にした。`--preset 046v1` で v0.1.0 の樋に戻る
+- 予報が見えない時のボットの張り方を `--hiddenBet split（西と東に半分ずつ、v1）|none（張らない）|double（片方に全部）` で選べるようにし、予報の値打ちを幅で測る
+- 見た目: 雨の中の自分に足元の輪と頭上の印（`hereMarker`）・幕の穴、日暮れ（残り6秒）の縁の色（`duskVignette`）と「日が暮れる 樋はあとNつ」の帯の文字、樋を打ち込む振りと木の粒・揺れ、据えられない理由を頭の上に出す、当たった樋から水があふれる・泥にならない床の点線
+
 ## タッチ操作の想定（iPad/Android、Capacitor）
 
 - 左下の仮想スティック（または十字）で移動・掘る。長押しで掘り続ける
-- 右下に大きなボタン: **樋**（据えられる時だけ明るく、明日の雨の帯なら水色に光る）・巻き上げ・送り籠・足場・走る（トグル）
+- 右下に大きなボタン: **樋**（据えられる時だけ明るく、明日の雨の帯なら水色に光る。押せない時に押すと理由が頭の上に出る）・巻き上げ・送り籠・足場・走る（トグル）
 - 予報は盤面の上の雲（点線＝明日、実線＝今日）と帯の点線の枠で見せ、HUD の ☂ 行は盤面の外（HTML の大きな字）に出す（045-final の「次に直す」）
 - 地上ではショップの行をタップで購入
 
@@ -83,7 +92,7 @@
 
 ## AIP（docs/ai-interface.md）
 
-- 035 の state に加えて `weather`（mode・day・days・dayTicksLeft・rainToday・rainTomorrow・forecastHidden・bands・dugToday・wetFrom・troughsToday・troughMax・troughCost・troughMinY）、`map.wets`・`map.dugDay`・`map.troughs`、指標 `rainDays`・`wetTunnels`・`wetSpawned`・`wetMined`・`wetValueBanked`・`wetDried`・`rainSlowTicks`・`preppedCells`・`troughsPlaced`・`troughsHit`・`troughSpend`
+- 035 の state に加えて `weather`（mode・day・days・dayTicksLeft・rainToday・rainTomorrow・forecastHidden・bands・dugToday・wetFrom・troughsToday・troughMax・troughCost・troughMinY・**dry・troughDry**（v0.2.0））、`map.wets`・`map.dugDay`・`map.troughs`、指標 `rainDays`・`wetTunnels`・`wetSpawned`・`wetMined`・`wetValueBanked`・`wetDried`・`rainSlowTicks`・`preppedCells`・`troughsPlaced`・`troughsHit`・`troughSpend`・`rainBasketTremor`（v0.2.0）
 - アクション `{ type: 'trough' }`
 
 ## スコープ外（今回は作らないもの）

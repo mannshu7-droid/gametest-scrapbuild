@@ -47,6 +47,26 @@ export function rainLine(s: GameState): string {
   return `${w.day + 1}日目/${w.days}（残り${Math.ceil(w.dayTicksLeft / 10)}秒） ☂ ${today}  ${tm}${tr}`;
 }
 
+/** 046 v0.2.0: 今いるマスに樋を据えられない理由（据えられるならnull）。盤面の上に一瞬出す・ゲージの下にも出す */
+export function troughReason(s: GameState): string | null {
+  const w = s.weather;
+  const p = s.player;
+  if (w.wetFrom !== 'trough' || w.mode <= 0) return '樋は無い（雨なし）';
+  if (p.y === 0) return '地上には据えられない';
+  if (bandOf(p.x) < 0) return '真ん中の列は屋根（濡れない）';
+  if (p.y < w.troughMinY) return `浅すぎる（深さ${w.troughMinY}から）`;
+  if (w.troughsToday >= w.troughMax) return `今日はもう${w.troughMax}つ据えた`;
+  if (p.money < w.troughCost) return `お金が足りない（¥${w.troughCost}）`;
+  if (s.map.troughs.some((t) => t.x === p.x && t.y === p.y)) return 'ここにはもう樋がある';
+  return null;
+}
+
+/** 046 v0.2.0: (x,y)が今日、当たった樋のまわりで泥にならないか */
+function isDry(s: GameState, x: number, y: number): boolean {
+  const w = s.weather;
+  return w.troughDry > 0 && w.dry.some((d) => Math.abs(d.x - x) + Math.abs(d.y - y) <= w.troughDry);
+}
+
 interface Banner {
   text: string;
   sub: string;
@@ -88,6 +108,13 @@ export class Renderer {
     this.ctx = canvas.getContext('2d')!;
   }
 
+  /** 046 v0.2.0: 樋を据えられなかった時、理由を自分の頭の上に一瞬出す（main.ts の T キーから） */
+  denied(s: GameState, why: string): void {
+    const p = s.player;
+    this.floats.add((p.x + 0.5) * T, Math.max(p.y * T - 10, T * 1.05), `× ${why}`, '#ff9a8a', 14, 1.3);
+    this.shake.add(0.04);
+  }
+
   draw(s: GameState, now = performance.now()): void {
     const dt = Math.min(0.1, Math.max(0, (now - (this.lastNow || now)) / 1000));
     this.lastNow = now;
@@ -126,7 +153,7 @@ export class Renderer {
       }
     }
     // 予報の帯（点線）と今日の雨の帯（青い幕）
-    this.drawWeatherBands(s, camY, now);
+    this.drawWeatherBands(s, camY, now, pp);
     // 足跡（泥）
     this.steps.draw(ctx, now, (x, y) => ({ x: (x + 0.5) * T, y: (y + 0.92) * T - camY }), '58,44,30', 3.4);
     // 足場・樋
@@ -141,16 +168,18 @@ export class Renderer {
     this.parts.draw(ctx, 0, camY);
     // 地下の暗さ（深いほど暗い・日暮れはさらに暗い）とランプ
     const depthDark = Math.min(0.55, 0.12 + p.y * 0.004);
-    const dusk = dayK > 0.82 ? (dayK - 0.82) / 0.18 : 0;
+    const dusk = dayK > 0.8 ? (dayK - 0.8) / 0.2 : 0;
     const rainDim = s.weather.rainToday !== null ? 0.06 : 0;
     const spots: JU.LightSpot[] = [{ x: (pp.x + 0.5) * T, y: (pp.y + 0.4) * T - camY, r: T * 3.6, power: 1, flicker: 0.05 }];
     for (const w of s.map.wets) spots.push({ x: (w.x + 0.5) * T, y: (w.y + 0.5) * T - camY, r: T * 1.3, power: 0.6, flicker: 0.1 });
     for (const sc of s.map.scaffolds) spots.push({ x: (sc.x + 0.5) * T, y: (sc.y + 0.5) * T - camY, r: T * 1.6, power: 0.7, flicker: 0.12 });
     for (const r of s.map.rifts) spots.push({ x: (r.x + 0.5) * T, y: (r.y + 0.5) * T - camY, r: T * 1.2, power: 0.5 });
     if (camTop < 2) spots.push({ x: this.shaftW / 2, y: -camY + T * 0.5, r: T * 5, power: 1 - dusk * 0.5 });
-    this.light.draw(ctx, -Math.round(off.x), -Math.round(off.y), this.shaftW, VIEW_H * T, Math.min(0.8, depthDark + dusk * 0.3 + rainDim), '#05060f', spots.map((sp) => ({ ...sp, x: sp.x + Math.round(off.x), y: sp.y + Math.round(off.y) })), now);
+    this.light.draw(ctx, -Math.round(off.x), -Math.round(off.y), this.shaftW, VIEW_H * T, Math.min(0.86, depthDark + dusk * 0.45 + rainDim), '#05060f', spots.map((sp) => ({ ...sp, x: sp.x + Math.round(off.x), y: sp.y + Math.round(off.y) })), now);
     this.floats.draw(ctx, 0, camY);
     ctx.restore();
+    // 046 v0.2.0: 日暮れ（残り6秒）は縁が橙→紺に沈む
+    JU.duskVignette(ctx, this.shaftW, VIEW_H * T, dusk);
 
     // 被弾の赤い縁
     const hurt = 1 - (now - this.hurtAt) / 600;
@@ -302,15 +331,40 @@ export class Renderer {
   }
 
   /** 046: 今日の雨の帯（青い幕と縦の筋）と、明日の雨の予報（点線の枠と雲） */
-  private drawWeatherBands(s: GameState, camY: number, now: number): void {
+  private drawWeatherBands(s: GameState, camY: number, now: number, pp?: { x: number; y: number }): void {
     const ctx = this.ctx;
     const w = s.weather;
     const top = Math.max(0, T - camY);
     const h = VIEW_H * T + 20;
     if (w.rainToday !== null) {
       const [x0, x1] = RAIN_BANDS[w.rainToday];
+      // 046 v0.2.0: 自分のまわりと、当たった樋のまわり（泥にならない床）は幕に穴をあける
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0 * T, top, (x1 - x0 + 1) * T, h);
+      if (pp) {
+        ctx.moveTo((pp.x + 0.5) * T + T * 0.85, (pp.y + 0.5) * T - camY);
+        ctx.arc((pp.x + 0.5) * T, (pp.y + 0.5) * T - camY, T * 0.85, 0, Math.PI * 2, true);
+      }
       ctx.fillStyle = 'rgba(60,120,200,0.13)';
-      ctx.fillRect(x0 * T, top, (x1 - x0 + 1) * T, h);
+      ctx.fill('evenodd');
+      ctx.restore();
+      if (w.troughDry > 0) {
+        for (const d of w.dry)
+          for (let dy = -w.troughDry; dy <= w.troughDry; dy++)
+            for (let dx = -w.troughDry; dx <= w.troughDry; dx++) {
+              if (Math.abs(dx) + Math.abs(dy) > w.troughDry) continue;
+              const x = d.x + dx;
+              const y = d.y + dy;
+              if (bandOf(x) !== w.rainToday || y < 1) continue;
+              ctx.fillStyle = 'rgba(255,230,170,0.10)';
+              ctx.fillRect(x * T + 1, y * T - camY + 1, T - 2, T - 2);
+              ctx.strokeStyle = 'rgba(255,230,170,0.35)';
+              ctx.setLineDash([2, 3]);
+              ctx.strokeRect(x * T + 1.5, y * T - camY + 1.5, T - 3, T - 3);
+              ctx.setLineDash([]);
+            }
+      }
       // 流れる筋
       ctx.strokeStyle = 'rgba(140,190,255,0.22)';
       ctx.lineWidth = 1;
@@ -428,8 +482,9 @@ export class Renderer {
     const p = s.player;
     const cx = (pp.x + 0.5) * T;
     const foot = (pp.y + 1) * T - camY - 2;
-    const inRain = s.weather.rainToday !== null && p.y >= 1 && bandOf(p.x) === s.weather.rainToday;
+    const inRain = s.weather.rainToday !== null && p.y >= 1 && bandOf(p.x) === s.weather.rainToday && !isDry(s, p.x, p.y);
     if (pp.moving && inRain) this.steps.step(pp.x, pp.y, now);
+    // 046 v0.2.0: 雨の中でも自分が見えるように、足元に明るい輪とランプの光の円を先に描く
     let face = pp.face;
     let swing = 0;
     if (p.digging) {
@@ -451,8 +506,10 @@ export class Renderer {
       flash: hurt,
       squash: p.digging && swing > 0.45 && swing < 0.6 ? -0.08 : 0,
       idle: !pp.moving && !p.digging ? now : undefined,
-      glow: inRain ? 'rgba(110,170,255,0.18)' : null,
+      glow: inRain ? 'rgba(255,236,170,0.28)' : null,
     });
+    // 046 v0.2.0: 雨の中は頭の上に黄色い印（自分はここ）
+    if (inRain) JU.hereMarker(ctx, cx, foot, T, now);
     // 頭上のHPと積荷
     const hpRatio = Math.max(0, p.hp) / p.maxHp;
     const bx = cx - T / 2;
@@ -523,9 +580,15 @@ export class Renderer {
     }
     // 樋を据えた
     if (b.metrics.troughsPlaced > a.metrics.troughsPlaced) {
-      this.floats.add((pb.x + 0.5) * T, pb.y * T, `樋 −¥${b.weather.troughCost}`, '#cfe2ff', 13, 1.0);
-      this.parts.emit((pb.x + 0.5) * T, (pb.y + 0.8) * T, { count: 10, colors: ['#8b5a2b', '#c08a50'], speed: [40, 120], angle: -Math.PI / 2, spread: 1.2, life: [0.3, 0.6], size: [2, 4], gravity: 600 });
-      this.shake.add(0.05);
+      const w = b.weather;
+      const sure = !w.forecastHidden && w.rainTomorrow !== null && bandOf(pb.x) === w.rainTomorrow;
+      this.floats.add((pb.x + 0.5) * T, pb.y * T, `樋 −¥${w.troughCost}${sure ? '  明日 当たる' : ''}`, sure ? '#6fb6ff' : '#cfe2ff', 15, 1.2);
+      // 打ち込む振り（2回目のカーン）と木の粒・桶の水の輪
+      this.swingAt = now - 160;
+      this.parts.emit((pb.x + 0.5) * T, (pb.y + 0.8) * T, { count: 22, colors: ['#8b5a2b', '#c08a50', '#5e3a1a'], speed: [60, 200], angle: -Math.PI / 2, spread: 1.4, life: [0.35, 0.8], size: [2, 5], gravity: 700, floor: (pb.y + 1) * T - 2 });
+      this.parts.emit((pb.x + 0.5) * T, (pb.y + 0.75) * T, { count: 8, colors: ['#fff6d0', '#ffd84a'], speed: [60, 160], life: [0.15, 0.35], size: [2, 3], gravity: 0, shape: 'spark' });
+      if (sure) this.parts.emit((pb.x + 0.5) * T, (pb.y + 0.7) * T, { count: 6, colors: ['#9cc8ff', '#4aa3ff'], speed: [20, 60], life: [0.6, 1.0], size: [6, 12], gravity: 0, shape: 'ring' });
+      this.shake.add(0.14);
     }
     // 日の区切り
     if (b.weather.day !== a.weather.day) {
@@ -542,6 +605,22 @@ export class Renderer {
         at: now,
       };
       if (w.rainToday !== null) this.shake.add(0.15);
+      // 046 v0.2.0: 当たった樋から水があふれる（輪と水しぶき）
+      for (const d of w.dry) {
+        this.parts.emit((d.x + 0.5) * T, (d.y + 0.6) * T, { count: 16, colors: ['#9cc8ff', '#ffffff', '#4aa3ff'], speed: [80, 220], angle: -Math.PI / 2, spread: 1.2, life: [0.5, 0.9], size: [3, 6], gravity: 520, shape: 'drop' });
+        this.parts.emit((d.x + 0.5) * T, (d.y + 0.6) * T, { count: 5, colors: ['#9cc8ff'], speed: [20, 50], life: [0.8, 1.2], size: [8, 14], gravity: 0, shape: 'ring' });
+      }
+    } else if (a.weather.dayTicksLeft > 60 && b.weather.dayTicksLeft <= 60 && b.weather.day + 1 < b.weather.days && b.weather.mode > 0) {
+      // 046 v0.2.0: 日暮れ（残り6秒）。明日の樋の最後の機会
+      const w = b.weather;
+      const left = w.troughMax - w.troughsToday;
+      const tm = w.forecastHidden ? '明日の雨は分からない' : w.rainTomorrow !== null ? `明日は${BAND_NAMES[w.rainTomorrow]}に雨` : '明日は晴れ';
+      this.banner = {
+        text: '日が暮れる',
+        sub: `${tm}${w.wetFrom === 'trough' && left > 0 && (w.forecastHidden || w.rainTomorrow !== null) ? `  樋はあと${left}つ（残り6秒）` : ''}`,
+        color: '#ffb070',
+        at: now,
+      };
     }
     if (b.metrics.clearedTick !== null && a.metrics.clearedTick === null) {
       this.banner = { text: '核石を持ち帰った！', sub: `+${1000}点  まだ ${b.weather.days - b.weather.day}日 掘れる`, color: '#f5a0ef', at: now };
@@ -804,9 +883,9 @@ export class Renderer {
     const w = s.weather;
     if (w.wetFrom === 'trough' && w.mode > 0 && p.y > 0) {
       const band = bandOf(p.x);
-      const ok = p.y >= w.troughMinY && band >= 0 && w.troughsToday < w.troughMax && p.money >= w.troughCost;
-      ctx.fillStyle = ok ? (w.rainTomorrow === band ? '#6fb6ff' : '#cfe2ff') : '#777';
-      this.fit(ok ? `T: ここに樋（${BAND_NAMES[band]}の帯${w.rainTomorrow === band ? '・明日雨' : ''}）` : band < 0 ? '真ん中の列は屋根（樋は不可）' : '樋: 今は据えられない', gx, gy + gh + 43, GAUGE_W - 20);
+      const why = troughReason(s);
+      ctx.fillStyle = !why ? (w.rainTomorrow === band ? '#6fb6ff' : '#cfe2ff') : '#999';
+      this.fit(!why ? `T: ここに樋（${BAND_NAMES[band]}の帯${w.rainTomorrow === band ? '・明日雨' : ''}）` : `樋×: ${why}`, gx, gy + gh + 43, GAUGE_W - 20);
     }
   }
 
