@@ -59,7 +59,7 @@
  * 地上ではなく足場へ戻って休み、揺れが下がったら掘りに戻る。--noScaffold で足場を買わない対照群になる
  * --seeds は 1,2,3 と 1..40 の両方の書き方を受け付ける
  */
-import { Game, WIDTH, DEPTH, CORE_TREMOR_MULT, digTicks, tremorRate, ORE_VALUE, isOre, caveInDamageAt, tremorBonus, UPGRADES, upgradeCost, setRules, RULES, RULES_V1, RULES_V2, RULES_029, RULES_T1, RULES_T2, RULES_046V1, DAYS, DAY_TICKS, bandOf } from '../src/core/game';
+import { Game, WIDTH, DEPTH, CORE_TREMOR_MULT, digTicks, tremorRate, ORE_VALUE, isOre, caveInDamageAt, tremorBonus, UPGRADES, upgradeCost, setRules, RULES, RULES_V1, RULES_V2, RULES_029, RULES_T1, RULES_T2, RULES_046V1, RULES_046V2, DAYS, DAY_TICKS, bandOf } from '../src/core/game';
 import { TILE, type Action, type Dir, type GameState, type UpgradeId } from '../src/core/types';
 
 interface BotConfig {
@@ -91,6 +91,21 @@ interface BotConfig {
 export let HIDDEN_BET: 'split' | 'none' | 'double' = 'split';
 export function setHiddenBet(m: 'split' | 'none' | 'double'): void {
   HIDDEN_BET = m;
+}
+
+/** 046 v0.3.0: 雨の帯で送り籠を下ろす時の読み（--rainSend aware|naive）。aware=泥の中なら、歩く揺れが雨の籠の揺れより小さい時は
+ * 晴れの床（真ん中の縦坑・樋のまわり・反対側）まで出てから下ろす／naive=その場で下ろす（v0.2.0） */
+export let RAIN_SEND: 'aware' | 'naive' = 'aware';
+export function setRainSend(m: 'aware' | 'naive'): void {
+  RAIN_SEND = m;
+}
+/** 046 v0.3.0: 晴れの床まで出る歩数の上限 */
+const RAIN_SEND_MAX_STEPS = 8;
+
+/** 046: (x,y)が今日の泥（雨の帯で、当たった樋のまわりでない）か */
+function wetRainAt(s: GameState, x: number, y: number): boolean {
+  const w = s.weather;
+  return w.rainToday !== null && y >= 1 && bandOf(x) === w.rainToday && !(w.troughDry > 0 && w.dry.some((d) => Math.abs(d.x - x) + Math.abs(d.y - y) <= w.troughDry));
 }
 
 /** 029: 反応遅延（--delay N）。帰還条件が成り立ってからN回の判断は気付かずに掘り続ける */
@@ -422,6 +437,24 @@ export class Bot {
     return ret;
   }
 
+  /** 046 v0.3.0: 送り籠を下ろす。泥の中で、晴れの床まで歩く揺れが雨の籠の揺れより小さければ先にそこへ出る */
+  sendsDeferred = 0;
+  private sendAction(s: GameState): Action {
+    const p = s.player;
+    if (RAIN_SEND === 'aware' && p.sendRainTremor > 0) {
+      const r = new GameView(s).routeTo((x, y) => y >= 1 && !wetRainAt(s, x, y), RAIN_SEND_MAX_STEPS);
+      if (r) {
+        const walk = r.steps * Math.max(1, RULES.rainWalk) * tremorRate(p.y, this.braceLv(s));
+        if (walk < p.sendRainTremor) {
+          this.sendsDeferred++;
+          this.plan = [];
+          return this.stepToward(s, r.first);
+        }
+      }
+    }
+    return { type: 'send' };
+  }
+
   private stepToward(s: GameState, target: { x: number; y: number }): Action {
     const p = s.player;
     const dir: Dir = target.x > p.x ? 'right' : target.x < p.x ? 'left' : target.y > p.y ? 'down' : 'up';
@@ -637,7 +670,7 @@ export class Bot {
       if (tro) return tro;
       // 掘りに行く途中で足場を通るなら、揺れを下げてから先へ進む（計画は足場で0に戻る前提で立てている）
       if (p.onScaffold && !full && !p.hasCore && p.tremor > 5) return this.startRest(s);
-      if (full && this.cfg.useBasket && p.basketsLeft > 0) return { type: 'send' };
+      if (full && this.cfg.useBasket && p.basketsLeft > 0) return this.sendAction(s);
       const hpLow = (this.cfg.hpGuard > 0 && p.hp <= caveInDamageAt(p.y) * this.cfg.hpGuard) || (this.cfg.hpRet > 0 && p.hp <= p.maxHp * this.cfg.hpRet);
       // 安全な場所（地上か足場の近い方）へ着くまでの揺れで閾値を判定する
       const level = p.tremor + Math.min(est, p.estScaffoldTremor ?? Infinity);
@@ -659,7 +692,7 @@ export class Bot {
       if (p.hasCore || full || danger || hpLow) {
         // 帰る直前、籠が余っていて揺れが高いなら、落盤で落とす前に送っておく（bankerのみ）
         if (this.cfg.useBasket && p.basketsLeft > 0 && p.cargoValue > 0 && !p.hasCore && p.estReturnTicks! > 15 && p.caveInChance100 > 0.3) {
-          return { type: 'send' };
+          return this.sendAction(s);
         }
         return this.returnAction(s);
       }
@@ -695,6 +728,42 @@ export class Bot {
 /** GameStateだけから帰り道（掘った床のBFS）の最初の一歩を求める */
 class GameView {
   constructor(private s: GameState) {}
+  /** 046 v0.3.0: 掘った床を通って条件を満たすマスへの最初の一歩と歩数（maxSteps 以内、見つからなければnull） */
+  routeTo(isGoal: (x: number, y: number) => boolean, maxSteps: number): { first: { x: number; y: number }; steps: number } | null {
+    const s = this.s;
+    const p = s.player;
+    const start = p.y * WIDTH + p.x;
+    const prev = new Int32Array(WIDTH * DEPTH).fill(-2);
+    const d = new Int32Array(WIDTH * DEPTH);
+    prev[start] = -1;
+    const q = [start];
+    let h = 0;
+    while (h < q.length) {
+      const cur = q[h++];
+      const cx = cur % WIDTH;
+      const cy = Math.floor(cur / WIDTH);
+      if (cur !== start && isGoal(cx, cy)) {
+        let c = cur;
+        while (prev[c] !== start) c = prev[c];
+        return { first: { x: c % WIDTH, y: Math.floor(c / WIDTH) }, steps: d[cur] };
+      }
+      if (d[cur] >= maxSteps) continue;
+      for (const [nx, ny] of [
+        [cx, cy - 1],
+        [cx - 1, cy],
+        [cx + 1, cy],
+        [cx, cy + 1],
+      ]) {
+        if (tileAt(s, nx, ny) !== TILE.FLOOR) continue;
+        const ni = ny * WIDTH + nx;
+        if (prev[ni] !== -2) continue;
+        prev[ni] = cur;
+        d[ni] = d[cur] + 1;
+        q.push(ni);
+      }
+    }
+    return null;
+  }
   firstStepTo(isGoal: (x: number, y: number) => boolean): { x: number; y: number } | null {
     const s = this.s;
     const p = s.player;
@@ -808,6 +877,9 @@ export interface RunResult {
   troughsHit: number;
   troughSpend: number;
   rainBasketTremor: number;
+  /** 046 v0.3.0: 雨の帯で下ろした送り籠・晴れの床へ出てから下ろすために歩いた判断の数 */
+  basketsInRain: number;
+  sendsDeferred: number;
 }
 
 /** 029: 稼ぎを比べる固定tick（--horizon） */
@@ -909,6 +981,8 @@ export function runOne(seed: number, cfg: BotConfig, maxTicks: number): RunResul
     troughsHit: m.troughsHit,
     troughSpend: m.troughSpend,
     rainBasketTremor: m.rainBasketTremor,
+    basketsInRain: m.basketsInRain,
+    sendsDeferred: bot.sendsDeferred,
   };
 }
 
@@ -935,7 +1009,7 @@ export function summarize(label: string, results: RunResult[]): string {
     `avgPackedMade=${avg((r) => r.packedMade)} avgPackedLost=${avg((r) => r.packedLost)} avgPackedEnd=${avg((r) => r.packedEnd)} ` +
     `avgPackedSec=${avg((r) => r.packedTicks / 10)} avgPackSaved=${avg((r) => r.packSaved)} avgGlides=${avg((r) => r.glides)} ` +
     `avgRainDays=${avg((r) => r.rainDays)} avgWetTunnels=${avg((r) => r.wetTunnels)} avgWetSpawned=${avg((r) => r.wetSpawned)} avgWetMined=${avg((r) => r.wetMined)} ` +
-    `avgWetValue=${avg((r) => r.wetValueBanked)} avgRainSlow=${avg((r) => r.rainSlowTicks)} avgPrepped=${avg((r) => r.preppedCells)} avgTroughs=${avg((r) => r.troughsPlaced)} avgTroughHit=${avg((r) => r.troughsHit)} avgScore=${avg((r) => r.score)}`
+    `avgWetValue=${avg((r) => r.wetValueBanked)} avgRainSlow=${avg((r) => r.rainSlowTicks)} avgPrepped=${avg((r) => r.preppedCells)} avgTroughs=${avg((r) => r.troughsPlaced)} avgTroughHit=${avg((r) => r.troughsHit)} avgBasketsInRain=${avg((r) => r.basketsInRain)} avgSendsDeferred=${avg((r) => r.sendsDeferred)} avgScore=${avg((r) => r.score)}`
   );
 }
 
@@ -990,6 +1064,11 @@ if (isMain) {
   if (preset === 't2') setRules(RULES_T2);
   // 046 v0.2.0: --preset 046v1 は v0.1.0 の樋（壁2つ・1日2つ・泥は軽くならない・雨の送り籠も同じ）
   if (preset === '046v1') setRules(RULES_046V1);
+  // 046 v0.3.0: --preset 046v2 は v0.2.0（送り籠8割・ボットは雨の中でもその場で籠を下ろす）。--rainSend aware を後に付ければ読む
+  if (preset === '046v1' || preset === '046v2') {
+    if (preset === '046v2') setRules(RULES_046V2);
+    setRainSend('naive');
+  }
   // 掃引用: --rule key=value（riftLine=65, riftValue=flat|height, wedge=life|max|chance|steep, riftNeedSpace=true|false）
   for (let i = 0; i < args.length; i++) {
     if (args[i] !== '--rule' && args[i] !== '--tune') continue;
@@ -1002,6 +1081,8 @@ if (isMain) {
   const wf = argVal('wetFrom');
   if (wf === 'yesterday' || wf === 'before' || wf === 'today') setRules({ wetFrom: wf });
   const jsonl = args.includes('--jsonl');
+  const rs = argVal('rainSend');
+  if (rs === 'aware' || rs === 'naive') setRainSend(rs);
   const hb = argVal('hiddenBet');
   if (hb === 'none' || hb === 'double' || hb === 'split') setHiddenBet(hb);
   // --ignoreRifts: ボットが割れ目を見ない（対照群lineと同じ。掃引でlineの山を測る）

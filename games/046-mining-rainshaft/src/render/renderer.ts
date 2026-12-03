@@ -176,6 +176,8 @@ export class Renderer {
     for (const r of s.map.rifts) spots.push({ x: (r.x + 0.5) * T, y: (r.y + 0.5) * T - camY, r: T * 1.2, power: 0.5 });
     if (camTop < 2) spots.push({ x: this.shaftW / 2, y: -camY + T * 0.5, r: T * 5, power: 1 - dusk * 0.5 });
     this.light.draw(ctx, -Math.round(off.x), -Math.round(off.y), this.shaftW, VIEW_H * T, Math.min(0.86, depthDark + dusk * 0.45 + rainDim), '#05060f', spots.map((sp) => ({ ...sp, x: sp.x + Math.round(off.x), y: sp.y + Math.round(off.y) })), now);
+    // 046 v0.3.0: 節目の帯の文字が出ている間は、数字（+¥ など）を帯の下へ逃がす
+    this.floats.avoid = this.banner ? { y0: T * 4 - 30 - Math.round(off.y), y1: T * 4 + 28 - Math.round(off.y) } : null;
     this.floats.draw(ctx, 0, camY);
     ctx.restore();
     // 046 v0.2.0: 日暮れ（残り6秒）は縁が橙→紺に沈む
@@ -357,12 +359,15 @@ export class Renderer {
               const x = d.x + dx;
               const y = d.y + dy;
               if (bandOf(x) !== w.rainToday || y < 1) continue;
-              ctx.fillStyle = 'rgba(255,230,170,0.10)';
+              // v0.3.0: 点線を明るく太く（v2 では小さく見落とした）
+              ctx.fillStyle = 'rgba(255,230,170,0.16)';
               ctx.fillRect(x * T + 1, y * T - camY + 1, T - 2, T - 2);
-              ctx.strokeStyle = 'rgba(255,230,170,0.35)';
-              ctx.setLineDash([2, 3]);
-              ctx.strokeRect(x * T + 1.5, y * T - camY + 1.5, T - 3, T - 3);
+              ctx.strokeStyle = 'rgba(255,232,170,0.75)';
+              ctx.lineWidth = 1.5;
+              ctx.setLineDash([4, 3]);
+              ctx.strokeRect(x * T + 2, y * T - camY + 2, T - 4, T - 4);
               ctx.setLineDash([]);
+              ctx.lineWidth = 1;
             }
       }
       // 流れる筋
@@ -570,6 +575,17 @@ export class Renderer {
       this.floats.add((pb.x + 0.5) * T, pb.y * T - 6, `+¥${v}`, '#ffd84a', 20, 1.4);
       this.parts.emit((pb.x + 0.5) * T, pb.y * T + T * 0.3, { count: Math.min(30, 6 + Math.round(v / 40)), colors: ['#ffd84a', '#fff3a0', '#e0a020'], speed: [90, 240], angle: -Math.PI / 2, spread: 0.9, life: [0.6, 1.1], size: [3, 5], gravity: 700, shape: 'circle', floor: (pb.y + 1) * T });
     }
+    // v0.3.0: 送り籠を下ろした（雨の中なら揺れの増えを見せる）
+    if (b.metrics.basketsSent > a.metrics.basketsSent) {
+      const rain = b.metrics.basketsInRain > a.metrics.basketsInRain;
+      const dt = Math.round(b.metrics.basketTremor - a.metrics.basketTremor);
+      this.floats.add((pb.x + 0.5) * T, pb.y * T + T * 0.9, rain ? `雨の籠 揺れ+${dt}` : `籠 揺れ+${dt}`, rain ? '#ff9a5a' : '#d8c8a8', rain ? 15 : 12, 1.3);
+      this.parts.emit((pb.x + 0.5) * T, pb.y * T, { count: 10, colors: ['#8b5a2b', '#c08a50'], speed: [40, 120], angle: -Math.PI / 2, spread: 0.6, life: [0.4, 0.8], size: [2, 4], gravity: 300 });
+      if (rain) {
+        this.shake.add(0.2);
+        this.parts.emit((pb.x + 0.5) * T, (pb.y + 0.9) * T, { count: 14, colors: ['#6b4a2e', '#4a3420', '#8fc1ff'], speed: [40, 140], angle: -Math.PI / 2, spread: 1.3, life: [0.4, 0.8], size: [3, 6], gravity: 600, shape: 'drop', floor: (pb.y + 1) * T });
+      } else this.shake.add(0.06);
+    }
     // 落盤
     if (b.lastCaveIn && (!a.lastCaveIn || a.lastCaveIn.tick !== b.lastCaveIn.tick)) {
       this.shake.add(0.75);
@@ -756,6 +772,21 @@ export class Renderer {
           c.fillRect(x + 4, y + sz * 0.55, sz - 8, 2);
         },
       },
+      {
+        label: '泥にならない床',
+        draw: (c, x, y, sz) => {
+          c.fillStyle = 'rgba(60,120,200,0.35)';
+          c.fillRect(x, y, sz, sz);
+          c.fillStyle = 'rgba(255,230,170,0.3)';
+          c.fillRect(x + 1, y + 1, sz - 2, sz - 2);
+          c.strokeStyle = 'rgba(255,232,170,0.9)';
+          c.lineWidth = 1.5;
+          c.setLineDash([3, 2]);
+          c.strokeRect(x + 1.5, y + 1.5, sz - 3, sz - 3);
+          c.setLineDash([]);
+          c.lineWidth = 1;
+        },
+      },
       { label: '足場', draw: (c, x, y, sz) => SP.drawProp(c, x + 1, y + 1, sz - 2, sz - 2) },
       {
         label: '雨/予報',
@@ -866,9 +897,16 @@ export class Renderer {
     ctx.fillStyle = '#fff';
     ctx.fillText(`売値+${Math.round(p.tremorBonus * 100)}%`, gx, gy + gh + 15);
     const inRain = s.weather.rainToday !== null && p.y >= 1 && bandOf(p.x) === s.weather.rainToday;
-    if (inRain) {
+    if (p.sendRainTremor > 0 && p.basketsLeft > 0 && p.cargoUnits > 0) {
+      // v0.3.0: 雨の中で籠を下ろすと重い。晴れの床（真ん中の縦坑・樋のまわり）で下ろせば普通
+      ctx.fillStyle = '#ffb36b';
+      this.fit(`雨の中の籠 揺れ+${p.sendRainTremor} → 晴れの床で`, gx, gy + gh + 29, GAUGE_W - 20);
+    } else if (inRain && p.sendRainTremor > 0) {
       ctx.fillStyle = '#8fc1ff';
       ctx.fillText(`雨の泥: 遅い・走れない`, gx, gy + gh + 29);
+    } else if (inRain) {
+      ctx.fillStyle = '#ffe8aa';
+      ctx.fillText(`樋のまわり: 泥にならない`, gx, gy + gh + 29);
     } else if (p.onPacked && !p.digging) {
       const offc = p.packCap > 0 && p.tremor >= p.packCap;
       ctx.fillStyle = offc ? '#8a8a8a' : '#9fc3e8';

@@ -132,6 +132,8 @@ export interface Metrics {
   troughSpend: number;
   /** 046 v0.2.0: 雨の帯で送り籠を下ろして増えた揺れ */
   rainBasketTremor: number;
+  /** 046 v0.3.0: 雨の帯（泥の中）で送り籠を下ろした回数 */
+  basketsInRain: number;
   score: number;
 }
 
@@ -198,6 +200,8 @@ export interface GameState {
     estReturnTicks: number | null;
     basketsLeft: number;
     basketsMax: number;
+    /** 046 v0.3.0: 今ここで送り籠を下ろすと雨で余分に増える揺れ（雨の帯の外・樋のまわりなら0） */
+    sendRainTremor: number;
     /** 買ってまだ据えていない足場の数 */
     scaffoldsHeld: number;
     /** 今いるマスが足場か（足場の上で掘っていなければ、揺れが毎tick下がる） */

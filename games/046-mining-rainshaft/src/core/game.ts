@@ -234,6 +234,8 @@ export const RULES: {
   troughDry: number;
   /** 046 v0.2.0: 雨の帯で送り籠を下ろすと揺れがさらにこれだけ増える（雨の日の送り籠を重く） */
   rainBasketTremor: number;
+  /** 046 v0.3.0: 送り籠の値（割れ目以外の鉱石。割れ目の鉱石は riftBasketRate と小さい方） */
+  basketRate: number;
 } = {
   rifts: true,
   riftLine: 45,
@@ -281,9 +283,14 @@ export const RULES: {
   wetMult: 1,
   troughDry: 2,
   rainBasketTremor: 20,
+  // v0.3.0（v2重大#1・#2）: 送り籠の値 8割→6.5割。ボットが「雨の泥の中では籠を下ろさず晴れの床へ出てから下ろす」を読むと送り籠の2型が
+  // 全勝に戻ったので（80シード×4組で 2/4、3位との差 7〜15%）、0.8/0.75/0.7/0.65 を 80シード×4組で比べて、全勝 2/4・1位が送り籠なしの型の組 2/4 の 0.65 を採った
+  basketRate: 0.65,
 };
 /** 046 v0.1.0 の樋（`--preset 046v1`）: 壁2つ・1日2つ・泥は軽くならない・送り籠は雨でも同じ */
-export const RULES_046V1: Partial<typeof RULES> = { wetPerTunnel: 2, troughMax: 2, troughDry: 0, rainBasketTremor: 0 };
+export const RULES_046V1: Partial<typeof RULES> = { wetPerTunnel: 2, troughMax: 2, troughDry: 0, rainBasketTremor: 0, basketRate: BASKET_RATE };
+/** 046 v0.2.0 の規則（`--preset 046v2`、ボットは雨の中でもその場で籠を下ろす `--rainSend naive` も一緒に） */
+export const RULES_046V2: Partial<typeof RULES> = { basketRate: BASKET_RATE };
 export function setRules(r: Partial<typeof RULES>): void {
   Object.assign(RULES, r);
 }
@@ -420,7 +427,7 @@ export const UPGRADES: UpgradeDef[] = [
   { id: 'brace', name: '支保', desc: '揺れのたまる速さ-12%（同じ揺れでより深く・長く）', maxLevel: 5, baseCost: 20, growth: 1.7 },
   { id: 'capacity', name: '背負子', desc: '積荷+3', maxLevel: 6, baseCost: 10, growth: 1.5 },
   { id: 'winch', name: '巻き上げ機', desc: '巻き上げ（H）で掘った縦穴を1tickに+1マス多く上れる（帰り道の揺れが減る）', maxLevel: 3, baseCost: 30, growth: 1.8 },
-  { id: 'basket', name: '送り籠', desc: '潜行ごとの籠+1（8割で途中換金、揺れ+10）', maxLevel: 3, baseCost: 25, growth: 1.8 },
+  { id: 'basket', name: '送り籠', desc: '潜行ごとの籠+1（6.5割で途中換金、揺れ+10・雨の泥の中は+30）', maxLevel: 3, baseCost: 25, growth: 1.8 },
   { id: 'scaffold', name: '足場', desc: '地下に据える（P）。上で休むと揺れが下がる', maxLevel: 3, baseCost: 260, growth: 1.85 },
   { id: 'wedge', name: '楔', desc: `割れ目が開いている時間+${WEDGE_LIFE / 10}秒（注意線の向こうの稼ぎを拾いやすく）`, maxLevel: 3, baseCost: 40, growth: 1.9 },
 ];
@@ -528,6 +535,7 @@ function emptyMetrics(): Metrics {
     troughsHit: 0,
     troughSpend: 0,
     rainBasketTremor: 0,
+    basketsInRain: 0,
     score: 0,
   };
 }
@@ -1192,7 +1200,7 @@ export class Game {
   private handleSend(): void {
     this.digging = null;
     if (this.y === 0 || this.basketsLeft <= 0 || this.cargo.length === 0) return;
-    const got = this.bank(this.cargo, BASKET_RATE, this.rules.riftBasketRate);
+    const got = this.bank(this.cargo, this.rules.basketRate, Math.min(this.rules.riftBasketRate, this.rules.basketRate));
     this.metrics.basketsSent++;
     this.metrics.basketValue += got;
     this.metrics.peakTremorBanked = Math.max(this.metrics.peakTremorBanked, Math.round(this.tremor));
@@ -1202,7 +1210,10 @@ export class Game {
     const before = this.tremor;
     // 046 v0.2.0: 雨の帯（泥の中）で籠を下ろすと揺れがさらに増える
     const extra = this.inRain(this.x, this.y) ? this.rules.rainBasketTremor : 0;
-    if (extra > 0) this.metrics.rainBasketTremor += extra;
+    if (extra > 0) {
+      this.metrics.rainBasketTremor += extra;
+      this.metrics.basketsInRain++;
+    }
     this.tremor = Math.min(TREMOR_CAP, this.tremor + BASKET_TREMOR + extra);
     this.metrics.basketTremor += this.tremor - before;
   }
@@ -1404,6 +1415,7 @@ export class Game {
         estReturnTremor,
         estReturnTicks,
         basketsLeft: this.y > 0 ? this.basketsLeft : this.levels.basket,
+        sendRainTremor: this.inRain(this.x, this.y) ? this.rules.rainBasketTremor : 0,
         basketsMax: this.levels.basket,
         scaffoldsHeld: this.scaffoldsHeld,
         onScaffold: this.onScaffold(),
