@@ -257,20 +257,30 @@ export class Floaters {
     for (const f of this.fs) f.t += dt;
     this.fs = this.fs.filter((f) => f.t < f.max);
   }
+  /** 画面上の帯（節目の帯の文字など）。この間に入る数字は帯の下へ逃がす（2026-12-03 046 v0.3.0） */
+  avoid: { y0: number; y1: number } | null = null;
   draw(ctx: CanvasRenderingContext2D, camX: number, camY = 0): void {
     ctx.save();
     ctx.textAlign = 'center';
+    let below = 0;
     for (const f of this.fs) {
       const k = f.t / f.max;
       const pop = k < 0.18 ? easeOutBack(k / 0.18) : 1;
       const rise = easeOutCubic(k) * 26;
+      let sy = f.y - camY - rise;
+      // 帯と重なるなら帯のすぐ下へ並べる（上へ逃がすと帯の上を横切るので、下に置いて浮き上がりを止める）
+      const av = this.avoid;
+      if (av && sy > av.y0 - f.size * 0.4 && sy - f.size < av.y1) {
+        sy = av.y1 + f.size + 2 + below;
+        below += f.size + 4;
+      }
       ctx.globalAlpha = k > 0.7 ? 1 - (k - 0.7) / 0.3 : 1;
       ctx.font = `bold ${Math.round(f.size * (0.6 + 0.4 * pop))}px sans-serif`;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.8)';
-      ctx.strokeText(f.text, f.x - camX, f.y - camY - rise);
+      ctx.strokeText(f.text, f.x - camX, sy);
       ctx.fillStyle = f.color;
-      ctx.fillText(f.text, f.x - camX, f.y - camY - rise);
+      ctx.fillText(f.text, f.x - camX, sy);
     }
     ctx.restore();
   }
