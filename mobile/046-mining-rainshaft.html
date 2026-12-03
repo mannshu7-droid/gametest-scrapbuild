@@ -1,0 +1,2211 @@
+<title>Rainshaft (046)</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+[hidden] { display: none !important; }
+/* 1画面のアプリ: 上に盤面（横幅いっぱい）、下に観戦／操作の切り替えパネル。ゲーム画面に合わせて暗い1色の世界にする */
+:root {
+  --ground: #0e1116; --panel: #171c24; --line: #2a3340; --ink: #e3e7ee; --muted: #8b96a8;
+  --accent: #5fc4d6; --warn: #e0a84a;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--sans); -webkit-tap-highlight-color: transparent;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 8px;
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bar h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+.ver { color: var(--muted); font: 12px var(--mono); }
+#stage { width: 100%; max-width: 960px; align-self: center; }
+#game { display: block; width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; background: #000; }
+.status { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.status b { color: var(--ink); font-weight: 600; }
+.tabs { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
+.tabs button { border: 0; border-radius: 0; background: transparent; }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: #062026; }
+button, select, input { font: 14px var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 40px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+input[type=number] { width: 6.5em; font-family: var(--mono); }
+.panel { display: flex; flex-direction: column; gap: 10px; }
+.pad { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 4px; }
+.dpad button { padding: 0; font-size: 20px; min-height: 0; }
+.dpad .c { visibility: hidden; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
+.acts button { min-width: 64px; }
+.shop { display: flex; flex-wrap: wrap; gap: 6px; }
+.shop button { padding: 6px 10px; min-height: 36px; font-size: 13px; }
+.down { background: var(--accent) !important; color: #062026 !important; }
+.help { color: var(--muted); font-size: 12px; line-height: 1.6; max-width: 65ch; }
+.note { color: var(--warn); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<div class="bar"><h1>Rainshaft (046)</h1><span class="ver">v0.3.0</span></div>
+<div id="stage"><canvas id="game"></canvas></div>
+<div class="status" id="status">読み込み中…</div>
+<div class="bar">
+  <div class="tabs" role="group" aria-label="モード">
+    <button id="tabWatch" aria-pressed="true">ボット観戦</button>
+    <button id="tabPlay" aria-pressed="false">自分で操作</button>
+  </div>
+  <label class="ver" for="seed">シード</label><input id="seed" type="number" min="1" value="501">
+  <button id="reset">最初から</button>
+</div>
+<section class="panel" id="watch">
+  <div class="bar">
+    <label class="ver" for="strategy">戦略</label><select id="strategy"></select>
+    <button id="playpause">▶ 再生</button>
+    <span class="ver">速度</span>
+    <span class="bar" id="speeds"></span>
+  </div>
+  <p class="help">検証ボットが遊ぶ様子を見ます。p01＝野望型、p02＝あき型のペルソナを真似たボットです。同じシードと戦略なら毎回同じ展開になります（ヘッドレスの simulate と一致）。</p>
+</section>
+<section class="panel" id="play" hidden>
+  <div class="pad">
+    <div class="dpad" id="dpad">
+      <span class="c"></span><button data-key="ArrowUp" aria-label="上">▲</button><span class="c"></span>
+      <button data-key="ArrowLeft" aria-label="左">◀</button><span class="c"></span><button data-key="ArrowRight" aria-label="右">▶</button>
+      <span class="c"></span><button data-key="ArrowDown" aria-label="下">▼</button><span class="c"></span>
+    </div>
+    <div class="acts" id="acts"></div>
+  </div>
+  <div class="shop" id="shop"></div>
+  <p class="help" id="help"></p>
+  <p class="note">タッチ操作は動作確認用の仮のボタンです（キーボードがあればそのままキーでも遊べます）。</p>
+</section>
+<script type="module">
+(function(){const e=document.createElement("link").relList;if(e&&e.supports&&e.supports("modulepreload"))return;for(const n of document.querySelectorAll('link[rel="modulepreload"]'))i(n);new MutationObserver(n=>{for(const r of n)if(r.type==="childList")for(const s of r.addedNodes)s.tagName==="LINK"&&s.rel==="modulepreload"&&i(s)}).observe(document,{childList:!0,subtree:!0});function t(n){const r={};return n.integrity&&(r.integrity=n.integrity),n.referrerPolicy&&(r.referrerPolicy=n.referrerPolicy),n.crossOrigin==="use-credentials"?r.credentials="include":n.crossOrigin==="anonymous"?r.credentials="omit":r.credentials="same-origin",r}function i(n){if(n.ep)return;n.ep=!0;const r=t(n);fetch(n.href,r)}})();function lt(a){let e=a>>>0;return function(){e|=0,e=e+1831565813|0;let t=Math.imul(e^e>>>15,1|e);return t=t+Math.imul(t^t>>>7,61|t)^t,((t^t>>>14)>>>0)/4294967296}}const m={FLOOR:0,DIRT:1,ROCK:2,ORE_COPPER:3,ORE_IRON:4,ORE_GOLD:5,ORE_CRYSTAL:6,CORE:7,RIFT:8,WET:9},Wt=[{type:"move",params:{dir:"up|down|left|right",dash:"true|false（省略可）"},description:"隣のマスへ移動する。掘った床なら1tickで1マス移動、土・岩・鉱石なら採掘を開始/継続する（深いほど硬く複数tick）。地上（y=0）に着くと積荷が自動で換金され、揺れが0に戻り、HPが全快する。046: 雨の帯（weather.rainToday の列）では掘るtickが×rainDig、床へ進むのにrainWalk tick（泥）かかり、走れない。035: 掘った床に踏み入るたびに踏み固めが1たまり、packSteps回で固めた坑道になる（その上で掘らずにいる間は揺れ×packRate、落盤で近くが崩れる）。035 v0.2.0: dash=trueなら、固めた坑道から固めた坑道へ同じ向きにもう1マス走る（1tickで2マス、packGlide時のみ。足場では止まる）"},{type:"wait",params:{},description:"何もせず1ティック経過（地下では揺れがたまる）"},{type:"buy",params:{item:"drill|hp|brace|capacity|winch|basket|scaffold|wedge"},description:"地上（y=0）でのみ有効。指定カテゴリを1レベル購入する（scaffoldは足場を1つ買って持つ）"},{type:"trough",params:{},description:"046: 地下（深さtroughMinY以上）の雨の帯の列（x0〜3か5〜8）でのみ有効。今いるマスに樋を据える（troughCostのお金、1日troughMax個まで）。明日（据えた日の翌日）その帯に雨が降り出すと、樋のまわりの壁（下・外側・内側・上の順に最大wetPerTunnel個）が濡れた鉱脈になる。降らなければ樋は無駄になる"},{type:"send",params:{},description:"地下でのみ有効。送り籠を1つ使い、今の積荷を売値の8割で即換金する（籠を下ろす振動で揺れ+10）。籠は地上で補充"},{type:"place",params:{},description:"地下（深さ10以上）でのみ有効。持っている足場を今いるマスに据える（据えたら動かせない）。足場の上にいて掘っていない間は、揺れがたまらず毎tick 1.5ずつ下がる（その間は売値ボーナスも下がる）"},{type:"hoist",params:{},description:"巻き上げ: 真上が掘った床なら1tickで最大(1+巻き上げ機Lv)マス上る。地上に着くか真上が床でなくなると止まる。035 v0.2.0: dash=trueなら、固めた縦坑では1段ごとにもう1マス上る（packGlide時のみ）"}],y=9,A=300,st=8,Dt=1e3,I=[[0,3],[5,8]],_=["西","東"];function v(a){return a<=I[0][1]?0:a>=I[1][0]?1:-1}const M=121,ht=4,Ct=4,Pt=M-1,H=150,Ft=.6,j=100,ft=20,Ht=35e-5,Bt=20,ct=1.5,xt=.12,Vt=.8,Gt=10,Ot=1.5,Nt=10,Et=3,Ut=.15,dt=60,Yt=20,Kt=6,qt=.04,jt=.002,Xt=2,zt=40,nt=20,Z=4,Jt=.5,Qt=30,Zt=10,te=2,ee=.1,ie=3,se=1,re=10,ae=45+re,ne=1.8,P={rifts:!0,riftLine:45,riftValue:"height",wedge:"steep",riftNeedSpace:!0,riftSpan:Qt,riftHeightMin:Jt,riftHeightMax:2.5,riftPriceAt:"open",riftBasketRate:Vt,riftBaseMult:.7,wedgeFrom:0,costMult:1.3,riftRelief:Zt,wedgeRelief:5,riftCeil:0,packSteps:te,packRate:ee,packCollapse:ie,packCalm:0,packDig:se,packCap:ae,packGlide:!0,riftBandFloor:ne,deepHard:1,deepFrom:60,weather:1,rainChance:.7,wetFrom:"trough",troughMax:3,troughCost:20,troughMinY:5,wetPerTunnel:3,wetTunnelMax:3,wetMinCells:2,wetBase:15,wetPerY:.5,rainDig:1.5,rainWalk:2,wetMult:1,troughDry:2,rainBasketTremor:20,basketRate:.65};function rt(a){Object.assign(P,a)}({...P});function ut(a,e,t){let i=a*374761393+e*668265263+t*2147483647>>>0;return i=Math.imul(i^i>>>13,1274126177)>>>0,i=(i^i>>>16)>>>0,i}function oe(a,e,t=P){return t.weather<=0||e<=0||e>=st||ut(a,e,11)%1e4>=t.rainChance*1e4?null:ut(a,e,23)%2}function gt(a,e,t=P){return Math.round((t.wetBase+t.wetPerY*a)*t.wetMult+(It(e)&&e!==m.CORE?q[e]:0))}function le(a,e=1){return(12+a*.5)*e}({...P});({...P});({...P});function he(a,e,t=0){if(e.riftValue==="flat")return 1;const i=Math.max(0,a-e.riftLine)/e.riftSpan,n=Math.max(e.riftLine,e.wedgeFrom),r=Math.max(0,a-n)/e.riftSpan,s=e.wedgeFrom>0?.5*t:0;return e.riftBandFloor>0&&e.packSteps>0&&e.packCap>0&&a<e.packCap?Math.max(e.riftBandFloor,Math.min(e.riftHeightMax+s,e.riftHeightMin+i+r*.5*t)):Math.min(e.riftHeightMax+s,e.riftHeightMin+i+r*.5*t)}function fe(a,e,t,i=0){return Math.round(le(a,t.riftBaseMult)*he(e,t,i))}function mt(a,e,t=1){return a<e?0:(qt+jt*(a-e))*t}const ce=3,q={[m.ORE_COPPER]:4,[m.ORE_IRON]:10,[m.ORE_GOLD]:24,[m.ORE_CRYSTAL]:55,[m.CORE]:400};function It(a){return a===m.ORE_COPPER||a===m.ORE_IRON||a===m.ORE_GOLD||a===m.ORE_CRYSTAL||a===m.CORE||a===m.WET}function de(a){return a<=0?0:.04+.3*(a/40)*(a/40)}function ue(a,e){return de(a)*(1-xt*e)}function Lt(a){if(a<ft)return 0;const e=(a-ft)/10;return Ht*e*e}function $t(a,e){return 1-Math.pow(1-Lt(a),e)}function pt(a){return Math.round(12+a*.3)}function yt(a){return Math.min(a,j)/j*Ft}function ge(a,e,t=P){return a===m.RIFT?0:a===m.DIRT?1+e/30:(2+e/14)*(e>=t.deepFrom?t.deepHard:1)}function me(a,e,t,i=P){return Math.max(1,Math.ceil(ge(a,e,i)/t))}const kt=[{id:"drill",name:"ドリル",desc:"威力+1（深い岩を速く掘れる＝揺れの中にいる時間が減る）",maxLevel:7,baseCost:15,growth:1.6},{id:"hp",name:"防護服",desc:"最大HP+20（落盤に何回耐えられるか）",maxLevel:6,baseCost:12,growth:1.55},{id:"brace",name:"支保",desc:"揺れのたまる速さ-12%（同じ揺れでより深く・長く）",maxLevel:5,baseCost:20,growth:1.7},{id:"capacity",name:"背負子",desc:"積荷+3",maxLevel:6,baseCost:10,growth:1.5},{id:"winch",name:"巻き上げ機",desc:"巻き上げ（H）で掘った縦穴を1tickに+1マス多く上れる（帰り道の揺れが減る）",maxLevel:3,baseCost:30,growth:1.8},{id:"basket",name:"送り籠",desc:"潜行ごとの籠+1（6.5割で途中換金、揺れ+10・雨の泥の中は+30）",maxLevel:3,baseCost:25,growth:1.8},{id:"scaffold",name:"足場",desc:"地下に据える（P）。上で休むと揺れが下がる",maxLevel:3,baseCost:260,growth:1.85},{id:"wedge",name:"楔",desc:`割れ目が開いている時間+${nt/10}秒（注意線の向こうの稼ぎを拾いやすく）`,maxLevel:3,baseCost:40,growth:1.9}];function pe(a){return a==="life"?`割れ目が開いている時間+${nt/10}秒`:a==="max"?"同時に開いていられる割れ目+1（線の上に長く居るほど多く拾える）":a==="chance"?"割れ目が開く確率+50%":a==="relief"?`割れ目を掘ると抜ける揺れ+${P.wedgeRelief}`:"割れ目の売値の「線からの高さ」の伸び+50%（高く粘るほど得）"}function wt(a,e,t=1){return e>=a.maxLevel?null:Math.round(a.baseCost*t*Math.pow(a.growth,e))}function tt(a){return Math.max(0,Math.min(1,a))}function ye(a){const e=new Array(y*M).fill(m.FLOOR);for(let t=1;t<M;t++)for(let i=0;i<y;i++){const n=a(),r=.12+t*.0012;let s;if(n<r){const o=[Math.max(.15,1-t/80),tt((t-8)/25),tt((t-30)/35)*.8,tt((t-60)/40)*.6],l=o[0]+o[1]+o[2]+o[3];let f=a()*l;const c=[m.ORE_COPPER,m.ORE_IRON,m.ORE_GOLD,m.ORE_CRYSTAL];s=c[3];for(let u=0;u<4;u++){if(f<o[u]){s=c[u];break}f-=o[u]}}else{const o=.2+t*.005;s=a()<o?m.ROCK:m.DIRT}e[t*y+i]=s}return e[Pt*y+Ct]=m.CORE,e}function ke(){return{oreMined:0,moneyEarned:0,tremorBonusEarned:0,maxDepth:0,upgradesBought:0,trips:0,caveIns:0,caveInDamage:0,spilledValue:0,rescues:0,rescueFeesPaid:0,rescueLostValue:0,basketsSent:0,basketValue:0,basketTremor:0,scaffoldsPlaced:0,restTicks:0,restRelief:0,peakTremorBanked:0,coreCarryTicks:0,coreCaveIns:0,coreLost:0,riftsOpened:0,riftsMined:0,riftValueBanked:0,riftsClosed:0,riftRelief:0,overLineTicks:0,packedMade:0,packedLost:0,packedTicks:0,packSaved:0,glides:0,clearedTick:null,rainDays:0,wetTunnels:0,wetSpawned:0,wetMined:0,wetValueBanked:0,wetDried:0,rainSlowTicks:0,preppedCells:0,troughsPlaced:0,troughsHit:0,troughSpend:0,rainBasketTremor:0,basketsInRain:0,score:0}}function Tt(a,e,t,i,n=()=>!1,r=()=>!1,s=()=>1){const o=[];let l=a,f=e,c=0;const u=(p,d)=>c<t.length&&t[c].x===l+p&&t[c].y===f+d,g=(p,d)=>{for(let k=1;k<s(t[c].x,t[c].y);k++)o.push({x:l,y:f});l=t[c].x,f=t[c].y,c++,f>0&&r(l,f,p,d)&&u(p,d)&&(l=t[c].x,f=t[c].y,c++)};for(;c<t.length;){const p=t[c].x-l,d=t[c].y-f;if(p===0&&d===-1)for(let k=0;k<1+i&&u(0,-1)&&!(k>0&&s(t[c].x,t[c].y)>1||(g(0,-1),s(l,f)>1)||f===0||n(l,f));k++);else g(p,d);o.push({x:l,y:f})}return o}class ot{constructor(e){this.rifts=[],this.tick=0,this.over=!1,this.x=ht,this.y=0,this.hp=dt,this.money=0,this.cargo=[],this.hasCore=!1,this.digging=null,this.tremor=0,this.basketsLeft=0,this.levels={drill:0,hp:0,brace:0,capacity:0,winch:0,basket:0,scaffold:0,wedge:0},this.scaffoldsHeld=0,this.scaffolds=[],this.lastCaveIn=null,this.metrics=ke(),this.trod=new Uint8Array(y*M),this.dugDay=new Int16Array(y*M).fill(-1),this.day=0,this.rainToday=null,this.wets=[],this.wade=null,this.troughs=[],this.wetToday=0,this.dry=[],this.seed=e,this.rng=lt(e),this.tiles=ye(this.rng),this.riftRng=lt((e^2654435769)>>>0),this.rules={...P}}get phase(){return this.over?"cleared":this.y===0?"shop":"mine"}inRain(e,t){if(this.rainToday===null||t<1||v(e)!==this.rainToday)return!1;const i=this.rules.troughDry;if(i>0){for(const n of this.dry)if(Math.abs(n.x-e)+Math.abs(n.y-t)<=i)return!1}return!0}wadeTicks(e,t){return this.inRain(e,t)?Math.max(1,this.rules.rainWalk):1}wadeInto(e,t){const i=this.wadeTicks(e,t);return i<=1?!0:((!this.wade||this.wade.x!==e||this.wade.y!==t)&&(this.wade={x:e,y:t,n:0}),this.wade.n++,this.wade.n<i?(this.metrics.rainSlowTicks++,!1):(this.wade=null,!0))}rainOn(e){return oe(this.seed,e,this.rules)}startDay(e){for(const i of this.wets){const n=i.y*y+i.x;if(this.tiles[n]===m.WET)this.tiles[n]=i.prev,this.metrics.wetDried++;else if(this.tiles[n]===m.RIFT)for(const r of this.rifts)r.x===i.x&&r.y===i.y&&r.prev===m.WET&&(r.prev=i.prev)}this.wets=[],this.wetToday=0,this.dry=[],this.day=e,this.wade=null,this.rainToday=this.rainOn(e);const t=this.troughs.filter(i=>i.day===e-1);if(this.troughs=this.troughs.filter(i=>i.day>=e),this.rainToday!==null){if(this.metrics.rainDays++,this.rules.wetFrom==="trough"){for(const i of t)v(i.x)===this.rainToday&&(this.dry.push({x:i.x,y:i.y}),this.wetAround(i.x,i.y)&&this.metrics.troughsHit++);return}this.rules.wetFrom!=="today"&&this.spawnWets(this.rainToday,i=>this.rules.wetFrom==="yesterday"?i===e-1:i>=0&&i<=e-1)}}spawnWets(e,t){const i=this.rules,[n,r]=I[e],s=(c,u)=>c>=n&&c<=r&&u>=1&&u<M&&this.tiles[u*y+c]===m.FLOOR&&t(this.dugDay[u*y+c]),o=new Uint8Array(y*M),l=[];let f=0;for(let c=1;c<M;c++)for(let u=n;u<=r;u++){if(o[c*y+u]||!s(u,c))continue;const g=[c*y+u];o[g[0]]=1;let p={x:u,y:c};for(let d=0;d<g.length;d++){const k=g[d]%y,w=Math.floor(g[d]/y);(w>p.y||w===p.y&&Math.abs(k-4)>Math.abs(p.x-4))&&(p={x:k,y:w});for(const[R,T]of[[k+1,w],[k-1,w],[k,w+1],[k,w-1]])!s(R,T)||o[T*y+R]||(o[T*y+R]=1,g.push(T*y+R))}f+=g.length,g.length>=i.wetMinCells&&l.push({...p,n:g.length})}this.metrics.preppedCells+=f,l.sort((c,u)=>u.y-c.y||u.n-c.n);for(const c of l.slice(0,i.wetTunnelMax))this.wetAround(c.x,c.y)}wetAround(e,t){const i=this.rules,n=e<4?-1:1;let r=0;for(const[s,o]of[[e,t+1],[e+n,t],[e-n,t],[e,t-1]]){if(r>=i.wetPerTunnel)break;const l=this.tileAt(s,o);l<0||o<1||l===m.FLOOR||l===m.CORE||l===m.RIFT||l===m.WET||this.rifts.some(f=>f.x===s&&f.y===o)||(this.wets.push({x:s,y:o,value:gt(o,l,i),prev:l}),this.tiles[o*y+s]=m.WET,r++)}return r>0&&(this.metrics.wetTunnels++,this.metrics.wetSpawned+=r),r>0}canTrough(){const e=this.rules;return e.wetFrom!=="trough"||e.weather<=0||this.y<e.troughMinY||v(this.x)<0||this.money<e.troughCost||this.troughs.filter(t=>t.day===this.day).length>=e.troughMax?!1:!this.troughs.some(t=>t.x===this.x&&t.y===this.y)}handleTrough(){this.digging=null,this.canTrough()&&(this.money-=this.rules.troughCost,this.troughs.push({x:this.x,y:this.y,day:this.day}),this.metrics.troughsPlaced++,this.metrics.troughSpend+=this.rules.troughCost)}get maxHp(){return dt+Yt*this.levels.hp}get drillPower(){return 1+this.levels.drill}get maxCapacity(){return Kt+ce*this.levels.capacity}rateAt(e){return ue(e,this.levels.brace)*(this.hasCore?Et:1)}get cargoValue(){return this.cargo.reduce((e,t)=>e+t.value,0)}get riftLife(){return zt+(this.rules.wedge==="life"?nt*this.levels.wedge:0)}get riftMax(){return Xt+(this.rules.wedge==="max"?this.levels.wedge:0)}get riftChanceMult(){return this.rules.wedge==="chance"?1+.5*this.levels.wedge:1}get riftRelief(){return this.rules.riftRelief+(this.rules.wedge==="relief"?this.rules.wedgeRelief*this.levels.wedge:0)}isPacked(e,t){const i=this.rules.packSteps;return i>0&&t>0&&this.trod[t*y+e]>=i}packMult(e,t,i=this.tremor,n=!1){if(!this.isPacked(e,t))return 1;const r=this.rules.packCap;return r>0&&i>=r?1:n?this.rules.packDig:this.rules.packRate}dashOk(e,t,i,n){if(!this.rules.packGlide||!this.isPacked(e,t)||this.isScaffold(e,t)||this.inRain(e,t)||this.inRain(e+i,t+n)||this.rules.packCap>0&&this.tremor>=this.rules.packCap)return!1;const r=e+i,s=t+n;return s>0&&this.tileAt(r,s)===m.FLOOR&&this.isPacked(r,s)}walkTremor(e){let t=this.tremor;for(const i of e)t+=this.rateAt(i.y)*this.packMult(i.x,i.y,t);return t-this.tremor}get packedCount(){const e=this.rules.packSteps;if(e<=0)return 0;let t=0;for(let i=y;i<this.trod.length;i++)this.trod[i]>=e&&t++;return t}riftValueHere(e){const t=this.rules;return fe(e,this.tremor,t,t.wedge==="steep"?this.levels.wedge:0)}tileAt(e,t){return e<0||e>=y||t<0||t>=M?-1:this.tiles[t*y+e]}step(e){if(!this.over){switch(this.tick++,e.type!=="move"&&e.type!=="hoist"&&(this.wade=null),e.type){case"move":this.handleMove(e.dir,!!e.dash);break;case"buy":this.handleBuy(e.item);break;case"send":this.handleSend();break;case"hoist":this.handleHoist(!!e.dash);break;case"place":this.handlePlace();break;case"trough":this.handleTrough();break;case"wait":this.digging=null;break}if(!this.over){if(this.y>0){if(this.onScaffold()&&!this.digging){const i=this.tremor;this.tremor=Math.max(0,this.tremor-Ot),i>this.tremor&&(this.metrics.restTicks++,this.metrics.restRelief+=i-this.tremor)}else{const i=this.rateAt(this.y)*(this.digging?ct:1),n=this.packMult(this.x,this.y,this.tremor,!!this.digging),r=n<1,s=i*n;r&&(this.metrics.packedTicks++,this.metrics.packSaved+=i-s),this.tremor=Math.min(H,this.tremor+s)}this.hasCore&&this.metrics.coreCarryTicks++,this.tremor>=this.rules.riftLine&&this.metrics.overLineTicks++,this.updateRifts(),this.rng()<Lt(this.tremor)&&this.caveIn()}this.closeRifts(),this.tick%A===0&&(this.tick>=st*A?this.over=!0:this.startDay(this.tick/A)),this.updateScore()}}}updateRifts(){const e=this.rules;if(!e.rifts)return;if(e.riftCeil>0&&this.tremor>e.riftCeil){for(const o of this.rifts)this.tiles[o.y*y+o.x]===m.RIFT&&(this.tiles[o.y*y+o.x]=o.prev,this.metrics.riftsClosed++);this.rifts=[];return}if(e.riftNeedSpace&&(this.cargo.length>=this.maxCapacity||this.hasCore))return;const t=mt(this.tremor,e.riftLine,this.riftChanceMult);if(t<=0||this.rifts.length>=this.riftMax||this.riftRng()>=t)return;const i=[];for(let o=Math.max(1,this.y-Z);o<=Math.min(M-1,this.y+Z);o++)for(let l=0;l<y;l++){if(Math.abs(l-this.x)+Math.abs(o-this.y)>Z)continue;const f=this.tiles[o*y+l];if(f===m.FLOOR||f===m.CORE||f===m.RIFT||this.digging&&this.digging.x===l&&this.digging.y===o)continue;[[l,o-1],[l,o+1],[l-1,o],[l+1,o]].some(([u,g])=>this.tileAt(u,g)===m.FLOOR)&&i.push(o*y+l)}if(i.length===0)return;const n=i[Math.floor(this.riftRng()*i.length)],r=n%y,s=Math.floor(n/y);this.rifts.push({x:r,y:s,closesAt:this.tick+this.riftLife,value:this.riftValueHere(s),prev:this.tiles[n]}),this.tiles[n]=m.RIFT,this.metrics.riftsOpened++}closeRifts(){this.rifts.length!==0&&(this.rifts=this.rifts.filter(e=>this.tick<e.closesAt?!0:(this.tiles[e.y*y+e.x]===m.RIFT&&(this.tiles[e.y*y+e.x]=e.prev,this.metrics.riftsClosed++),!1)))}handleMove(e,t=!1){const[i,n]=e==="up"?[0,-1]:e==="down"?[0,1]:e==="left"?[-1,0]:[1,0],r=this.x+i,s=this.y+n,o=this.tileAt(r,s);if(o<0){this.digging=null;return}if(o===m.FLOOR){if(this.digging=null,!this.wadeInto(r,s))return;this.moveTo(r,s),t&&this.dashOk(r,s,i,n)&&(this.metrics.glides++,this.moveTo(r+i,s+n));return}if(this.wade=null,!this.digging||this.digging.x!==r||this.digging.y!==s){const l=me(o,s,this.drillPower,this.rules),f=this.inRain(r,s)?Math.ceil(l*this.rules.rainDig):l;this.metrics.rainSlowTicks+=f-l,this.digging={x:r,y:s,remaining:f,total:f}}this.digging.remaining--,this.digging.remaining<=0&&(this.digging=null,this.finishDig(r,s,o),this.moveTo(r,s))}handleHoist(e=!1){this.digging=null;const t=1+this.levels.winch;for(let i=0;i<t&&this.y>0&&this.tileAt(this.x,this.y-1)===m.FLOOR;i++){if(this.inRain(this.x,this.y-1)){if(i>0||!this.wadeInto(this.x,this.y-1))break;this.moveTo(this.x,this.y-1);break}if(this.moveTo(this.x,this.y-1),this.onScaffold()||e&&this.y>0&&this.dashOk(this.x,this.y,0,-1)&&(this.metrics.glides++,this.moveTo(this.x,this.y-1),this.onScaffold()))break}}isScaffold(e,t){return this.scaffolds.some(i=>i.x===e&&i.y===t)}onScaffold(){return this.y>0&&this.isScaffold(this.x,this.y)}handlePlace(){this.digging=null,!(this.y<Nt||this.scaffoldsHeld<=0||this.onScaffold())&&(this.scaffolds.push({x:this.x,y:this.y}),this.scaffoldsHeld--,this.metrics.scaffoldsPlaced++)}finishDig(e,t,i){if(this.tiles[t*y+e]=m.FLOOR,this.dugDay[t*y+e]=this.day,i===m.WET){const o=this.wets.find(l=>l.x===e&&l.y===t);if(this.wets=this.wets.filter(l=>l!==o),this.metrics.wetMined++,this.cargo.length>=this.maxCapacity)return;this.cargo.push({tile:m.WET,value:o.value,bonus:0,wet:!0}),this.metrics.oreMined++;return}if(i===m.RIFT){const o=this.rifts.find(c=>c.x===e&&c.y===t);if(this.rifts=this.rifts.filter(c=>c!==o),this.cargo.length>=this.maxCapacity)return;const l=this.rules.riftPriceAt==="dig"?this.riftValueHere(t):o.value;this.cargo.push({tile:m.RIFT,value:l,bonus:0,rift:!0});const f=this.riftRelief;if(f>0){const c=this.tremor;this.tremor=Math.max(0,this.tremor-f),this.metrics.riftRelief+=c-this.tremor}this.metrics.riftsMined++,this.metrics.oreMined++;return}if(!It(i))return;if(i===m.CORE){this.hasCore=!0,this.metrics.oreMined++;return}if(this.cargo.length>=this.maxCapacity)return;const n=q[i],r=Math.round(n*yt(this.tremor)),s=this.rules;if(s.wetFrom==="today"&&this.inRain(e,t)&&this.wetToday<s.wetTunnelMax*s.wetPerTunnel){this.wetToday++,this.metrics.wetSpawned++,this.metrics.wetMined++,this.cargo.push({tile:i,value:n+r+gt(t,0,s),bonus:r,wet:!0}),this.metrics.oreMined++;return}this.cargo.push({tile:i,value:n+r,bonus:r}),this.metrics.oreMined++}moveTo(e,t){const i=this.y>0;if(this.x=e,this.y=t,t>0){const n=t*y+e;this.trod[n]<255&&!(this.rules.packCalm>0&&this.tremor>=this.rules.packCalm)&&this.trod[n]++,this.rules.packSteps>0&&this.trod[n]===this.rules.packSteps&&this.metrics.packedMade++}t>this.metrics.maxDepth&&(this.metrics.maxDepth=t),i&&t===0&&this.arriveHome(),!i&&t>0&&(this.basketsLeft=this.levels.basket)}bank(e,t,i=t){let n=0,r=0;for(const s of e){const o=s.rift?i:t;n+=Math.floor(s.value*o),r+=Math.floor(s.bonus*o),s.rift&&(this.metrics.riftValueBanked+=Math.floor(s.value*o)),s.wet&&(this.metrics.wetValueBanked+=Math.floor(s.value*o))}return this.money+=n,this.metrics.moneyEarned+=n,this.metrics.tremorBonusEarned+=r,n}arriveHome(){this.metrics.trips++,this.cargo.length>0&&(this.bank(this.cargo,1),this.metrics.peakTremorBanked=Math.max(this.metrics.peakTremorBanked,Math.round(this.tremor))),this.cargo=[],this.tremor=0,this.hp=this.maxHp,this.hasCore&&(this.hasCore=!1,this.money+=q[m.CORE],this.metrics.moneyEarned+=q[m.CORE],this.metrics.clearedTick=this.tick)}handleBuy(e){if(this.digging=null,this.y!==0)return;const t=kt.find(n=>n.id===e);if(!t)return;const i=wt(t,this.levels[e],this.rules.costMult);i===null||this.money<i||(this.money-=i,this.levels[e]++,this.metrics.upgradesBought++,e==="scaffold"&&this.scaffoldsHeld++,e==="hp"&&(this.hp=this.maxHp))}handleSend(){if(this.digging=null,this.y===0||this.basketsLeft<=0||this.cargo.length===0)return;const e=this.bank(this.cargo,this.rules.basketRate,Math.min(this.rules.riftBasketRate,this.rules.basketRate));this.metrics.basketsSent++,this.metrics.basketValue+=e,this.metrics.peakTremorBanked=Math.max(this.metrics.peakTremorBanked,Math.round(this.tremor)),this.cargo=[],this.basketsLeft--;const t=this.tremor,i=this.inRain(this.x,this.y)?this.rules.rainBasketTremor:0;i>0&&(this.metrics.rainBasketTremor+=i,this.metrics.basketsInRain++),this.tremor=Math.min(H,this.tremor+Gt+i),this.metrics.basketTremor+=this.tremor-t}caveIn(){const e=pt(this.y),t=Math.floor(this.cargo.length/3),n=(t>0?this.cargo.splice(this.cargo.length-t,t):[]).reduce((l,f)=>l+f.value,0);this.hp-=e,this.tremor=Math.max(0,this.tremor-Bt),this.digging=null,this.metrics.caveIns++,this.hasCore&&this.metrics.coreCaveIns++,this.metrics.caveInDamage+=e,this.metrics.spilledValue+=n;const r=this.rules.packCollapse;let s=0;if(this.rules.packSteps>0&&r>=0)for(let l=Math.max(1,this.y-r);l<=Math.min(M-1,this.y+r);l++)for(let f=0;f<y;f++){if(Math.abs(f-this.x)+Math.abs(l-this.y)>r)continue;const c=l*y+f;this.trod[c]>=this.rules.packSteps&&s++,this.trod[c]=0}this.metrics.packedLost+=s;let o=!1;this.hp<=0&&(o=!0,this.rescue()),this.lastCaveIn={tick:this.tick,damage:e,spilledUnits:t,spilledValue:n,rescued:o,packedLost:s}}rescue(){this.metrics.rescues++,this.metrics.rescueLostValue+=this.cargoValue;const e=Math.floor(this.money*Ut);this.money-=e,this.metrics.rescueFeesPaid+=e,this.cargo=[],this.hasCore&&(this.metrics.coreLost++,this.hasCore=!1,this.tiles[Pt*y+Ct]=m.CORE),this.x=ht,this.y=0,this.tremor=0,this.hp=this.maxHp,this.metrics.trips++}returnPath(){return this.y===0?[]:this.floorPath((e,t)=>t===0)}scaffoldPath(){return this.scaffolds.length===0?null:this.onScaffold()?[]:this.floorPath((e,t)=>t>0&&this.isScaffold(e,t))}floorPath(e){const t=this.y*y+this.x,i=new Int32Array(y*M).fill(-2);i[t]=-1;const n=[t];let r=0,s=-1;for(;r<n.length;){const l=n[r++],f=l%y,c=Math.floor(l/y);if(l!==t&&e(f,c)){s=l;break}const u=[[f,c-1],[f-1,c],[f+1,c],[f,c+1]];for(const[g,p]of u){if(g<0||g>=y||p<0||p>=M)continue;const d=p*y+g;i[d]!==-2||this.tiles[d]!==m.FLOOR||(i[d]=l,n.push(d))}}if(s<0)return null;const o=[];for(let l=s;l!==t;l=i[l])o.push({x:l%y,y:Math.floor(l/y)});return o.reverse()}updateScore(){const e=this.metrics;e.score=e.moneyEarned+(e.clearedTick!==null?Dt:0)}weatherState(){const e=this.rules.weather===2,t=[0,0];for(let i=y;i<this.dugDay.length;i++){if(this.dugDay[i]!==this.day||this.tiles[i]!==m.FLOOR)continue;const n=v(i%y);n>=0&&t[n]++}return{mode:this.rules.weather,day:this.day,days:st,dayTicksLeft:Math.max(0,(this.day+1)*A-this.tick),rainToday:this.rainToday,rainTomorrow:e?null:this.rainOn(this.day+1),forecastHidden:e,bands:I.map(i=>[...i]),dugToday:t,wetFrom:this.rules.wetFrom,troughsToday:this.troughs.filter(i=>i.day===this.day).length,troughMax:this.rules.troughMax,troughCost:this.rules.troughCost,troughMinY:this.rules.troughMinY,dry:this.dry.map(i=>({...i})),troughDry:this.rules.troughDry}}getState(){const e=this.returnPath(),t=(g,p)=>this.isScaffold(g,p),i=(g,p,d,k)=>this.dashOk(g,p,d,k),n=(g,p)=>this.wadeTicks(g,p);let r=null,s=null;if(this.y>0&&e){const g=Tt(this.x,this.y,e,this.levels.winch,t,i,n);r=Math.round(this.walkTremor(g)*10)/10,s=g.length}let o=null,l=null;const f=this.y>0?this.scaffoldPath():null;if(f){const g=Tt(this.x,this.y,f,this.levels.winch,t,i,n);o=Math.round(this.walkTremor(g)*10)/10,l=f.length>0?f[f.length-1].y:this.y}const c=kt.map(g=>({id:g.id,name:g.name,desc:g.id==="wedge"?pe(this.rules.wedge):g.desc,level:this.levels[g.id],maxLevel:g.maxLevel,nextCost:wt(g,this.levels[g.id],this.rules.costMult)})),u=g=>Math.round(g*100)/100;return{tick:this.tick,phase:this.phase,over:this.over,player:{x:this.x,y:this.y,hp:this.hp,maxHp:this.maxHp,money:this.money,drillPower:this.drillPower,cargo:this.cargo.map(g=>({tile:g.tile,value:g.value})),cargoUnits:this.cargo.length,maxCapacity:this.maxCapacity,cargoValue:this.cargoValue,hasCore:this.hasCore,digging:this.digging?{...this.digging}:null,tremor:u(this.tremor),tremorRate:u(this.rateAt(this.y)*(this.digging?ct:1)*this.packMult(this.x,this.y,this.tremor,!!this.digging)),onPacked:this.isPacked(this.x,this.y),packSteps:this.rules.packSteps,packRate:this.rules.packRate,packDig:this.rules.packDig,packCap:this.rules.packCap,packGlide:this.rules.packGlide,packedCells:this.packedCount,tremorBonus:u(yt(this.tremor)),caveInChance100:u($t(this.tremor,100)),caveInDamage:this.y>0?pt(this.y):0,estReturnTremor:r,estReturnTicks:s,basketsLeft:this.y>0?this.basketsLeft:this.levels.basket,sendRainTremor:this.inRain(this.x,this.y)?this.rules.rainBasketTremor:0,basketsMax:this.levels.basket,scaffoldsHeld:this.scaffoldsHeld,onScaffold:this.onScaffold(),estScaffoldTremor:o,nearestScaffoldY:l,overLine:this.y>0&&this.tremor>=this.rules.riftLine,riftLine:this.rules.riftLine,riftChance:this.rules.rifts&&this.y>0&&!(this.rules.riftNeedSpace&&(this.cargo.length>=this.maxCapacity||this.hasCore))?Math.round(mt(this.tremor,this.rules.riftLine,this.riftChanceMult)*1e3)/1e3:0,riftMax:this.rules.rifts?this.riftMax:0,riftRelief:this.rules.rifts?this.riftRelief:0,riftValueHere:this.rules.rifts&&this.y>0&&this.tremor>=this.rules.riftLine?this.riftValueHere(this.y):null},map:{width:y,depth:M,tiles:this.tiles.slice(),trod:Array.from(this.trod),scaffolds:this.scaffolds.map(g=>({...g})),rifts:this.rifts.map(g=>({x:g.x,y:g.y,closesAt:g.closesAt,value:this.rules.riftPriceAt==="dig"?this.riftValueHere(g.y):g.value})),wets:this.wets.map(g=>({x:g.x,y:g.y,value:g.value})),dugDay:Array.from(this.dugDay),troughs:this.troughs.map(g=>({...g}))},weather:this.weatherState(),lastCaveIn:this.lastCaveIn?{...this.lastCaveIn}:null,shop:c,metrics:{...this.metrics}}}}function S(a,e,t=0){let i=a*374761393+e*668265263+t*1442695041|0;return i=Math.imul(i^i>>>13,1274126177),i^=i>>>16,(i>>>0)/4294967296}function W(a,e){const t=parseInt(a.slice(1),16),i=n=>Math.max(0,Math.min(255,Math.round(e>=0?n+(255-n)*e:n*(1+e))));return`rgb(${i(t>>16&255)},${i(t>>8&255)},${i(t&255)})`}function V(a,e){return e>0?W(a,Math.min(1,e)):a}function we(a,e,t,i,n=.35){a.save(),a.fillStyle=`rgba(0,0,0,${n})`,a.beginPath(),a.ellipse(e,t,i/2,i/7,0,0,Math.PI*2),a.fill(),a.restore()}function Te(a,e,t,i,n,r){a.fillStyle="#1c1a18",a.fillRect(e,t,i,i),a.fillStyle="#2a2622";for(let s=0;s<3;s++){const o=e+S(n,r,s)*(i-3),l=t+S(n,r,s+9)*(i-3);a.fillRect(o,l,2,2)}}function bt(a,e,t,i,n,r){a.fillStyle="#6b4a2f",a.fillRect(e,t,i,i);for(let s=0;s<7;s++){const o=e+S(n,r,s)*(i-3),l=t+S(n,r,s+20)*(i-3);a.fillStyle=s%2?"#553821":"#85603e",a.fillRect(o,l,2+(s%3===0?1:0),2)}a.fillStyle="rgba(255,220,170,0.10)",a.fillRect(e,t,i,2),a.strokeStyle="rgba(0,0,0,0.35)",a.strokeRect(e+.5,t+.5,i-1,i-1)}function F(a,e,t,i,n,r,s="#707070"){a.fillStyle=s,a.fillRect(e,t,i,i),a.strokeStyle=W(s,-.45),a.lineWidth=1;const o=i/2,l=(r+n)%2?i*.5:i*.25;if(a.beginPath(),a.moveTo(e,t+o+.5),a.lineTo(e+i,t+o+.5),a.moveTo(e+l+.5,t),a.lineTo(e+l+.5,t+o),a.moveTo(e+(l+i*.5)%i+.5,t+o),a.lineTo(e+(l+i*.5)%i+.5,t+i),a.stroke(),a.fillStyle=W(s,.25),a.fillRect(e,t,i,1.5),a.fillRect(e,t,1.5,i),a.fillStyle=W(s,-.5),a.fillRect(e,t+i-1.5,i,1.5),a.fillRect(e+i-1.5,t,1.5,i),S(n,r,77)<.4){a.strokeStyle=W(s,-.55),a.beginPath();const f=e+i*(.3+.4*S(n,r,5));a.moveTo(f,t+3),a.lineTo(f+i*.12,t+i*.3),a.lineTo(f-i*.05,t+i*.42),a.stroke()}}function D(a,e,t,i,n,r,s){F(a,e,t,i,n,r,"#5c5c5c");const o=3;for(let l=0;l<o;l++){const f=e+i*(.22+.56*S(n,r,l+30)),c=t+i*(.22+.56*S(n,r,l+40)),u=i*(.13+.06*S(n,r,l+50));a.fillStyle=s,a.beginPath(),a.moveTo(f,c-u),a.lineTo(f+u*.75,c),a.lineTo(f,c+u),a.lineTo(f-u*.75,c),a.closePath(),a.fill(),a.strokeStyle=W(s,-.5),a.stroke(),a.fillStyle="rgba(255,255,255,0.75)",a.fillRect(f-u*.3,c-u*.5,2,2)}}function Rt(a,e,t,i,n=0){a.fillStyle="#2a1640",a.fillRect(e,t,i,i);const r=.6+.4*Math.sin(n/3);a.strokeStyle=`rgba(200,140,255,${r})`,a.lineWidth=3,a.beginPath(),a.moveTo(e+i*.5,t+2),a.lineTo(e+i*.38,t+i*.35),a.lineTo(e+i*.6,t+i*.6),a.lineTo(e+i*.45,t+i-2),a.stroke(),a.lineWidth=1}function Mt(a,e,t,i,n={}){const r=n.face??1,s=i/10,o=n.walk??0,l=o*Math.PI*2,f=o>0?Math.sin(l):0,c=o>0?-Math.abs(Math.sin(l))*s*.9:n.idle!==void 0?Math.sin(n.idle/420)*s*.25:0,u=(n.squash??0)+(n.idle!==void 0&&o===0?Math.sin(n.idle/420)*.02:0),g=n.flash??0;a.save(),n.glow&&(a.fillStyle=n.glow,a.beginPath(),a.arc(e,t,i*.62,0,Math.PI*2),a.fill());const p=t+s*4.6;a.translate(e,p+c),a.scale(1-u*.5,1+u),a.translate(-e,-p),a.lineJoin="round",a.lineCap="round";const d=n.swing??0,k=d>0?d<.35?-(d/.35)*1.1:-1.1+(d-.35)/.65*2.3:o>0?f*.15:0;if(a.save(),a.translate(e+r*s*1.6,t+s*.2),a.rotate(r*k),a.translate(-(e+r*s*1.6),-(t+s*.2)),a.strokeStyle="#8a5a2b",a.lineWidth=Math.max(1.5,s*.8),a.beginPath(),a.moveTo(e+r*s*2,t+s*1.5),a.lineTo(e+r*s*4.2,t-s*2.5),a.stroke(),(n.tool??"pick")==="pick"?(a.strokeStyle=V("#d8dde3",g),a.lineWidth=Math.max(1.5,s*.9),a.beginPath(),a.moveTo(e+r*s*2.6,t-s*3.6),a.quadraticCurveTo(e+r*s*4.4,t-s*3.4,e+r*s*5.6,t-s*1.6),a.stroke()):(a.strokeStyle="#e8eef5",a.lineWidth=Math.max(1.5,s*.9),a.beginPath(),a.moveTo(e+r*s*4.2,t-s*2.5),a.lineTo(e+r*s*5.4,t-s*5),a.stroke()),d>.35&&d<.9&&(a.strokeStyle="rgba(255,255,255,0.35)",a.lineWidth=s*1.2,a.beginPath(),a.arc(e+r*s*1.6,t+s*.2,s*5.2,r>0?-1.9:Math.PI+1.9-1.4,r>0?-1.9+1.4:Math.PI+1.9),a.stroke()),a.restore(),a.strokeStyle="#2b2f3a",a.lineWidth=Math.max(1.5,s*1.1),a.beginPath(),a.moveTo(e-s*1,t+s*2),a.lineTo(e-s*1.3+f*s*1.4,t+s*4.6-Math.max(0,f)*s*.6),a.moveTo(e+s*1,t+s*2),a.lineTo(e+s*1.3-f*s*1.4,t+s*4.6-Math.max(0,-f)*s*.6),a.stroke(),a.fillStyle=V(n.body??"#2f7fd8",g),a.strokeStyle="#ffffff",a.lineWidth=Math.max(1,s*.5),a.beginPath(),a.moveTo(e-s*2.2,t+s*2.4),a.lineTo(e-s*1.8,t-s*1.2),a.lineTo(e+s*1.8,t-s*1.2),a.lineTo(e+s*2.2,t+s*2.4),a.closePath(),a.fill(),a.stroke(),a.fillStyle=V("#f2c9a0",g),a.beginPath(),a.arc(e,t-s*2.8,s*1.9,0,Math.PI*2),a.fill(),a.stroke(),a.fillStyle=V("#f1c40f",g),a.beginPath(),a.arc(e,t-s*3.1,s*2.05,Math.PI,0),a.closePath(),a.fill(),(n.lamp??!0)&&(a.fillStyle="#fffbe0",a.beginPath(),a.arc(e+r*s*1.2,t-s*4.1,s*.6,0,Math.PI*2),a.fill()),a.fillStyle="#1a1a1a",g>.3){a.strokeStyle="#1a1a1a",a.lineWidth=Math.max(1,s*.4);for(const w of[e+r*s*.4,e+r*s*1.3])a.beginPath(),a.moveTo(w-s*.35,t-s*2.8),a.lineTo(w+s*.35,t-s*2.4),a.moveTo(w-s*.35,t-s*2),a.lineTo(w+s*.35,t-s*2.4),a.stroke()}else{const R=n.idle!==void 0&&n.idle%3100<110?s*.15:s*.8;a.fillRect(e+r*s*.4-s*.35,t-s*2.7+(s*.8-R)/2,s*.7,R),a.fillRect(e+r*s*1.3-s*.35,t-s*2.7+(s*.8-R)/2,s*.7,R)}a.restore()}function St(a,e,t,i,n){a.fillStyle="#c88a3e",a.strokeStyle="#5a3612",a.fillRect(e+i/2-i*.12,t,i*.24,n),a.strokeRect(e+i/2-i*.12,t,i*.24,n),a.fillStyle="#8b5a2b",a.fillRect(e+2,t,i-4,i*.16),a.fillRect(e+2,t+n-i*.16,i-4,i*.16)}function be(a,e,t,i,n,r=1/0){a.save(),a.font=`${Math.max(10,Math.round(i*.62))}px sans-serif`,a.textBaseline="middle";let s=e,o=t;for(const l of n){const f=i+4+a.measureText(l.label).width+10;s+f-e>r&&s>e&&(s=e,o+=i+4),l.draw(a,s,o,i),a.fillStyle="#cfd6e0",a.fillText(l.label,s+i+4,o+i/2),s+=f}return a.restore(),o+i-t}const L=a=>a<0?0:a>1?1:a,G=(a,e,t)=>a+(e-a)*t,Re=a=>1-Math.pow(1-L(a),3),Me=a=>-(Math.cos(Math.PI*L(a))-1)/2,At=a=>{const i=L(a);return 1+2.70158*Math.pow(i-1,3)+1.70158*Math.pow(i-1,2)};let et=1234567;function X(){return et=et*1664525+1013904223>>>0,et/4294967296}const O=(a,e)=>a+(e-a)*X();class Se{constructor(e=100,t=2.5){this.dur=e,this.jump=t,this.m=new Map}get(e,t,i,n){let r=this.m.get(e);if(r||(r={fx:t,fy:i,tx:t,ty:i,t0:n,moving:-1e9,face:1},this.m.set(e,r)),r.tx!==t||r.ty!==i){const l=L((n-r.t0)/this.dur),f=G(r.fx,r.tx,l),c=G(r.fy,r.ty,l),u=Math.abs(t-f)>this.jump||Math.abs(i-c)>this.jump;t!==r.tx&&(r.face=t>r.tx?1:-1),r.fx=u?t:f,r.fy=u?i:c,r.tx=t,r.ty=i,r.t0=n,r.moving=n}const s=Me((n-r.t0)/this.dur),o=n-r.moving<this.dur*1.6;return{x:G(r.fx,r.tx,s),y:G(r.fy,r.ty,s),walk:o?(n-r.moving)/(this.dur*2)%1:0,moving:o,face:r.face}}keep(e){const t=new Set(e);for(const i of this.m.keys())t.has(i)||this.m.delete(i)}}class ve{constructor(e=10,t=6){this.rate=e,this.snap=t,this.v=null}update(e,t){return this.v===null||Math.abs(e-this.v)>this.snap?this.v=e:this.v+=(e-this.v)*(1-Math.exp(-this.rate*t)),this.v}}class Ce{constructor(e=900){this.cap=e,this.ps=[]}emit(e,t,i={}){const n=i.count??8,r=i.colors??["#ffffff"];for(let s=0;s<n;s++){this.ps.length>=this.cap&&this.ps.shift();const o=i.angle!==void 0?i.angle+O(-(i.spread??Math.PI),i.spread??Math.PI):O(0,Math.PI*2),l=O(...i.speed??[40,160]),f=O(...i.life??[.3,.7]),c=i.jitter??0;this.ps.push({x:e+O(-c,c),y:t+O(-c,c),vx:Math.cos(o)*l,vy:Math.sin(o)*l,life:f,max:f,size:O(...i.size??[2,4]),color:r[Math.floor(X()*r.length)],shape:i.shape??"square",g:i.gravity??420,drag:i.drag??1.5,spin:O(-8,8),rot:O(0,Math.PI),floor:i.floor??null})}}update(e){for(const t of this.ps){t.life-=e,t.vy+=t.g*e;const i=Math.exp(-t.drag*e);t.vx*=i,t.vy*=i,t.x+=t.vx*e,t.y+=t.vy*e,t.rot+=t.spin*e,t.floor!==null&&t.y>t.floor&&(t.y=t.floor,t.vy*=-.35,t.vx*=.6,t.spin*=.5)}this.ps=this.ps.filter(t=>t.life>0)}draw(e,t,i=0){e.save();for(const n of this.ps){const r=L(n.life/n.max),s=n.x-t,o=n.y-i;switch(e.globalAlpha=n.shape==="smoke"?r*.45:Math.min(1,r*1.6),e.fillStyle=n.color,e.strokeStyle=n.color,n.shape){case"circle":e.beginPath(),e.arc(s,o,n.size*(.5+.5*r),0,Math.PI*2),e.fill();break;case"smoke":e.beginPath(),e.arc(s,o,n.size*(1.8-r),0,Math.PI*2),e.fill();break;case"ring":e.lineWidth=Math.max(1,n.size*.4*r),e.beginPath(),e.arc(s,o,n.size*(1+(1-r)*4),0,Math.PI*2),e.stroke();break;case"spark":{e.lineWidth=Math.max(1,n.size*.5),e.lineCap="round",e.beginPath(),e.moveTo(s,o),e.lineTo(s-n.vx*.04,o-n.vy*.04),e.stroke();break}case"drop":e.lineWidth=1.2,e.beginPath(),e.moveTo(s,o),e.lineTo(s-n.vx*.025,o-n.vy*.025),e.stroke();break;default:e.translate(s,o),e.rotate(n.rot),e.fillRect(-n.size/2,-n.size/2,n.size,n.size),e.setTransform(1,0,0,1,0,0)}}e.restore()}get count(){return this.ps.length}}class Pe{constructor(){this.fs=[],this.avoid=null}add(e,t,i,n="#fff",r=14,s=.9){const o=this.fs.filter(l=>Math.abs(l.x-e)<20&&l.t<.3).length;this.fs.push({x:e+o*6,y:t-o*10,text:i,color:n,t:0,max:s,size:r}),this.fs.length>60&&this.fs.shift()}update(e){for(const t of this.fs)t.t+=e;this.fs=this.fs.filter(t=>t.t<t.max)}draw(e,t,i=0){e.save(),e.textAlign="center";let n=0;for(const r of this.fs){const s=r.t/r.max,o=s<.18?At(s/.18):1,l=Re(s)*26;let f=r.y-i-l;const c=this.avoid;c&&f>c.y0-r.size*.4&&f-r.size<c.y1&&(f=c.y1+r.size+2+n,n+=r.size+4),e.globalAlpha=s>.7?1-(s-.7)/.3:1,e.font=`bold ${Math.round(r.size*(.6+.4*o))}px sans-serif`,e.lineWidth=3,e.strokeStyle="rgba(0,0,0,0.8)",e.strokeText(r.text,r.x-t,f),e.fillStyle=r.color,e.fillText(r.text,r.x-t,f)}e.restore()}}class Oe{constructor(){this.trauma=0}add(e){this.trauma=Math.min(1,this.trauma+e)}update(e){this.trauma=Math.max(0,this.trauma-e*1.6)}offset(e,t=10){const i=this.trauma*this.trauma*t;return{x:i*Math.sin(e*.061+1.3)*Math.cos(e*.023),y:i*Math.sin(e*.047+.4)*Math.cos(e*.031+2)}}}class Ee{constructor(){this.m=new Map}hit(e,t,i=120){this.m.set(e,t+i)}level(e,t,i=120){const n=this.m.get(e);if(n===void 0)return 0;const r=n-t;return r<=0?(this.m.delete(e),0):L(r/i)}}class Ie{constructor(){this.cv=null}draw(e,t,i,n,r,s,o,l,f){if(s<=.01)return;(!this.cv||this.cv.width!==n||this.cv.height!==r)&&(this.cv=typeof OffscreenCanvas<"u"?new OffscreenCanvas(n,r):Object.assign(document.createElement("canvas"),{width:n,height:r}));const c=this.cv.getContext("2d");c.globalCompositeOperation="source-over",c.clearRect(0,0,n,r),c.fillStyle=o,c.globalAlpha=s,c.fillRect(0,0,n,r),c.globalAlpha=1,c.globalCompositeOperation="destination-out";for(const u of l){const g=u.flicker?1+Math.sin(f*.013+u.x)*u.flicker*.5+Math.sin(f*.031+u.y)*u.flicker*.5:1,p=u.r*g,d=c.createRadialGradient(u.x,u.y,p*.15,u.x,u.y,p);d.addColorStop(0,`rgba(0,0,0,${u.power??1})`),d.addColorStop(1,"rgba(0,0,0,0)"),c.fillStyle=d,c.fillRect(u.x-p,u.y-p,p*2,p*2)}c.globalCompositeOperation="source-over",e.drawImage(this.cv,t,i)}}function N(a,e,t,i,n,r,s,o=!1){a.save(),o?(a.globalAlpha=.75,a.strokeStyle=r,a.setLineDash([3,3]),a.lineWidth=1.5,a.strokeRect(e+.5,t+.5,i-1,n-1)):(a.shadowColor=r,a.shadowBlur=6+8*L(s),a.globalAlpha=.55+.4*L(s),a.strokeStyle=r,a.lineWidth=2,a.strokeRect(e,t,i,n)),a.restore()}class Le{constructor(e=4e3,t=40,i=.45){this.life=e,this.max=t,this.minGap=i,this.list=[]}step(e,t,i){const n=this.list[this.list.length-1];n&&Math.abs(n.x-e)<=this.minGap&&Math.abs(n.y-t)<=this.minGap||(this.list.push({x:e,y:t,at:i,side:n?-n.side:1}),this.list.length>this.max&&this.list.shift())}draw(e,t,i,n="74,52,34",r=3.2){this.list=this.list.filter(s=>t-s.at<this.life);for(const s of this.list){const o=1-(t-s.at)/this.life,l=i(s.x,s.y);e.fillStyle=`rgba(${n},${.55*o})`,e.beginPath(),e.ellipse(l.x,l.y+s.side*3,r,r*.56,0,0,Math.PI*2),e.fill()}}}function $e(a){let e=performance.now(),t=0;const i=n=>{var s;const r=Math.min(.1,(n-e)/1e3);if(e=n,!((s=a.paused)!=null&&s.call(a))){t+=r*1e3;let o=0;for(;t>=a.tickMs&&o<(a.maxCatchUp??5);)a.step(),t-=a.tickMs,o++;o>=(a.maxCatchUp??5)&&(t=0)}a.draw(r,n),requestAnimationFrame(i)};requestAnimationFrame(i)}function Ae(a,e,t,i){if(i<=0)return;const n=Math.max(e,t),r=a.createRadialGradient(e/2,t/2,n*.17,e/2,t/2,n*.66);r.addColorStop(0,"rgba(255,140,60,0)"),r.addColorStop(.6,`rgba(230,110,50,${.22*i})`),r.addColorStop(1,`rgba(30,20,60,${.55*i})`),a.fillStyle=r,a.fillRect(0,0,e,t)}function _e(a,e,t,i,n,r="#ffd84a"){a.save();const s=a.createRadialGradient(e,t-i*.45,2,e,t-i*.45,i*.9);s.addColorStop(0,"rgba(255,240,200,0.35)"),s.addColorStop(1,"rgba(255,240,200,0)"),a.fillStyle=s,a.fillRect(e-i,t-i*1.4,i*2,i*1.6),a.strokeStyle="rgba(255,230,150,0.85)",a.lineWidth=2,a.beginPath(),a.ellipse(e,t-1,i*.42,i*.13,0,0,Math.PI*2),a.stroke();const o=t-i-14+Math.sin(n/180)*2;a.fillStyle=r,a.strokeStyle="#000",a.lineWidth=1.5,a.beginPath(),a.moveTo(e-6,o-7),a.lineTo(e+6,o-7),a.lineTo(e,o),a.closePath(),a.fill(),a.stroke(),a.restore()}const at=36,b=15,$=176,U=70,h=at,E={[m.ORE_COPPER]:"#d9822b",[m.ORE_IRON]:"#b9c7d1",[m.ORE_GOLD]:"#f4d03f",[m.ORE_CRYSTAL]:"#7fe3f0",[m.CORE]:"#e05ad8"},We={[m.DIRT]:["#7a5534","#5e4027","#8c6440"],[m.ROCK]:["#8a8a8a","#6a6a6a","#a0a0a0"],[m.ORE_COPPER]:["#d9822b","#8a8a8a","#f0a050"],[m.ORE_IRON]:["#b9c7d1","#8a8a8a","#e0e8ee"],[m.ORE_GOLD]:["#f4d03f","#8a8a8a","#fff1a0"],[m.ORE_CRYSTAL]:["#7fe3f0","#8a8a8a","#d0fbff"],[m.CORE]:["#e05ad8","#ffb0f5"],[m.RIFT]:["#fff27a","#e05ad8"],[m.WET]:["#4aa3ff","#bfe0ff","#2b5a8a"]};function vt(a){return a<20?"#4caf6a":a<50?"#c9d14a":a<80?"#e0a03d":"#e05a3d"}function De(a){const e=a.weather;if(e.mode<=0)return`${e.day+1}日目/${e.days}（残り${Math.ceil(e.dayTicksLeft/10)}秒） ☂ 雨なし`;const t=e.rainToday!==null?`今日は${_[e.rainToday]}に雨（泥: 進むのに${P.rainWalk}倍・掘るのが×${P.rainDig}）`:"今日は晴れ",i=e.day+1>=e.days?"明日は無い":e.forecastHidden?"明日の雨は分からない":e.rainTomorrow!==null?`明日は${_[e.rainTomorrow]}に雨`:"明日は晴れ",n=e.wetFrom==="trough"?`  樋 今日${e.troughsToday}/${e.troughMax}（¥${e.troughCost}・Tで据える）`:"";return`${e.day+1}日目/${e.days}（残り${Math.ceil(e.dayTicksLeft/10)}秒） ☂ ${t}  ${i}${n}`}function _t(a){const e=a.weather,t=a.player;return e.wetFrom!=="trough"||e.mode<=0?"樋は無い（雨なし）":t.y===0?"地上には据えられない":v(t.x)<0?"真ん中の列は屋根（濡れない）":t.y<e.troughMinY?`浅すぎる（深さ${e.troughMinY}から）`:e.troughsToday>=e.troughMax?`今日はもう${e.troughMax}つ据えた`:t.money<e.troughCost?`お金が足りない（¥${e.troughCost}）`:a.map.troughs.some(i=>i.x===t.x&&i.y===t.y)?"ここにはもう樋がある":null}function Fe(a,e,t){const i=a.weather;return i.troughDry>0&&i.dry.some(n=>Math.abs(n.x-e)+Math.abs(n.y-t)<=i.troughDry)}class He{constructor(e){this.shaftW=y*at,this.interp=new Se(100,3.5),this.cam=new ve(9,8),this.parts=new Ce(700),this.floats=new Pe,this.shake=new Oe,this.flash=new Ee,this.light=new Ie,this.steps=new Le(3500,30,.45),this.prev=null,this.banner=null,this.lastNow=0,this.swingAt=0,this.hurtAt=-1e9,this.frames=0,this.W=this.shaftW+$,this.H=b*at+U,e.width=this.W,e.height=this.H,this.ctx=e.getContext("2d")}denied(e,t){const i=e.player;this.floats.add((i.x+.5)*h,Math.max(i.y*h-10,h*1.05),`× ${t}`,"#ff9a8a",14,1.3),this.shake.add(.04)}draw(e,t=performance.now()){const i=Math.min(.1,Math.max(0,(t-(this.lastNow||t))/1e3));this.lastNow=t,this.frames++,this.prev&&this.prev!==e&&this.events(this.prev,e,t),this.prev=e,this.parts.update(i),this.floats.update(i),this.shake.update(i);const n=this.ctx,r=e.player,s=this.interp.get("p",r.x,r.y,t),o=Math.max(0,Math.min(M-b,s.y-Math.floor(b/3))),l=this.cam.update(o,i),f=l*h,c=this.shake.offset(t,9);n.save(),n.fillStyle="#0b0b0f",n.fillRect(0,0,this.W,this.H),n.beginPath(),n.rect(0,0,this.shaftW,b*h),n.clip(),n.translate(Math.round(c.x),Math.round(c.y));const u=Math.floor(l),g=1-e.weather.dayTicksLeft/A;for(let T=u;T<=Math.min(M-1,u+b);T++){const B=T*h-f;for(let x=0;x<y;x++)this.drawTile(e,x,T,x*h,B,t,g);T%10===0&&T>0&&(n.fillStyle="rgba(255,255,255,0.55)",n.font="10px sans-serif",n.fillText(`${T}`,2,B+11))}this.drawWeatherBands(e,f,t,s),this.steps.draw(n,t,(T,B)=>({x:(T+.5)*h,y:(B+.92)*h-f}),"58,44,30",3.4);for(const T of e.map.scaffolds)this.drawScaffold(T.x*h,T.y*h-f);for(const T of e.map.troughs)this.drawTrough(e,T.x*h,T.y*h-f,T.day,t);r.digging&&this.drawCrack(r.digging,f),this.drawPlayerAt(e,s,f,t),this.emitRain(e,f,i),this.parts.draw(n,0,f);const p=Math.min(.55,.12+r.y*.004),d=g>.8?(g-.8)/.2:0,k=e.weather.rainToday!==null?.06:0,w=[{x:(s.x+.5)*h,y:(s.y+.4)*h-f,r:h*3.6,power:1,flicker:.05}];for(const T of e.map.wets)w.push({x:(T.x+.5)*h,y:(T.y+.5)*h-f,r:h*1.3,power:.6,flicker:.1});for(const T of e.map.scaffolds)w.push({x:(T.x+.5)*h,y:(T.y+.5)*h-f,r:h*1.6,power:.7,flicker:.12});for(const T of e.map.rifts)w.push({x:(T.x+.5)*h,y:(T.y+.5)*h-f,r:h*1.2,power:.5});l<2&&w.push({x:this.shaftW/2,y:-f+h*.5,r:h*5,power:1-d*.5}),this.light.draw(n,-Math.round(c.x),-Math.round(c.y),this.shaftW,b*h,Math.min(.86,p+d*.45+k),"#05060f",w.map(T=>({...T,x:T.x+Math.round(c.x),y:T.y+Math.round(c.y)})),t),this.floats.avoid=this.banner?{y0:h*4-30-Math.round(c.y),y1:h*4+28-Math.round(c.y)}:null,this.floats.draw(n,0,f),n.restore(),Ae(n,this.shaftW,b*h,d);const R=1-(t-this.hurtAt)/600;if(R>0){const T=n.createRadialGradient(this.shaftW/2,b*h/2,h*3,this.shaftW/2,b*h/2,h*9);T.addColorStop(0,"rgba(200,30,30,0)"),T.addColorStop(1,`rgba(200,30,30,${.55*R})`),n.fillStyle=T,n.fillRect(0,0,this.shaftW,b*h)}this.drawCaveInText(e),this.drawBanner(t),this.drawGauge(e),this.drawLegendPanel(e),this.drawHud(e),e.phase==="shop"&&!e.over&&this.drawShop(e),e.over&&this.drawOver(e)}drawTile(e,t,i,n,r,s,o){const l=this.ctx,f=e.map.tiles[i*y+t];if(i===0){const c=o<.75?"#5d8fc4":o<.9?"#d08a52":"#2a2f55",u=e.weather.rainToday!==null&&v(t)===e.weather.rainToday;l.fillStyle=u?"#46607c":c,l.fillRect(n,r,h,h),l.fillStyle="#4f8a3a",l.fillRect(n,r+h-6,h,6),t===4&&(l.fillStyle="#7a4b2a",l.beginPath(),l.moveTo(n-4,r+h-10),l.lineTo(n+h/2,r+6),l.lineTo(n+h+4,r+h-10),l.closePath(),l.fill(),l.fillStyle="#5a3720",l.fillRect(n+2,r+h-10,3,10),l.fillRect(n+h-5,r+h-10,3,10));return}switch(f){case m.FLOOR:{Te(l,n,r,h,t,i),t===4&&(l.fillStyle="rgba(120,80,40,0.18)",l.fillRect(n,r,h,h));const c=e.map.trod[i*y+t];if(e.player.packSteps>0&&c>=e.player.packSteps)l.fillStyle="rgba(70,86,108,0.85)",l.fillRect(n+2,r+2,h-4,h-4),l.strokeStyle="rgba(170,200,230,0.35)",l.beginPath(),l.moveTo(n+2,r+h/2+.5),l.lineTo(n+h-2,r+h/2+.5),l.moveTo(n+h/2+.5,r+2),l.lineTo(n+h/2+.5,r+h/2),l.moveTo(n+h/4+.5,r+h/2),l.lineTo(n+h/4+.5,r+h-2),l.stroke();else if(c>0&&e.player.packSteps>0){const u=Math.round((h-4)*c/e.player.packSteps);l.fillStyle="rgba(70,86,108,0.6)",l.fillRect(n+2,r+h-2-u,h-4,u)}break}case m.DIRT:bt(l,n,r,h,t,i);break;case m.ROCK:F(l,n,r,h,t,i);break;case m.RIFT:{Rt(l,n,r,h,s/1e3);const c=e.map.rifts.find(u=>u.x===t&&u.y===i);if(c){const u=Math.max(0,c.closesAt-e.tick);this.tag(`¥${c.value}`,n+2,r+11,"#fff27a"),this.tag(`${(u/10).toFixed(1)}`,n+2,r+h-3,u<15?"#ff8080":"#ffffff")}break}case m.WET:this.drawWet(e,t,i,n,r,s);break;default:if(E[f]){if(D(l,n,r,h,t,i,E[f]),f===m.CORE)N(l,n+1,r+1,h-2,h-2,"#e05ad8",.5+.5*Math.sin(s/260));else if(f===m.ORE_CRYSTAL||f===m.ORE_GOLD){const c=(s/900+S(t,i,3))%1;if(c<.12){l.fillStyle=`rgba(255,255,255,${1-c/.12})`;const u=n+8+S(t,i,5)*(h-16),g=r+8+S(t,i,6)*(h-16);l.fillRect(u-3,g-.5,6,1),l.fillRect(u-.5,g-3,1,6)}}}}}drawWet(e,t,i,n,r,s){const o=this.ctx;F(o,n,r,h,t,i,"#3b4f66"),o.strokeStyle="#4aa3ff",o.lineWidth=3,o.beginPath(),o.moveTo(n+4,r+h*.3),o.quadraticCurveTo(n+h*.45,r+h*.55,n+h-6,r+h*.4),o.moveTo(n+h*.3,r+h-4),o.quadraticCurveTo(n+h*.5,r+h*.6,n+h*.7,r+h-6),o.stroke(),o.lineWidth=1;for(let f=0;f<3;f++){const c=(s/1400+f/3+S(t,i,f))%1,u=n+7+S(t,i,f+9)*(h-14),g=r+6+c*(h-10);o.fillStyle=`rgba(190,225,255,${.9-c*.7})`,o.beginPath(),o.ellipse(u,g,2.2,3,0,0,Math.PI*2),o.fill()}N(o,n+1,r+1,h-2,h-2,"#6fb6ff",.5+.5*Math.sin(s/240+t));const l=e.map.wets.find(f=>f.x===t&&f.y===i);l&&this.tag(`¥${l.value}`,n+2,r+11,"#bfe0ff")}tag(e,t,i,n){const r=this.ctx;r.font="bold 10px sans-serif",r.lineWidth=3,r.strokeStyle="rgba(0,0,0,0.85)",r.strokeText(e,t,i),r.fillStyle=n,r.fillText(e,t,i)}drawWeatherBands(e,t,i,n){const r=this.ctx,s=e.weather,o=Math.max(0,h-t),l=b*h+20;if(s.rainToday!==null){const[c,u]=I[s.rainToday];if(r.save(),r.beginPath(),r.rect(c*h,o,(u-c+1)*h,l),n&&(r.moveTo((n.x+.5)*h+h*.85,(n.y+.5)*h-t),r.arc((n.x+.5)*h,(n.y+.5)*h-t,h*.85,0,Math.PI*2,!0)),r.fillStyle="rgba(60,120,200,0.13)",r.fill("evenodd"),r.restore(),s.troughDry>0)for(const g of s.dry)for(let p=-s.troughDry;p<=s.troughDry;p++)for(let d=-s.troughDry;d<=s.troughDry;d++){if(Math.abs(d)+Math.abs(p)>s.troughDry)continue;const k=g.x+d,w=g.y+p;v(k)!==s.rainToday||w<1||(r.fillStyle="rgba(255,230,170,0.16)",r.fillRect(k*h+1,w*h-t+1,h-2,h-2),r.strokeStyle="rgba(255,232,170,0.75)",r.lineWidth=1.5,r.setLineDash([4,3]),r.strokeRect(k*h+2,w*h-t+2,h-4,h-4),r.setLineDash([]),r.lineWidth=1)}r.strokeStyle="rgba(140,190,255,0.22)",r.lineWidth=1,r.beginPath();for(let g=0;g<(u-c+1)*3;g++){const p=c*h+(g+.5)*(h/3),d=(i/9+g*37)%(h*2)-h;for(let k=o+d;k<l;k+=h*2)r.moveTo(p,k),r.lineTo(p-2,k+12)}r.stroke()}if(s.rainTomorrow!==null&&s.rainTomorrow!==s.rainToday){const[c,u]=I[s.rainTomorrow];N(r,c*h+2,o+2,(u-c+1)*h-4,b*h-4,"#8fc1ff",0,!0)}const f=(c,u,g)=>{const[p,d]=I[c],k=(p+d+1)/2*h,w=Math.max(10,h*.35-t+(t>h?t-h*.6+2:0))+Math.sin(i/700)*1.5;r.save(),r.globalAlpha=u?.75:.95,r.fillStyle=u?"rgba(200,220,255,0.25)":"#9fb3c8",r.strokeStyle=u?"#cfe2ff":"#6d8199",u&&r.setLineDash([3,3]),r.beginPath(),r.arc(k-14,w+2,9,0,Math.PI*2),r.arc(k,w-3,12,0,Math.PI*2),r.arc(k+14,w+2,9,0,Math.PI*2),r.fill(),r.stroke(),r.setLineDash([]),r.font="bold 10px sans-serif",r.textAlign="center",r.lineWidth=3,r.strokeStyle="rgba(0,0,0,0.8)",r.strokeText(g,k,w+4),r.fillStyle="#fff",r.fillText(g,k,w+4),r.restore()};s.rainToday!==null&&f(s.rainToday,!1,`${_[s.rainToday]}に雨`),s.rainTomorrow!==null&&s.rainTomorrow!==s.rainToday&&f(s.rainTomorrow,!0,"明日")}emitRain(e,t,i){const n=e.weather;if(n.rainToday===null)return;const[r,s]=I[n.rainToday],o=Math.round(i*70);for(let l=0;l<o;l++){const f=(r+X()*(s-r+1))*h,c=t+Math.max(h-t,0)+X()*20-10;this.parts.emit(f,c,{count:1,colors:["#9cc8ff","#cfe4ff"],speed:[380,460],angle:Math.PI/2+.08,spread:.03,life:[.5,1.2],size:[5,8],gravity:0,drag:0,shape:"drop"})}}drawScaffold(e,t){const i=this.ctx;St(i,e+2,t+2,h-4,h-4),i.fillStyle="#b8863b",i.fillRect(e+1,t+h-8,h-2,5)}drawTrough(e,t,i,n,r){const s=this.ctx,o=e.weather,l=n===o.day,f=l&&o.rainTomorrow!==null&&v(Math.round(t/h))===o.rainTomorrow;s.fillStyle="#8b5a2b",s.beginPath(),s.moveTo(t+4,i+h*.55),s.lineTo(t+h-4,i+h*.55),s.lineTo(t+h-9,i+h-4),s.lineTo(t+9,i+h-4),s.closePath(),s.fill(),s.fillStyle="#5e3a1a",s.fillRect(t+4,i+h*.55,h-8,3),s.fillStyle="#7a4b22",s.fillRect(t+h/2-2,i+4,4,h*.5),s.fillStyle=f?"#6fb6ff":l?"#8fa6bd":"#555",s.fillRect(t+8,i+h*.55+4,h-16,4),f&&N(s,t+2,i+2,h-4,h-4,"#6fb6ff",.5+.5*Math.sin(r/200),!0)}drawCrack(e,t){const i=this.ctx,n=1-e.remaining/e.total,r=e.x*h,s=e.y*h-t;i.strokeStyle=`rgba(0,0,0,${.35+.5*n})`,i.lineWidth=2,i.beginPath();const o=1+Math.floor(n*4);for(let l=0;l<o;l++){const f=S(e.x,e.y,l)*Math.PI*2;i.moveTo(r+h/2,s+h/2),i.lineTo(r+h/2+Math.cos(f)*h*.45*(.5+n*.5),s+h/2+Math.sin(f)*h*.45*(.5+n*.5))}i.stroke(),i.lineWidth=1,i.fillStyle="rgba(0,0,0,0.6)",i.fillRect(r+3,s+h-6,h-6,4),i.fillStyle="#f1c40f",i.fillRect(r+3,s+h-6,(h-6)*n,4)}drawPlayerAt(e,t,i,n){const r=this.ctx,s=e.player,o=(t.x+.5)*h,l=(t.y+1)*h-i-2,f=e.weather.rainToday!==null&&s.y>=1&&v(s.x)===e.weather.rainToday&&!Fe(e,s.x,s.y);t.moving&&f&&this.steps.step(t.x,t.y,n);let c=t.face,u=0;if(s.digging){c=s.digging.x>s.x?1:s.digging.x<s.x?-1:c;const R=e.weather.rainToday!==null&&v(s.digging.x)===e.weather.rainToday?520:320;u=(n-this.swingAt)%R/R}we(r,o,l,h*.5);const g=this.flash.level("p",n,160);Mt(r,o,l-h*.46,h*.95,{face:c,tool:"pick",lamp:!0,body:s.hasCore?"#b04aa8":"#2f7fd1",walk:t.moving?t.walk:0,swing:u,flash:g,squash:s.digging&&u>.45&&u<.6?-.08:0,idle:!t.moving&&!s.digging?n:void 0,glow:f?"rgba(255,236,170,0.28)":null}),f&&_e(r,o,l,h,n);const p=Math.max(0,s.hp)/s.maxHp,d=o-h/2,k=l-h-8;if(r.fillStyle="rgba(40,0,0,0.85)",r.fillRect(d,k,h,4),r.fillStyle=p>.5?"#4caf6a":p>.25?"#e0c33d":"#e05a3d",r.fillRect(d,k,h*p,4),s.y>0&&s.caveInDamage>0){const w=Math.min(p,s.caveInDamage/s.maxHp)*h;r.fillStyle="rgba(0,0,0,0.55)",r.fillRect(d+h*p-w,k,w,4)}s.y>0&&this.tag(`${s.cargoUnits}/${s.maxCapacity}`,Math.min(o+h/2+1,this.shaftW-30),l-h+8,s.cargoUnits>=s.maxCapacity?"#ffb070":"#ffffff")}events(e,t,i){if(t.tick<e.tick||t.tick-e.tick>50)return;const n=e.player,r=t.player;for(let s=y;s<t.map.tiles.length;s++){const o=e.map.tiles[s],l=t.map.tiles[s];if(o===l)continue;const f=s%y,c=Math.floor(s/y),u=(f+.5)*h,g=(c+.5)*h;if(l===m.FLOOR&&o!==m.FLOOR){const p=We[o]??["#888"],d=o===m.WET;this.parts.emit(u,g,{count:d?16:10,colors:p,speed:[60,190],angle:-Math.PI/2,spread:1.4,life:[.35,.8],size:[2,5],gravity:600,floor:(c+1)*h-2}),this.parts.emit(u,g+h*.3,{count:4,colors:["rgba(140,120,100,0.5)"],speed:[10,40],life:[.5,1],size:[6,12],gravity:-20,shape:"smoke"}),d&&this.parts.emit(u,g,{count:10,colors:["#9cc8ff","#ffffff"],speed:[80,220],angle:-Math.PI/2,spread:1.1,life:[.4,.8],size:[3,5],gravity:500,shape:"drop"}),(E[o]||o===m.RIFT||d)&&this.parts.emit(u,g,{count:8,colors:["#ffffff",E[o]??"#fff27a"],speed:[40,120],life:[.3,.6],size:[2,3],gravity:0,shape:"spark"}),this.shake.add(o===m.ROCK||Be(o)?.05:.03),this.swingAt=i-160}else l===m.RIFT?this.parts.emit(u,g,{count:12,colors:["#fff27a","#e05ad8"],speed:[40,140],life:[.3,.7],size:[2,4],gravity:0,shape:"spark"}):l===m.WET?this.parts.emit(u,g,{count:14,colors:["#9cc8ff","#4aa3ff"],speed:[30,90],life:[.5,1],size:[4,8],gravity:0,shape:"ring"}):o===m.WET&&this.parts.emit(u,g,{count:6,colors:["rgba(150,150,150,0.6)"],speed:[10,30],life:[.5,.9],size:[6,10],gravity:-20,shape:"smoke"})}if(r.digging&&(!n.digging||n.digging.x!==r.digging.x||n.digging.y!==r.digging.y)&&(this.swingAt=i),r.cargoUnits>n.cargoUnits&&r.cargoValue>n.cargoValue){const s=r.cargoValue-n.cargoValue,o=t.metrics.wetMined>e.metrics.wetMined;this.floats.add((r.x+.5)*h,r.y*h,o?`濡れた鉱脈 +¥${s}`:`+¥${s}`,o?"#8fc1ff":"#ffe27a",o?15:13,1)}if(t.metrics.moneyEarned>e.metrics.moneyEarned&&r.cargoUnits===0&&n.cargoUnits>0){const s=t.metrics.moneyEarned-e.metrics.moneyEarned;this.floats.add((r.x+.5)*h,r.y*h-6,`+¥${s}`,"#ffd84a",20,1.4),this.parts.emit((r.x+.5)*h,r.y*h+h*.3,{count:Math.min(30,6+Math.round(s/40)),colors:["#ffd84a","#fff3a0","#e0a020"],speed:[90,240],angle:-Math.PI/2,spread:.9,life:[.6,1.1],size:[3,5],gravity:700,shape:"circle",floor:(r.y+1)*h})}if(t.metrics.basketsSent>e.metrics.basketsSent){const s=t.metrics.basketsInRain>e.metrics.basketsInRain,o=Math.round(t.metrics.basketTremor-e.metrics.basketTremor);this.floats.add((r.x+.5)*h,r.y*h+h*.9,s?`雨の籠 揺れ+${o}`:`籠 揺れ+${o}`,s?"#ff9a5a":"#d8c8a8",s?15:12,1.3),this.parts.emit((r.x+.5)*h,r.y*h,{count:10,colors:["#8b5a2b","#c08a50"],speed:[40,120],angle:-Math.PI/2,spread:.6,life:[.4,.8],size:[2,4],gravity:300}),s?(this.shake.add(.2),this.parts.emit((r.x+.5)*h,(r.y+.9)*h,{count:14,colors:["#6b4a2e","#4a3420","#8fc1ff"],speed:[40,140],angle:-Math.PI/2,spread:1.3,life:[.4,.8],size:[3,6],gravity:600,shape:"drop",floor:(r.y+1)*h})):this.shake.add(.06)}if(t.lastCaveIn&&(!e.lastCaveIn||e.lastCaveIn.tick!==t.lastCaveIn.tick)){this.shake.add(.75),this.flash.hit("p",i,160),this.hurtAt=i,this.floats.add((r.x+.5)*h,r.y*h-4,`-${t.lastCaveIn.damage}`,"#ff6b6b",18,1.1);for(let s=0;s<4;s++)this.parts.emit((r.x-1+s)*h,(r.y-1)*h,{count:6,colors:["#7a5534","#6a6a6a","#9a9a9a"],speed:[20,80],angle:Math.PI/2,spread:.5,life:[.6,1.1],size:[3,7],gravity:700,floor:(r.y+1)*h})}if(t.metrics.troughsPlaced>e.metrics.troughsPlaced){const s=t.weather,o=!s.forecastHidden&&s.rainTomorrow!==null&&v(r.x)===s.rainTomorrow;this.floats.add((r.x+.5)*h,r.y*h,`樋 −¥${s.troughCost}${o?"  明日 当たる":""}`,o?"#6fb6ff":"#cfe2ff",15,1.2),this.swingAt=i-160,this.parts.emit((r.x+.5)*h,(r.y+.8)*h,{count:22,colors:["#8b5a2b","#c08a50","#5e3a1a"],speed:[60,200],angle:-Math.PI/2,spread:1.4,life:[.35,.8],size:[2,5],gravity:700,floor:(r.y+1)*h-2}),this.parts.emit((r.x+.5)*h,(r.y+.75)*h,{count:8,colors:["#fff6d0","#ffd84a"],speed:[60,160],life:[.15,.35],size:[2,3],gravity:0,shape:"spark"}),o&&this.parts.emit((r.x+.5)*h,(r.y+.7)*h,{count:6,colors:["#9cc8ff","#4aa3ff"],speed:[20,60],life:[.6,1],size:[6,12],gravity:0,shape:"ring"}),this.shake.add(.14)}if(t.weather.day!==e.weather.day){const s=t.weather,o=t.metrics.troughsHit-e.metrics.troughsHit,l=t.metrics.wetSpawned-e.metrics.wetSpawned;this.banner={text:`${s.day+1}日目`,sub:s.rainToday!==null?`${_[s.rainToday]}に雨が降り出した${l>0?`  濡れた鉱脈 ${l}個${o>0?`（樋${o}つが当たった）`:""}`:s.wetFrom==="trough"?"  樋は無し":""}`:"晴れ",color:s.rainToday!==null?"#8fc1ff":"#ffe9a8",at:i},s.rainToday!==null&&this.shake.add(.15);for(const f of s.dry)this.parts.emit((f.x+.5)*h,(f.y+.6)*h,{count:16,colors:["#9cc8ff","#ffffff","#4aa3ff"],speed:[80,220],angle:-Math.PI/2,spread:1.2,life:[.5,.9],size:[3,6],gravity:520,shape:"drop"}),this.parts.emit((f.x+.5)*h,(f.y+.6)*h,{count:5,colors:["#9cc8ff"],speed:[20,50],life:[.8,1.2],size:[8,14],gravity:0,shape:"ring"})}else if(e.weather.dayTicksLeft>60&&t.weather.dayTicksLeft<=60&&t.weather.day+1<t.weather.days&&t.weather.mode>0){const s=t.weather,o=s.troughMax-s.troughsToday,l=s.forecastHidden?"明日の雨は分からない":s.rainTomorrow!==null?`明日は${_[s.rainTomorrow]}に雨`:"明日は晴れ";this.banner={text:"日が暮れる",sub:`${l}${s.wetFrom==="trough"&&o>0&&(s.forecastHidden||s.rainTomorrow!==null)?`  樋はあと${o}つ（残り6秒）`:""}`,color:"#ffb070",at:i}}t.metrics.clearedTick!==null&&e.metrics.clearedTick===null&&(this.banner={text:"核石を持ち帰った！",sub:`+1000点  まだ ${t.weather.days-t.weather.day}日 掘れる`,color:"#f5a0ef",at:i},this.shake.add(.4)),n.y>0&&r.y===0&&this.parts.emit((r.x+.5)*h,h*.8,{count:8,colors:["rgba(200,200,200,0.5)"],speed:[10,50],life:[.4,.8],size:[6,10],gravity:-10,shape:"smoke"})}drawBanner(e){const t=this.banner;if(!t)return;const i=(e-t.at)/2200;if(i>=1){this.banner=null;return}const n=this.ctx,r=At(Math.min(1,i/.15)),s=i>.75?1-(i-.75)/.25:1,o=h*4;n.save(),n.globalAlpha=s,n.fillStyle="rgba(0,0,0,0.55)",n.fillRect(0,o-30,this.shaftW,58),n.textAlign="center",n.font=`bold ${Math.round(26*(.6+.4*r))}px sans-serif`,n.lineWidth=4,n.strokeStyle="rgba(0,0,0,0.9)",n.strokeText(t.text,this.shaftW/2,o),n.fillStyle=t.color,n.fillText(t.text,this.shaftW/2,o),n.font="bold 12px sans-serif",n.fillStyle="#fff",n.fillText(t.sub,this.shaftW/2,o+20),n.restore()}drawCaveInText(e){if((e.lastCaveIn?e.tick-e.lastCaveIn.tick:999)>=25||!e.lastCaveIn)return;const i=this.ctx,n=e.lastCaveIn;i.font="bold 13px sans-serif";const r=n.rescued?"落盤！ 力尽きて引き上げられた（積荷全損・救助費）":`落盤！ HP-${n.damage}${n.spilledUnits>0?` 積荷${n.spilledUnits}個(¥${n.spilledValue})落とした`:""}`;i.lineWidth=3,i.strokeStyle="#000",i.strokeText(r,6,b*h-10),i.fillStyle="#ffdddd",i.fillText(r,6,b*h-10),n.packedLost>0&&(i.strokeText(`固めた坑道が${n.packedLost}マス崩れた`,6,b*h-27),i.fillText(`固めた坑道が${n.packedLost}マス崩れた`,6,b*h-27))}drawHud(e){const t=this.ctx,i=e.player,n=b*h;t.fillStyle="#121318",t.fillRect(0,n,this.W,U),t.font="bold 13px sans-serif",t.fillStyle="#ffe27a",t.fillText(`¥${i.money}`,6,n+17),t.font="12px sans-serif",t.fillStyle="#fff",t.fillText(`積荷 ¥${i.cargoValue}  深さ ${i.y}/${M-1}（最深 ${e.metrics.maxDepth}）  ドリル${i.drillPower}  点 ${e.metrics.score}`,70,n+17);const r="■".repeat(i.basketsLeft)+"□".repeat(Math.max(0,i.basketsMax-i.basketsLeft)),s=e.map.scaffolds.length+i.scaffoldsHeld>0?`  足場 ${e.map.scaffolds.map(l=>l.y).join("/")||"-"}${i.scaffoldsHeld>0?`（手持ち${i.scaffoldsHeld}・P）`:""}`:"";t.fillStyle="#cfd6e0",this.fit(`送り籠 ${i.basketsMax>0?r:"なし"}${s}  救助 ${e.metrics.rescues}回  濡れた鉱脈 ${e.metrics.wetMined}個(¥${e.metrics.wetValueBanked})  ${i.hasCore?"核石を持って地上へ！":e.metrics.clearedTick!==null?"核石 済(+1000)":"核石: 深さ120"}`,6,n+37,this.W-12),t.font="bold 12px sans-serif",t.fillStyle=e.weather.rainToday!==null?"#8fc1ff":"#cfe2ff",this.fit(De(e),6,n+58,this.W-12);const o=1-e.weather.dayTicksLeft/A;t.fillStyle="#2a2d38",t.fillRect(0,n+U-4,this.W,4),t.fillStyle=o>.82?"#d08a52":"#5d8fc4",t.fillRect(0,n+U-4,this.W*o,4)}fit(e,t,i,n){const r=this.ctx,s=r.measureText(e).width;if(s<=n){r.fillText(e,t,i);return}r.save(),r.translate(t,i),r.scale(n/s,1),r.fillText(e,0,0),r.restore()}drawLegendPanel(e){const t=this.ctx,i=this.shaftW+6,n=b*h-132;t.fillStyle="rgba(20,22,30,0.95)",t.fillRect(this.shaftW,n-6,$,138),be(t,i,n,15,[{label:"自分",draw:(s,o,l,f)=>Mt(s,o+f/2,l+f/2,f,{tool:"pick",lamp:!0})},{label:"土",draw:(s,o,l,f)=>bt(s,o,l,f,1,1)},{label:"岩",draw:(s,o,l,f)=>F(s,o,l,f,2,1)},{label:"銅",draw:(s,o,l,f)=>D(s,o,l,f,1,2,E[m.ORE_COPPER])},{label:"鉄",draw:(s,o,l,f)=>D(s,o,l,f,2,2,E[m.ORE_IRON])},{label:"金",draw:(s,o,l,f)=>D(s,o,l,f,3,2,E[m.ORE_GOLD])},{label:"水晶",draw:(s,o,l,f)=>D(s,o,l,f,4,2,E[m.ORE_CRYSTAL])},{label:"割れ目",draw:(s,o,l,f)=>Rt(s,o,l,f,0)},{label:"濡れた鉱脈",draw:(s,o,l,f)=>{F(s,o,l,f,3,3,"#3b4f66"),s.strokeStyle="#4aa3ff",s.lineWidth=2,s.beginPath(),s.moveTo(o+2,l+f*.35),s.lineTo(o+f-2,l+f*.6),s.stroke(),s.lineWidth=1}},{label:"樋",draw:(s,o,l,f)=>{s.fillStyle="#8b5a2b",s.fillRect(o+2,l+f*.5,f-4,f*.4),s.fillStyle="#6fb6ff",s.fillRect(o+4,l+f*.55,f-8,2)}},{label:"泥にならない床",draw:(s,o,l,f)=>{s.fillStyle="rgba(60,120,200,0.35)",s.fillRect(o,l,f,f),s.fillStyle="rgba(255,230,170,0.3)",s.fillRect(o+1,l+1,f-2,f-2),s.strokeStyle="rgba(255,232,170,0.9)",s.lineWidth=1.5,s.setLineDash([3,2]),s.strokeRect(o+1.5,l+1.5,f-3,f-3),s.setLineDash([]),s.lineWidth=1}},{label:"足場",draw:(s,o,l,f)=>St(s,o+1,l+1,f-2,f-2)},{label:"雨/予報",draw:(s,o,l,f)=>{s.fillStyle="rgba(60,120,200,0.5)",s.fillRect(o,l,f/2,f),s.strokeStyle="#8fc1ff",s.setLineDash([2,2]),s.strokeRect(o+f/2+.5,l+.5,f/2-1,f-1),s.setLineDash([])}}],$-10)}drawGauge(e){const t=this.ctx,i=e.player;t.fillStyle="#0e0f14",t.fillRect(this.shaftW,0,$,b*h);const n=this.shaftW+14,r=34,s=b*h-220,o=22,l=d=>r+s-Math.min(d,H)/H*s;t.fillStyle="#ddd",t.font="bold 12px sans-serif",t.fillText("揺れ",n,15),t.font="10px sans-serif",t.fillStyle=i.hasCore?"#e05ad8":"#999";const f=Math.round((1-Math.pow(1-i.riftChance,10))*100);this.fit(i.hasCore?`核石で揺れ×${Et}`:i.overLine?i.riftChance>0?`割れ目 ${f}%/秒 ¥${i.riftValueHere}`:"割れ目: 背負子が満杯":`注意線${i.riftLine}の上で割れ目`,n+30,15,$-50),!i.hasCore&&i.riftRelief>0&&i.y>0&&t.fillText(`割れ目を掘ると揺れ-${i.riftRelief}`,n+30,27);for(let d=0;d<H;d+=5)t.fillStyle=vt(d),t.globalAlpha=.25,t.fillRect(n,l(d+5),o,l(d)-l(d+5));t.globalAlpha=1,t.fillStyle=vt(i.tremor),t.fillRect(n,l(i.tremor),o,r+s-l(i.tremor)),t.strokeStyle="#888",t.strokeRect(n+.5,r+.5,o,s),t.font="10px sans-serif";for(const d of[20,50,80,100,130]){const k=l(d);t.fillStyle="#666",t.fillRect(n+o,k,4,1);const w=Math.round($t(d,100)*100),R=Math.round(Math.min(d,j)/j*60);t.fillStyle="#999",t.fillText(`${d} +${R}% 落盤${w}%`,n+o+6,k+3)}t.strokeStyle="#fff27a",t.lineWidth=2,t.beginPath(),t.moveTo(n,l(i.riftLine)),t.lineTo(n+o,l(i.riftLine)),t.stroke(),t.lineWidth=1;const c=[],u=(d,k,w)=>{t.strokeStyle=k,t.setLineDash([w,w]),t.beginPath(),t.moveTo(n-6,d),t.lineTo(n+o+2,d),t.stroke(),t.setLineDash([])};if(i.packSteps>0&&i.packCap>0){const d=l(i.packCap);u(d,"#9fc3e8",4),c.push({text:`固め${i.packCap}`,color:"#9fc3e8",font:"10px sans-serif",y:d-3})}if(i.estReturnTremor!==null){const d=l(i.tremor+i.estReturnTremor);u(d,"#fff",3),c.push({text:"帰着",color:"#fff",font:"10px sans-serif",y:d-3})}if(i.estScaffoldTremor!==null&&!i.onScaffold&&(i.estReturnTremor===null||i.estScaffoldTremor<i.estReturnTremor-.5)){const d=l(i.tremor+i.estScaffoldTremor);u(d,"#d9a441",2),c.push({text:"足場",color:"#d9a441",font:"10px sans-serif",y:d+11})}c.push({text:`${Math.round(i.tremor)}`,color:"#fff",font:"bold 11px sans-serif",y:Math.max(r+10,l(i.tremor)-3)}),c.sort((d,k)=>d.y-k.y);for(let d=1;d<c.length;d++)c[d].y=Math.max(c[d].y,c[d-1].y+11);for(let d=c.length-1;d>=0;d--)c[d].y=Math.min(c[d].y,d===c.length-1?r+s-2:c[d+1].y-11);for(const d of c)t.font=d.font,t.lineWidth=3,t.strokeStyle="#0b0b0b",t.strokeText(d.text,n-10,d.y),t.lineWidth=1,t.fillStyle=d.color,t.fillText(d.text,n-10,d.y);t.font="11px sans-serif",t.fillStyle="#fff",t.fillText(`売値+${Math.round(i.tremorBonus*100)}%`,n,r+s+15);const g=e.weather.rainToday!==null&&i.y>=1&&v(i.x)===e.weather.rainToday;if(i.sendRainTremor>0&&i.basketsLeft>0&&i.cargoUnits>0)t.fillStyle="#ffb36b",this.fit(`雨の中の籠 揺れ+${i.sendRainTremor} → 晴れの床で`,n,r+s+29,$-20);else if(g&&i.sendRainTremor>0)t.fillStyle="#8fc1ff",t.fillText("雨の泥: 遅い・走れない",n,r+s+29);else if(g)t.fillStyle="#ffe8aa",t.fillText("樋のまわり: 泥にならない",n,r+s+29);else if(i.onPacked&&!i.digging){const d=i.packCap>0&&i.tremor>=i.packCap;t.fillStyle=d?"#8a8a8a":"#9fc3e8",t.fillText(d?`固め効かず(${i.packCap}↑)`:`固め 揺れ×${i.packRate} 走れる`,n,r+s+29)}else i.onScaffold&&!i.digging?(t.fillStyle="#d9a441",t.fillText(`足場で休憩 揺れ-${Ot}/t`,n,r+s+29)):t.fillText(`落盤 100tで${Math.round(i.caveInChance100*100)}%`,n,r+s+29);const p=e.weather;if(p.wetFrom==="trough"&&p.mode>0&&i.y>0){const d=v(i.x),k=_t(e);t.fillStyle=k?"#999":p.rainTomorrow===d?"#6fb6ff":"#cfe2ff",this.fit(k?`樋×: ${k}`:`T: ここに樋（${_[d]}の帯${p.rainTomorrow===d?"・明日雨":""}）`,n,r+s+43,$-20)}}drawShop(e){const t=this.ctx,i=e.player,n=h+4;t.fillStyle="rgba(8,10,16,0.82)",t.fillRect(0,n,this.shaftW,e.shop.length*36+30),t.fillStyle="#fff",t.font="bold 13px sans-serif",t.fillText("地上（1〜8で購入／↓で潜る）",8,n+18),t.font="11px sans-serif",e.shop.forEach((r,s)=>{const o=n+26+s*36,l=r.nextCost!==null&&i.money>=r.nextCost;t.fillStyle=r.nextCost===null?"#333":l?"#24405c":"#3a2c2c",t.fillRect(6,o,this.shaftW-12,32),t.fillStyle=l?"#fff":"#bbb",t.fillText(`${s+1}.${r.name} Lv${r.level}/${r.maxLevel} ${r.nextCost===null?"MAX":`¥${r.nextCost}`}`,10,o+13),t.fillStyle="#9aa4b0",this.fit(r.desc,10,o+27,this.shaftW-24)})}drawOver(e){const t=this.ctx;t.fillStyle="rgba(0,0,0,0.72)",t.fillRect(0,0,this.W,b*h),t.textAlign="center",t.fillStyle="#ffe9a8",t.font="bold 26px sans-serif",t.fillText(`${e.weather.days}日が過ぎた`,this.W/2,180),t.fillStyle="#fff",t.font="14px sans-serif";const i=e.metrics;t.fillText(`点 ${i.score}（稼ぎ ¥${i.moneyEarned}${i.clearedTick!==null?"＋核石1000":""}）`,this.W/2,214),t.fillText(`濡れた鉱脈 ${i.wetMined}個 ¥${i.wetValueBanked}  樋 ${i.troughsHit}/${i.troughsPlaced} 当たり  雨の足止め ${i.rainSlowTicks}tick`,this.W/2,238),t.fillText("R で同じシードをもう一度",this.W/2,266),t.textAlign="left"}}function Be(a){return a>=m.ORE_COPPER&&a<=m.CORE}const it={1:"drill",2:"hp",3:"brace",4:"capacity",5:"winch",6:"basket",7:"scaffold",8:"wedge"};class xe{constructor(){this.pressed=new Set,this.queued=[],this.tapped=new Set,window.addEventListener("keydown",e=>{if(e.repeat)return;const t=e.key.toLowerCase();(t in it||t===" "||t==="b"||t==="h"||t==="p"||t==="t")&&(this.queued.push(t),e.preventDefault()),this.pressed.add(t),this.tapped.add(t),["arrowup","arrowdown","arrowleft","arrowright"].includes(t)&&e.preventDefault()}),window.addEventListener("keyup",e=>this.pressed.delete(e.key.toLowerCase()))}poll(){const e=this.pollInner();return this.tapped.clear(),e}pollInner(){const e=this.queued.shift();if(e)return it[e]?{type:"buy",item:it[e]}:e==="h"?{type:"hoist",dash:this.pressed.has("shift")}:e==="p"?{type:"place"}:e==="t"?{type:"trough"}:{type:"send"};const t=this.pressed.has("shift"),i=n=>this.pressed.has(n)||this.tapped.has(n);return i("w")||i("arrowup")?{type:"move",dir:"up",dash:t}:i("s")||i("arrowdown")?{type:"move",dir:"down",dash:t}:i("a")||i("arrowleft")?{type:"move",dir:"left",dash:t}:i("d")||i("arrowright")?{type:"move",dir:"right",dash:t}:{type:"wait"}}}function Ve(a){return{version:1,takeControl:()=>a.setAiControlled(!0),release:()=>a.setAiControlled(!1),reset(e){return a.setGame(new ot(e)),a.render(),a.getGame().getState()},getState:()=>a.getGame().getState(),step(e){return a.getGame().step(e??{type:"wait"}),a.render(),a.getGame().getState()},run(e){const t=a.getGame();for(const i of e)if(t.step(i),t.over)break;return a.render(),t.getState()},getActionSpec:()=>Wt}}const Ge=100,Ne=document.getElementById("game"),Q=new He(Ne),Ue=new xe,z=new URLSearchParams(location.search);z.get("weather")==="none"?rt({weather:0}):z.get("weather")==="hidden"&&rt({weather:2});const Y=z.get("wetFrom");(Y==="yesterday"||Y==="before"||Y==="today")&&rt({wetFrom:Y});let C=new ot(Number(z.get("seed")??1)),J=!1;window.__AIP__=Ve({getGame:()=>C,setGame:a=>C=a,render:()=>Q.draw(C.getState()),setAiControlled:a=>J=a});window.__renderer__=Q;window.addEventListener("keydown",a=>{const e=a.key.toLowerCase();if(e==="r"&&C.over&&(C=new ot(C.seed)),e==="t"&&!a.repeat&&!J){const t=C.getState(),i=_t(t);i&&Q.denied(t,i)}});let K=C.getState();$e({tickMs:Ge,paused:()=>J||C.over,step:()=>{C.step(Ue.poll()),K=C.getState()},draw:(a,e)=>{(J||K.tick!==C.tick)&&(K=C.getState()),Q.draw(K,e)}});
+
+</script>
+<script>
+"use strict";
+var __BOTLIB__ = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // headless/simulate.ts
+  var simulate_exports = {};
+  __export(simulate_exports, {
+    Bot: () => Bot,
+    DELAY_MODE: () => DELAY_MODE,
+    HIDDEN_BET: () => HIDDEN_BET,
+    PERSONAS: () => PERSONAS,
+    RAIN_SEND: () => RAIN_SEND,
+    RETURN_DELAY: () => RETURN_DELAY,
+    STRATEGIES: () => STRATEGIES,
+    STRATEGIES_035: () => STRATEGIES_035,
+    pairCompare: () => pairCompare,
+    runOne: () => runOne,
+    setDelayMode: () => setDelayMode,
+    setHiddenBet: () => setHiddenBet,
+    setRainSend: () => setRainSend,
+    setReturnDelay: () => setReturnDelay,
+    summarize: () => summarize
+  });
+
+  // src/core/rng.ts
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = a + 1831565813 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  // src/core/types.ts
+  var TILE = {
+    FLOOR: 0,
+    DIRT: 1,
+    ROCK: 2,
+    ORE_COPPER: 3,
+    ORE_IRON: 4,
+    ORE_GOLD: 5,
+    ORE_CRYSTAL: 6,
+    /** 最深部の核石。持ち帰るとクリア */
+    CORE: 7,
+    /** 029新規: 割れ目の鉱脈。揺れが注意線を越えている間だけ開き、数秒で閉じる（閉じると元の岩に戻る） */
+    RIFT: 8,
+    /** 046新規: 濡れた鉱脈。雨が降り出した時、雨の帯で前の日に掘った坑道の先に出る（その日の終わりに乾いて元の岩に戻る） */
+    WET: 9
+  };
+
+  // src/core/game.ts
+  var WIDTH = 9;
+  var DAY_TICKS = 300;
+  var DAYS = 8;
+  var CORE_BONUS = 1e3;
+  var RAIN_BANDS = [
+    [0, 3],
+    [5, 8]
+  ];
+  function bandOf(x) {
+    return x <= RAIN_BANDS[0][1] ? 0 : x >= RAIN_BANDS[1][0] ? 1 : -1;
+  }
+  var DEPTH = 121;
+  var START_X = 4;
+  var CORE_X = 4;
+  var CORE_Y = DEPTH - 1;
+  var TREMOR_CAP = 150;
+  var TREMOR_BONUS_MAX = 0.6;
+  var TREMOR_BONUS_FULL_AT = 100;
+  var CAVEIN_THRESHOLD = 20;
+  var CAVEIN_COEF = 35e-5;
+  var CAVEIN_RELIEF = 20;
+  var DIG_TREMOR_MULT = 1.5;
+  var BRACE_REDUCTION = 0.12;
+  var BASKET_RATE = 0.8;
+  var BASKET_TREMOR = 10;
+  var SCAFFOLD_RELIEF = 1.5;
+  var SCAFFOLD_MIN_Y = 10;
+  var CORE_TREMOR_MULT = 3;
+  var RESCUE_FEE_RATE = 0.15;
+  var BASE_HP = 60;
+  var HP_PER_LEVEL = 20;
+  var BASE_CAPACITY = 6;
+  var RIFT_CHANCE_BASE = 0.04;
+  var RIFT_CHANCE_PER = 2e-3;
+  var RIFT_MAX = 2;
+  var RIFT_LIFE = 40;
+  var WEDGE_LIFE = 20;
+  var RIFT_RANGE = 4;
+  var RIFT_HEIGHT_MIN = 0.5;
+  var RIFT_HEIGHT_SPAN = 30;
+  var RIFT_HEIGHT_MAX = 3;
+  var RIFT_RELIEF = 10;
+  var PACK_STEPS = 2;
+  var PACK_RATE = 0.1;
+  var PACK_COLLAPSE = 3;
+  var PACK_DIG = 1;
+  var PACK_CAP_OVER = 10;
+  var PACK_CAP = 45 + PACK_CAP_OVER;
+  var RIFT_BAND_FLOOR = 1.8;
+  var RULES = {
+    rifts: true,
+    riftLine: 45,
+    riftValue: "height",
+    wedge: "steep",
+    riftNeedSpace: true,
+    riftSpan: RIFT_HEIGHT_SPAN,
+    riftHeightMin: RIFT_HEIGHT_MIN,
+    // v0.3.0（029-v2レビュー対応）: 上限×3→×2.5、基本値×0.7（割れ目の取り分を約半分→4割前後へ）
+    riftHeightMax: 2.5,
+    riftPriceAt: "open",
+    riftBasketRate: BASKET_RATE,
+    riftBaseMult: 0.7,
+    wedgeFrom: 0,
+    // v0.3.0: 強化の価格×1.3（割れ目の稼ぎで強化が早く揃いセッションが短すぎた）
+    costMult: 1.3,
+    // v0.3.0: 割れ目を掘ると揺れが10抜ける（迷いの罰が割れ目を追う型に乗った v2重大#1 への対策）
+    riftRelief: RIFT_RELIEF,
+    wedgeRelief: 5,
+    riftCeil: 0,
+    packSteps: PACK_STEPS,
+    packRate: PACK_RATE,
+    packCollapse: PACK_COLLAPSE,
+    packCalm: 0,
+    packDig: PACK_DIG,
+    packCap: PACK_CAP,
+    packGlide: true,
+    riftBandFloor: RIFT_BAND_FLOOR,
+    deepHard: 1,
+    deepFrom: 60,
+    weather: 1,
+    rainChance: 0.7,
+    wetFrom: "trough",
+    // v0.2.0（v1重大#1・#2、20シードで8案を選別）: 樋1つで壁3つ・1日3つ・当たった樋のまわり2マスは泥にならない・雨の帯の送り籠は揺れ+20
+    troughMax: 3,
+    troughCost: 20,
+    troughMinY: 5,
+    wetPerTunnel: 3,
+    wetTunnelMax: 3,
+    wetMinCells: 2,
+    wetBase: 15,
+    wetPerY: 0.5,
+    rainDig: 1.5,
+    rainWalk: 2,
+    wetMult: 1,
+    troughDry: 2,
+    rainBasketTremor: 20,
+    // v0.3.0（v2重大#1・#2）: 送り籠の値 8割→6.5割。ボットが「雨の泥の中では籠を下ろさず晴れの床へ出てから下ろす」を読むと送り籠の2型が
+    // 全勝に戻ったので（80シード×4組で 2/4、3位との差 7〜15%）、0.8/0.75/0.7/0.65 を 80シード×4組で比べて、全勝 2/4・1位が送り籠なしの型の組 2/4 の 0.65 を採った
+    basketRate: 0.65
+  };
+  var RULES_046V1 = { wetPerTunnel: 2, troughMax: 2, troughDry: 0, rainBasketTremor: 0, basketRate: BASKET_RATE };
+  var RULES_046V2 = { basketRate: BASKET_RATE };
+  function setRules(r) {
+    Object.assign(RULES, r);
+  }
+  var RULES_V2 = {
+    ...RULES,
+    riftHeightMax: RIFT_HEIGHT_MAX,
+    riftBaseMult: 1,
+    costMult: 1,
+    riftRelief: 0,
+    packSteps: 0
+  };
+  var RULES_V1 = { ...RULES_V2, riftValue: "flat", wedge: "life", riftNeedSpace: false };
+  function hash3(a, b, c) {
+    let h = a * 374761393 + b * 668265263 + c * 2147483647 >>> 0;
+    h = Math.imul(h ^ h >>> 13, 1274126177) >>> 0;
+    h = (h ^ h >>> 16) >>> 0;
+    return h;
+  }
+  function rainAt(seed, d, ru = RULES) {
+    if (ru.weather <= 0 || d <= 0 || d >= DAYS) return null;
+    if (hash3(seed, d, 11) % 1e4 >= ru.rainChance * 1e4) return null;
+    return hash3(seed, d, 23) % 2;
+  }
+  function wetValue(y, prev, ru = RULES) {
+    return Math.round((ru.wetBase + ru.wetPerY * y) * ru.wetMult + (isOre(prev) && prev !== TILE.CORE ? ORE_VALUE[prev] : 0));
+  }
+  function riftBaseValue(y, baseMult = 1) {
+    return (12 + y * 0.5) * baseMult;
+  }
+  var RULES_029 = { ...RULES, packSteps: 0 };
+  var RULES_T2 = { ...RULES, riftBandFloor: 0 };
+  var RULES_T1 = { ...RULES, packSteps: 4, packRate: 0.2, packDig: 1, packCap: 0, packGlide: false, riftBandFloor: 0 };
+  function riftHeightMult(t, ru, steepLv = 0) {
+    if (ru.riftValue === "flat") return 1;
+    const k = Math.max(0, t - ru.riftLine) / ru.riftSpan;
+    const from = Math.max(ru.riftLine, ru.wedgeFrom);
+    const kw = Math.max(0, t - from) / ru.riftSpan;
+    const w = ru.wedgeFrom > 0 ? 0.5 * steepLv : 0;
+    if (ru.riftBandFloor > 0 && ru.packSteps > 0 && ru.packCap > 0 && t < ru.packCap)
+      return Math.max(ru.riftBandFloor, Math.min(ru.riftHeightMax + w, ru.riftHeightMin + k + kw * 0.5 * steepLv));
+    return Math.min(ru.riftHeightMax + w, ru.riftHeightMin + k + kw * 0.5 * steepLv);
+  }
+  function riftValue(y, t, ru, steepLv = 0) {
+    return Math.round(riftBaseValue(y, ru.riftBaseMult) * riftHeightMult(t, ru, steepLv));
+  }
+  function riftChance(t, line, chanceMult = 1) {
+    if (t < line) return 0;
+    return (RIFT_CHANCE_BASE + RIFT_CHANCE_PER * (t - line)) * chanceMult;
+  }
+  var CAPACITY_PER_LEVEL = 3;
+  var ORE_VALUE = {
+    [TILE.ORE_COPPER]: 4,
+    [TILE.ORE_IRON]: 10,
+    [TILE.ORE_GOLD]: 24,
+    [TILE.ORE_CRYSTAL]: 55,
+    [TILE.CORE]: 400
+  };
+  function isOre(t) {
+    return t === TILE.ORE_COPPER || t === TILE.ORE_IRON || t === TILE.ORE_GOLD || t === TILE.ORE_CRYSTAL || t === TILE.CORE || t === TILE.WET;
+  }
+  function baseTremorRate(y) {
+    if (y <= 0) return 0;
+    return 0.04 + 0.3 * (y / 40) * (y / 40);
+  }
+  function tremorRate(y, braceLv) {
+    return baseTremorRate(y) * (1 - BRACE_REDUCTION * braceLv);
+  }
+  function caveInProb(t) {
+    if (t < CAVEIN_THRESHOLD) return 0;
+    const k = (t - CAVEIN_THRESHOLD) / 10;
+    return CAVEIN_COEF * k * k;
+  }
+  function caveInChanceOver(t, ticks) {
+    return 1 - Math.pow(1 - caveInProb(t), ticks);
+  }
+  function caveInDamageAt(y) {
+    return Math.round(12 + y * 0.3);
+  }
+  function tremorBonus(t) {
+    return Math.min(t, TREMOR_BONUS_FULL_AT) / TREMOR_BONUS_FULL_AT * TREMOR_BONUS_MAX;
+  }
+  function hardness(t, y, ru = RULES) {
+    if (t === TILE.RIFT) return 0;
+    if (t === TILE.DIRT) return 1 + y / 30;
+    return (2 + y / 14) * (y >= ru.deepFrom ? ru.deepHard : 1);
+  }
+  function digTicks(t, y, drillPower, ru = RULES) {
+    return Math.max(1, Math.ceil(hardness(t, y, ru) / drillPower));
+  }
+  var UPGRADES = [
+    { id: "drill", name: "\u30C9\u30EA\u30EB", desc: "\u5A01\u529B+1\uFF08\u6DF1\u3044\u5CA9\u3092\u901F\u304F\u6398\u308C\u308B\uFF1D\u63FA\u308C\u306E\u4E2D\u306B\u3044\u308B\u6642\u9593\u304C\u6E1B\u308B\uFF09", maxLevel: 7, baseCost: 15, growth: 1.6 },
+    { id: "hp", name: "\u9632\u8B77\u670D", desc: "\u6700\u5927HP+20\uFF08\u843D\u76E4\u306B\u4F55\u56DE\u8010\u3048\u3089\u308C\u308B\u304B\uFF09", maxLevel: 6, baseCost: 12, growth: 1.55 },
+    { id: "brace", name: "\u652F\u4FDD", desc: "\u63FA\u308C\u306E\u305F\u307E\u308B\u901F\u3055-12%\uFF08\u540C\u3058\u63FA\u308C\u3067\u3088\u308A\u6DF1\u304F\u30FB\u9577\u304F\uFF09", maxLevel: 5, baseCost: 20, growth: 1.7 },
+    { id: "capacity", name: "\u80CC\u8CA0\u5B50", desc: "\u7A4D\u8377+3", maxLevel: 6, baseCost: 10, growth: 1.5 },
+    { id: "winch", name: "\u5DFB\u304D\u4E0A\u3052\u6A5F", desc: "\u5DFB\u304D\u4E0A\u3052\uFF08H\uFF09\u3067\u6398\u3063\u305F\u7E26\u7A74\u30921tick\u306B+1\u30DE\u30B9\u591A\u304F\u4E0A\u308C\u308B\uFF08\u5E30\u308A\u9053\u306E\u63FA\u308C\u304C\u6E1B\u308B\uFF09", maxLevel: 3, baseCost: 30, growth: 1.8 },
+    { id: "basket", name: "\u9001\u308A\u7C60", desc: "\u6F5C\u884C\u3054\u3068\u306E\u7C60+1\uFF086.5\u5272\u3067\u9014\u4E2D\u63DB\u91D1\u3001\u63FA\u308C+10\u30FB\u96E8\u306E\u6CE5\u306E\u4E2D\u306F+30\uFF09", maxLevel: 3, baseCost: 25, growth: 1.8 },
+    { id: "scaffold", name: "\u8DB3\u5834", desc: "\u5730\u4E0B\u306B\u636E\u3048\u308B\uFF08P\uFF09\u3002\u4E0A\u3067\u4F11\u3080\u3068\u63FA\u308C\u304C\u4E0B\u304C\u308B", maxLevel: 3, baseCost: 260, growth: 1.85 },
+    { id: "wedge", name: "\u6954", desc: `\u5272\u308C\u76EE\u304C\u958B\u3044\u3066\u3044\u308B\u6642\u9593+${WEDGE_LIFE / 10}\u79D2\uFF08\u6CE8\u610F\u7DDA\u306E\u5411\u3053\u3046\u306E\u7A3C\u304E\u3092\u62FE\u3044\u3084\u3059\u304F\uFF09`, maxLevel: 3, baseCost: 40, growth: 1.9 }
+  ];
+  function wedgeDesc(mode) {
+    if (mode === "life") return `\u5272\u308C\u76EE\u304C\u958B\u3044\u3066\u3044\u308B\u6642\u9593+${WEDGE_LIFE / 10}\u79D2`;
+    if (mode === "max") return "\u540C\u6642\u306B\u958B\u3044\u3066\u3044\u3089\u308C\u308B\u5272\u308C\u76EE+1\uFF08\u7DDA\u306E\u4E0A\u306B\u9577\u304F\u5C45\u308B\u307B\u3069\u591A\u304F\u62FE\u3048\u308B\uFF09";
+    if (mode === "chance") return "\u5272\u308C\u76EE\u304C\u958B\u304F\u78BA\u7387+50%";
+    if (mode === "relief") return `\u5272\u308C\u76EE\u3092\u6398\u308B\u3068\u629C\u3051\u308B\u63FA\u308C+${RULES.wedgeRelief}`;
+    return "\u5272\u308C\u76EE\u306E\u58F2\u5024\u306E\u300C\u7DDA\u304B\u3089\u306E\u9AD8\u3055\u300D\u306E\u4F38\u3073+50%\uFF08\u9AD8\u304F\u7C98\u308B\u307B\u3069\u5F97\uFF09";
+  }
+  function upgradeCost(def, level, costMult = 1) {
+    if (level >= def.maxLevel) return null;
+    return Math.round(def.baseCost * costMult * Math.pow(def.growth, level));
+  }
+  function clamp01(v) {
+    return Math.max(0, Math.min(1, v));
+  }
+  function generateMap(rng) {
+    const tiles = new Array(WIDTH * DEPTH).fill(TILE.FLOOR);
+    for (let y = 1; y < DEPTH; y++) {
+      for (let x = 0; x < WIDTH; x++) {
+        const r = rng();
+        const oreProb = 0.12 + y * 12e-4;
+        let t;
+        if (r < oreProb) {
+          const w = [
+            Math.max(0.15, 1 - y / 80),
+            clamp01((y - 8) / 25),
+            clamp01((y - 30) / 35) * 0.8,
+            clamp01((y - 60) / 40) * 0.6
+          ];
+          const sum = w[0] + w[1] + w[2] + w[3];
+          let pick = rng() * sum;
+          const ores = [TILE.ORE_COPPER, TILE.ORE_IRON, TILE.ORE_GOLD, TILE.ORE_CRYSTAL];
+          t = ores[3];
+          for (let i = 0; i < 4; i++) {
+            if (pick < w[i]) {
+              t = ores[i];
+              break;
+            }
+            pick -= w[i];
+          }
+        } else {
+          const rockProb = 0.2 + y * 5e-3;
+          t = rng() < rockProb ? TILE.ROCK : TILE.DIRT;
+        }
+        tiles[y * WIDTH + x] = t;
+      }
+    }
+    tiles[CORE_Y * WIDTH + CORE_X] = TILE.CORE;
+    return tiles;
+  }
+  function emptyMetrics() {
+    return {
+      oreMined: 0,
+      moneyEarned: 0,
+      tremorBonusEarned: 0,
+      maxDepth: 0,
+      upgradesBought: 0,
+      trips: 0,
+      caveIns: 0,
+      caveInDamage: 0,
+      spilledValue: 0,
+      rescues: 0,
+      rescueFeesPaid: 0,
+      rescueLostValue: 0,
+      basketsSent: 0,
+      basketValue: 0,
+      basketTremor: 0,
+      scaffoldsPlaced: 0,
+      restTicks: 0,
+      restRelief: 0,
+      peakTremorBanked: 0,
+      coreCarryTicks: 0,
+      coreCaveIns: 0,
+      coreLost: 0,
+      riftsOpened: 0,
+      riftsMined: 0,
+      riftValueBanked: 0,
+      riftsClosed: 0,
+      riftRelief: 0,
+      overLineTicks: 0,
+      packedMade: 0,
+      packedLost: 0,
+      packedTicks: 0,
+      packSaved: 0,
+      glides: 0,
+      clearedTick: null,
+      rainDays: 0,
+      wetTunnels: 0,
+      wetSpawned: 0,
+      wetMined: 0,
+      wetValueBanked: 0,
+      wetDried: 0,
+      rainSlowTicks: 0,
+      preppedCells: 0,
+      troughsPlaced: 0,
+      troughsHit: 0,
+      troughSpend: 0,
+      rainBasketTremor: 0,
+      basketsInRain: 0,
+      score: 0
+    };
+  }
+  function returnTicksAlong(sx, sy, path, winchLv, stopAt = () => false, glide = () => false, wade = () => 1) {
+    const out = [];
+    let px = sx;
+    let py = sy;
+    let i = 0;
+    const next = (dx, dy) => i < path.length && path[i].x === px + dx && path[i].y === py + dy;
+    const stepOnce = (dx, dy) => {
+      for (let k = 1; k < wade(path[i].x, path[i].y); k++) out.push({ x: px, y: py });
+      px = path[i].x;
+      py = path[i].y;
+      i++;
+      if (py > 0 && glide(px, py, dx, dy) && next(dx, dy)) {
+        px = path[i].x;
+        py = path[i].y;
+        i++;
+      }
+    };
+    while (i < path.length) {
+      const dx = path[i].x - px;
+      const dy = path[i].y - py;
+      if (dx === 0 && dy === -1) {
+        for (let k = 0; k < 1 + winchLv && next(0, -1); k++) {
+          if (k > 0 && wade(path[i].x, path[i].y) > 1) break;
+          stepOnce(0, -1);
+          if (wade(px, py) > 1) break;
+          if (py === 0 || stopAt(px, py)) break;
+        }
+      } else stepOnce(dx, dy);
+      out.push({ x: px, y: py });
+    }
+    return out;
+  }
+  var Game = class {
+    constructor(seed) {
+      this.rifts = [];
+      this.tick = 0;
+      this.over = false;
+      this.x = START_X;
+      this.y = 0;
+      this.hp = BASE_HP;
+      this.money = 0;
+      this.cargo = [];
+      this.hasCore = false;
+      this.digging = null;
+      this.tremor = 0;
+      this.basketsLeft = 0;
+      this.levels = { drill: 0, hp: 0, brace: 0, capacity: 0, winch: 0, basket: 0, scaffold: 0, wedge: 0 };
+      this.scaffoldsHeld = 0;
+      this.scaffolds = [];
+      this.lastCaveIn = null;
+      this.metrics = emptyMetrics();
+      /** 035: マスごとの踏み固め（踏み入った回数、上限255） */
+      this.trod = new Uint8Array(WIDTH * DEPTH);
+      /** 046: マスごとに掘った日（-1=掘っていない） */
+      this.dugDay = new Int16Array(WIDTH * DEPTH).fill(-1);
+      /** 046: 今日（0始まり）と今日の雨の帯 */
+      this.day = 0;
+      this.rainToday = null;
+      /** 046: 今ある濡れた鉱脈 */
+      this.wets = [];
+      /** 046: 泥の中で踏み入ろうとしているマスと、踏んだ回数 */
+      this.wade = null;
+      /** 046: 据えた樋 */
+      this.troughs = [];
+      /** 046: wetFrom='today' の対照で、今日の雨の間に掘って濡れた鉱石の数 */
+      this.wetToday = 0;
+      /** 046 v0.2.0: 今日当たった樋（そのまわりは泥にならない） */
+      this.dry = [];
+      this.seed = seed;
+      this.rng = mulberry32(seed);
+      this.tiles = generateMap(this.rng);
+      this.riftRng = mulberry32((seed ^ 2654435769) >>> 0);
+      this.rules = { ...RULES };
+    }
+    get phase() {
+      if (this.over) return "cleared";
+      return this.y === 0 ? "shop" : "mine";
+    }
+    /** 046: マス(x,y)に今日の雨が降っているか（地上と真ん中の列は降らない） */
+    inRain(x, y) {
+      if (this.rainToday === null || y < 1 || bandOf(x) !== this.rainToday) return false;
+      const r = this.rules.troughDry;
+      if (r > 0) {
+        for (const d of this.dry) if (Math.abs(d.x - x) + Math.abs(d.y - y) <= r) return false;
+      }
+      return true;
+    }
+    /** 046: (x,y)へ踏み入るのにかかるtick */
+    wadeTicks(x, y) {
+      return this.inRain(x, y) ? Math.max(1, this.rules.rainWalk) : 1;
+    }
+    /** 046: 泥の足踏み。踏み入れるならtrue（足踏みで終わったらfalse） */
+    wadeInto(x, y) {
+      const need = this.wadeTicks(x, y);
+      if (need <= 1) return true;
+      if (!this.wade || this.wade.x !== x || this.wade.y !== y) this.wade = { x, y, n: 0 };
+      this.wade.n++;
+      if (this.wade.n < need) {
+        this.metrics.rainSlowTicks++;
+        return false;
+      }
+      this.wade = null;
+      return true;
+    }
+    /** 046: 今日・明日の雨 */
+    rainOn(d) {
+      return rainAt(this.seed, d, this.rules);
+    }
+    /** 046: 新しい日。濡れた鉱脈が乾き、雨が降り出したら前の日の坑道の先に濡れた鉱脈が出る */
+    startDay(d) {
+      for (const w of this.wets) {
+        const i = w.y * WIDTH + w.x;
+        if (this.tiles[i] === TILE.WET) {
+          this.tiles[i] = w.prev;
+          this.metrics.wetDried++;
+        } else if (this.tiles[i] === TILE.RIFT) {
+          for (const r of this.rifts) if (r.x === w.x && r.y === w.y && r.prev === TILE.WET) r.prev = w.prev;
+        }
+      }
+      this.wets = [];
+      this.wetToday = 0;
+      this.dry = [];
+      this.day = d;
+      this.wade = null;
+      this.rainToday = this.rainOn(d);
+      const fresh = this.troughs.filter((t) => t.day === d - 1);
+      this.troughs = this.troughs.filter((t) => t.day >= d);
+      if (this.rainToday === null) return;
+      this.metrics.rainDays++;
+      if (this.rules.wetFrom === "trough") {
+        for (const t of fresh) {
+          if (bandOf(t.x) !== this.rainToday) continue;
+          this.dry.push({ x: t.x, y: t.y });
+          if (this.wetAround(t.x, t.y)) this.metrics.troughsHit++;
+        }
+        return;
+      }
+      if (this.rules.wetFrom !== "today") this.spawnWets(this.rainToday, (dd) => this.rules.wetFrom === "yesterday" ? dd === d - 1 : dd >= 0 && dd <= d - 1);
+    }
+    /** 046: 帯bandで、条件okの日に掘った床の塊（坑道）ごとに、その先に濡れた鉱脈を出す */
+    spawnWets(band, ok) {
+      const ru = this.rules;
+      const [x0, x1] = RAIN_BANDS[band];
+      const inSet = (x, y) => x >= x0 && x <= x1 && y >= 1 && y < DEPTH && this.tiles[y * WIDTH + x] === TILE.FLOOR && ok(this.dugDay[y * WIDTH + x]);
+      const seen = new Uint8Array(WIDTH * DEPTH);
+      const tips = [];
+      let cells = 0;
+      for (let y = 1; y < DEPTH; y++)
+        for (let x = x0; x <= x1; x++) {
+          if (seen[y * WIDTH + x] || !inSet(x, y)) continue;
+          const q = [y * WIDTH + x];
+          seen[q[0]] = 1;
+          let tip = { x, y };
+          for (let h = 0; h < q.length; h++) {
+            const cx = q[h] % WIDTH;
+            const cy = Math.floor(q[h] / WIDTH);
+            if (cy > tip.y || cy === tip.y && Math.abs(cx - 4) > Math.abs(tip.x - 4)) tip = { x: cx, y: cy };
+            for (const [nx, ny] of [[cx + 1, cy], [cx - 1, cy], [cx, cy + 1], [cx, cy - 1]]) {
+              if (!inSet(nx, ny) || seen[ny * WIDTH + nx]) continue;
+              seen[ny * WIDTH + nx] = 1;
+              q.push(ny * WIDTH + nx);
+            }
+          }
+          cells += q.length;
+          if (q.length >= ru.wetMinCells) tips.push({ ...tip, n: q.length });
+        }
+      this.metrics.preppedCells += cells;
+      tips.sort((a, b) => b.y - a.y || b.n - a.n);
+      for (const t of tips.slice(0, ru.wetTunnelMax)) this.wetAround(t.x, t.y);
+    }
+    /** 046: 坑道の先(x,y)のまわりの壁（下・外側・内側・上の順）を最大 wetPerTunnel 個、濡れた鉱脈にする。1つでも出たらtrue */
+    wetAround(x, y) {
+      const ru = this.rules;
+      const out = x < 4 ? -1 : 1;
+      let made = 0;
+      for (const [nx, ny] of [[x, y + 1], [x + out, y], [x - out, y], [x, y - 1]]) {
+        if (made >= ru.wetPerTunnel) break;
+        const v = this.tileAt(nx, ny);
+        if (v < 0 || ny < 1 || v === TILE.FLOOR || v === TILE.CORE || v === TILE.RIFT || v === TILE.WET) continue;
+        if (this.rifts.some((r) => r.x === nx && r.y === ny)) continue;
+        this.wets.push({ x: nx, y: ny, value: wetValue(ny, v, ru), prev: v });
+        this.tiles[ny * WIDTH + nx] = TILE.WET;
+        made++;
+      }
+      if (made > 0) {
+        this.metrics.wetTunnels++;
+        this.metrics.wetSpawned += made;
+      }
+      return made > 0;
+    }
+    /** 046: 今いるマスに樋を据えられるか */
+    canTrough() {
+      const ru = this.rules;
+      if (ru.wetFrom !== "trough" || ru.weather <= 0) return false;
+      if (this.y < ru.troughMinY || bandOf(this.x) < 0 || this.money < ru.troughCost) return false;
+      if (this.troughs.filter((t) => t.day === this.day).length >= ru.troughMax) return false;
+      return !this.troughs.some((t) => t.x === this.x && t.y === this.y);
+    }
+    handleTrough() {
+      this.digging = null;
+      if (!this.canTrough()) return;
+      this.money -= this.rules.troughCost;
+      this.troughs.push({ x: this.x, y: this.y, day: this.day });
+      this.metrics.troughsPlaced++;
+      this.metrics.troughSpend += this.rules.troughCost;
+    }
+    get maxHp() {
+      return BASE_HP + HP_PER_LEVEL * this.levels.hp;
+    }
+    get drillPower() {
+      return 1 + this.levels.drill;
+    }
+    get maxCapacity() {
+      return BASE_CAPACITY + CAPACITY_PER_LEVEL * this.levels.capacity;
+    }
+    /** 深さyで今1tickにたまる揺れ（支保Lv・核石の倍率込み、掘削の倍率は含まない） */
+    rateAt(y) {
+      return tremorRate(y, this.levels.brace) * (this.hasCore ? CORE_TREMOR_MULT : 1);
+    }
+    get cargoValue() {
+      return this.cargo.reduce((a, c) => a + c.value, 0);
+    }
+    /** 029: 楔の効き方（RULES.wedge）ごとの割れ目の寿命・同時数・開く確率の倍率 */
+    get riftLife() {
+      return RIFT_LIFE + (this.rules.wedge === "life" ? WEDGE_LIFE * this.levels.wedge : 0);
+    }
+    get riftMax() {
+      return RIFT_MAX + (this.rules.wedge === "max" ? this.levels.wedge : 0);
+    }
+    get riftChanceMult() {
+      return this.rules.wedge === "chance" ? 1 + 0.5 * this.levels.wedge : 1;
+    }
+    /** v0.3.0: 割れ目を掘ると抜ける揺れ（楔=reliefならLvごとに足す） */
+    get riftRelief() {
+      return this.rules.riftRelief + (this.rules.wedge === "relief" ? this.rules.wedgeRelief * this.levels.wedge : 0);
+    }
+    /** 035: マス(x,y)が固めた坑道か */
+    isPacked(x, y) {
+      const k = this.rules.packSteps;
+      return k > 0 && y > 0 && this.trod[y * WIDTH + x] >= k;
+    }
+    /** 035: 揺れtのときマス(x,y)に居て掘っていない（dig=falseの）／掘っている（dig=true）ときの固めの倍率。
+     * v0.2.0: 揺れがpackCap以上なら効かない */
+    packMult(x, y, t = this.tremor, dig = false) {
+      if (!this.isPacked(x, y)) return 1;
+      const cap = this.rules.packCap;
+      if (cap > 0 && t >= cap) return 1;
+      return dig ? this.rules.packDig : this.rules.packRate;
+    }
+    /**
+     * 035 v0.2.0: (x,y)に(dx,dy)向きで踏み入った直後に、同じ向きへもう1マス走れるか。
+     * (x,y)と次のマスがどちらも固めた坑道の床で、(x,y)が足場でなく、揺れがpackCap未満であること
+     */
+    dashOk(x, y, dx, dy) {
+      if (!this.rules.packGlide || !this.isPacked(x, y) || this.isScaffold(x, y)) return false;
+      if (this.inRain(x, y) || this.inRain(x + dx, y + dy)) return false;
+      if (this.rules.packCap > 0 && this.tremor >= this.rules.packCap) return false;
+      const nx = x + dx;
+      const ny = y + dy;
+      return ny > 0 && this.tileAt(nx, ny) === TILE.FLOOR && this.isPacked(nx, ny);
+    }
+    /** 035 v0.2.0: 揺れtから経路ticksを歩いたときにたまる揺れ（固めはpackCapまで） */
+    walkTremor(ticks) {
+      let t = this.tremor;
+      for (const c of ticks) t += this.rateAt(c.y) * this.packMult(c.x, c.y, t);
+      return t - this.tremor;
+    }
+    get packedCount() {
+      const k = this.rules.packSteps;
+      if (k <= 0) return 0;
+      let n = 0;
+      for (let i = WIDTH; i < this.trod.length; i++) if (this.trod[i] >= k) n++;
+      return n;
+    }
+    /** 今の揺れのまま深さyに割れ目が開いたときの売値 */
+    riftValueHere(y) {
+      const ru = this.rules;
+      return riftValue(y, this.tremor, ru, ru.wedge === "steep" ? this.levels.wedge : 0);
+    }
+    tileAt(x, y) {
+      if (x < 0 || x >= WIDTH || y < 0 || y >= DEPTH) return -1;
+      return this.tiles[y * WIDTH + x];
+    }
+    step(action) {
+      if (this.over) return;
+      this.tick++;
+      if (action.type !== "move" && action.type !== "hoist") this.wade = null;
+      switch (action.type) {
+        case "move":
+          this.handleMove(action.dir, !!action.dash);
+          break;
+        case "buy":
+          this.handleBuy(action.item);
+          break;
+        case "send":
+          this.handleSend();
+          break;
+        case "hoist":
+          this.handleHoist(!!action.dash);
+          break;
+        case "place":
+          this.handlePlace();
+          break;
+        case "trough":
+          this.handleTrough();
+          break;
+        case "wait":
+          this.digging = null;
+          break;
+      }
+      if (this.over) return;
+      if (this.y > 0) {
+        if (this.onScaffold() && !this.digging) {
+          const before = this.tremor;
+          this.tremor = Math.max(0, this.tremor - SCAFFOLD_RELIEF);
+          if (before > this.tremor) {
+            this.metrics.restTicks++;
+            this.metrics.restRelief += before - this.tremor;
+          }
+        } else {
+          const raw = this.rateAt(this.y) * (this.digging ? DIG_TREMOR_MULT : 1);
+          const mult = this.packMult(this.x, this.y, this.tremor, !!this.digging);
+          const packed = mult < 1;
+          const rate = raw * mult;
+          if (packed) {
+            this.metrics.packedTicks++;
+            this.metrics.packSaved += raw - rate;
+          }
+          this.tremor = Math.min(TREMOR_CAP, this.tremor + rate);
+        }
+        if (this.hasCore) this.metrics.coreCarryTicks++;
+        if (this.tremor >= this.rules.riftLine) this.metrics.overLineTicks++;
+        this.updateRifts();
+        const roll = this.rng();
+        if (roll < caveInProb(this.tremor)) this.caveIn();
+      }
+      this.closeRifts();
+      if (this.tick % DAY_TICKS === 0) {
+        if (this.tick >= DAYS * DAY_TICKS) this.over = true;
+        else this.startDay(this.tick / DAY_TICKS);
+      }
+      this.updateScore();
+    }
+    /** 029: 注意線の上にいる間、近くの露出した壁に割れ目が開く */
+    updateRifts() {
+      const ru = this.rules;
+      if (!ru.rifts) return;
+      if (ru.riftCeil > 0 && this.tremor > ru.riftCeil) {
+        for (const r of this.rifts) if (this.tiles[r.y * WIDTH + r.x] === TILE.RIFT) {
+          this.tiles[r.y * WIDTH + r.x] = r.prev;
+          this.metrics.riftsClosed++;
+        }
+        this.rifts = [];
+        return;
+      }
+      if (ru.riftNeedSpace && (this.cargo.length >= this.maxCapacity || this.hasCore)) return;
+      const chance = riftChance(this.tremor, ru.riftLine, this.riftChanceMult);
+      if (chance <= 0 || this.rifts.length >= this.riftMax) return;
+      if (this.riftRng() >= chance) return;
+      const cands = [];
+      for (let y2 = Math.max(1, this.y - RIFT_RANGE); y2 <= Math.min(DEPTH - 1, this.y + RIFT_RANGE); y2++) {
+        for (let x2 = 0; x2 < WIDTH; x2++) {
+          if (Math.abs(x2 - this.x) + Math.abs(y2 - this.y) > RIFT_RANGE) continue;
+          const t = this.tiles[y2 * WIDTH + x2];
+          if (t === TILE.FLOOR || t === TILE.CORE || t === TILE.RIFT) continue;
+          if (this.digging && this.digging.x === x2 && this.digging.y === y2) continue;
+          const exposed = [[x2, y2 - 1], [x2, y2 + 1], [x2 - 1, y2], [x2 + 1, y2]].some(([ax, ay]) => this.tileAt(ax, ay) === TILE.FLOOR);
+          if (exposed) cands.push(y2 * WIDTH + x2);
+        }
+      }
+      if (cands.length === 0) return;
+      const i = cands[Math.floor(this.riftRng() * cands.length)];
+      const x = i % WIDTH;
+      const y = Math.floor(i / WIDTH);
+      this.rifts.push({ x, y, closesAt: this.tick + this.riftLife, value: this.riftValueHere(y), prev: this.tiles[i] });
+      this.tiles[i] = TILE.RIFT;
+      this.metrics.riftsOpened++;
+    }
+    /** 時間切れの割れ目を閉じる（地上にいても時間は進む） */
+    closeRifts() {
+      if (this.rifts.length === 0) return;
+      this.rifts = this.rifts.filter((r) => {
+        if (this.tick < r.closesAt) return true;
+        if (this.tiles[r.y * WIDTH + r.x] === TILE.RIFT) {
+          this.tiles[r.y * WIDTH + r.x] = r.prev;
+          this.metrics.riftsClosed++;
+        }
+        return false;
+      });
+    }
+    handleMove(dir, dash = false) {
+      const [dx, dy] = dir === "up" ? [0, -1] : dir === "down" ? [0, 1] : dir === "left" ? [-1, 0] : [1, 0];
+      const nx = this.x + dx;
+      const ny = this.y + dy;
+      const t = this.tileAt(nx, ny);
+      if (t < 0) {
+        this.digging = null;
+        return;
+      }
+      if (t === TILE.FLOOR) {
+        this.digging = null;
+        if (!this.wadeInto(nx, ny)) return;
+        this.moveTo(nx, ny);
+        if (dash && this.dashOk(nx, ny, dx, dy)) {
+          this.metrics.glides++;
+          this.moveTo(nx + dx, ny + dy);
+        }
+        return;
+      }
+      this.wade = null;
+      if (!this.digging || this.digging.x !== nx || this.digging.y !== ny) {
+        const base = digTicks(t, ny, this.drillPower, this.rules);
+        const total = this.inRain(nx, ny) ? Math.ceil(base * this.rules.rainDig) : base;
+        this.metrics.rainSlowTicks += total - base;
+        this.digging = { x: nx, y: ny, remaining: total, total };
+      }
+      this.digging.remaining--;
+      if (this.digging.remaining <= 0) {
+        this.digging = null;
+        this.finishDig(nx, ny, t);
+        this.moveTo(nx, ny);
+      }
+    }
+    /**
+     * 巻き上げ機: 真上が掘った床なら、1tickで最大(1+Lv)マス上る（地上に着くか、真上が床でなくなったら止まる）。
+     * v1初版は「縦の移動が自動で複数マス進む」方式だったが、縦穴の途中で横の鉱石へ曲がれず通り過ぎる
+     * （人の操作でもボットでも同じ）問題があったため、明示的なアクションに分けた
+     */
+    handleHoist(dash = false) {
+      this.digging = null;
+      const steps = 1 + this.levels.winch;
+      for (let i = 0; i < steps && this.y > 0; i++) {
+        if (this.tileAt(this.x, this.y - 1) !== TILE.FLOOR) break;
+        if (this.inRain(this.x, this.y - 1)) {
+          if (i > 0 || !this.wadeInto(this.x, this.y - 1)) break;
+          this.moveTo(this.x, this.y - 1);
+          break;
+        }
+        this.moveTo(this.x, this.y - 1);
+        if (this.onScaffold()) break;
+        if (dash && this.y > 0 && this.dashOk(this.x, this.y, 0, -1)) {
+          this.metrics.glides++;
+          this.moveTo(this.x, this.y - 1);
+          if (this.onScaffold()) break;
+        }
+      }
+    }
+    isScaffold(x, y) {
+      return this.scaffolds.some((sc) => sc.x === x && sc.y === y);
+    }
+    onScaffold() {
+      return this.y > 0 && this.isScaffold(this.x, this.y);
+    }
+    handlePlace() {
+      this.digging = null;
+      if (this.y < SCAFFOLD_MIN_Y || this.scaffoldsHeld <= 0 || this.onScaffold()) return;
+      this.scaffolds.push({ x: this.x, y: this.y });
+      this.scaffoldsHeld--;
+      this.metrics.scaffoldsPlaced++;
+    }
+    finishDig(x, y, t) {
+      this.tiles[y * WIDTH + x] = TILE.FLOOR;
+      this.dugDay[y * WIDTH + x] = this.day;
+      if (t === TILE.WET) {
+        const w = this.wets.find((e) => e.x === x && e.y === y);
+        this.wets = this.wets.filter((e) => e !== w);
+        this.metrics.wetMined++;
+        if (this.cargo.length >= this.maxCapacity) return;
+        this.cargo.push({ tile: TILE.WET, value: w.value, bonus: 0, wet: true });
+        this.metrics.oreMined++;
+        return;
+      }
+      if (t === TILE.RIFT) {
+        const r = this.rifts.find((rf) => rf.x === x && rf.y === y);
+        this.rifts = this.rifts.filter((rf) => rf !== r);
+        if (this.cargo.length >= this.maxCapacity) return;
+        const value = this.rules.riftPriceAt === "dig" ? this.riftValueHere(y) : r.value;
+        this.cargo.push({ tile: TILE.RIFT, value, bonus: 0, rift: true });
+        const relief = this.riftRelief;
+        if (relief > 0) {
+          const before = this.tremor;
+          this.tremor = Math.max(0, this.tremor - relief);
+          this.metrics.riftRelief += before - this.tremor;
+        }
+        this.metrics.riftsMined++;
+        this.metrics.oreMined++;
+        return;
+      }
+      if (!isOre(t)) return;
+      if (t === TILE.CORE) {
+        this.hasCore = true;
+        this.metrics.oreMined++;
+        return;
+      }
+      if (this.cargo.length >= this.maxCapacity) return;
+      const base = ORE_VALUE[t];
+      const bonus = Math.round(base * tremorBonus(this.tremor));
+      const ru = this.rules;
+      if (ru.wetFrom === "today" && this.inRain(x, y) && this.wetToday < ru.wetTunnelMax * ru.wetPerTunnel) {
+        this.wetToday++;
+        this.metrics.wetSpawned++;
+        this.metrics.wetMined++;
+        this.cargo.push({ tile: t, value: base + bonus + wetValue(y, 0, ru), bonus, wet: true });
+        this.metrics.oreMined++;
+        return;
+      }
+      this.cargo.push({ tile: t, value: base + bonus, bonus });
+      this.metrics.oreMined++;
+    }
+    moveTo(x, y) {
+      const wasUnder = this.y > 0;
+      this.x = x;
+      this.y = y;
+      if (y > 0) {
+        const i = y * WIDTH + x;
+        if (this.trod[i] < 255 && !(this.rules.packCalm > 0 && this.tremor >= this.rules.packCalm)) this.trod[i]++;
+        if (this.rules.packSteps > 0 && this.trod[i] === this.rules.packSteps) this.metrics.packedMade++;
+      }
+      if (y > this.metrics.maxDepth) this.metrics.maxDepth = y;
+      if (wasUnder && y === 0) this.arriveHome();
+      if (!wasUnder && y > 0) this.basketsLeft = this.levels.basket;
+    }
+    bank(entries, rate, riftRate = rate) {
+      let total = 0;
+      let bonus = 0;
+      for (const c of entries) {
+        const r = c.rift ? riftRate : rate;
+        total += Math.floor(c.value * r);
+        bonus += Math.floor(c.bonus * r);
+        if (c.rift) this.metrics.riftValueBanked += Math.floor(c.value * r);
+        if (c.wet) this.metrics.wetValueBanked += Math.floor(c.value * r);
+      }
+      this.money += total;
+      this.metrics.moneyEarned += total;
+      this.metrics.tremorBonusEarned += bonus;
+      return total;
+    }
+    arriveHome() {
+      this.metrics.trips++;
+      if (this.cargo.length > 0) {
+        this.bank(this.cargo, 1);
+        this.metrics.peakTremorBanked = Math.max(this.metrics.peakTremorBanked, Math.round(this.tremor));
+      }
+      this.cargo = [];
+      this.tremor = 0;
+      this.hp = this.maxHp;
+      if (this.hasCore) {
+        this.hasCore = false;
+        this.money += ORE_VALUE[TILE.CORE];
+        this.metrics.moneyEarned += ORE_VALUE[TILE.CORE];
+        this.metrics.clearedTick = this.tick;
+      }
+    }
+    handleBuy(item) {
+      this.digging = null;
+      if (this.y !== 0) return;
+      const def = UPGRADES.find((u) => u.id === item);
+      if (!def) return;
+      const cost = upgradeCost(def, this.levels[item], this.rules.costMult);
+      if (cost === null || this.money < cost) return;
+      this.money -= cost;
+      this.levels[item]++;
+      this.metrics.upgradesBought++;
+      if (item === "scaffold") this.scaffoldsHeld++;
+      if (item === "hp") this.hp = this.maxHp;
+    }
+    handleSend() {
+      this.digging = null;
+      if (this.y === 0 || this.basketsLeft <= 0 || this.cargo.length === 0) return;
+      const got = this.bank(this.cargo, this.rules.basketRate, Math.min(this.rules.riftBasketRate, this.rules.basketRate));
+      this.metrics.basketsSent++;
+      this.metrics.basketValue += got;
+      this.metrics.peakTremorBanked = Math.max(this.metrics.peakTremorBanked, Math.round(this.tremor));
+      this.cargo = [];
+      this.basketsLeft--;
+      const before = this.tremor;
+      const extra = this.inRain(this.x, this.y) ? this.rules.rainBasketTremor : 0;
+      if (extra > 0) {
+        this.metrics.rainBasketTremor += extra;
+        this.metrics.basketsInRain++;
+      }
+      this.tremor = Math.min(TREMOR_CAP, this.tremor + BASKET_TREMOR + extra);
+      this.metrics.basketTremor += this.tremor - before;
+    }
+    caveIn() {
+      const damage = caveInDamageAt(this.y);
+      const spillUnits = Math.floor(this.cargo.length / 3);
+      const spilled = spillUnits > 0 ? this.cargo.splice(this.cargo.length - spillUnits, spillUnits) : [];
+      const spilledValue = spilled.reduce((a, c) => a + c.value, 0);
+      this.hp -= damage;
+      this.tremor = Math.max(0, this.tremor - CAVEIN_RELIEF);
+      this.digging = null;
+      this.metrics.caveIns++;
+      if (this.hasCore) this.metrics.coreCaveIns++;
+      this.metrics.caveInDamage += damage;
+      this.metrics.spilledValue += spilledValue;
+      const R = this.rules.packCollapse;
+      let packedLost = 0;
+      if (this.rules.packSteps > 0 && R >= 0) {
+        for (let y = Math.max(1, this.y - R); y <= Math.min(DEPTH - 1, this.y + R); y++)
+          for (let x = 0; x < WIDTH; x++) {
+            if (Math.abs(x - this.x) + Math.abs(y - this.y) > R) continue;
+            const i = y * WIDTH + x;
+            if (this.trod[i] >= this.rules.packSteps) packedLost++;
+            this.trod[i] = 0;
+          }
+      }
+      this.metrics.packedLost += packedLost;
+      let rescued = false;
+      if (this.hp <= 0) {
+        rescued = true;
+        this.rescue();
+      }
+      this.lastCaveIn = { tick: this.tick, damage, spilledUnits: spillUnits, spilledValue, rescued, packedLost };
+    }
+    /** HP0: 地上へ引き上げられる。積荷（核石含む）は全損、所持金の15%を救助費として失う */
+    rescue() {
+      this.metrics.rescues++;
+      this.metrics.rescueLostValue += this.cargoValue;
+      const fee = Math.floor(this.money * RESCUE_FEE_RATE);
+      this.money -= fee;
+      this.metrics.rescueFeesPaid += fee;
+      this.cargo = [];
+      if (this.hasCore) {
+        this.metrics.coreLost++;
+        this.hasCore = false;
+        this.tiles[CORE_Y * WIDTH + CORE_X] = TILE.CORE;
+      }
+      this.x = START_X;
+      this.y = 0;
+      this.tremor = 0;
+      this.hp = this.maxHp;
+      this.metrics.trips++;
+    }
+    /** 掘った床だけを通って地上へ戻る最短経路（BFS） */
+    returnPath() {
+      if (this.y === 0) return [];
+      return this.floorPath((_x, y) => y === 0);
+    }
+    /** 掘った床だけを通って一番近い足場へ行く最短経路（足場の上なら空配列、足場が無い・届かないならnull） */
+    scaffoldPath() {
+      if (this.scaffolds.length === 0) return null;
+      if (this.onScaffold()) return [];
+      return this.floorPath((x, y) => y > 0 && this.isScaffold(x, y));
+    }
+    floorPath(isGoal) {
+      const start = this.y * WIDTH + this.x;
+      const prev = new Int32Array(WIDTH * DEPTH).fill(-2);
+      prev[start] = -1;
+      const queue = [start];
+      let head = 0;
+      let goal = -1;
+      while (head < queue.length) {
+        const cur = queue[head++];
+        const cx = cur % WIDTH;
+        const cy = Math.floor(cur / WIDTH);
+        if (cur !== start && isGoal(cx, cy)) {
+          goal = cur;
+          break;
+        }
+        const ns = [
+          [cx, cy - 1],
+          [cx - 1, cy],
+          [cx + 1, cy],
+          [cx, cy + 1]
+        ];
+        for (const [nx, ny] of ns) {
+          if (nx < 0 || nx >= WIDTH || ny < 0 || ny >= DEPTH) continue;
+          const ni = ny * WIDTH + nx;
+          if (prev[ni] !== -2 || this.tiles[ni] !== TILE.FLOOR) continue;
+          prev[ni] = cur;
+          queue.push(ni);
+        }
+      }
+      if (goal < 0) return null;
+      const path = [];
+      for (let c = goal; c !== start; c = prev[c]) path.push({ x: c % WIDTH, y: Math.floor(c / WIDTH) });
+      return path.reverse();
+    }
+    updateScore() {
+      const m = this.metrics;
+      m.score = m.moneyEarned + (m.clearedTick !== null ? CORE_BONUS : 0);
+    }
+    /** 046: 天気のHUD用 */
+    weatherState() {
+      const hidden = this.rules.weather === 2;
+      const dugToday = [0, 0];
+      for (let i = WIDTH; i < this.dugDay.length; i++) {
+        if (this.dugDay[i] !== this.day || this.tiles[i] !== TILE.FLOOR) continue;
+        const b = bandOf(i % WIDTH);
+        if (b >= 0) dugToday[b]++;
+      }
+      return {
+        mode: this.rules.weather,
+        day: this.day,
+        days: DAYS,
+        dayTicksLeft: Math.max(0, (this.day + 1) * DAY_TICKS - this.tick),
+        rainToday: this.rainToday,
+        rainTomorrow: hidden ? null : this.rainOn(this.day + 1),
+        forecastHidden: hidden,
+        bands: RAIN_BANDS.map((b) => [...b]),
+        dugToday,
+        wetFrom: this.rules.wetFrom,
+        troughsToday: this.troughs.filter((t) => t.day === this.day).length,
+        troughMax: this.rules.troughMax,
+        troughCost: this.rules.troughCost,
+        troughMinY: this.rules.troughMinY,
+        dry: this.dry.map((d) => ({ ...d })),
+        troughDry: this.rules.troughDry
+      };
+    }
+    getState() {
+      const path = this.returnPath();
+      const stop = (x, y) => this.isScaffold(x, y);
+      const glide = (x, y, dx, dy) => this.dashOk(x, y, dx, dy);
+      const wade = (x, y) => this.wadeTicks(x, y);
+      let estReturnTremor = null;
+      let estReturnTicks = null;
+      if (this.y > 0 && path) {
+        const ticks = returnTicksAlong(this.x, this.y, path, this.levels.winch, stop, glide, wade);
+        estReturnTremor = Math.round(this.walkTremor(ticks) * 10) / 10;
+        estReturnTicks = ticks.length;
+      }
+      let estScaffoldTremor = null;
+      let nearestScaffoldY = null;
+      const spath = this.y > 0 ? this.scaffoldPath() : null;
+      if (spath) {
+        const ticks = returnTicksAlong(this.x, this.y, spath, this.levels.winch, stop, glide, wade);
+        estScaffoldTremor = Math.round(this.walkTremor(ticks) * 10) / 10;
+        nearestScaffoldY = spath.length > 0 ? spath[spath.length - 1].y : this.y;
+      }
+      const shop = UPGRADES.map((def) => ({
+        id: def.id,
+        name: def.name,
+        desc: def.id === "wedge" ? wedgeDesc(this.rules.wedge) : def.desc,
+        level: this.levels[def.id],
+        maxLevel: def.maxLevel,
+        nextCost: upgradeCost(def, this.levels[def.id], this.rules.costMult)
+      }));
+      const r2 = (v) => Math.round(v * 100) / 100;
+      return {
+        tick: this.tick,
+        phase: this.phase,
+        over: this.over,
+        player: {
+          x: this.x,
+          y: this.y,
+          hp: this.hp,
+          maxHp: this.maxHp,
+          money: this.money,
+          drillPower: this.drillPower,
+          cargo: this.cargo.map((c) => ({ tile: c.tile, value: c.value })),
+          cargoUnits: this.cargo.length,
+          maxCapacity: this.maxCapacity,
+          cargoValue: this.cargoValue,
+          hasCore: this.hasCore,
+          digging: this.digging ? { ...this.digging } : null,
+          tremor: r2(this.tremor),
+          tremorRate: r2(this.rateAt(this.y) * (this.digging ? DIG_TREMOR_MULT : 1) * this.packMult(this.x, this.y, this.tremor, !!this.digging)),
+          onPacked: this.isPacked(this.x, this.y),
+          packSteps: this.rules.packSteps,
+          packRate: this.rules.packRate,
+          packDig: this.rules.packDig,
+          packCap: this.rules.packCap,
+          packGlide: this.rules.packGlide,
+          packedCells: this.packedCount,
+          tremorBonus: r2(tremorBonus(this.tremor)),
+          caveInChance100: r2(caveInChanceOver(this.tremor, 100)),
+          caveInDamage: this.y > 0 ? caveInDamageAt(this.y) : 0,
+          estReturnTremor,
+          estReturnTicks,
+          basketsLeft: this.y > 0 ? this.basketsLeft : this.levels.basket,
+          sendRainTremor: this.inRain(this.x, this.y) ? this.rules.rainBasketTremor : 0,
+          basketsMax: this.levels.basket,
+          scaffoldsHeld: this.scaffoldsHeld,
+          onScaffold: this.onScaffold(),
+          estScaffoldTremor,
+          nearestScaffoldY,
+          overLine: this.y > 0 && this.tremor >= this.rules.riftLine,
+          riftLine: this.rules.riftLine,
+          riftChance: this.rules.rifts && this.y > 0 && !(this.rules.riftNeedSpace && (this.cargo.length >= this.maxCapacity || this.hasCore)) ? Math.round(riftChance(this.tremor, this.rules.riftLine, this.riftChanceMult) * 1e3) / 1e3 : 0,
+          riftMax: this.rules.rifts ? this.riftMax : 0,
+          riftRelief: this.rules.rifts ? this.riftRelief : 0,
+          riftValueHere: this.rules.rifts && this.y > 0 && this.tremor >= this.rules.riftLine ? this.riftValueHere(this.y) : null
+        },
+        map: {
+          width: WIDTH,
+          depth: DEPTH,
+          tiles: this.tiles.slice(),
+          trod: Array.from(this.trod),
+          scaffolds: this.scaffolds.map((sc) => ({ ...sc })),
+          rifts: this.rifts.map((r) => ({ x: r.x, y: r.y, closesAt: r.closesAt, value: this.rules.riftPriceAt === "dig" ? this.riftValueHere(r.y) : r.value })),
+          wets: this.wets.map((w) => ({ x: w.x, y: w.y, value: w.value })),
+          dugDay: Array.from(this.dugDay),
+          troughs: this.troughs.map((t) => ({ ...t }))
+        },
+        weather: this.weatherState(),
+        lastCaveIn: this.lastCaveIn ? { ...this.lastCaveIn } : null,
+        shop,
+        metrics: { ...this.metrics }
+      };
+    }
+  };
+
+  // headless/simulate.ts
+  var HIDDEN_BET = "split";
+  function setHiddenBet(m) {
+    HIDDEN_BET = m;
+  }
+  var RAIN_SEND = "aware";
+  function setRainSend(m) {
+    RAIN_SEND = m;
+  }
+  var RAIN_SEND_MAX_STEPS = 8;
+  function wetRainAt(s, x, y) {
+    const w = s.weather;
+    return w.rainToday !== null && y >= 1 && bandOf(x) === w.rainToday && !(w.troughDry > 0 && w.dry.some((d) => Math.abs(d.x - x) + Math.abs(d.y - y) <= w.troughDry));
+  }
+  var RETURN_DELAY = 0;
+  function setReturnDelay(n) {
+    RETURN_DELAY = n;
+  }
+  var DELAY_MODE = "reset";
+  function setDelayMode(m) {
+    DELAY_MODE = m;
+  }
+  var BASE_PRIORITY = ["drill", "capacity", "hp", "brace", "wedge", "winch", "basket", "scaffold"];
+  var BANKER_PRIORITY = ["basket", "drill", "capacity", "hp", "brace", "wedge", "winch", "scaffold"];
+  var LINE_PRIORITY = ["drill", "capacity", "hp", "brace", "winch", "basket", "scaffold"];
+  var PLACE_AT = [40, 75, 100];
+  var SLACK = 20;
+  var STRATEGIES_035 = [
+    // v0.2.0（v1中#4）: 各戦略の帰還線を自分の山に揃える。掃引の山は「割れ目を見ないボット」で80（025と同じ）、「割れ目を追うボット」で90
+    // 対照群: 割れ目を無視し、自分の山（帰着線の揺れ80）で帰る
+    { name: "line", tRet: 80, priority: LINE_PRIORITY, useBasket: false, hpGuard: 1, adaptive: true, placeAt: PLACE_AT, rifts: false, riftSlack: 0, hpRet: 0 },
+    // 慎重: lineと同じ線（80）で帰るが、線の内側で拾える割れ目だけ拾う（越えるのは+5まで）
+    { name: "cautious", tRet: 80, priority: BASE_PRIORITY, useBasket: false, hpGuard: 1, adaptive: true, placeAt: PLACE_AT, rifts: true, riftSlack: 5, hpRet: 0 },
+    // 標準: 割れ目を追うボットの山（90）で帰り、割れ目は+20まで追う
+    { name: "standard", tRet: 90, priority: BASE_PRIORITY, useBasket: false, hpGuard: 1, adaptive: true, placeAt: PLACE_AT, rifts: true, riftSlack: SLACK, hpRet: 0 },
+    // 越えすぎ: 山の向こうの代表（v1と同じ110）
+    { name: "pusher", tRet: 110, priority: BASE_PRIORITY, useBasket: false, hpGuard: 0, adaptive: true, placeAt: PLACE_AT, rifts: true, riftSlack: SLACK, hpRet: 0 },
+    { name: "banker", tRet: 90, priority: BANKER_PRIORITY, useBasket: true, hpGuard: 1, adaptive: true, placeAt: PLACE_AT, rifts: true, riftSlack: SLACK, hpRet: 0 }
+  ];
+  var by035 = (n) => STRATEGIES_035.find((c) => c.name === n);
+  var STRATEGIES = [
+    { ...by035("line"), name: "bare", prep: 0, chase: 0 },
+    { ...by035("cautious"), prep: 1 },
+    { ...by035("standard"), prep: 1 },
+    { ...by035("pusher"), prep: 1 },
+    { ...by035("banker"), prep: 1 },
+    { ...by035("standard"), name: "prep", prep: 3 },
+    { ...by035("standard"), name: "late", prep: 0, chase: 2 }
+  ];
+  var PERSONAS = [
+    // P01（野望型）: 効率型。ドリル→巻き上げ機→背負子→楔→支保→防護服→送り籠→足場。ボーナス上限の手前（85）まで粘り、割れ目は+25まで追う
+    { name: "P01", tRet: 85, priority: ["drill", "winch", "capacity", "wedge", "brace", "hp", "basket", "scaffold"], useBasket: true, hpGuard: 1, adaptive: true, placeAt: [60, 95, 105], rifts: true, riftSlack: 25, hpRet: 0, prep: 1.5, chase: 0.5 },
+    // P02（あき型）: 安全型。防護服→支保→ドリル→背負子→楔→巻き上げ機→足場（送り籠は買わない）。閾値55、割れ目は+15まで。
+    // 035: HPが6割を切ったら帰る（落盤1回で引く＝HPで早めに引く型）
+    { name: "P02", tRet: 55, priority: ["hp", "brace", "drill", "capacity", "wedge", "winch", "scaffold"], useBasket: false, hpGuard: 1.5, adaptive: true, placeAt: [40, 75, 100], rifts: true, riftSlack: 15, hpRet: 0.6, prep: 0.5 }
+  ];
+  function tileAt(s, x, y) {
+    if (x < 0 || x >= s.map.width || y < 0 || y >= s.map.depth) return -1;
+    return s.map.tiles[y * s.map.width + x];
+  }
+  function approxReturnTremor(y, braceLv, winchLv, to = 0) {
+    let sum = 0;
+    for (let k = y - (1 + winchLv); k > to; k -= 1 + winchLv) sum += tremorRate(k, braceLv);
+    return sum;
+  }
+  var MinHeap = class {
+    constructor() {
+      this.a = [];
+      this.p = [];
+    }
+    push(item, pri) {
+      this.a.push(item);
+      this.p.push(pri);
+      let i = this.a.length - 1;
+      while (i > 0) {
+        const par = i - 1 >> 1;
+        if (this.p[par] <= this.p[i]) break;
+        [this.a[par], this.a[i]] = [this.a[i], this.a[par]];
+        [this.p[par], this.p[i]] = [this.p[i], this.p[par]];
+        i = par;
+      }
+    }
+    pop() {
+      if (this.a.length === 0) return null;
+      const top = [this.a[0], this.p[0]];
+      const la = this.a.pop();
+      const lp = this.p.pop();
+      if (this.a.length > 0) {
+        this.a[0] = la;
+        this.p[0] = lp;
+        let i = 0;
+        for (; ; ) {
+          const l = 2 * i + 1;
+          const r = l + 1;
+          let m = i;
+          if (l < this.a.length && this.p[l] < this.p[m]) m = l;
+          if (r < this.a.length && this.p[r] < this.p[m]) m = r;
+          if (m === i) break;
+          [this.a[m], this.a[i]] = [this.a[i], this.a[m]];
+          [this.p[m], this.p[i]] = [this.p[i], this.p[m]];
+          i = m;
+        }
+      }
+      return top;
+    }
+  };
+  var Bot = class {
+    constructor(cfg) {
+      this.cfg = cfg;
+      this.plan = [];
+      this.lastCaveInTick = -1;
+      /** 閾値を上げた回数（条件が実際に行動を変えたかの確認用） */
+      this.raises = 0;
+      /** 地上で行き先が無く待った連続tick数（地上では何も変化しないので、続けば永久の停滞） */
+      this.surfaceWaits = 0;
+      /** 収穫ゼロで帰ってきた潜行の連続回数（固定閾値のボットが閾値内の行き先を失った＝停滞） */
+      this.zeroTrips = 0;
+      /** 046 v0.3.0: 送り籠を下ろす。泥の中で、晴れの床まで歩く揺れが雨の籠の揺れより小さければ先にそこへ出る */
+      this.sendsDeferred = 0;
+      this.oreAtDepart = 0;
+      this.wasHome = true;
+      /** 足場で休んでいるなら、揺れをいくつまで下げるか（休んでいなければnull） */
+      this.restTarget = null;
+      this.oreAtLastRest = -1;
+      /** 直近の計画で、目標の鉱石に着いたときの揺れの見積もり（デバッグ用） */
+      this.lastPlanTremor = 0;
+      /** 足場で休み始めた回数 */
+      this.restCount = 0;
+      /** 029: 帰還条件が連続で成り立っている判断回数（反応遅延用） */
+      this.returnSeen = 0;
+      /** 029: 最後に見た割れ目の開いた数（新しい割れ目が開いたら計画を立て直す） */
+      this.riftsSeen = 0;
+      /** 029: 反応遅延で帰還を見送った判断回数 */
+      this.delayedTicks = 0;
+      /** v0.3.0: 地下で掘れていない判断の連続回数（計画の行き来の検出） */
+      this.stuckTicks = 0;
+      this.oreAtStuck = -1;
+      /** 029: 反応遅延で帰還条件に気付いていない判断中か */
+      this.unaware = false;
+      /** 046: 最後に見た日 */
+      this.daySeen = 0;
+      this.tRet = cfg.tRet;
+    }
+    braceLv(s) {
+      return s.shop.find((i) => i.id === "brace").level;
+    }
+    /** プレイヤー位置からのダイクストラ（コスト=tick数）で、価値/コストが最大の鉱石への経路を作る */
+    makePlan(s, extra = 0, noCore = false) {
+      const p = s.player;
+      const riftAt = /* @__PURE__ */ new Map();
+      for (const r of s.map.rifts) riftAt.set(r.y * WIDTH + r.x, r);
+      const n = WIDTH * DEPTH;
+      const dist = new Float64Array(n).fill(Infinity);
+      const prev = new Int32Array(n).fill(-1);
+      const start = p.y * WIDTH + p.x;
+      dist[start] = 0;
+      const tr = new Float64Array(n).fill(0);
+      tr[start] = p.tremor;
+      const isSc = new Uint8Array(n);
+      for (const sc of s.map.scaffolds) isSc[sc.y * WIDTH + sc.x] = 1;
+      const heap = new MinHeap();
+      heap.push(start, 0);
+      const brace = this.braceLv(s);
+      const winch = s.shop.find((i) => i.id === "winch").level;
+      const pk = p.packSteps;
+      const pm = new Float64Array(n).fill(1);
+      if (pk > 0) {
+        for (let i = WIDTH; i < n; i++) if (s.map.trod[i] >= pk) pm[i] = p.packRate;
+      }
+      const gl = this.glideField(s);
+      const retFloor = this.returnField(s, pm, brace, winch, gl);
+      const retAt = new Float64Array(n).fill(Infinity);
+      retAt[start] = retFloor[start];
+      const cap = p.packCap;
+      const raw = cap > 0 && pk > 0 ? this.returnField(s, new Float64Array(n).fill(1), brace, winch, new Float64Array(n).fill(1)) : retFloor;
+      const rawAt = cap > 0 && pk > 0 ? new Float64Array(n).fill(Infinity) : retAt;
+      rawAt[start] = raw[start];
+      const capRet = (t0, i, cy) => {
+        const rp = this.retOf(retAt[i], cy, brace, winch, s);
+        if (raw === retFloor) return rp;
+        const rr = this.retOf(rawAt[i], cy, brace, winch, s);
+        if (t0 >= cap) return rr;
+        if (t0 + rp <= cap || rp <= 0) return rp;
+        const f = (cap - t0) / rp;
+        return cap - t0 + rr * (1 - f);
+      };
+      const on = (i, t) => pm[i] < 1 && !(cap > 0 && t >= cap);
+      const full = p.cargoUnits >= p.maxCapacity;
+      const w = s.weather;
+      const wetRain = (x, y) => w.rainToday !== null && y >= 1 && bandOf(x) === w.rainToday && !(w.troughDry > 0 && w.dry.some((d) => Math.abs(d.x - x) + Math.abs(d.y - y) <= w.troughDry));
+      const wetVal = /* @__PURE__ */ new Map();
+      for (const e of s.map.wets) wetVal.set(e.y * WIDTH + e.x, e.value);
+      const prepOn = w.wetFrom !== "trough" || w.troughsToday < w.troughMax && w.dayTicksLeft < 200 && p.money >= w.troughCost;
+      const bias = (x) => {
+        const b = bandOf(x);
+        let k = 1;
+        if (b >= 0 && w.rainTomorrow === b && (this.cfg.prep ?? 0) > 0 && prepOn) k *= 1 + this.cfg.prep;
+        if (b >= 0 && w.rainToday === b && (this.cfg.chase ?? 0) > 0) k *= 1 + this.cfg.chase;
+        return k;
+      };
+      let best = -1;
+      let bestScore = 0;
+      for (; ; ) {
+        const top = heap.pop();
+        if (!top) break;
+        const [cur, d] = top;
+        if (d > dist[cur]) continue;
+        const cx = cur % WIDTH;
+        const cy = Math.floor(cur / WIDTH);
+        const t = s.map.tiles[cur];
+        const rift = t === TILE.RIFT && this.cfg.rifts ? riftAt.get(cur) : void 0;
+        if (rift && cur !== start && !full && d + 1 < rift.closesAt - s.tick) {
+          const projT = tr[cur];
+          let ret = capRet(projT, cur, cy);
+          if (p.hasCore) ret *= CORE_TREMOR_MULT;
+          if (projT + ret < this.tRet + this.cfg.riftSlack + extra) {
+            const score = rift.value / (d + 4);
+            if (score > bestScore) {
+              bestScore = score;
+              best = cur;
+            }
+          }
+        }
+        if (cur !== start && isOre(t) && (!full || t === TILE.CORE) && !(noCore && t === TILE.CORE)) {
+          const projT = tr[cur];
+          let ret = capRet(projT, cur, cy);
+          if (t === TILE.CORE) ret *= CORE_TREMOR_MULT;
+          if (projT + ret < this.tRet + extra) {
+            const value = t === TILE.WET ? wetVal.get(cur) ?? 0 : ORE_VALUE[t] * (1 + tremorBonus(projT));
+            const score = value * (t === TILE.CORE ? 1 : bias(cx)) / (d + 4);
+            if (score > bestScore) {
+              bestScore = score;
+              best = cur;
+            }
+          }
+        }
+        const ns = [
+          [cx, cy - 1],
+          [cx - 1, cy],
+          [cx + 1, cy],
+          [cx, cy + 1]
+        ];
+        for (const [nx, ny] of ns) {
+          if (nx < 0 || nx >= WIDTH || ny < 0 || ny >= DEPTH) continue;
+          const ni = ny * WIDTH + nx;
+          const nt = s.map.tiles[ni];
+          const rainy = wetRain(nx, ny);
+          const c = nt === TILE.FLOOR ? rainy ? RULES.rainWalk : on(ni, tr[cur]) ? gl[ni] : 1 : rainy ? Math.ceil(digTicks(nt, ny, p.drillPower) * RULES.rainDig) : digTicks(nt, ny, p.drillPower);
+          const nd = d + c;
+          if (nd < dist[ni]) {
+            dist[ni] = nd;
+            tr[ni] = isSc[ni] ? 0 : tr[cur] + tremorRate(ny, brace) * (nt === TILE.FLOOR ? rainy ? c : on(ni, tr[cur]) ? pm[ni] * gl[ni] : 1 : c * 1.5 * (on(cur, tr[cur]) ? p.packDig : 1));
+            retAt[ni] = nt === TILE.FLOOR ? retFloor[ni] : retAt[cur] + tremorRate(cy, brace) * pm[cur];
+            if (rawAt !== retAt) rawAt[ni] = nt === TILE.FLOOR ? raw[ni] : rawAt[cur] + tremorRate(cy, brace);
+            prev[ni] = cur;
+            heap.push(ni, nd);
+          }
+        }
+      }
+      if (best < 0) return [];
+      this.lastPlanTremor = tr[best];
+      const path = [];
+      for (let c = best; c !== start; c = prev[c]) path.push({ x: c % WIDTH, y: Math.floor(c / WIDTH) });
+      return path.reverse();
+    }
+    /** 035: 床だけを通って地上（または足場）へ帰るときにたまる揺れを、全ての床マスについて求める（逆向きダイクストラ）。
+     * 揺れはtickの終わりのマスで加算される。上への1歩は巻き上げで(1+Lv)マスまとめて上れる前提で1/(1+Lv)に割る */
+    returnField(s, pm, brace, winch, gl) {
+      const n = WIDTH * DEPTH;
+      const d = new Float64Array(n).fill(Infinity);
+      const heap = new MinHeap();
+      for (let x = 0; x < WIDTH; x++) {
+        d[x] = 0;
+        heap.push(x, 0);
+      }
+      for (const sc of s.map.scaffolds) {
+        const i = sc.y * WIDTH + sc.x;
+        d[i] = 0;
+        heap.push(i, 0);
+      }
+      for (; ; ) {
+        const top = heap.pop();
+        if (!top) break;
+        const [u, du] = top;
+        if (du > d[u]) continue;
+        const ux = u % WIDTH;
+        const uy = Math.floor(u / WIDTH);
+        const at = uy === 0 ? 0 : tremorRate(uy, brace) * pm[u] * gl[u];
+        for (const [vx, vy] of [
+          [ux, uy + 1],
+          [ux - 1, uy],
+          [ux + 1, uy],
+          [ux, uy - 1]
+        ]) {
+          if (vx < 0 || vx >= WIDTH || vy < 1 || vy >= DEPTH) continue;
+          const v = vy * WIDTH + vx;
+          if (s.map.tiles[v] !== TILE.FLOOR) continue;
+          const cost = vy === uy + 1 ? at / (1 + winch) : at;
+          if (du + cost < d[v]) {
+            d[v] = du + cost;
+            heap.push(v, d[v]);
+          }
+        }
+      }
+      return d;
+    }
+    /** 035 v0.2.0: マスごとの「踏み入る1歩の重さ」。走れるなら固めた坑道（足場以外）は0.5、他は1 */
+    glideField(s) {
+      const n = WIDTH * DEPTH;
+      const g = new Float64Array(n).fill(1);
+      const p = s.player;
+      if (!p.packGlide || p.packSteps <= 0) return g;
+      const sc = new Set(s.map.scaffolds.map((c) => c.y * WIDTH + c.x));
+      for (let i = WIDTH; i < n; i++) if (s.map.tiles[i] === TILE.FLOOR && s.map.trod[i] >= p.packSteps && !sc.has(i)) g[i] = 0.5;
+      return g;
+    }
+    /** 帰り道の揺れ（場が届かないマスはまっすぐな縦穴の近似） */
+    retOf(v, cy, brace, winch, s) {
+      if (Number.isFinite(v)) return v;
+      let ret = approxReturnTremor(cy, brace, winch);
+      for (const sc of s.map.scaffolds) if (sc.y <= cy) ret = Math.min(ret, approxReturnTremor(cy, brace, winch, sc.y));
+      return ret;
+    }
+    sendAction(s) {
+      const p = s.player;
+      if (RAIN_SEND === "aware" && p.sendRainTremor > 0) {
+        const r = new GameView(s).routeTo((x, y) => y >= 1 && !wetRainAt(s, x, y), RAIN_SEND_MAX_STEPS);
+        if (r) {
+          const walk = r.steps * Math.max(1, RULES.rainWalk) * tremorRate(p.y, this.braceLv(s));
+          if (walk < p.sendRainTremor) {
+            this.sendsDeferred++;
+            this.plan = [];
+            return this.stepToward(s, r.first);
+          }
+        }
+      }
+      return { type: "send" };
+    }
+    stepToward(s, target) {
+      const p = s.player;
+      const dir = target.x > p.x ? "right" : target.x < p.x ? "left" : target.y > p.y ? "down" : "up";
+      return { type: "move", dir };
+    }
+    /** 一番近い足場へ向かう。着いていれば休む */
+    scaffoldAction(s) {
+      this.plan = [];
+      const p = s.player;
+      if (p.onScaffold) {
+        if (p.tremor <= 1) return this.returnAction(s);
+        return this.startRest(s);
+      }
+      const step = new GameView(s).firstStepTo((x, y) => s.map.scaffolds.some((sc) => sc.x === x && sc.y === y));
+      if (step && step.y < p.y) return { type: "hoist" };
+      if (step) return this.stepToward(s, step);
+      return this.returnAction(s);
+    }
+    /** 足場で休み始める。前回休んでから1つも掘れずにまた戻ってきた＝計画した鉱石に閾値内で届かないなら、
+     * 粘りを上げる（adaptive）か地上へ帰る（固定閾値） */
+    startRest(s) {
+      if (s.metrics.oreMined === this.oreAtLastRest) {
+        if (this.cfg.adaptive && this.tRet < 150) {
+          this.tRet += 5;
+          this.raises++;
+        } else {
+          this.oreAtLastRest = -1;
+          return this.returnAction(s);
+        }
+      }
+      this.oreAtLastRest = s.metrics.oreMined;
+      this.restCount++;
+      this.restTarget = 5;
+      return { type: "wait" };
+    }
+    returnAction(s) {
+      this.plan = [];
+      const step = s.player.y > 0 ? new GameView(s).firstStepTo((_x, y) => y === 0) : null;
+      if (step && step.y < s.player.y) return s.player.packGlide ? { type: "hoist", dash: true } : { type: "hoist" };
+      if (step) return this.stepToward(s, step);
+      return { type: "move", dir: "up" };
+    }
+    /** 計画の先頭から真上へ続く歩数が巻き上げ1回分以上あるなら巻き上げを使う */
+    planStep(s) {
+      const p = s.player;
+      const winch = s.shop.find((i) => i.id === "winch").level;
+      if (winch > 0) {
+        let n = 0;
+        let cy = p.y;
+        while (n < this.plan.length && this.plan[n].x === p.x && this.plan[n].y === cy - 1 && s.map.tiles[this.plan[n].y * WIDTH + p.x] === TILE.FLOOR) {
+          n++;
+          cy--;
+        }
+        if (n >= 1 + winch) {
+          if (p.packGlide && n >= 2 * (1 + winch) && this.plan.slice(0, 2 * (1 + winch)).every((c) => this.packedFloor(s, c.x, c.y)))
+            return { type: "hoist", dash: true };
+          return { type: "hoist" };
+        }
+      }
+      const a = this.stepToward(s, this.plan[0]);
+      if (p.packGlide && a.type === "move" && this.plan.length >= 2) {
+        const [c0, c1] = this.plan;
+        if (c1.x - c0.x === c0.x - p.x && c1.y - c0.y === c0.y - p.y && this.packedFloor(s, c0.x, c0.y) && this.packedFloor(s, c1.x, c1.y))
+          return { ...a, dash: true };
+      }
+      return a;
+    }
+    /** 046: 樋を据える判断。prep>0 の型だけ。坑道の先（まわりに壁が2つ以上）で、今までの最深の6割より深い所 */
+    troughAction(s) {
+      const w = s.weather;
+      const p = s.player;
+      if ((this.cfg.prep ?? 0) <= 0 || w.wetFrom !== "trough" || w.mode <= 0) return null;
+      if (w.troughsToday >= w.troughMax || p.money < w.troughCost || p.y < w.troughMinY || p.hasCore) return null;
+      if (p.y < s.metrics.maxDepth * 0.6) return null;
+      const b = bandOf(p.x);
+      if (b < 0 || w.day + 1 >= w.days) return null;
+      if (s.map.troughs.some((t) => t.x === p.x && t.y === p.y)) return null;
+      let walls = 0;
+      for (const [nx, ny] of [[p.x, p.y + 1], [p.x - 1, p.y], [p.x + 1, p.y], [p.x, p.y - 1]]) {
+        const t = tileAt(s, nx, ny);
+        if (t >= 0 && t !== TILE.FLOOR && t !== TILE.CORE && t !== TILE.RIFT && t !== TILE.WET) walls++;
+      }
+      if (walls < 2) return null;
+      if (!w.forecastHidden) {
+        if (w.rainTomorrow !== b) return null;
+      } else if (HIDDEN_BET === "none") {
+        return null;
+      } else if (HIDDEN_BET === "double") {
+        if (s.map.troughs.some((t) => t.day === w.day && bandOf(t.x) !== b)) return null;
+      } else {
+        const mine = s.map.troughs.filter((t) => t.day === w.day && bandOf(t.x) === b).length;
+        if (mine >= Math.ceil(w.troughMax / 2)) return null;
+      }
+      return { type: "trough" };
+    }
+    /** 035 v0.2.0: 固めた坑道の床（足場以外）か */
+    packedFloor(s, x, y) {
+      const i = y * WIDTH + x;
+      const p = s.player;
+      return y > 0 && p.packSteps > 0 && s.map.tiles[i] === TILE.FLOOR && s.map.trod[i] >= p.packSteps && !s.map.scaffolds.some((c) => c.x === x && c.y === y);
+    }
+    decide(s) {
+      const a = this.decideInner(s);
+      if (a.type !== "wait") this.surfaceWaits = 0;
+      return a;
+    }
+    decideInner(s) {
+      const p = s.player;
+      const home = s.phase === "shop";
+      if (home && !this.wasHome) {
+        const maxed = this.cfg.priority.every((id) => !this.cfg.useBasket && id === "basket" || s.shop.find((i) => i.id === id).nextCost === null);
+        this.zeroTrips = s.metrics.oreMined === this.oreAtDepart ? this.zeroTrips + 1 : 0;
+        if ((s.metrics.oreMined === this.oreAtDepart || maxed) && this.cfg.adaptive && this.tRet < 150) {
+          this.tRet += 5;
+          this.raises++;
+        }
+      }
+      if (!home && this.wasHome) {
+        this.oreAtDepart = s.metrics.oreMined;
+        this.returnSeen = 0;
+      }
+      this.wasHome = home;
+      if (s.lastCaveIn && s.lastCaveIn.tick !== this.lastCaveInTick) {
+        this.lastCaveInTick = s.lastCaveIn.tick;
+        this.plan = [];
+      }
+      if (this.cfg.rifts && s.metrics.riftsOpened !== this.riftsSeen) {
+        this.riftsSeen = s.metrics.riftsOpened;
+        this.plan = s.phase === "mine" && !p.hasCore ? this.makePlan(s) : [];
+      }
+      if (s.weather.day !== this.daySeen) {
+        this.daySeen = s.weather.day;
+        this.plan = s.phase === "mine" && !p.hasCore ? this.makePlan(s) : [];
+      }
+      this.unaware = false;
+      if (s.phase === "mine" && s.metrics.oreMined === this.oreAtStuck) this.stuckTicks++;
+      else {
+        this.stuckTicks = 0;
+        this.oreAtStuck = s.metrics.oreMined;
+      }
+      if (s.phase === "mine" && this.stuckTicks > 300 && this.restTarget === null) return this.returnAction(s);
+      if (s.phase === "shop") {
+        this.plan.length = 0;
+        const affordable = this.cfg.priority.map((id) => s.shop.find((i) => i.id === id)).filter((i) => i.nextCost !== null && p.money >= i.nextCost && (this.cfg.useBasket || i.id !== "basket"));
+        if (affordable.length > 0) {
+          const pick = affordable.reduce((a, b) => b.nextCost < a.nextCost * 0.8 ? b : a);
+          return { type: "buy", item: pick.id };
+        }
+      } else {
+        const full = p.cargoUnits >= p.maxCapacity;
+        const est = p.estReturnTremor ?? 0;
+        if (this.restTarget !== null) {
+          if (p.onScaffold && p.tremor > this.restTarget) return { type: "wait" };
+          this.restTarget = null;
+        }
+        const placed = s.map.scaffolds.length;
+        if (p.scaffoldsHeld > 0 && placed < this.cfg.placeAt.length && p.y >= this.cfg.placeAt[placed] && !p.onScaffold) {
+          return { type: "place" };
+        }
+        const tro = this.troughAction(s);
+        if (tro) return tro;
+        if (p.onScaffold && !full && !p.hasCore && p.tremor > 5) return this.startRest(s);
+        if (full && this.cfg.useBasket && p.basketsLeft > 0) return this.sendAction(s);
+        const hpLow = this.cfg.hpGuard > 0 && p.hp <= caveInDamageAt(p.y) * this.cfg.hpGuard || this.cfg.hpRet > 0 && p.hp <= p.maxHp * this.cfg.hpRet;
+        const level = p.tremor + Math.min(est, p.estScaffoldTremor ?? Infinity);
+        let danger = level >= this.tRet;
+        const goal = this.plan.length > 0 ? this.plan[this.plan.length - 1] : null;
+        const chasing = this.cfg.rifts && goal !== null && s.map.tiles[goal.y * WIDTH + goal.x] === TILE.RIFT;
+        if (danger && chasing && level < this.tRet + this.cfg.riftSlack) danger = false;
+        this.returnSeen = danger ? this.returnSeen + 1 : DELAY_MODE === "sum" ? this.returnSeen : 0;
+        if (danger && this.returnSeen <= RETURN_DELAY) {
+          danger = false;
+          this.delayedTicks++;
+          this.unaware = true;
+        }
+        if (danger && !hpLow && p.estScaffoldTremor !== null && p.estScaffoldTremor < est - 1) {
+          return this.scaffoldAction(s);
+        }
+        if (p.hasCore || full || danger || hpLow) {
+          if (this.cfg.useBasket && p.basketsLeft > 0 && p.cargoValue > 0 && !p.hasCore && p.estReturnTicks > 15 && p.caveInChance100 > 0.3) {
+            return this.sendAction(s);
+          }
+          return this.returnAction(s);
+        }
+      }
+      const here = this.plan.findIndex((c) => c.x === p.x && c.y === p.y);
+      if (here >= 0) this.plan.splice(0, here + 1);
+      if (this.plan.length === 0) this.plan = this.makePlan(s, this.unaware ? 30 : 0, this.unaware);
+      if (this.plan.length === 0 && s.phase === "shop" && this.cfg.adaptive && this.tRet < 150) {
+        this.tRet += 5;
+        this.raises++;
+        return { type: "wait" };
+      }
+      if (this.plan.length === 0) {
+        if (s.phase === "shop") {
+          this.surfaceWaits++;
+          return { type: "wait" };
+        }
+        return this.returnAction(s);
+      }
+      const next = this.plan[0];
+      if (Math.abs(next.x - p.x) + Math.abs(next.y - p.y) !== 1) {
+        this.plan = this.makePlan(s);
+        if (this.plan.length === 0) return s.phase === "shop" ? { type: "wait" } : this.returnAction(s);
+      }
+      return this.planStep(s);
+    }
+  };
+  var GameView = class {
+    constructor(s) {
+      this.s = s;
+    }
+    /** 046 v0.3.0: 掘った床を通って条件を満たすマスへの最初の一歩と歩数（maxSteps 以内、見つからなければnull） */
+    routeTo(isGoal, maxSteps) {
+      const s = this.s;
+      const p = s.player;
+      const start = p.y * WIDTH + p.x;
+      const prev = new Int32Array(WIDTH * DEPTH).fill(-2);
+      const d = new Int32Array(WIDTH * DEPTH);
+      prev[start] = -1;
+      const q = [start];
+      let h = 0;
+      while (h < q.length) {
+        const cur = q[h++];
+        const cx = cur % WIDTH;
+        const cy = Math.floor(cur / WIDTH);
+        if (cur !== start && isGoal(cx, cy)) {
+          let c = cur;
+          while (prev[c] !== start) c = prev[c];
+          return { first: { x: c % WIDTH, y: Math.floor(c / WIDTH) }, steps: d[cur] };
+        }
+        if (d[cur] >= maxSteps) continue;
+        for (const [nx, ny] of [
+          [cx, cy - 1],
+          [cx - 1, cy],
+          [cx + 1, cy],
+          [cx, cy + 1]
+        ]) {
+          if (tileAt(s, nx, ny) !== TILE.FLOOR) continue;
+          const ni = ny * WIDTH + nx;
+          if (prev[ni] !== -2) continue;
+          prev[ni] = cur;
+          d[ni] = d[cur] + 1;
+          q.push(ni);
+        }
+      }
+      return null;
+    }
+    firstStepTo(isGoal) {
+      const s = this.s;
+      const p = s.player;
+      const start = p.y * WIDTH + p.x;
+      const prev = new Int32Array(WIDTH * DEPTH).fill(-2);
+      prev[start] = -1;
+      const q = [start];
+      let h = 0;
+      while (h < q.length) {
+        const cur = q[h++];
+        const cx = cur % WIDTH;
+        const cy = Math.floor(cur / WIDTH);
+        if (cur !== start && isGoal(cx, cy)) {
+          let c = cur;
+          while (prev[c] !== start) c = prev[c];
+          return { x: c % WIDTH, y: Math.floor(c / WIDTH) };
+        }
+        for (const [nx, ny] of [
+          [cx, cy - 1],
+          [cx - 1, cy],
+          [cx + 1, cy],
+          [cx, cy + 1]
+        ]) {
+          if (tileAt(s, nx, ny) !== TILE.FLOOR) continue;
+          const ni = ny * WIDTH + nx;
+          if (prev[ni] !== -2) continue;
+          prev[ni] = cur;
+          q.push(ni);
+        }
+      }
+      return null;
+    }
+  };
+  function spentOn(id, level) {
+    const def = UPGRADES.find((u) => u.id === id);
+    let sum = 0;
+    for (let l = 0; l < level; l++) sum += upgradeCost(def, l, RULES.costMult);
+    return sum;
+  }
+  var HORIZON = 1e3;
+  function runOne(seed, cfg, maxTicks) {
+    const game = new Game(seed);
+    const bot = new Bot(cfg);
+    let ticks = 0;
+    let moneyAt10k = -1;
+    let moneyAtH = -1;
+    let stalledTick = null;
+    let mineTicksH = 0;
+    let tripsH = -1;
+    let rescuesH = -1;
+    while (!game.over && ticks < maxTicks) {
+      const st = game.getState();
+      if (ticks < HORIZON && st.player.y > 0) mineTicksH++;
+      game.step(bot.decide(st));
+      ticks++;
+      if (ticks === 1e4) moneyAt10k = game.getState().metrics.moneyEarned;
+      if (ticks === HORIZON) {
+        const m2 = game.getState().metrics;
+        moneyAtH = m2.moneyEarned;
+        tripsH = m2.trips;
+        rescuesH = m2.rescues;
+      }
+      if (bot.surfaceWaits >= 20 || !cfg.adaptive && bot.zeroTrips >= 3) {
+        stalledTick = ticks;
+        break;
+      }
+    }
+    const s = game.getState();
+    const m = s.metrics;
+    return {
+      seed,
+      strategy: cfg.name,
+      tRet: cfg.tRet,
+      ticks,
+      cleared: s.over,
+      clearedTick: m.clearedTick,
+      moneyEarned: m.moneyEarned,
+      moneyAt10k: moneyAt10k < 0 ? m.moneyEarned : moneyAt10k,
+      maxDepth: m.maxDepth,
+      oreMined: m.oreMined,
+      upgradesBought: m.upgradesBought,
+      trips: m.trips,
+      caveIns: m.caveIns,
+      rescues: m.rescues,
+      spilledValue: m.spilledValue,
+      rescueLoss: m.rescueLostValue + m.rescueFeesPaid,
+      tremorBonusEarned: m.tremorBonusEarned,
+      basketsSent: m.basketsSent,
+      basketTremor: m.basketTremor,
+      scaffoldsPlaced: m.scaffoldsPlaced,
+      scaffoldSpend: spentOn("scaffold", s.shop.find((i) => i.id === "scaffold").level),
+      restTicks: m.restTicks,
+      restRelief: m.restRelief,
+      restCount: bot.restCount,
+      moneyLeft: s.player.money,
+      spareBeforeCore: s.player.money - (s.over ? ORE_VALUE[TILE.CORE] : 0),
+      coreCarryTicks: m.coreCarryTicks,
+      coreCaveIns: m.coreCaveIns,
+      coreLost: m.coreLost,
+      peakTremorBanked: m.peakTremorBanked,
+      finalTRet: bot.tRet,
+      raises: bot.raises,
+      stalledTick,
+      score: m.score,
+      // クリア・停滞でHORIZONより前に終わったランは、その時点の稼ぎ（以後増えない）を使う
+      moneyAtH: moneyAtH < 0 ? m.moneyEarned : moneyAtH,
+      riftsOpened: m.riftsOpened,
+      riftsMined: m.riftsMined,
+      riftValueBanked: m.riftValueBanked,
+      riftsClosed: m.riftsClosed,
+      overLineTicks: m.overLineTicks,
+      delayedTicks: bot.delayedTicks,
+      wedgeLv: s.shop.find((i) => i.id === "wedge").level,
+      packedMade: m.packedMade,
+      packedLost: m.packedLost,
+      packedEnd: s.player.packedCells,
+      packedTicks: m.packedTicks,
+      packSaved: Math.round(m.packSaved * 10) / 10,
+      glides: m.glides,
+      tripsAtH: tripsH < 0 ? m.trips : tripsH,
+      rescuesAtH: rescuesH < 0 ? m.rescues : rescuesH,
+      tripTicksAtH: Math.round(mineTicksH / Math.max(1, tripsH < 0 ? m.trips : tripsH)),
+      hpRet: cfg.hpRet,
+      weather: RULES.weather,
+      rainDays: m.rainDays,
+      wetTunnels: m.wetTunnels,
+      wetSpawned: m.wetSpawned,
+      wetMined: m.wetMined,
+      wetValueBanked: m.wetValueBanked,
+      wetDried: m.wetDried,
+      rainSlowTicks: m.rainSlowTicks,
+      preppedCells: m.preppedCells,
+      troughsPlaced: m.troughsPlaced,
+      troughsHit: m.troughsHit,
+      troughSpend: m.troughSpend,
+      rainBasketTremor: m.rainBasketTremor,
+      basketsInRain: m.basketsInRain,
+      sendsDeferred: bot.sendsDeferred
+    };
+  }
+  function summarize(label, results) {
+    const avg = (f) => (results.reduce((a, r) => a + f(r), 0) / results.length).toFixed(1);
+    const cleared = results.filter((r) => r.cleared);
+    const avgClear = cleared.length ? (cleared.reduce((a, r) => a + r.clearedTick, 0) / cleared.length).toFixed(0) : "-";
+    const withRescue = results.filter((r) => r.rescues > 0).length;
+    const stalled = results.filter((r) => r.stalledTick !== null).length;
+    return `# ${label} summary: cleared=${cleared.length}/${results.length} stalled=${stalled}/${results.length} avgClearTick=${avgClear} avgMoneyAt10k=${avg((r) => r.moneyAt10k)} avgMoneyEarned=${avg((r) => r.moneyEarned)} avgMaxDepth=${avg((r) => r.maxDepth)} avgOre=${avg((r) => r.oreMined)} avgUpgrades=${avg((r) => r.upgradesBought)} avgTrips=${avg((r) => r.trips)} avgCaveIns=${avg((r) => r.caveIns)} avgRescues=${avg((r) => r.rescues)} seedsWithRescue=${withRescue}/${results.length} avgSpilled=${avg((r) => r.spilledValue)} avgRescueLoss=${avg((r) => r.rescueLoss)} avgTremorBonus=${avg((r) => r.tremorBonusEarned)} avgBaskets=${avg((r) => r.basketsSent)} avgPeakTremor=${avg((r) => r.peakTremorBanked)} avgFinalTRet=${avg((r) => r.finalTRet)} seedsRaised=${results.filter((r) => r.raises > 0).length}/${results.length} avgBasketTremor=${avg((r) => r.basketTremor)} avgScaffolds=${avg((r) => r.scaffoldsPlaced)} avgScaffoldSpend=${avg((r) => r.scaffoldSpend)} seedsRested=${results.filter((r) => r.restCount > 0).length}/${results.length} avgRests=${avg((r) => r.restCount)} avgRestTicks=${avg((r) => r.restTicks)} avgRestRelief=${avg((r) => r.restRelief)} avgMoneyLeft=${avg((r) => r.moneyLeft)} avgSpareBeforeCore=${avg((r) => r.spareBeforeCore)} avgCoreCarry=${avg((r) => r.coreCarryTicks)} avgCoreCaveIns=${avg((r) => r.coreCaveIns)} seedsCoreLost=${results.filter((r) => r.coreLost > 0).length}/${results.length} avgMoneyAtH=${avg((r) => r.moneyAtH)} avgRiftsOpened=${avg((r) => r.riftsOpened)} avgRiftsMined=${avg((r) => r.riftsMined)} avgRiftValue=${avg((r) => r.riftValueBanked)} avgOverLineSec=${avg((r) => r.overLineTicks / 10)} avgDelayed=${avg((r) => r.delayedTicks)} avgWedge=${avg((r) => r.wedgeLv)} avgTripsAtH=${avg((r) => r.tripsAtH)} avgTripTicksAtH=${avg((r) => r.tripTicksAtH)} avgRescuesAtH=${avg((r) => r.rescuesAtH)} avgPackedMade=${avg((r) => r.packedMade)} avgPackedLost=${avg((r) => r.packedLost)} avgPackedEnd=${avg((r) => r.packedEnd)} avgPackedSec=${avg((r) => r.packedTicks / 10)} avgPackSaved=${avg((r) => r.packSaved)} avgGlides=${avg((r) => r.glides)} avgRainDays=${avg((r) => r.rainDays)} avgWetTunnels=${avg((r) => r.wetTunnels)} avgWetSpawned=${avg((r) => r.wetSpawned)} avgWetMined=${avg((r) => r.wetMined)} avgWetValue=${avg((r) => r.wetValueBanked)} avgRainSlow=${avg((r) => r.rainSlowTicks)} avgPrepped=${avg((r) => r.preppedCells)} avgTroughs=${avg((r) => r.troughsPlaced)} avgTroughHit=${avg((r) => r.troughsHit)} avgBasketsInRain=${avg((r) => r.basketsInRain)} avgSendsDeferred=${avg((r) => r.sendsDeferred)} avgScore=${avg((r) => r.score)}`;
+  }
+  function pairCompare(a, b) {
+    let fast = 0, tieT = 0, slow = 0, more = 0, tieM = 0, less = 0;
+    for (let i = 0; i < a.length; i++) {
+      const ta = a[i].clearedTick ?? Infinity;
+      const tb = b[i].clearedTick ?? Infinity;
+      if (ta < tb) fast++;
+      else if (ta === tb) tieT++;
+      else slow++;
+      if (a[i].moneyAtH > b[i].moneyAtH) more++;
+      else if (a[i].moneyAtH === b[i].moneyAtH) tieM++;
+      else less++;
+    }
+    return `# pair ${a[0].strategy} vs ${b[0].strategy}: clear faster/tie/slower=${fast}/${tieT}/${slow} earnedAtH more/tie/less=${more}/${tieM}/${less}`;
+  }
+  function parseSeeds(v) {
+    const m = v.match(/^(\d+)\.\.(\d+)$/);
+    if (m) {
+      const out = [];
+      for (let i = Number(m[1]); i <= Number(m[2]); i++) out.push(i);
+      return out;
+    }
+    return v.split(",").map(Number);
+  }
+  var isMain = typeof process !== "undefined" && process.argv[1] && process.argv[1].replace(/\\/g, "/").endsWith("headless/simulate.ts");
+  if (isMain) {
+    const args = process.argv.slice(2);
+    const argVal = (name) => {
+      const i = args.indexOf(`--${name}`);
+      return i >= 0 ? args[i + 1] : void 0;
+    };
+    const seeds = parseSeeds(argVal("seeds") ?? "1..10");
+    const noScaffold = args.includes("--noScaffold");
+    const preset = argVal("preset");
+    if (preset === "025") setRules({ rifts: false, costMult: 1 });
+    if (preset === "v1") setRules(RULES_V1);
+    if (preset === "v2") setRules(RULES_V2);
+    if (preset === "029") setRules(RULES_029);
+    if (preset === "t1") setRules(RULES_T1);
+    if (preset === "t2") setRules(RULES_T2);
+    if (preset === "046v1") setRules(RULES_046V1);
+    if (preset === "046v1" || preset === "046v2") {
+      if (preset === "046v2") setRules(RULES_046V2);
+      setRainSend("naive");
+    }
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] !== "--rule" && args[i] !== "--tune") continue;
+      const [k, v] = args[i + 1].split("=");
+      setRules({ [k]: v === "true" ? true : v === "false" ? false : isNaN(Number(v)) ? v : Number(v) });
+    }
+    const weather = argVal("weather") ?? "seen";
+    setRules({ weather: weather === "none" ? 0 : weather === "hidden" ? 2 : 1 });
+    const wf = argVal("wetFrom");
+    if (wf === "yesterday" || wf === "before" || wf === "today") setRules({ wetFrom: wf });
+    const jsonl = args.includes("--jsonl");
+    const rs = argVal("rainSend");
+    if (rs === "aware" || rs === "naive") setRainSend(rs);
+    const hb = argVal("hiddenBet");
+    if (hb === "none" || hb === "double" || hb === "split") setHiddenBet(hb);
+    const ignoreRifts = args.includes("--ignoreRifts");
+    const noWedge = preset === "025" || args.includes("--noWedge");
+    setReturnDelay(Number(argVal("delay") ?? 0));
+    setDelayMode(argVal("delayMode") === "sum" ? "sum" : "reset");
+    HORIZON = Number(argVal("horizon") ?? 1e3);
+    const strip = (cfg) => {
+      let c = cfg;
+      if (noScaffold) c = { ...c, name: `${c.name}-noScaffold`, priority: c.priority.filter((id) => id !== "scaffold") };
+      if (noWedge) c = { ...c, priority: c.priority.filter((id) => id !== "wedge") };
+      if (preset === "025" || ignoreRifts) c = { ...c, rifts: false, riftSlack: 0, hpRet: 0 };
+      return c;
+    };
+    const maxTicks = Number(argVal("maxTicks") ?? DAYS * DAY_TICKS);
+    const verbose = args.includes("--verbose");
+    const only = argVal("strategies")?.split(",");
+    console.log(
+      `# Rainshaft headless simulation (weather=${weather}, days=${DAYS}x${DAY_TICKS})  (shaft ${WIDTH}x${DEPTH - 1}, maxTicks=${maxTicks}, seeds=${seeds.length}, horizon=${HORIZON}, rules=${JSON.stringify(RULES)}${preset ? `, preset=${preset}` : ""}${RETURN_DELAY > 0 ? `, delay=${RETURN_DELAY} ${DELAY_MODE}` : ""}${noWedge ? ", noWedge" : ""})`
+    );
+    const sweepHp = argVal("sweepHp");
+    const sweepP02 = argVal("sweepP02");
+    if (sweepHp || sweepP02) {
+      const p02 = PERSONAS.find((c) => c.name === "P02");
+      for (const v of (sweepHp ?? sweepP02).split(",").map(Number)) {
+        const cfg = strip(sweepHp ? { ...p02, name: `P02-hp${v}`, hpRet: v } : { ...p02, name: `P02-t${v}`, tRet: v });
+        const results = seeds.map((seed) => runOne(seed, cfg, maxTicks));
+        if (verbose) for (const r of results) console.log(JSON.stringify(r));
+        console.log(summarize(cfg.name, results));
+      }
+    } else if (args.includes("--sweep")) {
+      const std = STRATEGIES.find((s) => s.name === "standard");
+      for (let tRet = 20; tRet <= 150; tRet += 10) {
+        const cfg = strip({ ...std, name: `sweep-tRet${tRet}`, tRet, hpGuard: 0, adaptive: false });
+        const results = seeds.map((seed) => runOne(seed, cfg, maxTicks));
+        if (verbose) for (const r of results) console.log(JSON.stringify(r));
+        console.log(summarize(cfg.name, results));
+      }
+    } else {
+      const all = /* @__PURE__ */ new Map();
+      const pool = args.includes("--personas") ? PERSONAS : args.includes("--only035") ? STRATEGIES : [...STRATEGIES, ...PERSONAS];
+      for (const base of pool) {
+        if (only && !only.includes(base.name)) continue;
+        const cfg = strip(base);
+        const results = seeds.map((seed) => runOne(seed, cfg, maxTicks));
+        all.set(base.name, results);
+        if (verbose || jsonl) for (const r of results) console.log(JSON.stringify(r));
+        console.log(summarize(cfg.name, results));
+      }
+      if (all.has("bare")) {
+        for (const [name, rs2] of all) if (name !== "bare") console.log(pairCompare(all.get("bare"), rs2));
+      }
+    }
+  }
+  return __toCommonJS(simulate_exports);
+})();
+
+</script>
+<script>
+(() => {
+  const CFG = {"name":"046-mining-rainshaft","title":"Rainshaft (046)","version":"0.3.0","strategies":["P01","P02","banker","prep","standard","cautious","pusher","late","bare"],"maxTicks":2400,"actions":[{"label":"走る","key":"Shift","toggle":true},{"label":"樋 T","key":"t"},{"label":"送り籠","key":" "},{"label":"巻き上げ","key":"h"},{"label":"足場","key":"p"}],"shop":[{"label":"1 ドリル","key":"1"},{"label":"2 防護服","key":"2"},{"label":"3 支保","key":"3"},{"label":"4 背負子","key":"4"},{"label":"5 巻き上げ機","key":"5"},{"label":"6 送り籠","key":"6"},{"label":"7 足場","key":"7"},{"label":"8 楔","key":"8"}],"help":"十字で移動（土や岩へ進むと掘る）。8日で1ラン（1日30秒）、深く掘るほど鉱石は高く、揺れも溜まる。地上へ帰ると売れる。「走る」を入れて移動すると固めた坑道を1tickに2マス。【046の雨】2日目から日ごとに西か東の帯に一日中雨が降る（真ん中の縦坑は屋根で濡れない）。昼のうちに翌日の雨の帯が点線の雲で見え、HUDに「明日は東に雨」と出る。雨の帯は泥で、歩くのも掘るのも遅く、走れない。そこで「樋 T」（¥20・1日3つ・深さ5以上の雨の帯の坑道）を前の日に据えておくと、翌日その帯に雨が降り出した時に樋のまわりの壁3つが濡れた鉱脈（青く光る、その日のうちに掘らないと乾く）になり、樋のまわり2マスは泥にならない（明るい点線）。据えられない時は理由が頭の上に出る。雨の帯で送り籠を下ろすと揺れ+20（晴れの床まで出てから下ろす）。地上でショップのボタンを押すと購入。観戦の P01・banker は送り籠で長く潜る型、prep は予報を見て樋を多く据える型、late は降り出してから雨の帯へ寄る型、bare は雨も割れ目も見ない対照。【手触り】歩きの補間・つるはしの振り・掘った破片・鉱石のきらめき・「+¥」とコイン・落盤の揺れ・雨の幕と泥はね・雨の中の自分の印・日暮れの縁の色と帯の文字・樋の打ち込み。","hasBot":true};
+  const $ = (id) => document.getElementById(id);
+  const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true }));
+  let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null;
+
+  function aip() { return window.__AIP__; }
+  function status(s) {
+    if (!s) return;
+    const m = s.metrics || {}, p = s.player || {};
+    const parts = ['tick <b>' + s.tick + '</b>'];
+    if (m.score !== undefined) parts.push('score <b>' + Math.round(m.score) + '</b>');
+    if (p.hp !== undefined) parts.push('HP <b>' + Math.round(p.hp) + '</b>');
+    if (m.moneyEarned !== undefined) parts.push('稼ぎ <b>' + Math.round(m.moneyEarned) + '</b>');
+    if (m.rescues !== undefined) parts.push('救助 <b>' + m.rescues + '</b>');
+    if (s.over) parts.push('<b>終了</b>');
+    else if (mode === 'watch' && s.tick >= CFG.maxTicks) parts.push('<b>' + CFG.maxTicks + 'tickで終了</b>');
+    $('status').innerHTML = parts.join('　');
+  }
+  function seed() { return Math.max(1, Number($('seed').value) || 1); }
+  function reset() {
+    state = aip().reset(seed());
+    // Bot の作り方はゲームで違う: 名前を渡す型（036など）と、PERSONAS／STRATEGIES の要素を渡す型（027〜037の戦闘・046 の採掘など）
+    // 046: PERSONAS に無い戦略（banker・prep など）は STRATEGIES の設定（BotConfig）から探す
+    const pool = CFG.hasBot ? [...(__BOTLIB__.PERSONAS ?? []), ...(__BOTLIB__.STRATEGIES ?? [])] : [];
+    const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
+    bot = CFG.hasBot ? new __BOTLIB__.Bot(per ?? $('strategy').value) : null;
+    status(state);
+  }
+  function setRunning(on) { running = on && !!bot; $('playpause').textContent = running ? '⏸ 一時停止' : '▶ 再生'; last = performance.now(); acc = 0; }
+  function frame(now) {
+    if (mode === 'watch' && running && state) {
+      acc += Math.min(250, now - last) / 100 * speed;
+      const t0 = performance.now();
+      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 12) { state = aip().step(bot.decide(state)); acc -= 1; }
+      if (acc > 8 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
+      if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
+      status(state);
+    } else if (mode === 'play') {
+      status(aip().getState());
+    }
+    last = now;
+    requestAnimationFrame(frame);
+  }
+  function setMode(m) {
+    mode = m;
+    $('tabWatch').setAttribute('aria-pressed', String(m === 'watch'));
+    $('tabPlay').setAttribute('aria-pressed', String(m === 'play'));
+    $('watch').hidden = m !== 'watch';
+    $('play').hidden = m !== 'play';
+    if (m === 'watch') { aip().takeControl(); } else { setRunning(false); aip().release(); }
+  }
+  function holdButton(btn, k) {
+    const down = (e) => { e.preventDefault(); btn.classList.add('down'); key('keydown', k); };
+    const up = (e) => { e.preventDefault(); if (!btn.classList.contains('down')) return; btn.classList.remove('down'); key('keyup', k); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  }
+  function tapButton(btn, k) {
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); key('keydown', k); setTimeout(() => key('keyup', k), 120); });
+  }
+  function toggleButton(btn, k) {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const on = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', String(on));
+      key(on ? 'keydown' : 'keyup', k);
+    });
+  }
+  function build() {
+    for (const s of CFG.strategies) { const o = document.createElement('option'); o.value = o.textContent = s; $('strategy').appendChild(o); }
+    for (const v of [1, 4, 16]) {
+      const b = document.createElement('button'); b.textContent = '×' + v; b.setAttribute('aria-pressed', String(v === speed));
+      b.onclick = () => { speed = v; for (const x of $('speeds').children) x.setAttribute('aria-pressed', String(x === b)); };
+      $('speeds').appendChild(b);
+    }
+    for (const b of $('dpad').querySelectorAll('button')) holdButton(b, b.dataset.key);
+    for (const a of CFG.actions) {
+      const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b);
+      (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
+    }
+    for (const a of CFG.shop) { const b = document.createElement('button'); b.textContent = a.label; $('shop').appendChild(b); tapButton(b, a.key); }
+    $('help').textContent = CFG.help;
+    if (!CFG.hasBot) { $('tabWatch').disabled = true; }
+    $('playpause').onclick = () => setRunning(!running);
+    $('reset').onclick = () => { reset(); if (mode === 'watch') setRunning(false); };
+    $('strategy').onchange = () => { reset(); setRunning(false); };
+    $('tabWatch').onclick = () => setMode('watch');
+    $('tabPlay').onclick = () => { setMode('play'); reset(); };
+  }
+  function start() {
+    if (!window.__AIP__) return setTimeout(start, 30);
+    build();
+    setMode(CFG.hasBot ? 'watch' : 'play');
+    reset();
+    requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
+  }
+  start();
+})();
+</script>
