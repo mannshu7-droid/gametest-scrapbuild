@@ -431,3 +431,47 @@ export function startLoop(opts: { tickMs: number; step: () => void; draw: (dt: n
   };
   requestAnimationFrame(frame);
 }
+
+/**
+ * 2026-12-03（046 v0.2.0）: 日暮れの縁。k=0〜1 で、まん中は明るいまま縁が橙→紺に沈む（「もうすぐ日が終わる」を色で知らせる）
+ */
+export function duskVignette(ctx: CanvasRenderingContext2D, w: number, h: number, k: number): void {
+  if (k <= 0) return;
+  const r = Math.max(w, h);
+  const g = ctx.createRadialGradient(w / 2, h / 2, r * 0.17, w / 2, h / 2, r * 0.66);
+  g.addColorStop(0, 'rgba(255,140,60,0)');
+  g.addColorStop(0.6, `rgba(230,110,50,${0.22 * k})`);
+  g.addColorStop(1, `rgba(30,20,60,${0.55 * k})`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+}
+
+/**
+ * 2026-12-03（046 v0.2.0）: 「自分はここ」の印。雨・煙・暗がりで人の形が埋もれる時に、足元の明るい輪と頭上の弾む三角を出す。
+ * cx は人の中心、foot は足元の y、size は1マスの大きさ
+ */
+export function hereMarker(ctx: CanvasRenderingContext2D, cx: number, foot: number, size: number, now: number, color = '#ffd84a'): void {
+  ctx.save();
+  const g = ctx.createRadialGradient(cx, foot - size * 0.45, 2, cx, foot - size * 0.45, size * 0.9);
+  g.addColorStop(0, 'rgba(255,240,200,0.35)');
+  g.addColorStop(1, 'rgba(255,240,200,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(cx - size, foot - size * 1.4, size * 2, size * 1.6);
+  ctx.strokeStyle = 'rgba(255,230,150,0.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(cx, foot - 1, size * 0.42, size * 0.13, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  const my = foot - size - 14 + Math.sin(now / 180) * 2;
+  ctx.fillStyle = color;
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - 6, my - 7);
+  ctx.lineTo(cx + 6, my - 7);
+  ctx.lineTo(cx, my);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}

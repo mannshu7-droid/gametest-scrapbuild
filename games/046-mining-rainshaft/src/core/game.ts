@@ -228,6 +228,12 @@ export const RULES: {
   /** 046: 雨の帯で掘るtickの倍率・床へ進むのにかかるtick */
   rainDig: number;
   rainWalk: number;
+  /** 046 v0.2.0: 濡れた鉱脈の売値の倍率（元の鉱石の値には掛けない） */
+  wetMult: number;
+  /** 046 v0.2.0: 当たった樋のまわり（マンハッタン距離 troughDry 以内）は雨の日でも泥にならない（0なら無し） */
+  troughDry: number;
+  /** 046 v0.2.0: 雨の帯で送り籠を下ろすと揺れがさらにこれだけ増える（雨の日の送り籠を重く） */
+  rainBasketTremor: number;
 } = {
   rifts: true,
   riftLine: 45,
@@ -261,17 +267,23 @@ export const RULES: {
   weather: 1,
   rainChance: 0.7,
   wetFrom: 'trough',
-  troughMax: 2,
+  // v0.2.0（v1重大#1・#2、20シードで8案を選別）: 樋1つで壁3つ・1日3つ・当たった樋のまわり2マスは泥にならない・雨の帯の送り籠は揺れ+20
+  troughMax: 3,
   troughCost: 20,
   troughMinY: 5,
-  wetPerTunnel: 2,
+  wetPerTunnel: 3,
   wetTunnelMax: 3,
   wetMinCells: 2,
   wetBase: 15,
   wetPerY: 0.5,
   rainDig: 1.5,
   rainWalk: 2,
+  wetMult: 1,
+  troughDry: 2,
+  rainBasketTremor: 20,
 };
+/** 046 v0.1.0 の樋（`--preset 046v1`）: 壁2つ・1日2つ・泥は軽くならない・送り籠は雨でも同じ */
+export const RULES_046V1: Partial<typeof RULES> = { wetPerTunnel: 2, troughMax: 2, troughDry: 0, rainBasketTremor: 0 };
 export function setRules(r: Partial<typeof RULES>): void {
   Object.assign(RULES, r);
 }
@@ -302,7 +314,7 @@ export function rainAt(seed: number, d: number, ru: typeof RULES = RULES): numbe
 }
 /** 046: 深さyの濡れた鉱石の売値（元のタイルが鉱石ならその売値を足す） */
 export function wetValue(y: number, prev: number, ru: typeof RULES = RULES): number {
-  return Math.round(ru.wetBase + ru.wetPerY * y + (isOre(prev) && prev !== TILE.CORE ? ORE_VALUE[prev] : 0));
+  return Math.round((ru.wetBase + ru.wetPerY * y) * ru.wetMult + (isOre(prev) && prev !== TILE.CORE ? ORE_VALUE[prev] : 0));
 }
 
 /** 深さyの割れ目の基本売値（揺れボーナスは乗らない） */
@@ -515,6 +527,7 @@ function emptyMetrics(): Metrics {
     troughsPlaced: 0,
     troughsHit: 0,
     troughSpend: 0,
+    rainBasketTremor: 0,
     score: 0,
   };
 }
@@ -643,8 +656,14 @@ export class Game {
 
   /** 046: マス(x,y)に今日の雨が降っているか（地上と真ん中の列は降らない） */
   inRain(x: number, y: number): boolean {
-    return this.rainToday !== null && y >= 1 && bandOf(x) === this.rainToday;
+    if (this.rainToday === null || y < 1 || bandOf(x) !== this.rainToday) return false;
+    // 046 v0.2.0: 当たった樋のまわりは水が樋へ流れて泥にならない
+    const r = this.rules.troughDry;
+    if (r > 0) for (const d of this.dry) if (Math.abs(d.x - x) + Math.abs(d.y - y) <= r) return false;
+    return true;
   }
+  /** 046 v0.2.0: 今日当たった樋（そのまわりは泥にならない） */
+  private dry: { x: number; y: number }[] = [];
   /** 046: (x,y)へ踏み入るのにかかるtick */
   private wadeTicks(x: number, y: number): number {
     return this.inRain(x, y) ? Math.max(1, this.rules.rainWalk) : 1;
@@ -675,9 +694,15 @@ export class Game {
         this.tiles[i] = w.prev;
         this.metrics.wetDried++;
       }
+      // v0.2.0 不具合修正: 濡れた鉱脈の上に割れ目が開いたまま日が変わると、割れ目が閉じた時に記録の無い濡れた鉱脈に戻って
+      // 掘ると落ちていた（--wetFrom yesterday の対照で発生）。割れ目の戻り先を乾いた元の石にする
+      else if (this.tiles[i] === TILE.RIFT) {
+        for (const r of this.rifts) if (r.x === w.x && r.y === w.y && r.prev === TILE.WET) r.prev = w.prev;
+      }
     }
     this.wets = [];
     this.wetToday = 0;
+    this.dry = [];
     this.day = d;
     this.wade = null;
     this.rainToday = this.rainOn(d);
@@ -687,7 +712,11 @@ export class Game {
     if (this.rainToday === null) return;
     this.metrics.rainDays++;
     if (this.rules.wetFrom === 'trough') {
-      for (const t of fresh) if (bandOf(t.x) === this.rainToday && this.wetAround(t.x, t.y)) this.metrics.troughsHit++;
+      for (const t of fresh) {
+        if (bandOf(t.x) !== this.rainToday) continue;
+        this.dry.push({ x: t.x, y: t.y });
+        if (this.wetAround(t.x, t.y)) this.metrics.troughsHit++;
+      }
       return;
     }
     if (this.rules.wetFrom !== 'today') this.spawnWets(this.rainToday, (dd) => (this.rules.wetFrom === 'yesterday' ? dd === d - 1 : dd >= 0 && dd <= d - 1));
@@ -1171,7 +1200,10 @@ export class Game {
     this.basketsLeft--;
     // 籠を下ろす振動（v1で籠が代償なしに強すぎたため、揺れのダイヤルに代償を結びつけた）
     const before = this.tremor;
-    this.tremor = Math.min(TREMOR_CAP, this.tremor + BASKET_TREMOR);
+    // 046 v0.2.0: 雨の帯（泥の中）で籠を下ろすと揺れがさらに増える
+    const extra = this.inRain(this.x, this.y) ? this.rules.rainBasketTremor : 0;
+    if (extra > 0) this.metrics.rainBasketTremor += extra;
+    this.tremor = Math.min(TREMOR_CAP, this.tremor + BASKET_TREMOR + extra);
     this.metrics.basketTremor += this.tremor - before;
   }
 
@@ -1305,6 +1337,8 @@ export class Game {
       troughMax: this.rules.troughMax,
       troughCost: this.rules.troughCost,
       troughMinY: this.rules.troughMinY,
+      dry: this.dry.map((d) => ({ ...d })),
+      troughDry: this.rules.troughDry,
     };
   }
 

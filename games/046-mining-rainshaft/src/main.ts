@@ -1,5 +1,5 @@
 import { Game, setRules } from './core/game';
-import { Renderer } from './render/renderer';
+import { Renderer, troughReason } from './render/renderer';
 import { Input } from './render/input';
 import { createAIP } from './aip';
 import { startLoop } from './render/juice';
@@ -27,9 +27,15 @@ window.__AIP__ = createAIP({
 });
 (window as unknown as { __renderer__: Renderer }).__renderer__ = renderer;
 
-// R キーでリスタート（同じシード）
+// R キーでリスタート（同じシード）。046 v0.2.0: T で樋を据えられない時は理由を盤面に一瞬出す
 window.addEventListener('keydown', (e) => {
-  if (e.key.toLowerCase() === 'r' && game.over) game = new Game(game.seed);
+  const k = e.key.toLowerCase();
+  if (k === 'r' && game.over) game = new Game(game.seed);
+  if (k === 't' && !e.repeat && !aiControlled) {
+    const s = game.getState();
+    const why = troughReason(s);
+    if (why) renderer.denied(s, why);
+  }
 });
 
 // 2026-12-02: ロジックは 10tps のまま、描画は毎フレーム（補間・粒子・揺れ・明かり）。AIP が操っている間はロジックを進めない
