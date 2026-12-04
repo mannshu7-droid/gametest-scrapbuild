@@ -375,6 +375,10 @@ export interface Metrics {
   wetDried: number;
   /** 047: 雨の翌日の濡れた帯で余分にたまった揺れ（rainTremor） */
   rainTremorAdded: number;
+  /** 047 3回目: 濡れた鉱脈を掘って下がった揺れの合計（wetCalm） */
+  wetCalmed: number;
+  /** 047 3回目: 拠点圏の外で当たった樋の乾いた足場にいた tick 数 */
+  dryTicks: number;
   /** 043: 外した梁の組の数・外した梁の本数・戻ったお金 */
   unbeams: number;
   unbeamBeams: number;
@@ -780,8 +784,9 @@ export interface GameState {
   /** 045 3回目: 今日あと何個、濡れた鉱脈の上乗せが付くか（-1＝上限なし、0＝使い切った・上乗せなし） */
   rainWetLeft: number;
   /** 047: 樋の規則（mode 0＝樋なし＝045）。troughs は今日据えた樋（hit=null）と、昨夜当たった樋（hit=true、今日は濡れた鉱脈の元）。wets は濡れた鉱脈 */
-  troughRules: { mode: number; max: number; cost: number; wetPer: number; minX: number; dry: number; wetBase: number; rainTremor: number; wetCash: number };
-  troughs: { x: number; y: number; hit: boolean | null }[];
+  troughRules: { mode: number; max: number; cost: number; wetPer: number; minX: number; dry: number; wetBase: number; rainTremor: number; wetCash: number; dryTremor: number; dryLane: number; wetCalm: number };
+  /** preview: 3回目 まだ雨を待つ樋の、今のまま明日濡れる壁（描画用の予告。翌朝に改めて選ぶ） */
+  troughs: { x: number; y: number; hit: boolean | null; preview?: [number, number][] }[];
   wets: { x: number; y: number; value: number }[];
   /** 047: 今日据えた樋の数、今いるマスで樋を据えられるか（据えられなければ理由。null＝据えられる）、樋を据えられる時間か（今夜の雨が降り出すまで） */
   troughsToday: number;

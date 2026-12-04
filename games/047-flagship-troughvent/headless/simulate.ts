@@ -1731,6 +1731,8 @@ interface RunResult {
   wetValue?: number;
   wetDried?: number;
   rainTremorAdded?: number;
+  wetCalmed?: number;
+  dryTicks?: number;
   wetSteps?: number;
   rainDeparts?: number;
   unbeamRefunded?: number;
@@ -2019,6 +2021,8 @@ function runOne(seed: number, strategy: string, maxTicks: number): RunResult {
           wetValue: s.metrics.wetValue,
           wetDried: s.metrics.wetDried,
           rainTremorAdded: Math.round(s.metrics.rainTremorAdded),
+          wetCalmed: Math.round(s.metrics.wetCalmed),
+          dryTicks: s.metrics.dryTicks,
           wetSteps: bot.wetSteps,
           rainDeparts: bot.rainDeparts,
         }
