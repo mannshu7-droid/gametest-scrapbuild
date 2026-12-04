@@ -550,8 +550,11 @@ export const TUNE = {
    * 2＝雨が見えない（対照: 雨は同じ夜に同じ帯へ降るが、降り出すまで予報が無い）。雨の列はシードのハッシュ（乱数の列は消費しない）
    */
   weather: 1,
-  /** 045: 夜ごとに雨が降る確率（044 と同じ 0.75） */
-  rainChance: 0.75,
+  /** 045: 夜ごとに雨が降る確率（044 と同じ 0.75）。
+   *  047 3回目（v2重大#2「全勝 3/4」）: 0.6。12戦略×80シード×2組（1〜80｜81〜160）で全勝 rain｜trough → なし｜rain（差 0.1%）、
+   *  予報の値打ちは rain・trough・pusher・p01 が2組とも正のまま。上位5型が 1.6%（1〜80）・0.8%（81〜160）に並ぶ。
+   *  同じ組で rainCheck 0.5・rainDrop 2 は rain の全勝が残った。`--preset 047v2`（rainChance 0.75）で v0.2.0 */
+  rainChance: 0.6,
   /** 045: 雨の帯の数（帯は 北＝レーン0〜1・真ん中＝レーン2・南＝レーン3〜4 の3つ。044 の「4辺のうち2辺」に当たる） */
   rainSides: 2,
   /** 045: 雨の夜、雨の帯のレーンに立つ塔の自由長の上限（地盤の上限と小さい方。044 と同じ 3） */
@@ -616,10 +619,15 @@ const TROUGH_OFFSETS: [number, number][] = [[1, 0], [2, 0], [0, -1], [0, 1], [1,
 /** 047新規: `--preset 045`（045-flagship-rainvent v0.3.0 と同じ規則＝樋なし・雨の道あり） */
 export const PRESET_045: Partial<typeof TUNE> = {
   troughMode: 0,
+  rainChance: 0.75,
   rainMoveTicks: 3,
   rainDigTicks: 3,
   rainOreBonus: 0.5,
   rainTremor: 0,
+};
+/** 047 3回目: `--preset 047v2`（047 v0.2.0 と同じ規則＝雨の確率 0.75） */
+export const PRESET_047V2: Partial<typeof TUNE> = {
+  rainChance: 0.75,
 };
 /** 045新規: `--preset 043`（043-flagship-shiftvent v0.3.0 と同じ規則＝雨なし） */
 export const PRESET_043: Partial<typeof TUNE> = {
