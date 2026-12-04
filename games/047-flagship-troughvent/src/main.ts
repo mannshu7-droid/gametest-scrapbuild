@@ -1,4 +1,4 @@
-import { Game, TUNE, PRESET_045, PRESET_043, PRESET_026, PRESET_028, PRESET_030, PRESET_032, PRESET_034, PRESET_V1, PRESET_038, PRESET_039, PRESET_041, type Resource } from './core/game';
+import { Game, TUNE, PRESET_045, PRESET_047V2, PRESET_043, PRESET_026, PRESET_028, PRESET_030, PRESET_032, PRESET_034, PRESET_V1, PRESET_038, PRESET_039, PRESET_041, type Resource } from './core/game';
 import { Renderer } from './render/renderer';
 import { Input } from './render/input';
 import { createAIP } from './aip';
@@ -34,6 +34,8 @@ else if (params.get('preset') === '041') Object.assign(TUNE, PRESET_041);
 else if (params.get('preset') === '043') Object.assign(TUNE, PRESET_043);
 // 047新規: ?preset=045 で045-rainvent v0.3.0と同じ規則（樋なし・雨の道あり）
 else if (params.get('preset') === '045') Object.assign(TUNE, PRESET_045);
+// 047 3回目: ?preset=047v2 で047 v0.2.0と同じ規則（雨の確率 0.75）
+else if (params.get('preset') === '047v2') Object.assign(TUNE, PRESET_047V2);
 else if (params.get('preset') === 'v1') Object.assign(TUNE, PRESET_V1);
 // 038新規: ?tune=windupScale=0 のように調整値を上書き（windupScale=0 で036 v0.3.0と同じ＝予兆なし）
 for (const kv of (params.get('tune') ?? '').split(',').filter(Boolean)) {

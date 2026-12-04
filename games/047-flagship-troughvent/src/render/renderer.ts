@@ -93,7 +93,12 @@ function wetGroundHere(s: GameState): boolean | null {
   const p = s.player;
   const inZone = (s.wetZones ?? []).some((z) => s.rainLanes[z][0] <= p.y && p.y <= s.rainLanes[z][1]);
   if (!inZone) return null;
-  return !s.troughs.some((t) => t.hit && Math.abs(t.x - p.x) + Math.abs(t.y - p.y) <= tr.dry);
+  return !troughDry(s, p.x, p.y);
+}
+/** 047 3回目: 当たった樋の乾いた足場か（まわり dry マス、dryLane なら樋のレーンの拠点側も。core の troughDryAt と同じ） */
+function troughDry(s: GameState, x: number, y: number): boolean {
+  const tr = s.troughRules;
+  return s.troughs.some((t) => t.hit && (Math.abs(t.x - x) + Math.abs(t.y - y) <= tr.dry || ((tr.dryLane ?? 0) > 0 && t.y === y && x <= t.x + tr.dry)));
 }
 function drawTroughSprite(ctx: CanvasRenderingContext2D, x: number, y: number, T: number, state: 'sure' | 'maybe' | 'miss' | 'hit', now: number): void {
   ctx.fillStyle = '#8b5a2b';
@@ -337,6 +342,8 @@ export class Renderer {
   private swingAt = -1e9;
   private hurtAt = -1e9;
   private banner: { text: string; sub: string; color: string; at: number } | null = null;
+  /** 3回目: 少し後に出す水の粒（夜明けの帯が引いてから） */
+  private laterFx: { at: number; x: number; y: number }[] = [];
   private lastNow = 0;
 
   /** バリケード/タレットの品質・連携表示（020新規）。品質は左下の小さな四角の色、連携中はシアンの枠 */
@@ -555,24 +562,51 @@ export class Renderer {
         ctx.fillStyle = 'rgba(70,120,190,0.10)';
         ctx.fillRect(0, fieldTop + lo * TILE_PX, W0, (hi - lo + 1) * TILE_PX);
       }
-      for (const t of s.troughs) {
-        if (!t.hit || tr.dry <= 0) continue;
+      if (s.troughs.some((t) => t.hit) && tr.dry > 0) {
+        // 乾いた足場（樋のまわり、dryLane なら樋のレーンの拠点側も）を明るい点線で。乾いた床が晴れより軽い時（dryTremor）は薄い黄の地も敷く
         ctx.strokeStyle = 'rgba(200,230,255,0.55)';
         ctx.setLineDash([3, 3]);
-        for (let dy = -tr.dry; dy <= tr.dry; dy++)
-          for (let dx = -tr.dry; dx <= tr.dry; dx++) {
-            if (Math.abs(dx) + Math.abs(dy) > tr.dry) continue;
-            const x = t.x + dx;
-            const y = t.y + dy;
-            if (y < 0 || y >= LANE_COUNT || x < camLeft || x >= camLeft + VIEW_W) continue;
+        for (let y = 0; y < LANE_COUNT; y++)
+          for (let x = camLeft; x < camLeft + VIEW_W; x++) {
+            const inZone = (s.wetZones ?? []).some((z) => s.rainLanes[z][0] <= y && y <= s.rainLanes[z][1]);
+            if (!inZone || !troughDry(s, x, y)) continue;
+            if ((tr.dryTremor ?? 0) > 0) {
+              ctx.fillStyle = 'rgba(255,236,170,0.08)';
+              ctx.fillRect((x - camLeft) * TILE_PX, fieldTop + y * TILE_PX, TILE_PX, TILE_PX);
+            }
             ctx.strokeRect((x - camLeft) * TILE_PX + 3, fieldTop + y * TILE_PX + 3, TILE_PX - 6, TILE_PX - 6);
           }
         ctx.setLineDash([]);
       }
+      // 3回目（v2 見た目(1)）: 据えた樋が雨を待つ間、明日濡れた鉱脈になる壁を薄く光らせる（見えて今夜その帯に雨＝青く強く、分からない＝薄く）
+      for (const t of s.troughs) {
+        if (t.hit !== null || !t.preview) continue;
+        const zone = t.y <= 1 ? 0 : t.y === 2 ? 1 : 2;
+        const sure = s.rainKnown && (s.nextRain ?? []).includes(zone);
+        const miss = s.rainKnown && !sure;
+        if (miss) continue;
+        for (const [x, y] of t.preview) {
+          if (x < camLeft || x >= camLeft + VIEW_W) continue;
+          const px = (x - camLeft) * TILE_PX;
+          const py = fieldTop + y * TILE_PX;
+          const k = 0.5 + 0.5 * Math.sin(now / 300 + x * 0.7 + y);
+          ctx.fillStyle = sure ? `rgba(111,182,255,${0.12 + 0.1 * k})` : `rgba(180,210,240,${0.06 + 0.06 * k})`;
+          ctx.fillRect(px + 1, py + 1, TILE_PX - 2, TILE_PX - 2);
+          JU.glowFrame(ctx, px + 2, py + 2, TILE_PX - 4, TILE_PX - 4, sure ? '#6fb6ff' : '#b4d2f0', (sure ? 0.35 : 0.2) + 0.25 * k);
+          // 小さな水滴の印（右上）
+          ctx.fillStyle = sure ? '#9cc8ff' : '#c8dcf0';
+          ctx.beginPath();
+          ctx.moveTo(px + TILE_PX - 7, py + 3);
+          ctx.quadraticCurveTo(px + TILE_PX - 3, py + 9, px + TILE_PX - 7, py + 10);
+          ctx.quadraticCurveTo(px + TILE_PX - 11, py + 9, px + TILE_PX - 7, py + 3);
+          ctx.fill();
+        }
+      }
       for (const w of s.wets) {
         const col = w.x - camLeft;
         if (col < 0 || col >= VIEW_W) continue;
-        this.tag(`¥${w.value}`, col * TILE_PX + 3, fieldTop + w.y * TILE_PX + 11, '#d6ecff');
+        // 3回目（v2 見た目(2)）: 売値の札は濡れた帯の幕（青）と分けてお金の金色
+        this.tag(`¥${w.value}`, col * TILE_PX + 3, fieldTop + w.y * TILE_PX + 11, '#ffd96a');
       }
       for (const t of s.troughs) {
         const col = t.x - camLeft;
@@ -997,6 +1031,11 @@ export class Renderer {
 
     // 2026-12-02: 粒子（破片・火花・雨粒）と数字のポップ。ワールド座標 → 画面（camLeft と盤面の上端）
     this.drawRainParticles(s, camLeft, dt);
+    if (this.laterFx.length) {
+      const due = this.laterFx.filter((f) => f.at <= now);
+      this.laterFx = this.laterFx.filter((f) => f.at > now);
+      for (const f of due) this.parts.emit(f.x, f.y, { count: 6, colors: ['#9cc8ff', '#ffffff'], speed: [30, 90], angle: -Math.PI / 2, spread: 1.2, life: [0.4, 0.9], size: [2, 4], gravity: 300, shape: 'drop' });
+    }
     this.parts.draw(ctx, camLeft * TILE_PX, -fieldTop);
 
     // 2026-12-02: 夜と夕暮れの暗さ。自分のランプ・拠点・塔のまわりだけ明るい（夜間の青暗いティントの置き換え）
@@ -1352,7 +1391,8 @@ export class Renderer {
         const made = b.metrics.wetMade - a.metrics.wetMade;
         const wetSub = (b.troughRules?.mode ?? 0) > 0 && made > 0 ? `  濡れた鉱脈${made}個（樋${b.troughs.filter((t) => t.hit).length}つが当たった）` : '';
         this.banner = { text: '夜明け', sub: `夜${b.metrics.nightsSurvived}回生き延びた${wetSub}`, color: '#ffe680', at: now };
-        if (made > 0) for (const w of b.wets) this.parts.emit((w.x + 0.5) * T, (w.y + 0.3) * T, { count: 6, colors: ['#9cc8ff', '#ffffff'], speed: [30, 90], angle: -Math.PI / 2, spread: 1.2, life: [0.4, 0.9], size: [2, 4], gravity: 300, shape: 'drop' });
+        // 3回目（v2 見た目(3)）: 濡れた鉱脈の水の粒は夜明けの帯が引いてから（帯の文字と重ねない）。画面の中の鉱脈から順に少しずつずらして出す
+        if (made > 0) b.wets.forEach((w, i) => this.laterFx.push({ at: now + 1350 + i * 60, x: (w.x + 0.5) * T, y: (w.y + 0.3) * T }));
       }
     }
   }
