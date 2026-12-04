@@ -607,6 +607,9 @@ export const TUNE = {
   dryLane: 0,
   /** 047 3回目（同）: 濡れた鉱脈を掘ると揺れが wetCalm 下がる（水が揺れを鎮める）。0＝無効 */
   wetCalm: 0,
+  /** 047 3回目（同）: 当たった樋のそば（troughRestR 以内）で掘らずにいる間、揺れが1tickに troughRest 下がる（回廊の踊り場と同じ形）。0＝無効 */
+  troughRest: 0,
+  troughRestR: 1,
 };
 /** 047: 樋のまわりで濡れる壁を探す順（坑道の先が先） */
 const TROUGH_OFFSETS: [number, number][] = [[1, 0], [2, 0], [0, -1], [0, 1], [1, -1], [1, 1], [-1, 0], [0, -2], [0, 2], [-1, -1], [-1, 1], [-2, 0]];
@@ -1626,6 +1629,7 @@ export class Game {
     rainTremorAdded: 0,
     wetCalmed: 0,
     dryTicks: 0,
+    troughRestTicks: 0,
     wallMissPlunder: 0,
     wallKeptPlunder: 0,
     wallMissRazed: 0,
@@ -1944,6 +1948,8 @@ export class Game {
     if (coverage === 'woven' && relieves) return -TUNE.corridorRelief;
     // v2（中#3）: 梁なしの塔のレーンも、掘らずにいる間は弱い踊り場（spireAllの見張り台に遠征の長所を足す）
     if (coverage === 'lane' && relieves && TUNE.laneRelief > 0) return -TUNE.laneRelief;
+    // 047 3回目: 当たった樋のそば（troughRestR マス以内）は掘らずにいる間、揺れが troughRest ずつ下がる（雨の翌日の踊り場＝樋が返す時間）
+    if (TUNE.troughRest > 0 && !digging && TUNE.troughMode > 0 && this.troughRestAt(x, y)) return -TUNE.troughRest;
     let rate = tremorRateAt(this.nearestBaseDistance(x)) * this.tremorGearMult();
     if (digging) rate *= DIG_TREMOR_MULT;
     let cover = coverage === 'woven' ? WOVEN_TREMOR_MULT : coverage === 'lane' ? PATROL_TREMOR_MULT : 1;
@@ -2004,6 +2010,7 @@ export class Game {
     const rate = this.tremorRateHere(p.x, p.y, this.dugThisTick, this.restedThisTick, this.movedHomeward);
     if (rate > 0 && this.wetGroundAt(p.x, p.y)) this.metrics.rainTremorAdded += rate - rate / (1 + TUNE.rainTremor);
     if (TUNE.troughMode > 0 && this.troughDryAt(p.x, p.y)) this.metrics.dryTicks++;
+    if (rate < 0 && TUNE.troughRest > 0 && TUNE.troughMode > 0 && this.troughRestAt(p.x, p.y)) this.metrics.troughRestTicks++;
     // 3回目 案(a): 固めた坑道の帰り道で下がった分は踊り場ではない（休みの宣言にしない）
     const relievesHere = !this.dugThisTick && (TUNE.restCommit <= 0 || this.restedThisTick);
     const packRelieved = rate < 0 && TUNE.packRelief > 0 && !(coverage === 'woven' && relievesHere) && !(coverage === 'lane' && relievesHere && TUNE.laneRelief > 0);
@@ -3010,6 +3017,11 @@ export class Game {
     if (TUNE.rainTremor <= 0 || TUNE.troughMode <= 0) return false;
     if (!this.wetZ.length || !this.wetZ.includes(rainZoneOfLane(y))) return false;
     return !this.troughDryAt(x, y);
+  }
+  /** 047 3回目: 当たった樋のそばの踊り場か（雨の翌日の昼だけ） */
+  troughRestAt(x: number, y: number): boolean {
+    if (this.phase !== 'day' || !this.wetZ.length) return false;
+    return this.troughs.some((t) => t.hit && Math.abs(t.x - x) + Math.abs(t.y - y) <= TUNE.troughRestR);
   }
   /** 047 3回目: 当たった樋の乾いた足場か（まわり troughDry 以内、dryLane なら樋のレーンの拠点側も） */
   troughDryAt(x: number, y: number): boolean {
@@ -5182,7 +5194,7 @@ export class Game {
       rainLanes: RAIN_LANES.map((x) => [...x] as [number, number]),
       rainWetLeft: TUNE.rainOreBonus <= 0 ? 0 : TUNE.rainOreCap > 0 ? Math.max(0, TUNE.rainOreCap - this.wetToday) : -1,
       rainRoadIn: TUNE.weather > 0 && this.phase === 'day' ? Math.max(0, this.phaseTicksLeft - TUNE.rainRoadLead) : -1,
-      troughRules: { mode: TUNE.troughMode, max: TUNE.troughMax, cost: TUNE.troughCost, wetPer: TUNE.wetPerTunnel, minX: TUNE.troughMinX, dry: TUNE.troughDry, wetBase: TUNE.wetBase, rainTremor: TUNE.rainTremor, wetCash: TUNE.wetCash, dryTremor: TUNE.dryTremor, dryLane: TUNE.dryLane, wetCalm: TUNE.wetCalm },
+      troughRules: { mode: TUNE.troughMode, max: TUNE.troughMax, cost: TUNE.troughCost, wetPer: TUNE.wetPerTunnel, minX: TUNE.troughMinX, dry: TUNE.troughDry, wetBase: TUNE.wetBase, rainTremor: TUNE.rainTremor, wetCash: TUNE.wetCash, dryTremor: TUNE.dryTremor, dryLane: TUNE.dryLane, wetCalm: TUNE.wetCalm, rest: TUNE.troughRest, restR: TUNE.troughRestR },
       troughs: this.troughs.map((t) => (t.hit === null ? { x: t.x, y: t.y, hit: t.hit, preview: this.troughWalls(t.x, t.y) } : { x: t.x, y: t.y, hit: t.hit })),
       wets: this.wets.map((w) => ({ x: w.x, y: w.y, value: w.value })),
       troughsToday: this.troughsToday,

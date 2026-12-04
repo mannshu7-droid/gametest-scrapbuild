@@ -1733,6 +1733,7 @@ interface RunResult {
   rainTremorAdded?: number;
   wetCalmed?: number;
   dryTicks?: number;
+  troughRestTicks?: number;
   wetSteps?: number;
   rainDeparts?: number;
   unbeamRefunded?: number;
@@ -2023,6 +2024,7 @@ function runOne(seed: number, strategy: string, maxTicks: number): RunResult {
           rainTremorAdded: Math.round(s.metrics.rainTremorAdded),
           wetCalmed: Math.round(s.metrics.wetCalmed),
           dryTicks: s.metrics.dryTicks,
+          troughRestTicks: s.metrics.troughRestTicks,
           wetSteps: bot.wetSteps,
           rainDeparts: bot.rainDeparts,
         }
