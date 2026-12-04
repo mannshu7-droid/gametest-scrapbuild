@@ -599,6 +599,8 @@ export const TUNE = {
   rainTremor: 0.6,
   /** 047: 当たった樋のまわりで濡れない範囲（マンハッタン距離。046 と同じ2） */
   troughDry: 2,
+  /** 047 2回目（v1重大#1の候補）: 1＝濡れた鉱脈は掘った瞬間にお金になる（積荷に乗らない＝持ち帰らなくてよい・積荷の空きを食わない）。0＝v0.1.0（積荷に1つ） */
+  wetCash: 0,
 };
 /** 047: 樋のまわりで濡れる壁を探す順（坑道の先が先） */
 const TROUGH_OFFSETS: [number, number][] = [[1, 0], [2, 0], [0, -1], [0, 1], [1, -1], [1, 1], [-1, 0], [0, -2], [0, 2], [-1, -1], [-1, 1], [-2, 0]];
@@ -2969,7 +2971,13 @@ export class Game {
     this.tiles[i] = TILE.FLOOR;
     this.wets = this.wets.filter((q) => q !== w);
     const p = this.player;
-    if (w && p.cargoUnits < this.maxCapacity()) {
+    if (w && TUNE.wetCash > 0) {
+      p.money += w.value;
+      this.metrics.moneyEarned += w.value;
+      this.todayEarned += w.value;
+      this.metrics.wetValue += w.value;
+      this.metrics.wetMined++;
+    } else if (w && p.cargoUnits < this.maxCapacity()) {
       p.cargoUnits++;
       p.cargoValue += w.value;
       this.metrics.wetValue += w.value;
@@ -5153,7 +5161,7 @@ export class Game {
       rainLanes: RAIN_LANES.map((x) => [...x] as [number, number]),
       rainWetLeft: TUNE.rainOreBonus <= 0 ? 0 : TUNE.rainOreCap > 0 ? Math.max(0, TUNE.rainOreCap - this.wetToday) : -1,
       rainRoadIn: TUNE.weather > 0 && this.phase === 'day' ? Math.max(0, this.phaseTicksLeft - TUNE.rainRoadLead) : -1,
-      troughRules: { mode: TUNE.troughMode, max: TUNE.troughMax, cost: TUNE.troughCost, wetPer: TUNE.wetPerTunnel, minX: TUNE.troughMinX, dry: TUNE.troughDry, wetBase: TUNE.wetBase, rainTremor: TUNE.rainTremor },
+      troughRules: { mode: TUNE.troughMode, max: TUNE.troughMax, cost: TUNE.troughCost, wetPer: TUNE.wetPerTunnel, minX: TUNE.troughMinX, dry: TUNE.troughDry, wetBase: TUNE.wetBase, rainTremor: TUNE.rainTremor, wetCash: TUNE.wetCash },
       troughs: this.troughs.map((t) => ({ x: t.x, y: t.y, hit: t.hit })),
       wets: this.wets.map((w) => ({ x: w.x, y: w.y, value: w.value })),
       troughsToday: this.troughsToday,

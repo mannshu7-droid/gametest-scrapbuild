@@ -768,6 +768,18 @@ let TROUGH_BOT = true;
 let HIDDEN_BET: 'split' | 'none' = 'split';
 /** 047: 濡れた鉱脈を掘った道だけを通って探す深さ（普通の型）。trough 型は日の初めにまっすぐ取りに行く */
 let WET_SEARCH = 8;
+/** 047 2回目: 樋の分のお金を残す数（`--troughReserve all|one|none`。all＝残りの樋の分＝v0.1.0、one＝1つ分、none＝残さない） */
+let TROUGH_RESERVE: 'all' | 'one' | 'none' = 'all';
+/** 047 2回目: trough 型が後ろの樋へ戻る時の1マスあたりの見積もり（¥）。`--wetDetour N`、0＝v0.1.0（いつでも戻る） */
+let WET_DETOUR = 6;
+/** 047 2回目: 据えた樋の明日濡れる壁を掘らずに残すか（`--troughProtect on|off`。on＝v0.1.0） */
+let TROUGH_PROTECT = false;
+/** 047 2回目: 拠点を出る時に今夜の雨の帯のレーンへ寄るか（`--troughDepart on|wet|off`。on＝v0.1.0、wet＝濡れた鉱脈を取りに行く時だけ） */
+let TROUGH_DEPART: 'on' | 'wet' | 'off' = 'wet';
+/** 047 2回目: 濡れた鉱脈が積荷の空きを要るか（wetCash なら要らない） */
+function wetRoom(s: GameState): boolean {
+  return (s.troughRules?.wetCash ?? 0) > 0 || s.player.cargoUnits < s.player.maxCapacity;
+}
 function troughOn(s: GameState): boolean {
   return TROUGH_BOT && (s.troughRules?.mode ?? 0) > 0 && s.weather > 0;
 }
@@ -780,7 +792,7 @@ function troughBetHere(s: GameState): boolean {
 const TROUGH_OFFSETS: [number, number][] = [[1, 0], [2, 0], [0, -1], [0, 1], [1, -1], [1, 1], [-1, 0], [0, -2], [0, 2], [-1, -1], [-1, 1], [-2, 0]];
 let protCache: { tick: number; set: Set<number> } = { tick: -1, set: new Set() };
 function troughProtected(s: GameState, x: number, y: number): boolean {
-  if (!TROUGH_BOT || !s.troughs || s.troughs.length === 0) return false;
+  if (!TROUGH_BOT || !TROUGH_PROTECT || !s.troughs || s.troughs.length === 0) return false;
   if (protCache.tick !== s.tick) {
     const set = new Set<number>();
     for (const t of s.troughs) {
@@ -844,10 +856,10 @@ function wetStep(s: GameState, depthMax: number): Dir | null {
 }
 /** 047: 拠点を出る時に寄るレーン。濡れた鉱脈があればその一番多いレーン、無ければ（見える・樋が残る・据えられる時間）今夜の雨の帯 */
 function troughDepartDir(s: GameState): Dir | null {
-  if (!troughOn(s) || s.phase !== 'day') return null;
+  if (!troughOn(s) || s.phase !== 'day' || TROUGH_DEPART === 'off') return null;
   const p = s.player;
   let want: number[] = [];
-  if (s.wets.length > 0 && p.cargoUnits < p.maxCapacity) {
+  if (s.wets.length > 0 && wetRoom(s)) {
     const cnt = new Array(LANE_COUNT).fill(0);
     for (const w of s.wets) cnt[w.y]++;
     // 樋のレーン（濡れた鉱脈は上下の壁に出るので、樋の床のレーンを通るのが一番取りやすい）
@@ -855,7 +867,7 @@ function troughDepartDir(s: GameState): Dir | null {
     for (const t of s.troughs) if (t.hit) tc[t.y] += s.wets.filter((w) => Math.abs(w.x - t.x) + Math.abs(w.y - t.y) <= 1).length;
     const best = Math.max(...tc);
     if (best > 0) want = tc.map((c, y) => (c === best ? y : -1)).filter((y) => y >= 0);
-  } else if (s.weather === 1 && s.troughOpen && s.troughsToday < s.troughRules.max && (s.nextRain ?? []).length > 0) {
+  } else if (TROUGH_DEPART === 'on' && s.weather === 1 && s.troughOpen && s.troughsToday < s.troughRules.max && (s.nextRain ?? []).length > 0) {
     for (let y = 0; y < LANE_COUNT; y++) if (s.nextRain.includes(rainZoneOf(y))) want.push(y);
   }
   if (!want.length || want.includes(p.y)) return null;
@@ -1307,7 +1319,7 @@ export class Bot {
       let reserve = this.props ? s.player.propCost * PROP_RESERVE : 0;
       // 047: 樋を据える日は、残りの樋の分のお金を残して買う（見える: 今夜に雨の予報がある日、見えない split: 毎日）
       if (this.strategy !== 'bare' && troughOn(s) && s.phase === 'day' && s.troughOpen && (s.weather === 1 ? (s.nextRain ?? []).length > 0 : HIDDEN_BET === 'split'))
-        reserve += s.troughRules.cost * Math.max(0, s.troughRules.max - s.troughsToday);
+        reserve += s.troughRules.cost * (TROUGH_RESERVE === 'none' ? 0 : TROUGH_RESERVE === 'one' ? Math.min(1, s.troughRules.max - s.troughsToday) : Math.max(0, s.troughRules.max - s.troughsToday));
       for (const id of priority) {
         const price = s.player.shopPrices[id];
         if (price !== null && s.player.money - reserve >= price) return { type: 'buy', item: id };
@@ -1429,7 +1441,7 @@ export class Bot {
       }
     }
     // 047: 濡れた鉱脈を取る（積荷に空きがあり、HPが危険でない時。引き返す途中でも隣なら取る）
-    if (this.strategy !== 'bare' && troughOn(s) && s.phase === 'day' && s.wets.length > 0 && !criticalHp && p.cargoUnits < p.maxCapacity && !p.returnOnly && !(nearest && nearest.dist <= 1)) {
+    if (this.strategy !== 'bare' && troughOn(s) && s.phase === 'day' && s.wets.length > 0 && !criticalHp && wetRoom(s) && !p.returnOnly && !(nearest && nearest.dist <= 1)) {
       const dir = wetStep(s, returning ? 1 : this.strategy === 'trough' ? 24 : WET_SEARCH);
       if (dir) {
         this.wetSteps++;
@@ -1437,7 +1449,13 @@ export class Bot {
       }
       // trough 型は濡れた鉱脈の樋まで掘った道を通ってまっすぐ行く
       if (this.strategy === 'trough' && !returning && !s.nightWarning) {
-        const t = s.troughs.find((q) => q.hit && s.wets.some((w) => Math.abs(w.x - q.x) + Math.abs(w.y - q.y) <= 1));
+        // 2回目（v1中#3）: 取りに行く値打ちがある樋だけ（その樋のまわりの濡れた鉱脈の売値の合計 ≥ 戻る距離×2×WET_DETOUR。前にある樋はただ）。WET_DETOUR 0＝v0.1.0
+        const worth = (q: { x: number; y: number }) => {
+          if (WET_DETOUR <= 0) return true;
+          const v = s.wets.filter((w) => Math.abs(w.x - q.x) + Math.abs(w.y - q.y) <= 2).reduce((a, w) => a + w.value, 0);
+          return v >= Math.max(0, p.x - q.x) * 2 * WET_DETOUR;
+        };
+        const t = s.troughs.find((q) => q.hit && s.wets.some((w) => Math.abs(w.x - q.x) + Math.abs(w.y - q.y) <= 1) && worth(q));
         if (t) {
           const d = bfsToTargetX(s, t.x);
           if (d) {
@@ -2177,6 +2195,24 @@ TROUGH_BOT = !args.includes('--noTrough');
   HIDDEN_BET = hb;
 }
 WET_SEARCH = Number(argVal('wetSearch') ?? WET_SEARCH);
+WET_DETOUR = Number(argVal('wetDetour') ?? WET_DETOUR);
+TROUGH_PROTECT = (argVal('troughProtect') ?? 'off') !== 'off';
+{
+  const td = argVal('troughDepart') ?? 'wet';
+  if (td !== 'on' && td !== 'wet' && td !== 'off') throw new Error(`unknown --troughDepart: ${td}`);
+  TROUGH_DEPART = td;
+}
+// `--bot047v1` で v0.1.0 のボット（樋の壁を残す・今夜の雨の帯へ寄って出る・trough はいつでも戻る）
+if (args.includes('--bot047v1')) {
+  TROUGH_PROTECT = true;
+  TROUGH_DEPART = 'on';
+  WET_DETOUR = 0;
+}
+{
+  const tr = argVal('troughReserve') ?? 'all';
+  if (tr !== 'all' && tr !== 'one' && tr !== 'none') throw new Error(`unknown --troughReserve: ${tr}`);
+  TROUGH_RESERVE = tr;
+}
 {
   const m = argVal('rainRead') ?? 'wet';
   if (m !== 'full' && m !== 'lane' && m !== 'wet') throw new Error(`unknown --rainRead: ${m}`);
