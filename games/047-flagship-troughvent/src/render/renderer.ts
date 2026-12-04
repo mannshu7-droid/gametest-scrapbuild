@@ -86,6 +86,15 @@ function drawWetTile(ctx: CanvasRenderingContext2D, x: number, y: number, s: num
   JU.glowFrame(ctx, x + 1, y + 1, s - 2, s - 2, '#6fb6ff', 0.5 + 0.5 * Math.sin(now / 240 + tx));
 }
 /** 047（046 の移植）: 樋（木の受け皿と柱。青い水＝今夜の雨に当たる見込み／当たった、灰＝外れ） */
+/** 047 2回目: 自分が今、濡れた帯（揺れ×(1+rainTremor)）にいるか。true＝濡れている、false＝濡れた帯だが樋のまわりで乾いている、null＝濡れた帯の外 */
+function wetGroundHere(s: GameState): boolean | null {
+  const tr = s.troughRules;
+  if (!tr || tr.mode <= 0 || tr.rainTremor <= 0 || s.phase !== 'day') return null;
+  const p = s.player;
+  const inZone = (s.wetZones ?? []).some((z) => s.rainLanes[z][0] <= p.y && p.y <= s.rainLanes[z][1]);
+  if (!inZone) return null;
+  return !s.troughs.some((t) => t.hit && Math.abs(t.x - p.x) + Math.abs(t.y - p.y) <= tr.dry);
+}
 function drawTroughSprite(ctx: CanvasRenderingContext2D, x: number, y: number, T: number, state: 'sure' | 'maybe' | 'miss' | 'hit', now: number): void {
   ctx.fillStyle = '#8b5a2b';
   ctx.beginPath();
@@ -572,6 +581,32 @@ export class Renderer {
         const state = t.hit ? 'hit' : s.rainKnown ? ((s.nextRain ?? []).includes(zone) ? 'sure' : 'miss') : 'maybe';
         drawTroughSprite(ctx, col * TILE_PX, fieldTop + t.y * TILE_PX, TILE_PX, state, now);
       }
+      // 047 2回目（v1 見た目(3)）: 濡れた鉱脈が画面の外にある時は、その側の端に矢印と数（レーンごと）
+      const offL = new Map<number, number>();
+      const offR = new Map<number, number>();
+      for (const w of s.wets) {
+        if (w.x < camLeft) offL.set(w.y, (offL.get(w.y) ?? 0) + 1);
+        else if (w.x >= camLeft + VIEW_W) offR.set(w.y, (offR.get(w.y) ?? 0) + 1);
+      }
+      const pulse = 0.65 + 0.35 * Math.sin(now / 220);
+      for (const [side, m] of [[-1, offL], [1, offR]] as const) {
+        for (const [y, n] of m) {
+          const cy = fieldTop + (y + 0.5) * TILE_PX;
+          const ex = side < 0 ? 4 : W0 - 4;
+          ctx.globalAlpha = pulse;
+          ctx.fillStyle = '#6fb6ff';
+          ctx.beginPath();
+          ctx.moveTo(ex, cy);
+          ctx.lineTo(ex - side * 12, cy - 9);
+          ctx.lineTo(ex - side * 12, cy + 9);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          const txt = `濡れた鉱脈${n}`;
+          ctx.font = 'bold 11px sans-serif';
+          const tw = ctx.measureText(txt).width;
+          this.tag(txt, side < 0 ? ex + 15 : ex - 15 - tw - 6, cy + 4, '#d6ecff');
+        }
+      }
       // 据えられる所に立っている時は、頭の上に「Y 樋」を出す（見える条件では今夜の雨の帯の時だけ）
       const p = s.player;
       const pz = p.y <= 1 ? 0 : p.y === 2 ? 1 : 2;
@@ -925,6 +960,22 @@ export class Renderer {
       squash: mudDig ? (swing > 0.6 && swing < 0.9 ? -0.14 : 0.02) : heavy ? -0.06 + 0.04 * Math.sin(now / 90) : swing > 0.6 && swing < 0.8 ? -0.08 : 0,
       idle: now,
     });
+    // 047 2回目（v1 見た目(1)）: 自分が樋の上に立つと樋が隠れるので、足元の右下に小さな樋の札を重ねる
+    if ((s.troughRules?.mode ?? 0) > 0) {
+      for (const t of s.troughs) {
+        if (t.x !== s.player.x || t.y !== s.player.y) continue;
+        const zone = t.y <= 1 ? 0 : t.y === 2 ? 1 : 2;
+        const st = t.hit ? 'hit' : s.rainKnown ? ((s.nextRain ?? []).includes(zone) ? 'sure' : 'miss') : 'maybe';
+        const bs = TILE_PX * 0.5;
+        const bx = (t.x - camLeft) * TILE_PX + TILE_PX - bs + 2;
+        const by = fieldTop + t.y * TILE_PX + TILE_PX - bs + 2;
+        ctx.fillStyle = 'rgba(10,20,35,0.75)';
+        ctx.fillRect(bx - 1, by - 1, bs + 2, bs + 2);
+        drawTroughSprite(ctx, bx, by, bs, st, now);
+        ctx.strokeStyle = st === 'miss' ? '#9aa4ae' : '#8fd0ff';
+        ctx.strokeRect(bx - 1, by - 1, bs + 2, bs + 2);
+      }
+    }
     // 雨の道で積荷が重い時は足元に水しぶき
     if (pPos.moving && s.player.cargoUnits > 0 && (s.rainFalling ?? []).some((z) => s.rainLanes[z][0] <= s.player.y && s.player.y <= s.rainLanes[z][1]) && JU.fxRand() < 0.5) {
       this.parts.emit((pPos.x + 0.5) * TILE_PX, (s.player.y + 0.95) * TILE_PX, { count: 2, colors: ['#9cc8ff', '#d9ecff', '#6b4a32'], speed: [30, 80], angle: -Math.PI / 2, spread: 1.1, life: [0.2, 0.4], size: [1.5, 2.5], gravity: 500, shape: 'circle' });
@@ -1361,6 +1412,45 @@ export class Renderer {
     const danger = p.caveInChance100;
     ctx.fillStyle = danger >= 0.3 ? '#e74c3c' : danger >= 0.05 ? '#f39c12' : '#5dade2';
     ctx.fillRect(x, gy + 3, X(t) - x, h - 6);
+    // 047 2回目（v1 見た目(2)）: 濡れた帯にいる間は、ゲージの揺れの棒に流れる青い斜線と右端の札「濡れた帯 揺れ×1.6」。
+    // 当たった樋のまわり（乾いた床）では白い点線の札「乾いた床 揺れ×1.0」
+    const wetHere = wetGroundHere(s);
+    if (wetHere !== null && X(t) - x > 2) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, gy + 3, X(t) - x, h - 6);
+      ctx.clip();
+      if (wetHere) {
+        ctx.strokeStyle = 'rgba(160,210,255,0.85)';
+        ctx.lineWidth = 2;
+        const off = (s.tick * 1.5) % 8;
+        for (let xx = x - 10 + off; xx < X(t) + 10; xx += 8) {
+          ctx.beginPath();
+          ctx.moveTo(xx, gy + h);
+          ctx.lineTo(xx + 6, gy);
+          ctx.stroke();
+        }
+        ctx.lineWidth = 1;
+      }
+      ctx.restore();
+    }
+    if (wetHere !== null) {
+      const tr = s.troughRules;
+      const txt = wetHere ? `☂濡れた帯 揺れ×${(1 + tr.rainTremor).toFixed(1)}` : '☂乾いた床 揺れ×1.0';
+      ctx.font = 'bold 10px sans-serif';
+      const tw = ctx.measureText(txt).width;
+      const bx = x + gw - tw - 8;
+      ctx.fillStyle = wetHere ? 'rgba(40,90,160,0.9)' : 'rgba(60,70,80,0.9)';
+      ctx.fillRect(bx - 3, gy + 1, tw + 6, h - 2);
+      if (!wetHere) {
+        ctx.strokeStyle = 'rgba(200,230,255,0.8)';
+        ctx.setLineDash([2, 2]);
+        ctx.strokeRect(bx - 3, gy + 1, tw + 6, h - 2);
+        ctx.setLineDash([]);
+      }
+      ctx.fillStyle = wetHere ? '#d6ecff' : '#eef6ff';
+      ctx.fillText(txt, bx, gy + h - 3);
+    }
     ctx.fillStyle = '#f1c40f';
     ctx.fillRect(X(TUNE.cautionAt) - 1, gy - 2, 2, h + 4);
     ctx.fillStyle = '#ff4d4d';
