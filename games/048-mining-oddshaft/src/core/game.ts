@@ -237,6 +237,8 @@ export const RULES: {
   troughDry: number;
   /** 048 v0.2.0: 同じ帯の樋は水を分け合う。その日その帯の k 本目（据えた順、0始まり）の樋が出す壁＝floor(wetPerTunnel − k×troughDecay)（0以下なら壁なし）。0 で v0.1.0（線形） */
   troughDecay: number;
+  /** 048 v0.3.0: 2帯目の樋の値段。その日もう片方の帯に樋があると、この帯の樋はこの値段（0 なら troughCost のまま＝v0.2.0） */
+  troughSplitCost: number;
   /** 046 v0.2.0: 雨の帯で送り籠を下ろすと揺れがさらにこれだけ増える（雨の日の送り籠を重く） */
   rainBasketTremor: number;
   /** 046 v0.3.0: 送り籠の値（割れ目以外の鉱石。割れ目の鉱石は riftBasketRate と小さい方） */
@@ -290,7 +292,10 @@ export const RULES: {
   rainWalk: 2,
   wetMult: 1,
   troughDry: 2,
-  troughDecay: 1,
+  // v0.3.0（v2重大#1、40シード×6案→80シード×4組×2案で選別）: 同じ帯の樋の壁は 3・2・2・1・1（decay 0.5）、
+  // その日もう片方の帯に樋があると2帯目の樋は¥30（予報を見ずに両方へ分ける保険を損にして、予報の値打ちを戻す）
+  troughDecay: 0.5,
+  troughSplitCost: 30,
   rainBasketTremor: 20,
   // v0.3.0（v2重大#1・#2）: 送り籠の値 8割→6.5割。ボットが「雨の泥の中では籠を下ろさず晴れの床へ出てから下ろす」を読むと送り籠の2型が
   // 全勝に戻ったので（80シード×4組で 2/4、3位との差 7〜15%）、0.8/0.75/0.7/0.65 を 80シード×4組で比べて、全勝 2/4・1位が送り籠なしの型の組 2/4 の 0.65 を採った
@@ -301,9 +306,11 @@ export const RULES_046V1: Partial<typeof RULES> = { wetPerTunnel: 2, troughMax: 
 /** 046 v0.2.0 の規則（`--preset 046v2`、ボットは雨の中でもその場で籠を下ろす `--rainSend naive` も一緒に） */
 export const RULES_046V2: Partial<typeof RULES> = { basketRate: BASKET_RATE };
 /** 048: 046 v0.3.0 と同じ規則（`--preset 046`。確かな予報・樋は1日3つ） */
-export const RULES_046: Partial<typeof RULES> = { weather: 1, troughMax: 3, troughDecay: 0 };
+export const RULES_046: Partial<typeof RULES> = { weather: 1, troughMax: 3, troughDecay: 0, troughSplitCost: 0 };
 /** 048 v0.2.0: v0.1.0 の規則（`--preset 048v1`、ページは `?preset=048v1`）。同じ帯の樋も1つずつ壁3つ（線形） */
-export const RULES_048V1: Partial<typeof RULES> = { troughDecay: 0 };
+export const RULES_048V1: Partial<typeof RULES> = { troughDecay: 0, troughSplitCost: 0 };
+/** 048 v0.3.0: v0.2.0 の規則（`--preset 048v2`、ページは `?preset=048v2`）。壁3・2・1、2帯目も¥20 */
+export const RULES_048V2: Partial<typeof RULES> = { troughDecay: 1, troughSplitCost: 0 };
 export function setRules(r: Partial<typeof RULES>): void {
   Object.assign(RULES, r);
 }
@@ -344,6 +351,10 @@ export function oddsAt(seed: number, d: number, ru: typeof RULES = RULES): [numb
   return fav === 1 ? [Math.round((1 - lean) * 100) / 100, lean] : [lean, Math.round((1 - lean) * 100) / 100];
 }
 /** 048 v0.2.0: その日その帯の k 本目（0始まり、据えた順）の樋が当たった時に出す壁の数 */
+/** 048 v0.3.0: その日、帯 b に次の樋を据える値段（もう片方の帯に今日の樋があれば troughSplitCost） */
+export function troughCostAt(b: number, todayBand: [number, number], ru: typeof RULES = RULES): number {
+  return ru.troughSplitCost > 0 && b >= 0 && todayBand[1 - b] > 0 ? ru.troughSplitCost : ru.troughCost;
+}
 export function troughWalls(k: number, ru: typeof RULES = RULES): number {
   return Math.max(0, Math.floor(ru.wetPerTunnel - k * ru.troughDecay + 1e-9));
 }
@@ -819,19 +830,27 @@ export class Game {
   canTrough(): boolean {
     const ru = this.rules;
     if (ru.wetFrom !== 'trough' || ru.weather <= 0) return false;
-    if (this.y < ru.troughMinY || bandOf(this.x) < 0 || this.money < ru.troughCost) return false;
+    if (this.y < ru.troughMinY || bandOf(this.x) < 0 || this.money < this.troughCostHere()) return false;
     if (this.troughs.filter((t) => t.day === this.day).length >= ru.troughMax) return false;
     // 048 v0.2.0: その帯の次の樋が壁を出さない（水を分け合いきった）なら据えられない
     if (troughWalls(this.troughs.filter((t) => t.day === this.day && bandOf(t.x) === bandOf(this.x)).length, ru) <= 0) return false;
     return !this.troughs.some((t) => t.x === this.x && t.y === this.y);
   }
+  private todayBand(): [number, number] {
+    return [0, 1].map((b) => this.troughs.filter((t) => t.day === this.day && bandOf(t.x) === b).length) as [number, number];
+  }
+  /** 048 v0.3.0: 今いるマスの帯に次の樋を据える値段 */
+  private troughCostHere(): number {
+    return troughCostAt(bandOf(this.x), this.todayBand(), this.rules);
+  }
   private handleTrough(): void {
     this.digging = null;
     if (!this.canTrough()) return;
-    this.money -= this.rules.troughCost;
+    const cost = this.troughCostHere();
+    this.money -= cost;
     this.troughs.push({ x: this.x, y: this.y, day: this.day });
     this.metrics.troughsPlaced++;
-    this.metrics.troughSpend += this.rules.troughCost;
+    this.metrics.troughSpend += cost;
   }
 
   private get maxHp(): number {
@@ -1386,6 +1405,8 @@ export class Game {
       wetPerTunnel: this.rules.wetPerTunnel,
       troughMax: this.rules.troughMax,
       troughCost: this.rules.troughCost,
+      troughCostNext: [0, 1].map((b) => troughCostAt(b, this.todayBand(), this.rules)) as [number, number],
+      troughSplitCost: this.rules.troughSplitCost,
       troughMinY: this.rules.troughMinY,
       dry: this.dry.map((d) => ({ ...d })),
       troughDry: this.rules.troughDry,
