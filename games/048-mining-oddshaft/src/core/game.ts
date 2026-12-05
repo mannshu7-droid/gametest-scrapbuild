@@ -235,6 +235,8 @@ export const RULES: {
   wetMult: number;
   /** 046 v0.2.0: 当たった樋のまわり（マンハッタン距離 troughDry 以内）は雨の日でも泥にならない（0なら無し） */
   troughDry: number;
+  /** 048 v0.2.0: 同じ帯の樋は水を分け合う。その日その帯の k 本目（据えた順、0始まり）の樋が出す壁＝floor(wetPerTunnel − k×troughDecay)（0以下なら壁なし）。0 で v0.1.0（線形） */
+  troughDecay: number;
   /** 046 v0.2.0: 雨の帯で送り籠を下ろすと揺れがさらにこれだけ増える（雨の日の送り籠を重く） */
   rainBasketTremor: number;
   /** 046 v0.3.0: 送り籠の値（割れ目以外の鉱石。割れ目の鉱石は riftBasketRate と小さい方） */
@@ -288,6 +290,7 @@ export const RULES: {
   rainWalk: 2,
   wetMult: 1,
   troughDry: 2,
+  troughDecay: 1,
   rainBasketTremor: 20,
   // v0.3.0（v2重大#1・#2）: 送り籠の値 8割→6.5割。ボットが「雨の泥の中では籠を下ろさず晴れの床へ出てから下ろす」を読むと送り籠の2型が
   // 全勝に戻ったので（80シード×4組で 2/4、3位との差 7〜15%）、0.8/0.75/0.7/0.65 を 80シード×4組で比べて、全勝 2/4・1位が送り籠なしの型の組 2/4 の 0.65 を採った
@@ -298,7 +301,9 @@ export const RULES_046V1: Partial<typeof RULES> = { wetPerTunnel: 2, troughMax: 
 /** 046 v0.2.0 の規則（`--preset 046v2`、ボットは雨の中でもその場で籠を下ろす `--rainSend naive` も一緒に） */
 export const RULES_046V2: Partial<typeof RULES> = { basketRate: BASKET_RATE };
 /** 048: 046 v0.3.0 と同じ規則（`--preset 046`。確かな予報・樋は1日3つ） */
-export const RULES_046: Partial<typeof RULES> = { weather: 1, troughMax: 3 };
+export const RULES_046: Partial<typeof RULES> = { weather: 1, troughMax: 3, troughDecay: 0 };
+/** 048 v0.2.0: v0.1.0 の規則（`--preset 048v1`、ページは `?preset=048v1`）。同じ帯の樋も1つずつ壁3つ（線形） */
+export const RULES_048V1: Partial<typeof RULES> = { troughDecay: 0 };
 export function setRules(r: Partial<typeof RULES>): void {
   Object.assign(RULES, r);
 }
@@ -337,6 +342,10 @@ export function oddsAt(seed: number, d: number, ru: typeof RULES = RULES): [numb
   const right = hash3(seed, d, 37) % 10000 < lean * 10000;
   const fav = right ? actual : 1 - actual;
   return fav === 1 ? [Math.round((1 - lean) * 100) / 100, lean] : [lean, Math.round((1 - lean) * 100) / 100];
+}
+/** 048 v0.2.0: その日その帯の k 本目（0始まり、据えた順）の樋が当たった時に出す壁の数 */
+export function troughWalls(k: number, ru: typeof RULES = RULES): number {
+  return Math.max(0, Math.floor(ru.wetPerTunnel - k * ru.troughDecay + 1e-9));
 }
 /** 046: 深さyの濡れた鉱石の売値（元のタイルが鉱石ならその売値を足す） */
 export function wetValue(y: number, prev: number, ru: typeof RULES = RULES): number {
@@ -739,10 +748,13 @@ export class Game {
     if (this.rainToday === null) return;
     this.metrics.rainDays++;
     if (this.rules.wetFrom === 'trough') {
+      // 048 v0.2.0: 同じ帯の樋は据えた順に水を分け合う（k 本目は壁 troughWalls(k) 個）
+      let k = 0;
       for (const t of fresh) {
         if (bandOf(t.x) !== this.rainToday) continue;
         this.dry.push({ x: t.x, y: t.y });
-        if (this.wetAround(t.x, t.y)) this.metrics.troughsHit++;
+        const walls = troughWalls(k++, this.rules);
+        if (walls > 0 && this.wetAround(t.x, t.y, walls)) this.metrics.troughsHit++;
       }
       return;
     }
@@ -783,12 +795,12 @@ export class Game {
   }
 
   /** 046: 坑道の先(x,y)のまわりの壁（下・外側・内側・上の順）を最大 wetPerTunnel 個、濡れた鉱脈にする。1つでも出たらtrue */
-  private wetAround(x: number, y: number): boolean {
+  private wetAround(x: number, y: number, max = this.rules.wetPerTunnel): boolean {
     const ru = this.rules;
     const out = x < 4 ? -1 : 1;
     let made = 0;
     for (const [nx, ny] of [[x, y + 1], [x + out, y], [x - out, y], [x, y - 1]]) {
-      if (made >= ru.wetPerTunnel) break;
+      if (made >= max) break;
       const v = this.tileAt(nx, ny);
       if (v < 0 || ny < 1 || v === TILE.FLOOR || v === TILE.CORE || v === TILE.RIFT || v === TILE.WET) continue;
       if (this.rifts.some((r) => r.x === nx && r.y === ny)) continue;
@@ -809,6 +821,8 @@ export class Game {
     if (ru.wetFrom !== 'trough' || ru.weather <= 0) return false;
     if (this.y < ru.troughMinY || bandOf(this.x) < 0 || this.money < ru.troughCost) return false;
     if (this.troughs.filter((t) => t.day === this.day).length >= ru.troughMax) return false;
+    // 048 v0.2.0: その帯の次の樋が壁を出さない（水を分け合いきった）なら据えられない
+    if (troughWalls(this.troughs.filter((t) => t.day === this.day && bandOf(t.x) === bandOf(this.x)).length, ru) <= 0) return false;
     return !this.troughs.some((t) => t.x === this.x && t.y === this.y);
   }
   private handleTrough(): void {
@@ -1367,6 +1381,9 @@ export class Game {
       wetFrom: this.rules.wetFrom,
       troughsToday: this.troughs.filter((t) => t.day === this.day).length,
       troughsTodayBand: [0, 1].map((b) => this.troughs.filter((t) => t.day === this.day && bandOf(t.x) === b).length) as [number, number],
+      troughWallsNext: [0, 1].map((b) => troughWalls(this.troughs.filter((t) => t.day === this.day && bandOf(t.x) === b).length, this.rules)) as [number, number],
+      troughDecay: this.rules.troughDecay,
+      wetPerTunnel: this.rules.wetPerTunnel,
       troughMax: this.rules.troughMax,
       troughCost: this.rules.troughCost,
       troughMinY: this.rules.troughMinY,

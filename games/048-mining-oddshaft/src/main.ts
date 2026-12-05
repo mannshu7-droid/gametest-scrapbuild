@@ -1,4 +1,4 @@
-import { Game, setRules, RULES_046 } from './core/game';
+import { Game, setRules, RULES_046, RULES_048V1 } from './core/game';
 import { Renderer, troughReason } from './render/renderer';
 import { Input } from './render/input';
 import { createAIP } from './aip';
@@ -13,6 +13,7 @@ const input = new Input();
 const params = new URLSearchParams(location.search);
 // 048: 既定は確率つきの予報。?weather=sure で確かな予報（046）、?weather=hidden で見えない（対照）、?weather=none で雨なし。?preset=046 で 046 v0.3.0
 if (params.get('preset') === '046') setRules(RULES_046);
+if (params.get('preset') === '048v1') setRules(RULES_048V1);
 if (params.get('weather') === 'none') setRules({ weather: 0 });
 else if (params.get('weather') === 'hidden') setRules({ weather: 2 });
 else if (params.get('weather') === 'sure') setRules({ weather: 1 });

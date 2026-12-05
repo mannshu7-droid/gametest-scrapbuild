@@ -7,6 +7,7 @@
  * - 樋の1日の上限なし（¥20）。ボットは1日 BET_K（--betK、既定4）個まで、張り方 --bet ev（期待値で、見込みに比例して）|strong（強い方だけ）|even（両方に均等）
  * - 張り方の型: standard（ev）・strong・even（掘り方は standard と同じ）。--noTrough で樋を据えない対照（樋の直接の得を測る）
  * - --preset 046 で 046 v0.3.0（確かな予報・1日3つ・ボットも同じ）と全フィールド一致
+ * - v0.2.0: 同じ帯の樋は水を分け合う（troughDecay、壁3・2・1）。--bet greedy（数も期待値で）、prep は greedy。--preset 048v1 で v0.1.0（規則とボット）と一致
  *
  * 046新規（rainshaft）:
  * - 1ランは8日（2400tick）で必ず終わる（核石を持ち帰っても続く）。主指標は score（稼ぎ＋核石1000）
@@ -65,7 +66,7 @@
  * 地上ではなく足場へ戻って休み、揺れが下がったら掘りに戻る。--noScaffold で足場を買わない対照群になる
  * --seeds は 1,2,3 と 1..40 の両方の書き方を受け付ける
  */
-import { Game, WIDTH, DEPTH, CORE_TREMOR_MULT, digTicks, tremorRate, ORE_VALUE, isOre, caveInDamageAt, tremorBonus, UPGRADES, upgradeCost, setRules, RULES, RULES_V1, RULES_V2, RULES_029, RULES_T1, RULES_T2, RULES_046V1, RULES_046V2, RULES_046, DAYS, DAY_TICKS, bandOf } from '../src/core/game';
+import { Game, WIDTH, DEPTH, CORE_TREMOR_MULT, digTicks, tremorRate, ORE_VALUE, isOre, caveInDamageAt, tremorBonus, UPGRADES, upgradeCost, setRules, RULES, RULES_V1, RULES_V2, RULES_029, RULES_T1, RULES_T2, RULES_046V1, RULES_046V2, RULES_046, RULES_048V1, DAYS, DAY_TICKS, bandOf } from '../src/core/game';
 import { TILE, type Action, type Dir, type GameState, type UpgradeId } from '../src/core/types';
 
 interface BotConfig {
@@ -96,7 +97,7 @@ interface BotConfig {
 }
 
 /** 048: 確率つきの予報での樋の張り方（--bet ev|strong|even、既定 ev）。1日に張る数は BET_K（--betK、既定4） */
-export type BetMode = 'ev' | 'strong' | 'even';
+export type BetMode = 'ev' | 'strong' | 'even' | 'greedy';
 export let BET: BetMode = 'ev';
 export function setBet(m: BetMode): void {
   BET = m;
@@ -114,21 +115,50 @@ export function setNoTrough(v: boolean): void {
 function botK(w: GameState['weather']): number {
   return Math.min(BET_K, w.troughMax);
 }
+/** 048 v0.2.0: その帯の k 本目（0始まり）の樋が当たった時の壁の数（core の troughWalls と同じ式。state から読む） */
+function wallsAt(w: GameState['weather'], k: number): number {
+  return Math.max(0, Math.floor(w.wetPerTunnel - k * w.troughDecay + 1e-9));
+}
+/** 048 v0.2.0: 壁が出る樋の数の上限（同じ帯にそれより多く据えても当たらない） */
+function usefulSlots(w: GameState['weather']): number {
+  let k = 0;
+  while (k < 99 && wallsAt(w, k) > 0) k++;
+  return k;
+}
+/** 048 v0.2.0: greedy（数も期待値で決める）の1日の上限 */
+export let GREEDY_MAX = 8;
+export function setGreedyMax(k: number): void {
+  GREEDY_MAX = k;
+}
 /** 048: 確率つきの予報で、今日帯ごとに据えたい樋の数 [西, 東] */
 export function betPlan(s: GameState, mode: BetMode): [number, number] {
   const w = s.weather;
   const o = w.oddsTomorrow;
   if (!o) return [0, 0];
   const K = botK(w);
-  if (mode === 'even') return [Math.ceil(K / 2), Math.ceil(K / 2)];
+  // 048 v0.2.0: 壁が出ない樋（同じ帯の上限より後）は据えない
+  const cap = (n: number) => Math.min(n, usefulSlots(w));
+  const y = Math.max(w.troughMinY, s.metrics.maxDepth * 0.8);
+  const perWall = s.weather.troughCost > 0 ? 15 + 0.5 * y : 1;
+  if (mode === 'even') return [cap(Math.ceil(K / 2)), cap(Math.ceil(K / 2))];
   if (mode === 'strong') {
     const fav = o[1] > o[0] ? 1 : o[0] > o[1] ? 0 : bandOf(s.player.x) === 1 ? 1 : 0;
-    return fav === 1 ? [0, K] : [K, 0];
+    return fav === 1 ? [0, cap(K)] : [cap(K), 0];
+  }
+  if (mode === 'greedy') {
+    // 048 v0.2.0: 1つずつ、次の1つの期待値（降る確率×見込み×その帯の次の樋の壁×壁1つの値）が一番大きい帯へ。値段を下回ったら止める
+    const n: [number, number] = [0, 0];
+    for (let i = 0; i < Math.min(GREEDY_MAX, w.troughMax); i++) {
+      const ev = [0, 1].map((b) => w.rainChance * o[b] * wallsAt(w, n[b]) * perWall);
+      const b = ev[1] > ev[0] ? 1 : 0;
+      if (ev[b] <= w.troughCost) break;
+      n[b]++;
+    }
+    return n;
   }
   // ev: 帯ごとに「降る確率 × 樋1つの濡れた鉱脈の見込み」が樋の値段を超える時だけ、見込みに比例した数（四捨五入）を張る
-  const y = Math.max(w.troughMinY, s.metrics.maxDepth * 0.8);
-  const per = s.weather.troughCost > 0 ? 3 * (15 + 0.5 * y) : 1;
-  return [0, 1].map((b) => (w.rainChance * o[b] * per > w.troughCost ? Math.round(K * o[b]) : 0)) as [number, number];
+  const per = 3 * perWall;
+  return [0, 1].map((b) => (w.rainChance * o[b] * per > w.troughCost ? cap(Math.round(K * o[b])) : 0)) as [number, number];
 }
 
 /** 046 v0.2.0: 予報が見えない時の樋の張り方（--hiddenBet split|none|double）。split=西と東に半分ずつ（v1）／none=張らない／double=片方に全部 */
@@ -191,7 +221,8 @@ export const STRATEGIES: BotConfig[] = [
   { ...by035('standard'), prep: 1 },
   { ...by035('pusher'), prep: 1 },
   { ...by035('banker'), prep: 1 },
-  { ...by035('standard'), name: 'prep', prep: 3 },
+  // 048 v0.2.0: prep は数も期待値で決める（greedy）。standard は見込みに比例（ev）
+  { ...by035('standard'), name: 'prep', prep: 3, bet: 'greedy' },
   { ...by035('standard'), name: 'late', prep: 0, chase: 2 },
   // 048: 張り方の型（standard と同じ掘り方で、確率つきの予報での張り方だけ固定）。standard 自身は既定の ev
   { ...by035('standard'), name: 'strong', prep: 1, bet: 'strong' },
@@ -587,7 +618,8 @@ export class Bot {
     const w = s.weather;
     const p = s.player;
     if (NO_TROUGH || (this.cfg.prep ?? 0) <= 0 || w.wetFrom !== 'trough' || w.mode <= 0) return null;
-    if (w.troughsToday >= botK(w) || p.money < w.troughCost || p.y < w.troughMinY || p.hasCore) return null;
+    // 048 v0.2.0: 確率つきの予報では1日の数は張り方の計画で決める（greedy は BET_K を超えうる）
+    if ((!w.oddsTomorrow && w.troughsToday >= botK(w)) || p.money < w.troughCost || p.y < w.troughMinY || p.hasCore) return null;
     if (p.y < s.metrics.maxDepth * 0.6) return null;
     const b = bandOf(p.x);
     if (b < 0 || w.day + 1 >= w.days) return null;
@@ -598,6 +630,8 @@ export class Bot {
       if (t >= 0 && t !== TILE.FLOOR && t !== TILE.CORE && t !== TILE.RIFT && t !== TILE.WET) walls++;
     }
     if (walls < 2) return null;
+    // 048 v0.2.0: その帯の次の樋が壁を出さない（水を分け合いきった）なら据えない（据えられず止まらないように）
+    if (w.troughWallsNext[b] <= 0) return null;
     if (w.oddsTomorrow) {
       // 048: 確率つきの予報。張り方の計画の数まで
       if (w.troughsTodayBand[b] >= betPlan(s, this.cfg.bet ?? BET)[b]) return null;
@@ -1119,6 +1153,11 @@ if (isMain) {
   // 046 v0.2.0: --preset 046v1 は v0.1.0 の樋（壁2つ・1日2つ・泥は軽くならない・雨の送り籠も同じ）
   if (preset === '046v1') setRules(RULES_046V1);
   // 046 v0.3.0: --preset 046v2 は v0.2.0（送り籠8割・ボットは雨の中でもその場で籠を下ろす）。--rainSend aware を後に付ければ読む
+  // 048 v0.2.0: --preset 048v1 は v0.1.0（同じ帯の樋も1つずつ壁3つ）。ボットの張り方も v0.1.0（prep は ev）
+  if (preset === '048v1') {
+    setRules(RULES_048V1);
+    for (const c of STRATEGIES) if (c.name === 'prep') delete c.bet;
+  }
   // 048: --preset 046 は 046 v0.3.0（確かな予報・樋は1日3つ）。--weather を付けなければ確かな予報
   if (preset === '046' || preset === '046v1' || preset === '046v2') setRules(RULES_046);
   if (preset === '046v1' || preset === '046v2') {
@@ -1136,7 +1175,8 @@ if (isMain) {
   const weather = argVal('weather') ?? (preset?.startsWith('046') ? 'sure' : 'odds');
   setRules({ weather: weather === 'none' ? 0 : weather === 'hidden' ? 2 : weather === 'odds' ? 3 : 1 });
   const bet = argVal('bet');
-  if (bet === 'ev' || bet === 'strong' || bet === 'even') setBet(bet);
+  if (bet === 'ev' || bet === 'strong' || bet === 'even' || bet === 'greedy') setBet(bet);
+  if (argVal('greedyMax')) setGreedyMax(Number(argVal('greedyMax')));
   if (argVal('betK')) setBetK(Number(argVal('betK')));
   if (preset?.startsWith('046')) setBetK(3);
   setNoTrough(args.includes('--noTrough'));
