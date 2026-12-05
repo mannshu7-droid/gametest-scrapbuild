@@ -165,6 +165,11 @@ export interface WeatherState {
   troughsToday: number;
   /** 048: 今日据えた樋の帯ごとの数 [西, 東] */
   troughsTodayBand: [number, number];
+  /** 048 v0.2.0: 今それぞれの帯にもう1つ据えたら、当たった時にその樋が出す壁の数 [西, 東]（同じ帯の樋は水を分け合う） */
+  troughWallsNext: [number, number];
+  /** 048 v0.2.0: 同じ帯の k 本目の樋の壁＝floor(wetPerTunnel − k×troughDecay) */
+  troughDecay: number;
+  wetPerTunnel: number;
   troughMax: number;
   troughCost: number;
   troughMinY: number;
