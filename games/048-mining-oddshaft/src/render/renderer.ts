@@ -65,7 +65,13 @@ export function troughCountText(s: GameState): string {
   const w = s.weather;
   if (w.troughMax < 50) return `${w.troughsToday}/${w.troughMax}`;
   // 048 v0.2.0: 同じ帯の樋は水を分け合う。次に据えた樋の壁の数も出す
-  if (w.troughDecay > 0) return [0, 1].map((b) => `${BAND_NAMES[b]}${w.troughsTodayBand[b]}（次 壁${w.troughWallsNext[b]}）`).join('・');
+  if (w.troughDecay > 0)
+    return [0, 1]
+      .map((b) => {
+        const c = w.troughCostNext?.[b] ?? w.troughCost;
+        return `${BAND_NAMES[b]}${w.troughsTodayBand[b]}（次 壁${w.troughWallsNext[b]}${c !== w.troughCost ? `・¥${c}` : ''}）`;
+      })
+      .join('・');
   return `西${w.troughsTodayBand[0]}・東${w.troughsTodayBand[1]}`;
 }
 /** 048: 0.7 → "70%" */
@@ -80,6 +86,22 @@ export function bandChance(s: GameState, band: number): number | null {
   return w.rainTomorrow === band ? 1 : 0;
 }
 
+/** 048 v0.3.0: 今いる帯に次の1つを据えた時の見込みの札（「次の樋 壁2×70%＝1.4  ¥20」）。据えられない・見込みが無い時は null */
+export function nextTroughNote(s: GameState): { text: string; ev: number; cost: number } | null {
+  const w = s.weather;
+  const b = bandOf(s.player.x);
+  if (b < 0 || troughReason(s) !== null) return null;
+  const walls = w.troughWallsNext[b];
+  const cost = w.troughCostNext?.[b] ?? w.troughCost;
+  const split = cost !== w.troughCost ? '（2帯目）' : '';
+  if (w.oddsTomorrow) {
+    const ev = w.oddsTomorrow[b] * w.rainChance * walls;
+    return { text: `次の樋 壁${walls}×${pct(w.oddsTomorrow[b] * w.rainChance)}＝${ev.toFixed(1)}  ¥${cost}${split}`, ev, cost };
+  }
+  if (w.forecastHidden) return { text: `次の樋 壁${walls}（どちらに降るか不明）¥${cost}${split}`, ev: walls * 0.35, cost };
+  return { text: `次の樋 壁${walls}${w.rainTomorrow === b ? '×明日雨' : '（明日は降らない）'} ¥${cost}${split}`, ev: w.rainTomorrow === b ? walls : 0, cost };
+}
+
 /** 046 v0.2.0: 今いるマスに樋を据えられない理由（据えられるならnull）。盤面の上に一瞬出す・ゲージの下にも出す */
 export function troughReason(s: GameState): string | null {
   const w = s.weather;
@@ -89,7 +111,8 @@ export function troughReason(s: GameState): string | null {
   if (bandOf(p.x) < 0) return '真ん中の列は屋根（濡れない）';
   if (p.y < w.troughMinY) return `浅すぎる（深さ${w.troughMinY}から）`;
   if (w.troughsToday >= w.troughMax) return `今日はもう${w.troughMax}つ据えた`;
-  if (p.money < w.troughCost) return `お金が足りない（¥${w.troughCost}）`;
+  const cost = w.troughCostNext?.[bandOf(p.x)] ?? w.troughCost;
+  if (p.money < cost) return `お金が足りない（¥${cost}）`;
   if (s.map.troughs.some((t) => t.x === p.x && t.y === p.y)) return 'ここにはもう樋がある';
   if (w.troughWallsNext[bandOf(p.x)] <= 0) return `${BAND_NAMES[bandOf(p.x)]}の帯は水を分け合いきった（壁0）`;
   return null;
@@ -480,7 +503,9 @@ export class Renderer {
         const [x0, x1] = RAIN_BANDS[band];
         const cx = ((x0 + x1 + 1) / 2) * T;
         const n = w.troughsTodayBand[band];
-        const label = w.troughDecay > 0 ? `樋${n}  次 壁${w.troughWallsNext[band]}` : `今日の樋 ${n}`;
+        // 048 v0.3.0: 2帯目の値段が上がっている帯は「¥30」を橙で足す
+        const dear = (w.troughCostNext?.[band] ?? w.troughCost) !== w.troughCost;
+        const label = w.troughDecay > 0 ? `樋${n}  次 壁${w.troughWallsNext[band]}${dear ? `  ¥${w.troughCostNext[band]}` : ''}` : `今日の樋 ${n}`;
         const tw = ctx.measureText(label).width + 12;
         ctx.fillStyle = n > 0 ? 'rgba(30,70,130,0.88)' : 'rgba(25,28,36,0.78)';
         ctx.beginPath();
@@ -491,7 +516,7 @@ export class Renderer {
           ctx.lineWidth = 1.5;
           ctx.stroke();
         }
-        ctx.fillStyle = w.troughDecay > 0 && w.troughWallsNext[band] <= 0 ? '#ffb38f' : '#e8f1ff';
+        ctx.fillStyle = (w.troughDecay > 0 && w.troughWallsNext[band] <= 0) || dear ? '#ffb38f' : '#e8f1ff';
         ctx.fillText(label, cx, 15);
       }
       ctx.restore();
@@ -687,6 +712,17 @@ export class Renderer {
       ctx.fillRect(bx + T * hpRatio - dmgW, by, dmgW, 4);
     }
     if (p.y > 0) this.tag(`${p.cargoUnits}/${p.maxCapacity}`, Math.min(cx + T / 2 + 1, this.shaftW - 30), foot - T + 8, p.cargoUnits >= p.maxCapacity ? '#ffb070' : '#ffffff');
+    // 048 v0.3.0: 据えられる所では頭の上に「次の樋 壁k×見込み＝期待値 ¥値段」（据える判断の材料を盤面に。期待値が大きいほど青く）
+    if (p.y > 0 && !p.digging) {
+      const nt = nextTroughNote(s);
+      if (nt) {
+        const ctx2 = this.ctx;
+        ctx2.font = 'bold 10px sans-serif';
+        const tw = ctx2.measureText(nt.text).width;
+        const tx = Math.max(2, Math.min(cx - tw / 2, this.shaftW - tw - 2));
+        this.tag(nt.text, tx, foot - T - 13, nt.ev >= 1.5 ? '#6fb6ff' : nt.ev >= 0.8 ? '#cfe2ff' : '#a8a8a8');
+      }
+    }
   }
 
   // ───────────── 出来事の手応え（前の tick と比べる） ─────────────
@@ -758,7 +794,7 @@ export class Renderer {
       const sure = !w.forecastHidden && w.rainTomorrow !== null && bandOf(pb.x) === w.rainTomorrow;
       const odds = w.oddsTomorrow ? w.oddsTomorrow[bandOf(pb.x)] ?? 0 : null;
       const wallsNote = w.troughDecay > 0 ? ` 壁${a.weather.troughWallsNext[bandOf(pb.x)] ?? 0}` : '';
-      this.floats.add((pb.x + 0.5) * T, pb.y * T, `樋 −¥${w.troughCost}${wallsNote}${sure ? '  明日 当たる' : odds !== null ? `  ${BAND_NAMES[bandOf(pb.x)]}${pct(odds)}（${troughCountText(b)}）` : ''}`, sure || (odds ?? 0) >= 0.7 ? '#6fb6ff' : '#cfe2ff', 15, 1.2);
+      this.floats.add((pb.x + 0.5) * T, pb.y * T, `樋 −¥${b.metrics.troughSpend - a.metrics.troughSpend || w.troughCost}${wallsNote}${sure ? '  明日 当たる' : odds !== null ? `  ${BAND_NAMES[bandOf(pb.x)]}${pct(odds)}（${troughCountText(b)}）` : ''}`, sure || (odds ?? 0) >= 0.7 ? '#6fb6ff' : '#cfe2ff', 15, 1.2);
       // 打ち込む振り（2回目のカーン）と木の粒・桶の水の輪
       this.swingAt = now - 160;
       this.parts.emit((pb.x + 0.5) * T, (pb.y + 0.8) * T, { count: 22, colors: ['#8b5a2b', '#c08a50', '#5e3a1a'], speed: [60, 200], angle: -Math.PI / 2, spread: 1.4, life: [0.35, 0.8], size: [2, 5], gravity: 700, floor: (pb.y + 1) * T - 2 });
@@ -791,10 +827,18 @@ export class Renderer {
         this.floats.add((t.x + 0.5) * T, t.y * T, '空振り', '#a8a8a8', 12, 1.0);
       }
       // 046 v0.2.0: 当たった樋から水があふれる（輪と水しぶき）
+      // 048 v0.3.0: 水しぶきの大きさはその樋の壁の数（壁3は大きく高く、壁1は小さく）。昨日その帯に据えた順で k 本目→壁
+      const yest = a.map.troughs.filter((t) => t.day === a.weather.day);
       for (const d of w.dry) {
-        this.parts.emit((d.x + 0.5) * T, (d.y + 0.6) * T, { count: 16, colors: ['#9cc8ff', '#ffffff', '#4aa3ff'], speed: [80, 220], angle: -Math.PI / 2, spread: 1.2, life: [0.5, 0.9], size: [3, 6], gravity: 520, shape: 'drop' });
-        this.parts.emit((d.x + 0.5) * T, (d.y + 0.6) * T, { count: 5, colors: ['#9cc8ff'], speed: [20, 50], life: [0.8, 1.2], size: [8, 14], gravity: 0, shape: 'ring' });
+        const band = bandOf(d.x);
+        const k = yest.filter((t) => bandOf(t.x) === band).findIndex((t) => t.x === d.x && t.y === d.y);
+        const walls = k < 0 ? w.wetPerTunnel : Math.max(0, Math.floor(w.wetPerTunnel - k * w.troughDecay + 1e-9));
+        const z = 0.4 + 0.3 * walls;
+        this.parts.emit((d.x + 0.5) * T, (d.y + 0.6) * T, { count: Math.round(8 + 6 * walls), colors: ['#9cc8ff', '#ffffff', '#4aa3ff'], speed: [60 * z, 200 * z], angle: -Math.PI / 2, spread: 1.2, life: [0.5, 0.9], size: [3, 6], gravity: 520, shape: 'drop' });
+        this.parts.emit((d.x + 0.5) * T, (d.y + 0.6) * T, { count: 2 + walls, colors: ['#9cc8ff'], speed: [15 * z, 45 * z], life: [0.8, 1.2], size: [6 * z, 12 * z], gravity: 0, shape: 'ring' });
+        if (walls > 0) this.floats.add((d.x + 0.5) * T, d.y * T, `壁${walls}`, walls >= 3 ? '#6fb6ff' : '#cfe2ff', 10 + 2 * walls, 1.0);
       }
+      if (w.dry.length > 0) this.shake.add(Math.min(0.3, 0.04 * w.dry.length));
     } else if (a.weather.dayTicksLeft > 60 && b.weather.dayTicksLeft <= 60 && b.weather.day + 1 < b.weather.days && b.weather.mode > 0) {
       // 046 v0.2.0: 日暮れ（残り6秒）。明日の樋の最後の機会
       const w = b.weather;

@@ -172,6 +172,9 @@ export interface WeatherState {
   wetPerTunnel: number;
   troughMax: number;
   troughCost: number;
+  /** 048 v0.3.0: 今それぞれの帯にもう1つ据える値段 [西, 東]（もう片方の帯に今日の樋があれば2帯目の値段 troughSplitCost） */
+  troughCostNext: [number, number];
+  troughSplitCost: number;
   troughMinY: number;
   /** 046 v0.2.0: 今日当たった樋と、そのまわりの泥にならない距離（マンハッタン） */
   dry: { x: number; y: number }[];

@@ -7,6 +7,7 @@
  * - 樋の1日の上限なし（¥20）。ボットは1日 BET_K（--betK、既定4）個まで、張り方 --bet ev（期待値で、見込みに比例して）|strong（強い方だけ）|even（両方に均等）
  * - 張り方の型: standard（ev）・strong・even（掘り方は standard と同じ）。--noTrough で樋を据えない対照（樋の直接の得を測る）
  * - --preset 046 で 046 v0.3.0（確かな予報・1日3つ・ボットも同じ）と全フィールド一致
+ * - v0.3.0: 壁 3・2・2・1・1（troughDecay 0.5）、2帯目の樋は¥30（troughSplitCost、state の troughCostNext をボットも読む）。--preset 048v2 で v0.2.0 と一致
  * - v0.2.0: 同じ帯の樋は水を分け合う（troughDecay、壁3・2・1）。--bet greedy（数も期待値で）、prep は greedy。--preset 048v1 で v0.1.0（規則とボット）と一致
  *
  * 046新規（rainshaft）:
@@ -66,7 +67,7 @@
  * 地上ではなく足場へ戻って休み、揺れが下がったら掘りに戻る。--noScaffold で足場を買わない対照群になる
  * --seeds は 1,2,3 と 1..40 の両方の書き方を受け付ける
  */
-import { Game, WIDTH, DEPTH, CORE_TREMOR_MULT, digTicks, tremorRate, ORE_VALUE, isOre, caveInDamageAt, tremorBonus, UPGRADES, upgradeCost, setRules, RULES, RULES_V1, RULES_V2, RULES_029, RULES_T1, RULES_T2, RULES_046V1, RULES_046V2, RULES_046, RULES_048V1, DAYS, DAY_TICKS, bandOf } from '../src/core/game';
+import { Game, WIDTH, DEPTH, CORE_TREMOR_MULT, digTicks, tremorRate, ORE_VALUE, isOre, caveInDamageAt, tremorBonus, UPGRADES, upgradeCost, setRules, RULES, RULES_V1, RULES_V2, RULES_029, RULES_T1, RULES_T2, RULES_046V1, RULES_046V2, RULES_046, RULES_048V1, RULES_048V2, DAYS, DAY_TICKS, bandOf } from '../src/core/game';
 import { TILE, type Action, type Dir, type GameState, type UpgradeId } from '../src/core/types';
 
 interface BotConfig {
@@ -149,9 +150,11 @@ export function betPlan(s: GameState, mode: BetMode): [number, number] {
     // 048 v0.2.0: 1つずつ、次の1つの期待値（降る確率×見込み×その帯の次の樋の壁×壁1つの値）が一番大きい帯へ。値段を下回ったら止める
     const n: [number, number] = [0, 0];
     for (let i = 0; i < Math.min(GREEDY_MAX, w.troughMax); i++) {
-      const ev = [0, 1].map((b) => w.rainChance * o[b] * wallsAt(w, n[b]) * perWall);
+      // 048 v0.3.0: 帯ごとの値段（もう片方に樋があれば2帯目の値段）を引いた得で比べる
+      const cost = [0, 1].map((b) => (w.troughSplitCost > 0 && n[1 - b] + s.weather.troughsTodayBand[1 - b] > 0 ? w.troughSplitCost : w.troughCost));
+      const ev = [0, 1].map((b) => w.rainChance * o[b] * wallsAt(w, n[b]) * perWall - cost[b]);
       const b = ev[1] > ev[0] ? 1 : 0;
-      if (ev[b] <= w.troughCost) break;
+      if (ev[b] <= 0) break;
       n[b]++;
     }
     return n;
@@ -623,6 +626,8 @@ export class Bot {
     if (p.y < s.metrics.maxDepth * 0.6) return null;
     const b = bandOf(p.x);
     if (b < 0 || w.day + 1 >= w.days) return null;
+    // 048 v0.3.0: 2帯目の値段（troughCostNext）も state から読む（払えずに止まらないように）
+    if (p.money < (w.troughCostNext?.[b] ?? w.troughCost)) return null;
     if (s.map.troughs.some((t) => t.x === p.x && t.y === p.y)) return null;
     let walls = 0;
     for (const [nx, ny] of [[p.x, p.y + 1], [p.x - 1, p.y], [p.x + 1, p.y], [p.x, p.y - 1]]) {
@@ -1154,6 +1159,8 @@ if (isMain) {
   if (preset === '046v1') setRules(RULES_046V1);
   // 046 v0.3.0: --preset 046v2 は v0.2.0（送り籠8割・ボットは雨の中でもその場で籠を下ろす）。--rainSend aware を後に付ければ読む
   // 048 v0.2.0: --preset 048v1 は v0.1.0（同じ帯の樋も1つずつ壁3つ）。ボットの張り方も v0.1.0（prep は ev）
+  // 048 v0.3.0: --preset 048v2 は v0.2.0（壁3・2・1、2帯目も¥20）
+  if (preset === '048v2') setRules(RULES_048V2);
   if (preset === '048v1') {
     setRules(RULES_048V1);
     for (const c of STRATEGIES) if (c.name === 'prep') delete c.bet;
