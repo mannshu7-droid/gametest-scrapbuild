@@ -263,6 +263,8 @@ export class Floaters {
     ctx.save();
     ctx.textAlign = 'center';
     let below = 0;
+    // 2026-12-06（049 v0.2.0）: 同じ所に重なる数字は、先に出た字の上へ1行ずつ積む（拠点のまわりで字が重ならない）
+    const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
     for (const f of this.fs) {
       const k = f.t / f.max;
       const pop = k < 0.18 ? easeOutBack(k / 0.18) : 1;
@@ -274,8 +276,16 @@ export class Floaters {
         sy = av.y1 + f.size + 2 + below;
         below += f.size + 4;
       }
-      ctx.globalAlpha = k > 0.7 ? 1 - (k - 0.7) / 0.3 : 1;
       ctx.font = `bold ${Math.round(f.size * (0.6 + 0.4 * pop))}px sans-serif`;
+      const hw = ctx.measureText(f.text).width / 2 + 2;
+      const fx = f.x - camX;
+      for (let tries = 0; tries < 5; tries++) {
+        const hit = placed.find((r) => fx + hw > r.x0 && fx - hw < r.x1 && sy > r.y0 && sy - f.size < r.y1);
+        if (!hit) break;
+        sy = hit.y0 - 1;
+      }
+      placed.push({ x0: fx - hw, x1: fx + hw, y0: sy - f.size, y1: sy + 1 });
+      ctx.globalAlpha = k > 0.7 ? 1 - (k - 0.7) / 0.3 : 1;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.8)';
       ctx.strokeText(f.text, f.x - camX, sy);

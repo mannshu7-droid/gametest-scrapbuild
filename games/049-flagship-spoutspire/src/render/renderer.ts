@@ -444,7 +444,7 @@ export class Renderer {
    * 梁より下の段=灰、梁から自由長上限までの段=青、上限を超えた段（崩れうる）=赤の点滅。最高の梁の位置にオレンジの横線、
    * 自由長の上限位置に白い点線を引き、左上に「高さ」と「自由長/上限」を数字で出す
    */
-  private drawTowerGauge(sx: number, sy: number, t: GameState['turrets'][number], maxHeight: number): void {
+  private drawTowerGauge(sx: number, sy: number, t: GameState['turrets'][number], maxHeight: number, rainLimit = 3): void {
     const ctx = this.ctx;
     const segH = (TILE_PX - 4) / maxHeight;
     const gx = sx + TILE_PX - 5;
@@ -453,11 +453,20 @@ export class Renderer {
     // 045: 次の夜の雨で上限が下がる塔は、雨の上限を超える段を橙で描く（日暮れに支えの高さまで崩れる）
     const sup = t.supportLevel ?? top;
     const rainCut = (t.nextSlender ?? limit) < limit ? sup + (t.nextSlender ?? limit) : Infinity;
+    // 049 v0.2.0（v1「次に直す」(3)）: 今夜の樋で雨でも残る段（雨の上限〜雨の上限＋樋の段）を水色の縁つきで描く
+    const tr = t.trough ?? 0;
+    const saveLo = tr > 0 ? sup + Math.min(rainLimit, t.baseSlender ?? limit) : Infinity;
+    const saveHi = tr > 0 ? sup + Math.min(rainLimit + tr, t.baseSlender ?? limit) : -Infinity;
     for (let h = 0; h < t.height; h++) {
       const y = sy + TILE_PX - 2 - (h + 1) * segH;
       const over = h >= top + limit;
-      ctx.fillStyle = h < top ? '#7f8c8d' : over ? (Math.floor(Date.now() / 250) % 2 === 0 ? '#e74c3c' : '#7b1f1f') : h >= rainCut ? '#f39c12' : '#4aa3e0';
+      const saved = !over && h >= saveLo && h < saveHi;
+      ctx.fillStyle = h < top ? '#7f8c8d' : over ? (Math.floor(Date.now() / 250) % 2 === 0 ? '#e74c3c' : '#7b1f1f') : saved ? '#5fe0ff' : h >= rainCut ? '#f39c12' : '#4aa3e0';
       ctx.fillRect(gx, y, 4, Math.max(1, segH - 0.5));
+      if (saved) {
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.fillRect(gx - 1, y, 1, Math.max(1, segH - 0.5));
+      }
     }
     if (top > 0) {
       ctx.fillStyle = '#e67e22';
@@ -805,7 +814,7 @@ export class Renderer {
       ctx.fillStyle = '#4aa3e0';
       ctx.fillRect(sx, sy - 4, TILE_PX * ratio, 3);
       this.drawObstacleMarks(sx, sy, t.quality, t.linked, t.shielded ?? false);
-      this.drawTowerGauge(sx, sy, t, s.towerRules.maxHeight);
+      this.drawTowerGauge(sx, sy, t, s.towerRules.maxHeight, s.towerRules.rainLimit ?? 3);
       // 049: 塔の足元の樋（今夜の雨の支え）。雨が降っている帯なら水が流れる。隣に立って据えられる塔には点線の予告
       const zone = t.y <= 1 ? 0 : t.y === 2 ? 1 : 2;
       if ((t.trough ?? 0) > 0) {
@@ -902,7 +911,9 @@ export class Renderer {
           const pr = s.rainOdds[z];
           ctx.globalAlpha = 0.35 + 0.6 * pr;
           // ホームの拠点（左端）の塔と重ねないよう、右端の帯の矢の手前に置く
-          drawCloud(ctx, W0 - 104, fieldTop + lo * TILE_PX + 2, 28, pr < 0.75);
+          // 049 v0.2.0（v1「次に直す」(2)）: 雲の大きさも見込みで（40%で小さく、90%で大きく）
+          const cw = Math.round(18 + 18 * Math.max(0, Math.min(1, (pr - 0.2) / 0.75)));
+          drawCloud(ctx, W0 - 90 - cw / 2, fieldTop + lo * TILE_PX + 2 + (36 - cw) / 4, cw, pr < 0.75);
           ctx.globalAlpha = 1;
           this.tag(`雨なら${Math.round(pr * 100)}%`, W0 - 74, fieldTop + lo * TILE_PX + 16, pr >= 0.8 ? '#6fb6ff' : pr >= 0.6 ? '#a9cfff' : '#c9d3dd');
           if (hi > lo) {
