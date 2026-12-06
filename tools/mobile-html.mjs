@@ -44,6 +44,8 @@ const config = {
   actions: cfg.actions ?? [{ label: '攻撃', key: ' ' }],
   shop: cfg.shop ?? [],
   help: cfg.help ?? '',
+  // 048: 盤面の外に大きな字で出す行（state を s として読む JS の式の配列）。スマホでは盤面の中の HUD の小さな字が読めないため
+  hud: cfg.hud ?? [],
   hasBot: botCode.length > 0,
 };
 // </script> がコードの中に出ると壊れるので逃がす
@@ -73,6 +75,8 @@ body { background: var(--ground); color: var(--ink); font-family: var(--sans); -
 #game { display: block; width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; background: #000; }
 .status { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
 .status b { color: var(--ink); font-weight: 600; }
+.hud { font: 600 16px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.hud div { min-height: 1.5em; overflow-wrap: anywhere; }
 .tabs { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
 .tabs button { border: 0; border-radius: 0; background: transparent; }
 .tabs button[aria-pressed="true"] { background: var(--accent); color: #062026; }
@@ -96,6 +100,7 @@ input[type=number] { width: 6.5em; font-family: var(--mono); }
 </style>
 <div class="bar"><h1>${title}</h1><span class="ver">v${config.version}</span></div>
 <div id="stage"><canvas id="game"></canvas></div>
+<div class="hud" id="hud" hidden></div>
 <div class="status" id="status">読み込み中…</div>
 <div class="bar">
   <div class="tabs" role="group" aria-label="モード">
@@ -141,8 +146,17 @@ ${safe(botCode)}
   let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null;
 
   function aip() { return window.__AIP__; }
+  const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
+  function hud(s) {
+    if (!hudFns.length) return;
+    const box = $('hud');
+    box.hidden = false;
+    while (box.children.length < hudFns.length) box.appendChild(document.createElement('div'));
+    hudFns.forEach((f, i) => { let t = ''; try { t = String(f(s) ?? ''); } catch { t = ''; } if (box.children[i].textContent !== t) box.children[i].textContent = t; });
+  }
   function status(s) {
     if (!s) return;
+    hud(s);
     const m = s.metrics || {}, p = s.player || {};
     const parts = ['tick <b>' + s.tick + '</b>'];
     if (m.score !== undefined) parts.push('score <b>' + Math.round(m.score) + '</b>');

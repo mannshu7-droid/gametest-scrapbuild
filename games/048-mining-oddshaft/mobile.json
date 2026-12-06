@@ -13,6 +13,12 @@
     "bare"
   ],
   "maxTicks": 2400,
+  "hud": [
+    "'日' + (s.weather.day + 1) + '/' + s.weather.days + '　残り' + Math.ceil(s.weather.dayTicksLeft / 10) + '秒　' + (s.weather.rainToday === null ? '今日は晴れ' : '☂ 今日の雨: ' + ['西', '東'][s.weather.rainToday] + '（泥）')",
+    "s.weather.oddsTomorrow ? '明日 雨なら 西' + Math.round(s.weather.oddsTomorrow[0] * 100) + '%・東' + Math.round(s.weather.oddsTomorrow[1] * 100) + '%' : s.weather.rainTomorrow !== null ? '明日の雨: ' + ['西', '東'][s.weather.rainTomorrow] : s.weather.forecastHidden ? '明日の予報は見えない' : '明日の予報なし'",
+    "'樋 西' + s.weather.troughsTodayBand[0] + ' 次壁' + s.weather.troughWallsNext[0] + ' ¥' + s.weather.troughCostNext[0] + '／東' + s.weather.troughsTodayBand[1] + ' 次壁' + s.weather.troughWallsNext[1] + ' ¥' + s.weather.troughCostNext[1]",
+    "'¥' + s.player.money + '　深さ ' + s.player.y + '　揺れ ' + Math.round(s.player.tremor) + '　積荷 ¥' + Math.round(s.player.cargoValue)"
+  ],
   "actions": [
     {
       "label": "走る",
@@ -70,5 +76,5 @@
       "key": "8"
     }
   ],
-  "help": "十字で移動（土や岩へ進むと掘る）。8日で1ラン（1日30秒）、深く掘るほど鉱石は高く、揺れも溜まる。地上へ帰ると売れる。【048の雨】2日目から、雨は7割の日に西か東の帯に一日中降る（真ん中の縦坑は屋根）。昼のうちに明日の予報が確率で見える（帯ごとの雲の濃さと「明日70%」の札、はずれる日がある）。「樋 T」（¥20・1日の上限なし・深さ5以上の雨の帯の坑道）を前の日に据えておくと、翌日その帯に雨が降れば樋のまわりの壁3つが濡れた鉱脈（青く光る、その日のうちに掘らないと乾く）になる。強い方に寄せるか、両方に分けるかを決める。雨の帯は泥で遅く走れない。観戦の strong は強い方だけに張る型、even は両方に均等、standard は見込みに比例して張る型、late は降り出してから寄る型、bare は雨も割れ目も見ない対照。"
+  "help": "十字で移動（土や岩へ進むと掘る）。8日で1ラン（1日30秒）、深く掘るほど鉱石は高く、揺れも溜まる。地上へ帰ると売れる。【048の雨】2日目から、雨は7割の日に西か東の帯に一日中降る（真ん中の縦坑は屋根）。昼のうちに明日の予報が確率で見える（「明日 雨なら 西30%・東70%」、はずれる日がある）。「樋 T」（深さ5以上の雨の帯の坑道）を前の日に据えておくと、翌日その帯に雨が降れば樋のまわりの壁が濡れた鉱脈（青く光る、その日のうちに掘らないと乾く）になる。同じ帯の樋は水を分け合う: その日その帯の1つ目は壁3つ・2つ目と3つ目は2つ・4つ目と5つ目は1つ。樋は¥20だが、その日もう片方の帯に樋があると¥30（2帯目）。強い方に重ねるか、¥30を払って両方に分けるかを決める。盤面の下の大きな字に、今日の雨・明日の予報・帯ごとの次の樋（壁と値段）が出る。雨の帯は泥で遅く走れない。観戦の strong は強い方だけに重ねる型、prep は次の1つの期待値で数も決める型、standard は見込みに比例して張る型、even は両方に均等、late は降り出してから寄る型、bare は雨も割れ目も見ない対照。"
 }
