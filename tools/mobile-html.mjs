@@ -40,7 +40,8 @@ const config = {
   version: pkg.version ?? '',
   strategies: cfg.strategies ?? ['p01', 'p02'],
   maxTicks: cfg.maxTicks ?? 20000,
-  // { label, key, hold?: true（押している間だけ）, toggle?: true（押すたびに入/切） }
+  // { label, key, hold?: true（押している間だけ）, toggle?: true（押すたびに入/切）,
+  //   when?: 'state を s で読む式'（偽の間はボタンを暗く。2026-12-06 049: 樋は据えられる時だけ明るく）, text?: '式'（ボタンの字を state から作る。¥など） }
   actions: cfg.actions ?? [{ label: '攻撃', key: ' ' }],
   shop: cfg.shop ?? [],
   help: cfg.help ?? '',
@@ -77,6 +78,8 @@ body { background: var(--ground); color: var(--ink); font-family: var(--sans); -
 .status b { color: var(--ink); font-weight: 600; }
 .hud { font: 600 16px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
 .hud div { min-height: 1.5em; overflow-wrap: anywhere; }
+.acts button.off { opacity: 0.4; filter: grayscale(0.8); }
+.acts button.on { border-color: #6fb6ff; box-shadow: 0 0 0 2px rgba(111,182,255,0.45); }
 .tabs { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
 .tabs button { border: 0; border-radius: 0; background: transparent; }
 .tabs button[aria-pressed="true"] { background: var(--accent); color: #062026; }
@@ -143,10 +146,23 @@ ${safe(botCode)}
   const CFG = ${JSON.stringify(config)};
   const $ = (id) => document.getElementById(id);
   const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true }));
-  let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null;
+  let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null, realRate = 0;
 
   function aip() { return window.__AIP__; }
   const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
+  const actFns = CFG.actions.map((a) => {
+    const mk = (e) => { if (!e) return null; try { return new Function('s', 'return (' + e + ');'); } catch { return null; } };
+    return { when: mk(a.when), text: mk(a.text) };
+  });
+  const actBtns = [];
+  function acts(s) {
+    actBtns.forEach((b, i) => {
+      const f = actFns[i];
+      if (!f) return;
+      if (f.when) { let on = false; try { on = !!f.when(s); } catch { on = false; } b.classList.toggle('off', !on); b.classList.toggle('on', on); }
+      if (f.text) { let t = CFG.actions[i].label; try { t = String(f.text(s) ?? t); } catch { /* 字はそのまま */ } if (b.textContent !== t) b.textContent = t; }
+    });
+  }
   function hud(s) {
     if (!hudFns.length) return;
     const box = $('hud');
@@ -157,12 +173,14 @@ ${safe(botCode)}
   function status(s) {
     if (!s) return;
     hud(s);
+    acts(s);
     const m = s.metrics || {}, p = s.player || {};
     const parts = ['tick <b>' + s.tick + '</b>'];
     if (m.score !== undefined) parts.push('score <b>' + Math.round(m.score) + '</b>');
     if (p.hp !== undefined) parts.push('HP <b>' + Math.round(p.hp) + '</b>');
     if (m.moneyEarned !== undefined) parts.push('稼ぎ <b>' + Math.round(m.moneyEarned) + '</b>');
     if (m.rescues !== undefined) parts.push('救助 <b>' + m.rescues + '</b>');
+    if (mode === 'watch' && running) parts.push('実速 ×' + realRate.toFixed(1));
     if (s.over) parts.push('<b>終了</b>');
     else if (mode === 'watch' && s.tick >= CFG.maxTicks) parts.push('<b>' + CFG.maxTicks + 'tickで終了</b>');
     $('status').innerHTML = parts.join('　');
@@ -182,8 +200,11 @@ ${safe(botCode)}
     if (mode === 'watch' && running && state) {
       acc += Math.min(250, now - last) / 100 * speed;
       const t0 = performance.now();
-      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 12) { state = aip().step(bot.decide(state)); acc -= 1; }
-      if (acc > 8 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
+      // 049: 1フレームの step は 7ms まで（×16 でも描画の 60fps を保つ。追いつけない分は捨て、実際の速さを出す）
+      let n = 0;
+      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide(state)); acc -= 1; n++; }
+      realRate = realRate * 0.95 + (n / Math.max(1, now - last) * 100) * 0.05;
+      if (acc > 2 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
       if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
       status(state);
     } else if (mode === 'play') {
@@ -229,7 +250,7 @@ ${safe(botCode)}
     }
     for (const b of $('dpad').querySelectorAll('button')) holdButton(b, b.dataset.key);
     for (const a of CFG.actions) {
-      const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b);
+      const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
       (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
     }
     for (const a of CFG.shop) { const b = document.createElement('button'); b.textContent = a.label; $('shop').appendChild(b); tapButton(b, a.key); }

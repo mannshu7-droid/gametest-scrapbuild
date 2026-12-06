@@ -1,0 +1,121 @@
+{
+  "strategies": [
+    "rain",
+    "trough",
+    "teven",
+    "shift",
+    "pusher",
+    "weave",
+    "p01",
+    "p02",
+    "spireAll",
+    "bare"
+  ],
+  "maxTicks": 20000,
+  "actions": [
+    {
+      "label": "攻撃",
+      "key": " "
+    },
+    {
+      "label": "樋 Y",
+      "key": "y",
+      "when": "s.troughWhyNot === null",
+      "text": "s.troughWhyNot === null ? (() => { const t = s.turrets.find((q) => q.troughNext && q.troughNext.why === null && Math.abs(q.x - s.player.x) + Math.abs(q.y - s.player.y) === 1); return t ? '樋 Y +' + t.troughNext.lift + ' ¥' + t.troughNext.cost : '樋 Y'; })() : '樋 Y'"
+    },
+    {
+      "label": "走る",
+      "key": "Shift",
+      "toggle": true
+    },
+    {
+      "label": "ダッシュ",
+      "key": "r"
+    },
+    {
+      "label": "支柱(長押し)",
+      "key": "k",
+      "hold": true
+    },
+    {
+      "label": "積む(長押し)",
+      "key": "h",
+      "hold": true
+    },
+    {
+      "label": "梁(長押し)",
+      "key": "g",
+      "hold": true
+    },
+    {
+      "label": "梁を外す(長押し)",
+      "key": "u",
+      "hold": true
+    }
+  ],
+  "shop": [
+    {
+      "label": "1 攻撃力",
+      "key": "1"
+    },
+    {
+      "label": "2 機動",
+      "key": "2"
+    },
+    {
+      "label": "3 耐久",
+      "key": "3"
+    },
+    {
+      "label": "4 ドリル",
+      "key": "4"
+    },
+    {
+      "label": "5 支保",
+      "key": "5"
+    },
+    {
+      "label": "6 速掘り",
+      "key": "6"
+    },
+    {
+      "label": "7 灯り",
+      "key": "7"
+    },
+    {
+      "label": "8 耐危険",
+      "key": "8"
+    },
+    {
+      "label": "9 積載",
+      "key": "9"
+    },
+    {
+      "label": "F 防具",
+      "key": "f"
+    },
+    {
+      "label": "Q 拠点防衛",
+      "key": "q"
+    },
+    {
+      "label": "P 砲台",
+      "key": "p"
+    },
+    {
+      "label": "B 柵",
+      "key": "b"
+    },
+    {
+      "label": "O 前哨",
+      "key": "o"
+    }
+  ],
+  "help": "十字で移動（未採掘のマスへ進むと掘る）。「走る」を入れて移動すると、固めた坑道から固めた坑道へ1tickに2マス。何も押さないと休む。【049の雨と塔の樋】夜ごとに北（上2本）・真ん中・南（下2本）のうち2つの帯に雨が降ることがある（雨の夜は6割）。昼の予報は確率つき: 盤面の下の大きな字と盤面の左端の雲に「今夜 雨なら 北73%・真ん中87%・南40%」（2つの帯に降るので合計200%、はずれる夜もある）。雨の帯の塔は夜の間、積める高さの上限が3に下がり、日暮れに上限を超えていれば梁の高さまで崩れる。拠点の塔の隣で「樋 Y」を押すと、その塔の足元に樋（雨どい）を据える（今夜の雨が降り出す日暮れの60秒前まで、¥20）。今夜その帯に雨が降れば、その塔の上限は3＋2（地盤の上限まで）＝梁の代わりの雨の支え。同じ拠点・同じ帯の樋は水を分け合う（+2・+1・+1、4つ目は据えられない）、もう1つの帯にも据えると¥30。ボタンは据えられる塔の隣にいる時だけ明るくなり、足す段と値段が出る。梁は拠点ごとに1組で、今夜の敵の帯の柵にするか雨の塔の支えにするか（樋で守れた塔の分、梁を柵に回せる）。観戦の rain は期待値で数えて樋を据える型、trough は見込みの一番強い帯だけに据える型、teven は帯ごとに1つずつ据える型、shift は今夜の敵の帯へ梁を架け替える型、pusher は遠征で深く稼ぐ型（塔を高くしないので樋を使わない）、bare は雨も樋も見ない対照。【手触り】歩きの補間・つるはしの振り・被弾の白フラッシュ・掘った破片・撃破の飛び散り・「+¥」・樋の打ち込みと水の筋・塔が崩れる土煙と画面の揺れ・雨粒・夜の明かり・日暮れと夜明けの帯の文字。",
+  "hud": [
+    "(s.phase === 'night' ? '夜　' + (s.rainZones.length ? '☂ 今夜の雨: ' + s.rainZones.map((z) => ['北', '真ん中', '南'][z]).join('と') : '今夜は晴れ') : (s.rainFalling.length ? '☂ 降り出した: ' + s.rainFalling.map((z) => ['北', '真ん中', '南'][z]).join('と') : s.rainOdds ? '今夜 雨なら 北' + Math.round(s.rainOdds[0] * 100) + '%・真ん中' + Math.round(s.rainOdds[1] * 100) + '%・南' + Math.round(s.rainOdds[2] * 100) + '%（雨の夜は' + Math.round(s.rainChance * 100) + '%）' : '予報なし'))",
+    "'塔の樋 今夜' + s.towerTroughs.length + '　' + s.towerTroughs.map((q) => ['北', '真', '南'][q.zone] + '+' + q.lift).join(' ') + (s.troughOpen ? '　締め切りまで' + Math.ceil(s.rainRoadIn / 10) + '秒' : '　締め切り') + '　守った段' + s.metrics.troughSavedSegs",
+    "'塔 ' + s.turrets.filter((t) => t.height > 0).map((t) => ['北', '北', '真', '南', '南'][t.y] + t.height + (t.trough ? '☂' : '')).join(' ') + '　雨で崩れた段' + s.metrics.rainLost",
+    "'¥' + s.player.money + '　HP ' + Math.round(s.player.hp) + '　揺れ ' + Math.round(s.player.tremor) + '　積荷 ¥' + Math.round(s.player.cargoValue)"
+  ]
+}
