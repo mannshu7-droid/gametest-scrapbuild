@@ -594,11 +594,13 @@ export const TUNE = {
   /** 049新規（048 v0.3.0 と同じ 0.5）: 同じ拠点・同じ帯の樋は水を分け合う（2・1・1・0） */
   troughDecay: 0.5,
   /** 049新規（048 v0.3.0 と同じ¥30）: その日、同じ拠点のもう1つの帯に樋があると、この帯の樋の値段（0 で troughCost のまま） */
-  troughSplitCost: 30,
+  troughSplitCost: 60,
   /** 047: 1日に据えられる樋の数（046 v0.2.0 と同じ3） */
   troughMax: 3,
-  /** 047: 樋1つの値段（046 と同じ¥20。お金から払う＝score から引かれる） */
-  troughCost: 20,
+  /** 047: 樋1つの値段（046 と同じ¥20。お金から払う＝score から引かれる）。
+   *  049 v0.2.0: ¥50（v1 の¥20 は守る段より安く「折れる塔には全部」が正解で予報が読まれなかった。30シード選別で ¥40・¥50・¥60 から、
+   *  確率つき−見えない が rain・trough で正の¥50。見えない時の見込み40%では期待値が値段を下回り、確率つきの強い帯だけ超える）。`--preset 049v1` で¥20・¥30 */
+  troughCost: 50,
   /** 047: 樋1つで濡れる壁の数（まわり2マス以内の掘れる壁を、坑道の先から順に最大N個。046 と同じ3） */
   wetPerTunnel: 3,
   /** 047: 樋を据えられる一番近い列（ホームから。拠点圏の中は据えられない） */
@@ -640,6 +642,13 @@ export const PRESET_045: Partial<typeof TUNE> = {
 export const PRESET_047: Partial<typeof TUNE> = {
   troughMode: 1,
   weather: 1,
+  troughCost: 20,
+  troughSplitCost: 30,
+};
+/** 049 2回目: `--preset 049v1`（049 v0.1.0 と同じ規則＝樋¥20・2帯目¥30） */
+export const PRESET_049V1: Partial<typeof TUNE> = {
+  troughCost: 20,
+  troughSplitCost: 30,
 };
 /** 047 3回目: `--preset 047v2`（047 v0.2.0 と同じ規則＝雨の確率 0.75） */
 export const PRESET_047V2: Partial<typeof TUNE> = {
