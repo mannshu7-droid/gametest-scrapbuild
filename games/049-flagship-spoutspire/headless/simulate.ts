@@ -939,9 +939,10 @@ function towerTroughPick(s: GameState, strategy: Strategy, base: { x: number; ra
     .map((t) => {
       const sv = troughSaves(s, t, t.troughNext!.lift);
       const pr = rainProb(s, zoneOf(t.y));
-      // 049 v0.3.0: 当たれば射程 +range（守る段が無い塔でも得がある）。1段の射程の値打ちは RANGE_VALUE（`--rangeValue`）
+      // 049 v0.3.0: 当たれば射程 +range。1段の射程の値打ちは RANGE_VALUE（`--rangeValue`）。
+      // 選別1回目: 守る段の無い塔にも据えると trough・teven が1ラン10〜25個据えて直接の得が消えたので、守る段のある塔だけ（射程は当たりの上乗せ）
       const rv = range > 0 ? range * RANGE_VALUE : 0;
-      return { t, zone: zoneOf(t.y), segs: sv.segs, ev: pr * (sv.value * SEG_VALUE + rv) - t.troughNext!.cost, pr, gain: sv.segs + (rv > 0 ? 0.5 : 0) };
+      return { t, zone: zoneOf(t.y), segs: sv.segs, ev: pr * (sv.value * SEG_VALUE + rv) - t.troughNext!.cost, pr, gain: sv.segs };
     })
     .filter((c) => c.gain > 0);
   if (!cands.length) return null;
