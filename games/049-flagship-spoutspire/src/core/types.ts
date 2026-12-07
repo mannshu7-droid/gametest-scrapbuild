@@ -807,7 +807,7 @@ export interface GameState {
   rainChance: number;
   /** 049: 今夜の塔の樋（塔の id・拠点のx・帯・足す段・払った額）と規則 */
   towerTroughs: { id: number; baseX: number; zone: number; lift: number; cost: number }[];
-  towerTroughRules: { lift: number; decay: number; splitCost: number };
+  towerTroughRules: { lift: number; decay: number; splitCost: number; range?: number };
   /** 047: 昨夜雨が降った帯（今日は濡れた帯＝揺れがたまりやすい） */
   wetZones: number[];
   /** 拠点ごとの今夜の脅威予告（014新規）。昼フェーズ中のみ算出、夜フェーズ中は空配列（予告は解決済み） */

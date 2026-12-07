@@ -908,6 +908,8 @@ type BetStyle = 'ev' | 'strong' | 'even';
 let BET_STYLE: BetStyle | null = null;
 /** 049: 守れる段1つの値打ち＝積み直しの値段×SEG_VALUE（積み直す昼の時間と、その夜の射程の分を上乗せ）。`--segValue` */
 let SEG_VALUE = 1.5;
+/** 049 v0.3.0: 当たった樋の射程1つの値打ち（ボットの見積もり、¥）。`--rangeValue` */
+let RANGE_VALUE = 60;
 function betStyleOf(strategy: Strategy): BetStyle {
   if (BET_STYLE) return BET_STYLE;
   return strategy === 'trough' ? 'strong' : strategy === 'teven' ? 'even' : 'ev';
@@ -932,13 +934,16 @@ function towerTroughPick(s: GameState, strategy: Strategy, base: { x: number; ra
   const towers = turretsAtBaseOf(s, base).filter((t) => t.height > 0 && t.troughNext && t.troughNext.why === null && t.troughNext.lift > 0);
   if (!towers.length) return null;
   const style = betStyleOf(strategy);
+  const range = s.towerTroughRules?.range ?? 0;
   const cands = towers
     .map((t) => {
       const sv = troughSaves(s, t, t.troughNext!.lift);
       const pr = rainProb(s, zoneOf(t.y));
-      return { t, zone: zoneOf(t.y), segs: sv.segs, ev: pr * sv.value * SEG_VALUE - t.troughNext!.cost, pr };
+      // 049 v0.3.0: 当たれば射程 +range（守る段が無い塔でも得がある）。1段の射程の値打ちは RANGE_VALUE（`--rangeValue`）
+      const rv = range > 0 ? range * RANGE_VALUE : 0;
+      return { t, zone: zoneOf(t.y), segs: sv.segs, ev: pr * (sv.value * SEG_VALUE + rv) - t.troughNext!.cost, pr, gain: sv.segs + (rv > 0 ? 0.5 : 0) };
     })
-    .filter((c) => c.segs > 0);
+    .filter((c) => c.gain > 0);
   if (!cands.length) return null;
   if (style === 'ev') {
     const best = cands.sort((a, b) => b.ev - a.ev || a.t.id - b.t.id)[0];
@@ -948,12 +953,12 @@ function towerTroughPick(s: GameState, strategy: Strategy, base: { x: number; ra
     let bz = 0;
     for (let z = 1; z < 3; z++) if (rainProb(s, z) > rainProb(s, bz) + 1e-9) bz = z;
     if (rainProb(s, bz) <= 0) return null;
-    const c = cands.filter((q) => q.zone === bz).sort((a, b) => b.segs - a.segs || a.t.id - b.t.id)[0];
+    const c = cands.filter((q) => q.zone === bz).sort((a, b) => b.gain - a.gain || (range > 0 ? b.t.height - a.t.height : 0) || a.t.id - b.t.id)[0];
     return c ? c.t : null;
   }
   // even: その帯にまだ今日の樋が無い帯の、守れる段の一番多い塔
   const placed = new Set((s.towerTroughs ?? []).filter((q) => q.baseX === base.x).map((q) => q.zone));
-  const c = cands.filter((q) => !placed.has(q.zone)).sort((a, b) => b.segs - a.segs || a.t.id - b.t.id)[0];
+  const c = cands.filter((q) => !placed.has(q.zone)).sort((a, b) => b.gain - a.gain || (range > 0 ? b.t.height - a.t.height : 0) || a.t.id - b.t.id)[0];
   return c ? c.t : null;
 }
 function nextTowerJob(s: GameState, plan: TowerPlan, base: { x: number; radius: number }): { kind: 'raise' | 'beam' | 'unbeam'; t: Turret; partnerId?: number } | null {
@@ -2223,7 +2228,8 @@ function runOne(seed: number, strategy: string, maxTicks: number): RunResult {
 }
 
 /** 049: 一括実行（headless/run049.ts）から塔の樋のボットの設定を変える */
-export function setBot049(o: { noTrough?: boolean; betStyle?: BetStyle | null; segValue?: number }): void {
+export function setBot049(o: { noTrough?: boolean; betStyle?: BetStyle | null; segValue?: number; rangeValue?: number }): void {
+  if (o.rangeValue !== undefined) RANGE_VALUE = o.rangeValue;
   if (o.noTrough !== undefined) TROUGH_BOT = !o.noTrough;
   if (o.betStyle !== undefined) BET_STYLE = o.betStyle;
   if (o.segValue !== undefined) SEG_VALUE = o.segValue;
@@ -2300,6 +2306,7 @@ RAIN_READ = !args.includes('--noRainRead');
   BET_STYLE = (bs as BetStyle | undefined) ?? null;
 }
 SEG_VALUE = Number(argVal('segValue') ?? SEG_VALUE);
+RANGE_VALUE = Number(argVal('rangeValue') ?? RANGE_VALUE);
 TROUGH_BOT = !args.includes('--noTrough');
 {
   const hb = argVal('hiddenBet') ?? 'split';

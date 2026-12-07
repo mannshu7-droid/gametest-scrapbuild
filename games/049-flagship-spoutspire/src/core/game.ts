@@ -593,6 +593,9 @@ export const TUNE = {
   towerTroughLift: 2,
   /** 049新規（048 v0.3.0 と同じ 0.5）: 同じ拠点・同じ帯の樋は水を分け合う（2・1・1・0） */
   troughDecay: 0.5,
+  /** 049 v0.3.0新規: 今夜その塔の帯に雨が降り、塔に樋が据えてあれば（当たり）、その夜の塔の射程に足す（0＝なし＝v0.2.0）。
+   *  守る段が無い塔でも当たれば得がある＝当たりと外れの差（賭け金）を広げる */
+  troughRange: 0,
   /** 049新規（048 v0.3.0 と同じ¥30）: その日、同じ拠点のもう1つの帯に樋があると、この帯の樋の値段（0 で troughCost のまま） */
   troughSplitCost: 60,
   /** 047: 1日に据えられる樋の数（046 v0.2.0 と同じ3） */
@@ -3271,7 +3274,13 @@ export class Game {
     return best;
   }
   private turretRange(t: Turret): number {
-    return TURRET_RANGE + Math.floor(t.height / TOWER_RANGE_STEP);
+    return TURRET_RANGE + Math.floor(t.height / TOWER_RANGE_STEP) + this.troughRangeOf(t);
+  }
+  /** 049 v0.3.0: 当たった樋の射程（今夜の雨の帯の塔に樋があれば troughRange） */
+  troughRangeOf(t: { id: number; y: number }): number {
+    if (TUNE.troughRange <= 0 || this.phase !== 'night' || this.towerTroughs.length === 0) return 0;
+    if (!this.towerTroughs.some((q) => q.id === t.id)) return 0;
+    return this.rainTonight().includes(rainZoneOfLane(t.y)) ? TUNE.troughRange : 0;
   }
   private raiseCostOf(t: Turret): number {
     return RAISE_BASE_COST + RAISE_COST_PER_LEVEL * t.height;
@@ -5370,7 +5379,7 @@ export class Game {
       rainOdds: odds,
       rainChance: TUNE.weather > 0 ? TUNE.rainChance : 0,
       towerTroughs: this.towerTroughList(),
-      towerTroughRules: { lift: TUNE.towerTroughLift, decay: TUNE.troughDecay, splitCost: TUNE.troughSplitCost },
+      towerTroughRules: { lift: TUNE.towerTroughLift, decay: TUNE.troughDecay, splitCost: TUNE.troughSplitCost, range: TUNE.troughRange },
       wetZones: this.wetZones(),
       lureRaidCount: this.lureRaidCount(),
       outposts: this.outposts.map((o) => o.x),

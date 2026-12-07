@@ -16,7 +16,7 @@ for (const kv of (val('tune') ?? '').split(',').filter(Boolean)) {
   if (!(k in TUNE)) throw new Error(`unknown tune key: ${k}`);
   (TUNE as unknown as Record<string, number>)[k] = Number(v);
 }
-setBot049({ noTrough: args.includes('--noTrough'), betStyle: (val('betStyle') as 'ev' | 'strong' | 'even' | undefined) ?? null, segValue: val('segValue') ? Number(val('segValue')) : undefined });
+setBot049({ noTrough: args.includes('--noTrough'), betStyle: (val('betStyle') as 'ev' | 'strong' | 'even' | undefined) ?? null, segValue: val('segValue') ? Number(val('segValue')) : undefined, rangeValue: val('rangeValue') ? Number(val('rangeValue')) : undefined });
 const seeds = (val('seeds') ?? '1').split(',').flatMap((part) => {
   const m = part.match(/^(\d+)\.\.(\d+)$/);
   if (!m) return [Number(part)];

@@ -21,7 +21,7 @@
       "label": "樋 Y",
       "key": "y",
       "when": "s.troughWhyNot === null",
-      "text": "s.troughWhyNot === null ? (() => { const t = s.turrets.find((q) => q.troughNext && q.troughNext.why === null && Math.abs(q.x - s.player.x) + Math.abs(q.y - s.player.y) === 1); return t ? '樋 Y +' + t.troughNext.lift + ' ¥' + t.troughNext.cost : '樋 Y'; })() : '樋 Y'"
+      "text": "s.troughWhyNot === null ? (() => { const t = s.turrets.find((q) => q.troughNext && q.troughNext.why === null && Math.abs(q.x - s.player.x) + Math.abs(q.y - s.player.y) === 1); if (!t) return '樋 Y'; const z = t.y <= 1 ? 0 : t.y === 2 ? 1 : 2; const pr = s.rainOdds ? ' ' + Math.round(s.rainOdds[z] * 100) + '%' : ''; return '樋 Y +' + t.troughNext.lift + ' ¥' + t.troughNext.cost + pr; })() : '樋 Y'"
     },
     {
       "label": "走る",
