@@ -840,10 +840,12 @@ export class Renderer {
         ctx.save();
         ctx.font = 'bold 11px sans-serif';
         const lw = ctx.measureText(label).width + 6;
+        // 049 final（v3 の持ち越し）: 画面の左端・右端の塔でも札が切れないよう、盤面の内側へ寄せる
+        const lx = Math.min(Math.max(sx - 2, 2), VIEW_W * TILE_PX - lw - 2);
         ctx.fillStyle = 'rgba(10,30,50,0.8)';
-        ctx.fillRect(sx - 2, sy + TILE_PX - 14, lw, 13);
+        ctx.fillRect(lx, sy + TILE_PX - 14, lw, 13);
         ctx.fillStyle = rangeOn ? '#ffe680' : '#8fe8ff';
-        ctx.fillText(label, sx + 1, sy + TILE_PX - 4);
+        ctx.fillText(label, lx + 3, sy + TILE_PX - 4);
         ctx.restore();
         if (rangeOn) {
           // 当たった塔の射程の輪（伸びた分）を淡い金色で
