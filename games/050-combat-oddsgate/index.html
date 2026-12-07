@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Oddsgate (050)</title>
+    <style>
+      body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #444; max-width: 100%; }
+      .help { max-width: 840px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>オッズゲート（050-combat-oddsgate）</b>: 10夜、拠点を守る。昼のあいだ盤面の上と道の入口の雲に「今夜の本隊がどの道から来るか」の見込み（%）が出る。
+      確率つき＝「70%」と出た道から来るのは、そう出た夜の70%（はずれる夜がある）。<br />
+      WASD/矢印: 歩く ｜ Space/J: 薙ぎ払い（手の届く敵をまとめて斬る） ｜ F/E: 門（道の柵の位置、点線の枠）のそばで柵を1枚足す ｜ R: やり直し（終わった後）<br />
+      柵: 本隊は柵の前で止まって柵を叩く（叩くたびに棘で傷つく）。柵の前に溜まった群れは薙ぎ払いでまとめて斬れる。
+      同じ門に重ねるほど1枚の耐久が減る（+20・+12・+7・+4）。その日最初に柵を張った道は ¥10、ほかの道は ¥20（2本目の道）。柵は一夜で燃え尽きる。
+      柵の無い道から来た本隊は拠点まで駆け込み、拠点の耐久を削る（耐久が尽きた後は蓄えを荒らす）。点＝お金＋拠点の耐久×5。<br />
+      ?forecast=hidden で予報なし、?forecast=sure で確かな予報、?fence=0 で柵なしの対照、?seed=N
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
