@@ -10,6 +10,7 @@ import { mulberry32, randInt, type Rng } from './rng';
 import type { Action, Dir, EnemyKind, EnemyState, FenceNext, FenceState, GameEvent, GameState, LaneId, Metrics, PlayerState } from './types';
 
 /** 調整値（すべて --tune k=v で上書きできる） */
+export type Tune = typeof TUNE;
 export const TUNE = {
   /** 予報の見せ方 1＝確かな（来る道だけ100%）・2＝見えない・3＝確率つき（既定） */
   forecastMode: 3,
@@ -66,8 +67,28 @@ export const TUNE = {
   bruteFence: 4,
   bruteRate: 10,
   bruteHitPlayer: 3,
+  /** v2: 本隊の大きさも予報に出す（1 で 夜ごとに sizeLo〜sizeHi 倍の5段、0 で常に1倍＝v0.1.0） */
+  sizeOn: 1,
+  sizeLo: 0.6,
+  sizeHi: 1.6,
+  /** v2: 本隊の一部が分隊として別の道から来る割合（0＝v0.1.0。分隊の道はほかの2本の見込みの比で選ぶ） */
+  detachFrac: 0.4,
+  /** v2: 分隊が湧く時刻の遅れ（tick、本隊の先頭から）と、分隊の雑兵の速さの倍率 */
+  detachDelay: 60,
+  detachSpeed: 1,
 };
-export type Tune = typeof TUNE;
+
+/** 版ごとの規則（--preset / ?preset=）。050v1 で v0.1.0 と同じランになる */
+export const PRESETS: Record<string, Partial<Tune>> = {
+  '050v1': { sizeOn: 0, detachFrac: 0, detachDelay: 0 },
+};
+
+export function applyPreset(name: string | null | undefined): void {
+  if (!name) return;
+  const p = PRESETS[name];
+  if (!p) throw new Error(`unknown preset: ${name}`);
+  Object.assign(TUNE, p);
+}
 
 export const W = 21;
 export const H = 15;
@@ -97,7 +118,7 @@ interface SpawnPlan {
 }
 
 /** 夜ごとの予報（%）と本隊の道。プレイヤーの手に関係しない乱数だけで決める（条件どうしで同じ夜に同じ道） */
-export function nightForecast(seed: number, night: number): { probs: number[]; lane: LaneId } {
+export function nightForecast(seed: number, night: number): { probs: number[]; lane: LaneId; size: number; detach: LaneId } {
   const r: Rng = mulberry32((seed * 7919 + night * 104729) ^ 0x5bd1e995);
   const fav = randInt(r, 3);
   const pf = [50, 60, 70, 80][randInt(r, 4)];
@@ -110,7 +131,15 @@ export function nightForecast(seed: number, night: number): { probs: number[]; l
   probs[(fav + 2) % 3] = o2;
   const u = r() * 100;
   const lane = (u < probs[0] ? 0 : u < probs[0] + probs[1] ? 1 : 2) as LaneId;
-  return { probs, lane };
+  // v2: ここから下の乱数は本隊の道の後に引く（v0.1.0 と同じ道・同じ%のまま）
+  const steps = 5;
+  const k = randInt(r, steps);
+  const size = TUNE.sizeOn ? Math.round((TUNE.sizeLo + ((TUNE.sizeHi - TUNE.sizeLo) * k) / (steps - 1)) * 100) / 100 : 1;
+  const a = ((lane + 1) % 3) as LaneId;
+  const b = ((lane + 2) % 3) as LaneId;
+  const pa = probs[a] / Math.max(1, probs[a] + probs[b]);
+  const detach = r() < pa ? a : b;
+  return { probs, lane, size, detach };
 }
 
 export class Game {
@@ -127,6 +156,8 @@ export class Game {
   /** 今日最初に柵を張った道 */
   firstLane: LaneId | null = null;
   raidLane: LaneId | null = null;
+  /** 今夜の本隊の道（湧く前から。state には湧いてから raidLane で出す） */
+  private planLane: LaneId | null = null;
   over = false;
   events: GameEvent[] = [];
   private nextId = 1;
@@ -277,15 +308,30 @@ export class Game {
   private makePlan(): void {
     const n = this.night;
     const r = mulberry32((this.seed * 2654435761 + n * 40503) >>> 0);
-    const raid = nightForecast(this.seed, n).lane;
+    const nf = nightForecast(this.seed, n);
+    const raid = nf.lane;
+    this.planLane = raid;
     this.plan = [];
-    const g = Math.floor(TUNE.raidBase + TUNE.raidGrow * n);
-    const b = Math.floor(n / TUNE.bruteEvery);
+    const g = Math.floor((TUNE.raidBase + TUNE.raidGrow * n) * nf.size);
+    const b = Math.floor((n / TUNE.bruteEvery) * nf.size);
     let t = TUNE.raidStart;
     const kinds: EnemyKind[] = [];
     for (let i = 0; i < g; i++) kinds.push('grunt');
     // 重兵は群れの後ろ半分に混ぜる
     for (let i = 0; i < b; i++) kinds.splice(Math.floor(kinds.length * (0.5 + 0.5 * ((i + 1) / (b + 1)))), 0, 'brute');
+    // v2: 分隊（群れの後ろから detachFrac の割合の雑兵を、別の道へ同じ時刻に）
+    const nDetach = Math.round(g * TUNE.detachFrac);
+    let detached = 0;
+    for (let i = kinds.length - 1; i >= 0 && detached < nDetach; i--) {
+      if (kinds[i] !== 'grunt') continue;
+      kinds.splice(i, 1);
+      detached++;
+    }
+    let td = TUNE.raidStart + TUNE.detachDelay;
+    for (let i = 0; i < detached; i++) {
+      this.plan.push({ t: td, lane: nf.detach, kind: 'grunt', raid: true });
+      td += TUNE.raidGap * 2;
+    }
     for (const k of kinds) {
       this.plan.push({ t, lane: raid, kind: k, raid: true });
       t += TUNE.raidGap;
@@ -293,6 +339,7 @@ export class Game {
     const side = 1 + Math.floor(n / TUNE.sideEvery);
     for (let l = 0; l < 3; l++) {
       if (l === raid) continue;
+      if (detached > 0 && l === nf.detach) continue;
       for (let i = 0; i < side; i++) this.plan.push({ t: 40 + randInt(r, 140), lane: l as LaneId, kind: 'grunt', raid: false });
     }
     this.plan.sort((a, c) => a.t - c.t || a.lane - c.lane);
@@ -307,14 +354,14 @@ export class Game {
       const e: EnemyState = { id: this.nextId++, kind: s.kind, lane: s.lane, d: SPAWN_D, x: 0, y: 0, hp, maxHp: hp, blocked: false, raid: s.raid };
       this.place(e);
       this.enemies.push(e);
-      if (s.raid && this.raidLane === null) this.raidLane = s.lane;
+      if (s.raid && this.raidLane === null && s.lane === this.planLane) this.raidLane = s.lane;
       this.events.push({ k: 'spawn', lane: s.lane, raid: s.raid });
     }
     // 歩く・柵で止まる・拠点に着く
     const atFence: EnemyState[][] = [[], [], []];
     for (const e of [...this.enemies]) {
       const f = this.fences[e.lane];
-      const speed = e.kind === 'brute' ? TUNE.bruteSpeed : TUNE.gruntSpeed;
+      const speed = e.kind === 'brute' ? TUNE.bruteSpeed : TUNE.gruntSpeed * (e.raid && e.lane !== this.planLane ? TUNE.detachSpeed : 1);
       const fenceUp = f.hp > 0;
       let nd = e.d - speed;
       e.blocked = false;
@@ -457,6 +504,8 @@ export class Game {
       fenceNext: [0, 1, 2].map((l) => this.fenceNext(l as LaneId)),
       forecast: this.forecastFor(this.night),
       forecastMode: TUNE.forecastMode === 1 ? 'sure' : TUNE.forecastMode === 2 ? 'hidden' : 'odds',
+      raidSize: TUNE.forecastMode === 2 ? null : nightForecast(this.seed, this.night).size,
+      detachFrac: TUNE.detachFrac,
       raidLane: this.raidLane,
       gates: [0, 1, 2].map(gateOf),
       spawns: [0, 1, 2].map(spawnOf),

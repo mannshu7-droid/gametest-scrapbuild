@@ -38,6 +38,8 @@ export class Renderer {
   private wasted: { lane: number; spent: number; t0: number }[] = [];
   private duskFences: { layers: number; spent: number }[] = [];
   private raidSeen: LaneId | null = null;
+  /** v2: 今夜の分隊の道（湧いてから） */
+  private detachSeen: LaneId | null = null;
   private refused: { text: string; t0: number } | null = null;
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -120,11 +122,19 @@ export class Renderer {
           const p = e.prob === null ? '予報なし' : `予報 ${e.prob}%`;
           this.banner = { text: `第${s.night}夜`, sub: `本隊は日が暮れると湧く（${p}）`, color: '#ffcf6a', t0: now };
           this.raidSeen = null;
+          this.detachSeen = null;
           this.duskFences = s.fences.map((f) => ({ layers: f.layers, spent: f.spent }));
           break;
         }
         case 'spawn':
-          if (e.raid && this.raidSeen === null) {
+          if (e.raid && s.raidLane !== null && e.lane !== s.raidLane && this.detachSeen === null) {
+            // v2: 分隊（本隊の一部が別の道から）
+            this.detachSeen = e.lane;
+            const g = s.gates[e.lane];
+            const fenced = s.fences[e.lane].layers > 0;
+            this.floats.add(px(g.x), py(g.y) - 30, `分隊が${LANE_NAMES[e.lane]}から!${fenced ? '' : ' 柵なし'}`, fenced ? '#ffd36b' : '#ff8a5a', 16, 1.6);
+          }
+          if (e.raid && e.lane === s.raidLane && this.raidSeen === null) {
             this.raidSeen = e.lane;
             const fc = s.forecast;
             const p = fc ? `予報 ${fc[e.lane]}%` : '予報なし';
@@ -138,7 +148,7 @@ export class Renderer {
           this.banner = { text: '夜明け', sub, color: e.leaked > 0 ? '#ffae8a' : '#9ff0a8', t0: now };
           // 外れた柵（本隊が来なかった道）は灰色に割れた¥の札で残す
           this.duskFences.forEach((f, l) => {
-            if (f.layers > 0 && l !== this.raidSeen) this.wasted.push({ lane: l, spent: f.spent, t0: now });
+            if (f.layers > 0 && l !== this.raidSeen && l !== this.detachSeen) this.wasted.push({ lane: l, spent: f.spent, t0: now });
           });
           break;
         }
@@ -154,6 +164,7 @@ export class Renderer {
     this.banner = null;
     this.duskFences = [];
     this.raidSeen = null;
+    this.detachSeen = null;
   }
 
   draw(s: GameState, now: number, dt = 1 / 60): void {
@@ -281,17 +292,18 @@ export class Renderer {
       const fc = s.forecast;
       const p = fc ? fc[l] : null;
       const raidNow = s.phase === 'night' && s.raidLane === l;
-      if (s.phase === 'night' && s.raidLane !== null && !raidNow) return;
+      const detNow = s.phase === 'night' && this.detachSeen === l;
+      if (s.phase === 'night' && s.raidLane !== null && !raidNow && !detNow) return;
       const cx = X(sp.x) + TILE / 2 + (l === 1 ? -TILE * 1.2 : TILE * 1.9);
       const cy = Y(sp.y) + TILE / 2 + (l === 0 ? TILE * 0.9 : l === 2 ? -TILE * 0.9 : -TILE * 1.6);
       const r = p === null ? 18 : 14 + 22 * Math.sqrt(p / 100);
-      cloud(c, cx, cy + Math.sin(now / 700 + l) * 2, r, raidNow ? '#a83a3a' : p !== null && p >= 50 ? '#5a6a8a' : '#4a5468');
+      cloud(c, cx, cy + Math.sin(now / 700 + l) * 2, r, raidNow ? '#a83a3a' : detNow ? '#a8683a' : p !== null && p >= 50 ? '#5a6a8a' : '#4a5468');
       c.save();
       c.textAlign = 'center';
       c.textBaseline = 'middle';
       c.fillStyle = raidNow ? '#ffd0c0' : '#fff';
       c.font = `bold ${Math.round(12 + r * 0.55)}px sans-serif`;
-      c.fillText(raidNow ? '来た!' : p === null ? '?' : `${p}%`, cx, cy + 1);
+      c.fillText(raidNow ? '来た!' : detNow ? '分隊' : p === null ? '?' : `${p}%`, cx, cy + 1);
       c.font = 'bold 11px sans-serif';
       c.fillStyle = LANE_COL[l];
       c.fillText(LANE_NAMES[l], cx, cy - r * 0.62 - 8);
@@ -299,6 +311,7 @@ export class Renderer {
     });
     // ── 敵
     const keys: number[] = [];
+    const eyes: { x: number; y: number; raid: boolean }[] = [];
     const ents = s.enemies.slice().sort((a, b) => a.y - b.y);
     for (const e of ents) {
       keys.push(e.id);
@@ -306,12 +319,23 @@ export class Renderer {
       const cx = it.x * TILE + TILE / 2 + (e.blocked ? hash01(e.id, 1) * 10 - 5 : 0);
       const cy = HUD_H + it.y * TILE + TILE / 2 + (e.blocked ? hash01(e.id, 2) * 10 - 5 : 0);
       const brute = e.kind === 'brute';
-      const size = brute ? TILE * 1.05 : TILE * 0.78;
+      // v2: 本隊は大きく黄緑・赤い旗、分隊は橙の旗、小勢は小さく灰青（夜に草地へ沈まないよう明るい縁）
+      const main = e.raid && e.lane === s.raidLane;
+      const size = brute ? TILE * 1.05 : e.raid ? TILE * 0.8 : TILE * 0.62;
       drawShadow(c, cx, cy + size * 0.42, size * 0.7);
       const face = e.lane === 1 ? -1 : 1;
       const lunge = e.blocked ? Math.max(0, Math.sin(now / 90 + e.id)) : 0;
-      drawEnemy(c, cx, cy, size, brute ? 'brute' : 'grunt', brute ? '#8a3a3a' : e.raid ? '#6a8a3a' : '#5a7a6a', face, { bob: e.blocked ? 0 : (now / 400 + e.id * 0.37) % 1, lunge, flash: this.flash.level(`e${e.id}`, now) });
+      c.save();
+      c.strokeStyle = e.raid ? (main ? 'rgba(255,120,90,0.55)' : 'rgba(255,180,90,0.55)') : 'rgba(190,210,230,0.4)';
+      c.lineWidth = 2;
+      c.beginPath();
+      c.ellipse(cx, cy + size * 0.42, size * 0.42, size * 0.16, 0, 0, Math.PI * 2);
+      c.stroke();
+      c.restore();
+      drawEnemy(c, cx, cy, size, brute ? 'brute' : 'grunt', brute ? '#8a3a3a' : e.raid ? '#7ea83a' : '#6a7a8e', face, { bob: e.blocked ? 0 : (now / 400 + e.id * 0.37) % 1, lunge, flash: this.flash.level(`e${e.id}`, now) });
+      if (e.raid && (e.id % 4 === 0 || brute)) raidFlag(c, cx - face * size * 0.32, cy - size * 0.45, main ? '#d8402a' : '#e08a2a', now + e.id * 97);
       if (e.hp < e.maxHp) bar(c, cx - 12, cy - size * 0.62, 24, 4, e.hp / e.maxHp, '#e05a4a');
+      eyes.push({ x: cx, y: cy - size * 0.12, raid: e.raid });
     }
     this.interp.keep([...keys, 'p']);
     // ── 自分
@@ -330,6 +354,17 @@ export class Renderer {
       tag(c, pcx, pcy - 26, `起き上がるまで ${Math.ceil(p.down / 10)}秒`, '#ffb0b0', 'rgba(0,0,0,0.7)', 12);
     } else {
       drawShadow(c, pcx, pcy + TILE * 0.42, TILE * 0.6);
+      if (p.hp <= 3) {
+        // v2: 退くべき時（HP3以下）は自分の縁が赤く脈打つ
+        const k = 0.5 + 0.5 * Math.sin(now / 110);
+        c.save();
+        c.strokeStyle = `rgba(255,60,50,${0.45 + 0.45 * k})`;
+        c.lineWidth = 3 + 2 * k;
+        c.beginPath();
+        c.arc(pcx, pcy, TILE * (0.55 + 0.08 * k), 0, Math.PI * 2);
+        c.stroke();
+        c.restore();
+      }
       if (swingK < 1) {
         // 薙ぎ払いの弧（手の届く範囲）
         c.save();
@@ -373,6 +408,16 @@ export class Renderer {
       spots.push({ x: X(sp.x) + TILE / 2, y: Y(sp.y) + TILE / 2, r: TILE * 1.6, power: 0.7, flicker: 0.3 });
     }
     this.light.draw(c, 0, HUD_H, W, s.h * TILE, dk, '#0a0c22', spots.map((q) => ({ ...q, y: q.y - HUD_H })), now);
+    // v2: 暗い時は敵の目が光る（本隊は赤、小勢は薄い黄）。草地に沈まないように
+    if (dk > 0.15) {
+      c.save();
+      for (const e of eyes) {
+        c.fillStyle = e.raid ? `rgba(255,70,50,${dk})` : `rgba(255,230,150,${dk * 0.8})`;
+        c.fillRect(e.x - 5, e.y - 1, 3, 3);
+        c.fillRect(e.x + 2, e.y - 1, 3, 3);
+      }
+      c.restore();
+    }
     // 被弾で画面の縁が赤く
     const hurt = clamp01(1 - (now - this.hurtAt) / 350);
     if (hurt > 0) {
@@ -413,11 +458,32 @@ export class Renderer {
     c.fillText(`拠点 ${s.baseHp}/${s.baseMax}`, 150, 44);
     c.fillStyle = '#9aa4b4';
     c.fillText(`点 ${s.metrics.score}`, 150, 60);
+    // v2: 自分の HP を大きく（HP3以下は赤く脈打つ）
+    {
+      const p = s.player;
+      const low = p.hp <= 3;
+      const k = low ? 0.5 + 0.5 * Math.sin(now / 110) : 0;
+      c.font = 'bold 15px sans-serif';
+      c.fillStyle = low ? `rgb(255,${Math.round(90 + 80 * k)},${Math.round(80 + 60 * k)})` : '#9ff0a8';
+      c.fillText(p.down > 0 ? '倒れた' : `HP ${p.hp}`, 214, 20);
+      bar(c, 214, 28, 44, 6, p.hp / p.maxHp, low ? '#ff5a4a' : '#6fd36f');
+    }
     // 予報の行（大きな字）
     const fc = s.forecast;
     c.font = 'bold 13px sans-serif';
     c.fillStyle = '#cfd6e0';
     c.fillText(s.phase === 'day' ? '今夜の本隊の見込み' : '今夜の予報', 270, 14);
+    if (s.raidSize !== null && s.raidSize !== 1) {
+      // v2: 本隊の大きさの予報
+      const big = s.raidSize > 1;
+      const txt = `本隊 ${big ? '大群' : '少なめ'} ×${s.raidSize}`;
+      c.font = `bold ${big ? 15 : 13}px sans-serif`;
+      const w = c.measureText(txt).width + 12;
+      c.fillStyle = big ? `rgba(200,60,40,${0.55 + 0.25 * Math.sin(now / 250)})` : 'rgba(60,110,80,0.6)';
+      c.fillRect(398, 4, w, 18);
+      c.fillStyle = '#fff';
+      c.fillText(txt, 404, 14);
+    }
     for (let l = 0; l < 3; l++) {
       const x = 270 + l * 108;
       const p = fc ? fc[l] : null;
@@ -454,7 +520,6 @@ export class Renderer {
       c.fillStyle = '#9aa4b4';
       c.fillText(`撃破 ${s.metrics.kills}`, 600, 46);
     }
-    void now;
   }
 
   private drawBanner(now: number): void {
@@ -492,8 +557,9 @@ export class Renderer {
     c.fillRect(0, y0, W, LEG_H);
     const items: LegendItem[] = [
       { label: '自分', draw: (cc, x, y, z) => drawPlayer(cc, x + z / 2, y + z / 2, z, { tool: 'sword', body: '#3a7bd5' }) },
-      { label: '雑兵（本隊）', draw: (cc, x, y, z) => drawEnemy(cc, x + z / 2, y + z / 2, z * 0.9, 'grunt', '#6a8a3a') },
-      { label: '雑兵（小勢）', draw: (cc, x, y, z) => drawEnemy(cc, x + z / 2, y + z / 2, z * 0.9, 'grunt', '#5a7a6a') },
+      { label: '本隊（赤い旗）', draw: (cc, x, y, z) => { drawEnemy(cc, x + z / 2, y + z / 2, z * 0.9, 'grunt', '#7ea83a'); raidFlag(cc, x + 3, y + z * 0.4, '#d8402a', 0); } },
+      { label: '分隊（橙の旗）', draw: (cc, x, y, z) => { drawEnemy(cc, x + z / 2, y + z / 2, z * 0.9, 'grunt', '#7ea83a'); raidFlag(cc, x + 3, y + z * 0.4, '#e08a2a', 0); } },
+      { label: '小勢', draw: (cc, x, y, z) => drawEnemy(cc, x + z / 2, y + z / 2, z * 0.7, 'grunt', '#6a7a8e') },
       { label: '重兵', draw: (cc, x, y, z) => drawEnemy(cc, x + z / 2, y + z / 2, z, 'brute', '#8a3a3a') },
       { label: '柵（門）', draw: (cc, x, y, z) => drawBarricade(cc, x, y, z) },
       { label: '拠点', draw: (cc, x, y, z) => drawHouse(cc, x + z / 2, y + z, z, '#3a78c8') },
@@ -566,5 +632,25 @@ function tag(c: CanvasRenderingContext2D, x: number, y: number, text: string, fg
   c.fillStyle = fg;
   c.textBaseline = 'middle';
   c.fillText(text, lx + 5, y);
+  c.restore();
+}
+
+/** v2: 本隊・分隊の旗（はためく小さな三角） */
+function raidFlag(c: CanvasRenderingContext2D, x: number, y: number, col: string, t: number): void {
+  const w = Math.sin(t / 160) * 2;
+  c.save();
+  c.strokeStyle = '#3a2a1a';
+  c.lineWidth = 1.5;
+  c.beginPath();
+  c.moveTo(x, y + 10);
+  c.lineTo(x, y - 10);
+  c.stroke();
+  c.fillStyle = col;
+  c.beginPath();
+  c.moveTo(x, y - 10);
+  c.lineTo(x + 10, y - 7 + w);
+  c.lineTo(x, y - 3);
+  c.closePath();
+  c.fill();
   c.restore();
 }

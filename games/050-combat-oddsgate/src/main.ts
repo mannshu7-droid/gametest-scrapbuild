@@ -1,4 +1,4 @@
-import { Game, TUNE } from './core/game';
+import { Game, TUNE, applyPreset } from './core/game';
 import { Renderer } from './render/renderer';
 import { Input } from './render/input';
 import { createAIP } from './aip';
@@ -8,6 +8,8 @@ const TICK_MS = 100; // 10 tps
 
 const params = new URLSearchParams(location.search);
 // ?forecast=odds（既定・確率つき）| hidden（予報なし）| sure（確かな予報）、?fence=0 で柵なしの対照、?tune=k=v,...
+// ?preset=050v1 で v0.1.0 の規則（分隊なし・大きさの予報なし・2本目¥20）
+applyPreset(params.get('preset'));
 const fm = params.get('forecast');
 if (fm === 'sure') TUNE.forecastMode = 1;
 else if (fm === 'hidden') TUNE.forecastMode = 2;
