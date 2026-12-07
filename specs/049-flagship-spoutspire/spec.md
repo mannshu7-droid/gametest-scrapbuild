@@ -186,3 +186,12 @@ v2 の改善点(1)(2)「賭け金を上げる（当たりと外れの差を広�
 - 見た目: 塔のゲージで樋で残る段を太く（7px）＋白い縁・凡例に「樋で残る段」・塔の左下に「+2☂」の札（当たった夜は「+2☂ 射程+1」と金色の点線の射程の輪）・HUD に「当たれば射程+1」・スマホのボタンの字に見込みの%（「樋 Y +2 ¥50 87%」）
 - ブラウザ（Playwright Chromium、単一HTML＋esbuild のボット）: rain seed2 4922・trough seed3 4570・teven seed7 4895 がヘッドレスと3/3一致、61fps、エラー0。当たった夜の「+2☂ 射程+1」の札が出ることを確かめた（画面の左端の塔では札が半分切れる＝次に直す）
 - `--preset 047` は 047 v0.3.0 の simulate と見出し行を除き一致（4型×3シード）
+
+## final（サイクル55・4回目、規則は無変更）
+
+- 新しい組 161〜480（13戦略×80シード×4組×確率つき＋樋を据える5型×見えない・`--noTrough`、7,360ラン・約83分）。結果は [finalレビュー](../../reviews/049-flagship-spoutspire-final.md)
+- 樋の直接の得（320シード）: teven +70±28（誤差の外）・rain +50±26・shift +43±27・weave +27±28・trough +25±25（5型とも正、3回目の 1〜160 の rain +118・trough +114 は組の運が大きかった）
+- 予報の値打ち（320シード）: 5型とも誤差の中（trough +22±27・rain +15±20・weave +16±22・shift +10±21・teven +6±12）。当たる割合は trough 0.39→0.50 と上がるが、樋1つの得が ¥15 前後
+- 平均 teven 4699・rain 4679・shift 4668・pusher 4659・trough 4654、全勝 0/4、bare 0
+- 描画だけ: 画面の端の塔の「+2☂ 射程+1」の札を盤面の内側へ、`Light.draw` で有限でない明かりを飛ばす（templates にも）
+- スマホ確認ページ: https://claude.ai/artifact/TvLiZmyugK4vqqBE7CvrcQ（`mobile/049-flagship-spoutspire.html`）
