@@ -63,6 +63,7 @@
 | 効き | 今夜その塔の帯に雨が降れば、その塔の雨の上限が `rainLimit`＋lift（地盤の上限まで）。帯に降らなければ空振り（払ったお金は戻らない） | `towerTroughLift 2` | — |
 | 水を分け合う | 同じ拠点・同じ帯の k 本目（0始まり）の lift＝floor(`towerTroughLift` − k×`troughDecay`)＝2・1・1・0（4つ目は据えられない） | `troughDecay 0.5`（048 v0.3.0 と同じ） | — |
 | 値段 | ¥`troughCost`。その日、同じ拠点のもう1つの帯に樋があると ¥`troughSplitCost`（2帯目） | **v0.2.0: `troughCost 50`・`troughSplitCost 60`**（v0.1.0 は 20・30＝048 と同じ。`--preset 049v1`） | — |
+| 当たった塔の射程（v0.3.0） | 今夜その塔の帯に雨が降り、塔に樋があれば（当たり）、その夜の塔の射程 +`troughRange`。外れは何も無い＝当たりと外れの差（賭け金）を広げる。state は `towerTroughRules.range`、`turrets[].range` に含む | **`troughRange 1`**（v0.2.0 は 0。`--preset 049v2`） | — |
 | 片付け | 夜明けに全部片付く | — | — |
 
 - 点は足さない。score の式は 047 のまま（樋の値段はお金から引かれる。守った段は積み直しのお金と昼の時間、その夜の塔の射程として効く）

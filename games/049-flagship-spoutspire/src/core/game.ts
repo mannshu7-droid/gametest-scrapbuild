@@ -594,8 +594,9 @@ export const TUNE = {
   /** 049新規（048 v0.3.0 と同じ 0.5）: 同じ拠点・同じ帯の樋は水を分け合う（2・1・1・0） */
   troughDecay: 0.5,
   /** 049 v0.3.0新規: 今夜その塔の帯に雨が降り、塔に樋が据えてあれば（当たり）、その夜の塔の射程に足す（0＝なし＝v0.2.0）。
-   *  守る段が無い塔でも当たれば得がある＝当たりと外れの差（賭け金）を広げる */
-  troughRange: 0,
+   *  当たりと外れの差（賭け金）を広げる。v0.3.0 の選別（30シード×4型）で lift 3（岩の上限5に lift 2 で届くので変化なし）・¥45＋lift 3（予報の値打ちが消える）・
+   *  射程+2（rain・shift の予報の値打ちが負）・射程+2＋¥60 より、射程+1（ボットは1段¥30と見積もる）を採用。`--preset 049v2` で 0 */
+  troughRange: 1,
   /** 049新規（048 v0.3.0 と同じ¥30）: その日、同じ拠点のもう1つの帯に樋があると、この帯の樋の値段（0 で troughCost のまま） */
   troughSplitCost: 60,
   /** 047: 1日に据えられる樋の数（046 v0.2.0 と同じ3） */
@@ -647,11 +648,17 @@ export const PRESET_047: Partial<typeof TUNE> = {
   weather: 1,
   troughCost: 20,
   troughSplitCost: 30,
+  troughRange: 0,
+};
+/** 049 3回目: `--preset 049v2`（049 v0.2.0 と同じ規則＝当たった樋の射程なし） */
+export const PRESET_049V2: Partial<typeof TUNE> = {
+  troughRange: 0,
 };
 /** 049 2回目: `--preset 049v1`（049 v0.1.0 と同じ規則＝樋¥20・2帯目¥30） */
 export const PRESET_049V1: Partial<typeof TUNE> = {
   troughCost: 20,
   troughSplitCost: 30,
+  troughRange: 0,
 };
 /** 047 3回目: `--preset 047v2`（047 v0.2.0 と同じ規則＝雨の確率 0.75） */
 export const PRESET_047V2: Partial<typeof TUNE> = {
