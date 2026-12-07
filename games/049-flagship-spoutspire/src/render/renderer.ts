@@ -237,7 +237,8 @@ export function rainLine(s: GameState): string {
     const wz = s.wetZones ?? [];
     const wetTxt = wz.length && tr.rainTremor > 0 ? `  濡れた帯${wz.map((k) => RAIN_NAME[k]).join('と')}: 揺れ+${Math.round(tr.rainTremor * 100)}%` : '';
     const split = s.towerTroughRules?.splitCost ?? 0;
-    return `☂ ${rainText(s)}  塔の樋 今夜${s.towerTroughs.length}(¥${tr.cost}${split > 0 ? `・2帯目¥${split}` : ''}・塔の隣でY) 守った段${s.metrics.troughSavedSegs ?? 0}${wetTxt}`;
+    const rg = s.towerTroughRules?.range ?? 0;
+    return `☂ ${rainText(s)}  塔の樋 今夜${s.towerTroughs.length}(¥${tr.cost}${split > 0 ? `・2帯目¥${split}` : ''}・塔の隣でY${rg > 0 ? `・当たれば射程+${rg}` : ''}) 守った段${s.metrics.troughSavedSegs ?? 0}${wetTxt}`;
   }
   if (tr && tr.mode > 0) {
     const wz = s.wetZones ?? [];
@@ -292,6 +293,17 @@ const LEGEND: SP.LegendItem[] = [
       c.fillRect(x + sz / 2 - 2, y + sz * 0.5, 4, sz * 0.45);
       c.fillStyle = '#f39c12';
       c.fillRect(x + sz / 2 - 2, y + sz * 0.05, 4, sz * 0.42);
+    },
+  },
+  {
+    label: '樋で残る段',
+    draw: (c, x, y, sz) => {
+      c.fillStyle = '#4aa3e0';
+      c.fillRect(x + sz / 2 - 2, y + sz * 0.55, 4, sz * 0.4);
+      c.fillStyle = '#5fe0ff';
+      c.fillRect(x + sz / 2 - 3.5, y + sz * 0.08, 7, sz * 0.42);
+      c.strokeStyle = 'rgba(255,255,255,0.9)';
+      c.strokeRect(x + sz / 2 - 4, y + sz * 0.08 - 0.5, 8, sz * 0.42 + 1);
     },
   },
   { label: '次の夜の帯', draw: (c, x, y, sz) => drawArrow(c, x, y, sz, 'rgba(241,196,15,0.9)') },
@@ -462,11 +474,13 @@ export class Renderer {
       const over = h >= top + limit;
       const saved = !over && h >= saveLo && h < saveHi;
       ctx.fillStyle = h < top ? '#7f8c8d' : over ? (Math.floor(Date.now() / 250) % 2 === 0 ? '#e74c3c' : '#7b1f1f') : saved ? '#5fe0ff' : h >= rainCut ? '#f39c12' : '#4aa3e0';
-      ctx.fillRect(gx, y, 4, Math.max(1, segH - 0.5));
+      // 049 v0.3.0（v2 見た目(4)）: 樋で残る段は太く（7px）＋白い縁で、等倍でも見分けられるように
       if (saved) {
-        ctx.fillStyle = 'rgba(255,255,255,0.85)';
-        ctx.fillRect(gx - 1, y, 1, Math.max(1, segH - 0.5));
-      }
+        ctx.fillRect(gx - 3, y, 7, Math.max(1, segH - 0.5));
+        ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(gx - 3.5, y - 0.5, 8, Math.max(1, segH - 0.5) + 1);
+      } else ctx.fillRect(gx, y, 4, Math.max(1, segH - 0.5));
     }
     if (top > 0) {
       ctx.fillStyle = '#e67e22';
@@ -820,6 +834,28 @@ export class Renderer {
       if ((t.trough ?? 0) > 0) {
         const raining = (s.rainFalling ?? []).includes(zone) || (s.phase === 'night' && s.rainZones.includes(zone));
         drawTowerGutter(ctx, sx, sy, TILE_PX, t.trough ?? 0, raining, now);
+        // 049 v0.3.0（v2 見た目(4)）: 塔の左下に「+2☂」の札（当たって射程が伸びた夜は「射程+1」も）
+        const rangeOn = (s.towerTroughRules?.range ?? 0) > 0 && s.phase === 'night' && s.rainZones.includes(zone);
+        const label = `+${t.trough}☂${rangeOn ? ` 射程+${s.towerTroughRules.range}` : ''}`;
+        ctx.save();
+        ctx.font = 'bold 11px sans-serif';
+        const lw = ctx.measureText(label).width + 6;
+        ctx.fillStyle = 'rgba(10,30,50,0.8)';
+        ctx.fillRect(sx - 2, sy + TILE_PX - 14, lw, 13);
+        ctx.fillStyle = rangeOn ? '#ffe680' : '#8fe8ff';
+        ctx.fillText(label, sx + 1, sy + TILE_PX - 4);
+        ctx.restore();
+        if (rangeOn) {
+          // 当たった塔の射程の輪（伸びた分）を淡い金色で
+          ctx.save();
+          ctx.strokeStyle = `rgba(255,220,110,${0.35 + 0.15 * Math.sin(now / 250)})`;
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(sx + TILE_PX / 2, sy + TILE_PX / 2, ((t.range ?? 2) + 0.5) * TILE_PX, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
       } else if (t.troughNext && t.troughNext.why === null && Math.abs(t.x - s.player.x) + Math.abs(t.y - s.player.y) === 1) {
         drawTowerGutter(ctx, sx, sy, TILE_PX, 0, false, now, true);
       }

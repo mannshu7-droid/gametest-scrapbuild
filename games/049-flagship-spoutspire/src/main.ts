@@ -1,4 +1,4 @@
-import { Game, TUNE, PRESET_045, PRESET_047V2, PRESET_047, PRESET_049V1, PRESET_043, PRESET_026, PRESET_028, PRESET_030, PRESET_032, PRESET_034, PRESET_V1, PRESET_038, PRESET_039, PRESET_041, type Resource } from './core/game';
+import { Game, TUNE, PRESET_045, PRESET_047V2, PRESET_047, PRESET_049V1, PRESET_049V2, PRESET_043, PRESET_026, PRESET_028, PRESET_030, PRESET_032, PRESET_034, PRESET_V1, PRESET_038, PRESET_039, PRESET_041, type Resource } from './core/game';
 import { Renderer } from './render/renderer';
 import { Input } from './render/input';
 import { createAIP } from './aip';
@@ -39,6 +39,7 @@ else if (params.get('preset') === '047v2') Object.assign(TUNE, PRESET_047V2);
 // 049新規: ?preset=047 で047-troughvent v0.3.0と同じ規則（遠征の樋・雨が見える）
 else if (params.get('preset') === '047') Object.assign(TUNE, PRESET_047);
 else if (params.get('preset') === '049v1') Object.assign(TUNE, PRESET_049V1);
+else if (params.get('preset') === '049v2') Object.assign(TUNE, PRESET_049V2);
 else if (params.get('preset') === 'v1') Object.assign(TUNE, PRESET_V1);
 // 038新規: ?tune=windupScale=0 のように調整値を上書き（windupScale=0 で036 v0.3.0と同じ＝予兆なし）
 for (const kv of (params.get('tune') ?? '').split(',').filter(Boolean)) {

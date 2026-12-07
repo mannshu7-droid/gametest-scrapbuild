@@ -72,7 +72,7 @@
  *   `--preset 032`で032 v0.3.0と同じ規則。ボットの帰還線は「この遠征で上げた分」（帰着線−始まりの揺れ×LINE_REL）で測る（033と同じ）。
  *   `--lineRel 0`で絶対値の帰着線。`--hp p02=0.6`で戦略ごとの帰るHPを上書き。`--grid`で5条件×戦略の一括実行（JSON行）
  */
-import { Game, TUNE, PRESET_045, PRESET_047V2, PRESET_047, PRESET_049V1, PRESET_043, PRESET_026, PRESET_028, PRESET_030, PRESET_032, PRESET_034, PRESET_V1, PRESET_038, PRESET_039, PRESET_041, type Resource, FIELD_WIDTH, LANE_COUNT, LENGTH, BAND_SIZE, bandAt, requiredDrillPower } from '../src/core/game';
+import { Game, TUNE, PRESET_045, PRESET_047V2, PRESET_047, PRESET_049V1, PRESET_049V2, PRESET_043, PRESET_026, PRESET_028, PRESET_030, PRESET_032, PRESET_034, PRESET_V1, PRESET_038, PRESET_039, PRESET_041, type Resource, FIELD_WIDTH, LANE_COUNT, LENGTH, BAND_SIZE, bandAt, requiredDrillPower } from '../src/core/game';
 import { TILE, type Action, type DeathPhase, type Dir, type Enemy, type GameState, type ShopItemId, type TileId, type Turret } from '../src/core/types';
 
 /** 032: 支柱を建て始める拠点からの距離（列）と、拠点の買い物で残す支柱の本数 */
@@ -908,6 +908,8 @@ type BetStyle = 'ev' | 'strong' | 'even';
 let BET_STYLE: BetStyle | null = null;
 /** 049: 守れる段1つの値打ち＝積み直しの値段×SEG_VALUE（積み直す昼の時間と、その夜の射程の分を上乗せ）。`--segValue` */
 let SEG_VALUE = 1.5;
+/** 049 v0.3.0: 当たった樋の射程1つの値打ち（ボットの見積もり、¥）。`--rangeValue` */
+let RANGE_VALUE = 30;
 function betStyleOf(strategy: Strategy): BetStyle {
   if (BET_STYLE) return BET_STYLE;
   return strategy === 'trough' ? 'strong' : strategy === 'teven' ? 'even' : 'ev';
@@ -932,13 +934,17 @@ function towerTroughPick(s: GameState, strategy: Strategy, base: { x: number; ra
   const towers = turretsAtBaseOf(s, base).filter((t) => t.height > 0 && t.troughNext && t.troughNext.why === null && t.troughNext.lift > 0);
   if (!towers.length) return null;
   const style = betStyleOf(strategy);
+  const range = s.towerTroughRules?.range ?? 0;
   const cands = towers
     .map((t) => {
       const sv = troughSaves(s, t, t.troughNext!.lift);
       const pr = rainProb(s, zoneOf(t.y));
-      return { t, zone: zoneOf(t.y), segs: sv.segs, ev: pr * sv.value * SEG_VALUE - t.troughNext!.cost, pr };
+      // 049 v0.3.0: 当たれば射程 +range。1段の射程の値打ちは RANGE_VALUE（`--rangeValue`）。
+      // 選別1回目: 守る段の無い塔にも据えると trough・teven が1ラン10〜25個据えて直接の得が消えたので、守る段のある塔だけ（射程は当たりの上乗せ）
+      const rv = range > 0 ? range * RANGE_VALUE : 0;
+      return { t, zone: zoneOf(t.y), segs: sv.segs, ev: pr * (sv.value * SEG_VALUE + rv) - t.troughNext!.cost, pr, gain: sv.segs };
     })
-    .filter((c) => c.segs > 0);
+    .filter((c) => c.gain > 0);
   if (!cands.length) return null;
   if (style === 'ev') {
     const best = cands.sort((a, b) => b.ev - a.ev || a.t.id - b.t.id)[0];
@@ -948,12 +954,12 @@ function towerTroughPick(s: GameState, strategy: Strategy, base: { x: number; ra
     let bz = 0;
     for (let z = 1; z < 3; z++) if (rainProb(s, z) > rainProb(s, bz) + 1e-9) bz = z;
     if (rainProb(s, bz) <= 0) return null;
-    const c = cands.filter((q) => q.zone === bz).sort((a, b) => b.segs - a.segs || a.t.id - b.t.id)[0];
+    const c = cands.filter((q) => q.zone === bz).sort((a, b) => b.gain - a.gain || (range > 0 ? b.t.height - a.t.height : 0) || a.t.id - b.t.id)[0];
     return c ? c.t : null;
   }
   // even: その帯にまだ今日の樋が無い帯の、守れる段の一番多い塔
   const placed = new Set((s.towerTroughs ?? []).filter((q) => q.baseX === base.x).map((q) => q.zone));
-  const c = cands.filter((q) => !placed.has(q.zone)).sort((a, b) => b.segs - a.segs || a.t.id - b.t.id)[0];
+  const c = cands.filter((q) => !placed.has(q.zone)).sort((a, b) => b.gain - a.gain || (range > 0 ? b.t.height - a.t.height : 0) || a.t.id - b.t.id)[0];
   return c ? c.t : null;
 }
 function nextTowerJob(s: GameState, plan: TowerPlan, base: { x: number; radius: number }): { kind: 'raise' | 'beam' | 'unbeam'; t: Turret; partnerId?: number } | null {
@@ -2223,7 +2229,8 @@ function runOne(seed: number, strategy: string, maxTicks: number): RunResult {
 }
 
 /** 049: 一括実行（headless/run049.ts）から塔の樋のボットの設定を変える */
-export function setBot049(o: { noTrough?: boolean; betStyle?: BetStyle | null; segValue?: number }): void {
+export function setBot049(o: { noTrough?: boolean; betStyle?: BetStyle | null; segValue?: number; rangeValue?: number }): void {
+  if (o.rangeValue !== undefined) RANGE_VALUE = o.rangeValue;
   if (o.noTrough !== undefined) TROUGH_BOT = !o.noTrough;
   if (o.betStyle !== undefined) BET_STYLE = o.betStyle;
   if (o.segValue !== undefined) SEG_VALUE = o.segValue;
@@ -2271,6 +2278,7 @@ else if (PRESET === '047v2') Object.assign(TUNE, PRESET_047V2);
 // 049新規: --preset 047 で047 v0.3.0と同じ規則（遠征の樋・雨が見える）。ボットも 047 のまま（塔の樋の手は動かない）
 else if (PRESET === '047') Object.assign(TUNE, PRESET_047);
 else if (PRESET === '049v1') Object.assign(TUNE, PRESET_049V1);
+else if (PRESET === '049v2') Object.assign(TUNE, PRESET_049V2);
 else if (PRESET !== null) throw new Error(`unknown preset: ${PRESET}`);
 // 030新規: --ignoreRifts でボットが割れ目を見ない（割れ目は開くが取らない）、--riftSlack N で割れ目を追う余裕
 RIFT_CHASE = !args.includes('--ignoreRifts');
@@ -2281,7 +2289,7 @@ BOT_READ = !args.includes('--noRead');
 READ_LAG = Number(argVal('readLag') ?? 3);
 DEPART_HP = Number(argVal('departHp') ?? (PRESET === '038' ? 0 : 0.7));
 DEPART_REL = Number(argVal('departRel') ?? 0);
-P02_FENCE = Number(argVal('p02Fence') ?? (PRESET === null || PRESET === '041' || PRESET === '043' || PRESET === '045' || PRESET === '047v2' || PRESET === '047' || PRESET === '049v1' ? 4 : 0));
+P02_FENCE = Number(argVal('p02Fence') ?? (PRESET === null || PRESET === '041' || PRESET === '043' || PRESET === '045' || PRESET === '047v2' || PRESET === '047' || PRESET === '049v1' || PRESET === '049v2' ? 4 : 0));
 P02_SHIFT = argVal('p02Shift') !== '0';
 NO_UNBEAM = args.includes('--noUnbeam');
 // 045: --weather none|rain|hidden（既定 rain＝雨が見える）、--noRainRead で雨の道を読まない、--rainCover N で rain が支えを選ぶ段の下限
@@ -2300,6 +2308,7 @@ RAIN_READ = !args.includes('--noRainRead');
   BET_STYLE = (bs as BetStyle | undefined) ?? null;
 }
 SEG_VALUE = Number(argVal('segValue') ?? SEG_VALUE);
+RANGE_VALUE = Number(argVal('rangeValue') ?? RANGE_VALUE);
 TROUGH_BOT = !args.includes('--noTrough');
 {
   const hb = argVal('hiddenBet') ?? 'split';
@@ -2332,9 +2341,9 @@ if (args.includes('--bot047v1')) {
 }
 RAIN_RET_CARGO = Number(argVal('rainRetCargo') ?? RAIN_RET_CARGO);
 RAIN_COVER_MIN = Number(argVal('rainCover') ?? RAIN_COVER_MIN);
-UNBEAM_GATE = args.includes('--unbeamGate') && (PRESET === null || PRESET === '043' || PRESET === '045' || PRESET === '047v2' || PRESET === '047' || PRESET === '049v1');
+UNBEAM_GATE = args.includes('--unbeamGate') && (PRESET === null || PRESET === '043' || PRESET === '045' || PRESET === '047v2' || PRESET === '047' || PRESET === '049v1' || PRESET === '049v2');
 // `--preset 026/028`では帰還線をその版のまま（028と全フィールド一致させる）
-if ((PRESET !== null && PRESET !== '030' && PRESET !== '032' && PRESET !== '034' && PRESET !== 'v1' && PRESET !== '038' && PRESET !== '039' && PRESET !== '041' && PRESET !== '043' && PRESET !== '045' && PRESET !== '047v2' && PRESET !== '047' && PRESET !== '049v1') || argVal('lines') === 'none') for (const k of Object.keys(BOT_LINES)) delete BOT_LINES[k];
+if ((PRESET !== null && PRESET !== '030' && PRESET !== '032' && PRESET !== '034' && PRESET !== 'v1' && PRESET !== '038' && PRESET !== '039' && PRESET !== '041' && PRESET !== '043' && PRESET !== '045' && PRESET !== '047v2' && PRESET !== '047' && PRESET !== '049v1' && PRESET !== '049v2') || argVal('lines') === 'none') for (const k of Object.keys(BOT_LINES)) delete BOT_LINES[k];
 const propsArg = argVal('props');
 if (propsArg === 'none' || propsArg === 'all' || propsArg === 'auto') PROPS_DEFAULT = propsArg;
 else if (propsArg !== undefined) throw new Error(`unknown --props: ${propsArg}`);
