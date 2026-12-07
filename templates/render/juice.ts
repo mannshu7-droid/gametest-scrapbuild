@@ -364,6 +364,8 @@ export class Light {
     for (const s of spots) {
       const fl = s.flicker ? 1 + Math.sin(now * 0.013 + s.x) * s.flicker * 0.5 + Math.sin(now * 0.031 + s.y) * s.flicker * 0.5 : 1;
       const r = s.r * fl;
+      // 049 final: 補間・カメラが1フレームだけ NaN になると createRadialGradient が例外を投げて描画が止まるので、その明かりだけ飛ばす
+      if (!Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(r) || r <= 0) continue;
       const g = c.createRadialGradient(s.x, s.y, r * 0.15, s.x, s.y, r);
       g.addColorStop(0, `rgba(0,0,0,${s.power ?? 1})`);
       g.addColorStop(1, 'rgba(0,0,0,0)');
