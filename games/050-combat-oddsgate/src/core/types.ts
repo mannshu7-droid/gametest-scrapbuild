@@ -139,6 +139,10 @@ export interface GameState {
   /** 見える予報（今夜の本隊の道の見込み、%）。見えない条件では null。確かな予報は来る道だけ 100 */
   forecast: number[] | null;
   forecastMode: 'odds' | 'hidden' | 'sure';
+  /** v2: 今夜の本隊の大きさ（倍、予報が見える時だけ。見えない条件では null。大きさの予報が無い版は常に 1） */
+  raidSize: number | null;
+  /** v2: 本隊のうち分隊として別の道へ回る割合（規則。0＝分隊なし） */
+  detachFrac: number;
   /** 夜（本隊が湧いた後）だけ、今夜の本隊の道 */
   raidLane: LaneId | null;
   /** 門のマス（道ごと） */

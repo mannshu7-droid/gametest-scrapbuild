@@ -8,18 +8,21 @@
  *  - split  均等: 見込みの上位2本に交互に同じ数
  *  - thin   読まない: 予報を見ずに全部の道に1枚ずつ（全部の道に薄く）
  *  - p01    野望型: ev で値打ちを低めに見積もり（柵は少なめ・¥20 は残す）、HP2まで退かずに斬り合う
- *  - p02    あき型: ev で値打ちを高めに見積もり（柵は多め）、拠点のそばで待ち、HP半分で退く
+ *  - p02    あき型: ev で値打ちを高めに見積もり（柵は多め）、見込みの高い門の内側で待ち、HP4で退く（v1 は拠点で待つ・HP6）
+ *  v2: ev 系は「見込み」でなく「重さ」（本隊の見込み×(1−分隊)＋分隊の見込み×分隊、×大きさ）で数える
  *  - bare   柵を張らず、予報を見ず、拠点で待つ（対照）
  */
-import { Game, TUNE, CX, CY, GATE_D, LANE_VEC } from '../src/core/game';
+import { Game, TUNE, CX, CY, GATE_D, LANE_VEC, applyPreset } from '../src/core/game';
 import type { Action, Dir, EnemyState, GameState, LaneId } from '../src/core/types';
+// v2: --preset 050v1 では p02 を v1 の型に戻す（v0.1.0 と同じランの確かめ用）
+export const V1_BOTS: Record<string, Partial<BotCfg>> = { p02: { stand: 'center', fenceVal: 6, retreatHp: 6 } };
 
 export interface BotCfg {
   fence: 'ev' | 'strong' | 'split' | 'thin' | 'none';
   /** 予報を読むか（読まない型は見込みを 1/3 ずつとみなす） */
   read: boolean;
   /** 夜の立ち位置: fav＝見込みの一番高い門の内側・center＝拠点・hunt＝見込みの一番高い道の湧く所の手前 */
-  stand: 'fav' | 'center' | 'hunt';
+  stand: 'fav' | 'center' | 'hunt' | 'inner';
   /** 柵の耐久1の値打ち（¥）。ev の見積もり */
   fenceVal: number;
   /** 柵に使わず残すお金 */
@@ -34,12 +37,13 @@ export const STRATEGIES: Record<string, BotCfg> = {
   split: { fence: 'split', read: true, stand: 'fav', fenceVal: 4, reserve: 0, retreatHp: 3 },
   thin: { fence: 'thin', read: false, stand: 'center', fenceVal: 4, reserve: 0, retreatHp: 3 },
   p01: { fence: 'ev', read: true, stand: 'fav', fenceVal: 3, reserve: 20, retreatHp: 2 },
-  p02: { fence: 'ev', read: true, stand: 'center', fenceVal: 6, reserve: 0, retreatHp: 6 },
+  // v2: 拠点で待つ→見込みの高い門の内側、値打ち 6→4.5、HP6→4 で退く（v1 は 5位。慎重さが中位に来るか）
+  p02: { fence: 'ev', read: true, stand: 'fav', fenceVal: 4.5, reserve: 0, retreatHp: 4 },
   bare: { fence: 'none', read: false, stand: 'center', fenceVal: 0, reserve: 0, retreatHp: 3 },
 };
 
 /** 実験用の上書き（run050.ts から） */
-export const BOT_OPTS: { fenceVal?: number; noFence: boolean } = { noFence: false };
+export const BOT_OPTS: { fenceVal?: number; noFence: boolean; standCenter: boolean; p02Stand?: string; set: Record<string, Record<string, string>> } = { noFence: false, standCenter: false, set: {} };
 
 const sign = (v: number) => (v > 0 ? 1 : v < 0 ? -1 : 0);
 
@@ -50,6 +54,27 @@ export class Bot {
     if (!c) throw new Error(`unknown strategy: ${name}`);
     this.cfg = { ...c };
     if (BOT_OPTS.fenceVal !== undefined && c.fence === 'ev' && name === 'ev') this.cfg.fenceVal = BOT_OPTS.fenceVal;
+    if (BOT_OPTS.p02Stand && name === 'p02') this.cfg.stand = BOT_OPTS.p02Stand as BotCfg['stand'];
+    for (const [k, v] of Object.entries(BOT_OPTS.set[name] ?? {})) (this.cfg as unknown as Record<string, unknown>)[k] = isNaN(Number(v)) ? v : Number(v);
+    // 対照: 読む型も夜は拠点で待つ（立ち位置の得と柵の得を分ける）
+    if (BOT_OPTS.standCenter) this.cfg.stand = 'center';
+  }
+
+  /** v2: 道ごとの「今夜この道に来る群れの重さ」（本隊の見込み×(1−分隊) ＋ 分隊がこの道に来る見込み×分隊）×大きさ。0〜1 程度 */
+  threat(s: GameState): number[] {
+    const p = this.probs(s).map((x) => x / 100);
+    const df = s.detachFrac;
+    const size = this.cfg.read && s.raidSize !== null ? s.raidSize : 1;
+    return [0, 1, 2].map((l) => {
+      let d = 0;
+      for (let m = 0; m < 3; m++) {
+        if (m === l) continue;
+        // 確かな予報ではほかの2本が 0% と出るが、分隊の道は本当の見込みの比で選ばれる＝読めない（半々とみなす）
+        const rest = 1 - p[m];
+        d += p[m] * (rest > 1e-9 && s.forecastMode !== 'sure' ? p[l] / rest : 0.5);
+      }
+      return ((1 - df) * p[l] + df * d) * size;
+    });
   }
 
   probs(s: GameState): number[] {
@@ -86,13 +111,14 @@ export class Bot {
       const want = s.fences[a].layers <= s.fences[b].layers ? a : b;
       return can(want) ? (want as LaneId) : null;
     }
-    // ev: 次の1枚の 見込み×耐久×値打ち − 値段
+    // ev: 次の1枚の 重さ（見込み×大きさ、分隊込み）×耐久×値打ち − 値段
+    const th = this.threat(s);
     let best: LaneId | null = null;
     let bv = 0;
     for (let l = 0; l < 3; l++) {
       if (!can(l)) continue;
       const n = s.fenceNext[l];
-      const v = (p[l] / 100) * n.hp * c.fenceVal - n.cost;
+      const v = th[l] * n.hp * c.fenceVal - n.cost;
       if (v > bv) {
         bv = v;
         best = l as LaneId;
@@ -122,7 +148,7 @@ export class Bot {
     const f = this.favLane(s);
     if (this.cfg.stand === 'center' || f === null) return { x: CX, y: CY + 1 };
     const v = LANE_VEC[f];
-    const d = this.cfg.stand === 'hunt' ? 6 : GATE_D - 1;
+    const d = this.cfg.stand === 'hunt' ? 6 : this.cfg.stand === 'inner' ? 2 : GATE_D - 1;
     return { x: CX + v.x * d, y: CY + v.y * d };
   }
 
@@ -196,6 +222,8 @@ export function applyCli(args: string[]): void {
     const i = args.indexOf(`--${n}`);
     return i >= 0 ? args[i + 1] : undefined;
   };
+  applyPreset(val('preset'));
+  if (val('preset') === '050v1') for (const [n, c] of Object.entries(V1_BOTS)) for (const [k, v] of Object.entries(c)) (BOT_OPTS.set[n] ??= {})[k] = String(v);
   const f = val('forecast');
   if (f) TUNE.forecastMode = ({ sure: 1, hidden: 2, odds: 3 } as Record<string, number>)[f];
   if (args.includes('--noFence')) TUNE.fenceOn = 0;
@@ -205,6 +233,14 @@ export function applyCli(args: string[]): void {
     (TUNE as unknown as Record<string, number>)[k] = Number(v);
   }
   if (val('fenceVal')) BOT_OPTS.fenceVal = Number(val('fenceVal'));
+  if (args.includes('--standCenter')) BOT_OPTS.standCenter = true;
+  if (val('p02Stand')) BOT_OPTS.p02Stand = val('p02Stand');
+  // 実験用: --botSet ev.retreatHp=2,p02.stand=fav
+  for (const kv of (val('botSet') ?? '').split(',').filter(Boolean)) {
+    const [nk, v] = kv.split('=');
+    const [n, k] = nk.split('.');
+    (BOT_OPTS.set[n] ??= {})[k] = v;
+  }
 }
 
 if (typeof process !== 'undefined' && process.argv[1] && /simulate\.ts$/.test(process.argv[1])) {
