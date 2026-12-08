@@ -6,7 +6,7 @@ const r2 = (v) => Math.round(v * 100) / 100;
 const strategies = [...new Set(Object.values(A).flat().map((r) => r.strategy))];
 const groups = Object.keys(A);
 const avg = (rs, f) => rs.reduce((a, r) => a + f(r), 0) / rs.length;
-console.log('型 | ' + groups.map((g) => g + ' 勝率/拠点').join(' | ') + ' | 全320: 勝率 拠点 撃破(弩/トゲ/樽/埋) 抜かれた 壊された壁 落ちた 回り込み 道の変化 山場5分内 最初の山場秒');
+console.log('型 | ' + groups.map((g) => g + ' 勝率/拠点').join(' | ') + ' | 全320: 勝率 拠点 撃破(弩/トゲ/樽/埋/油) 油壺/燃えた 登った 抜かれた 壊された壁 落ちた 回り込み 道の変化 山場5分内 最初の山場秒');
 for (const st of strategies) {
   const cells = groups.map((g) => {
     const rs = A[g].filter((r) => r.strategy === st);
@@ -15,7 +15,7 @@ for (const st of strategies) {
   const all = groups.flatMap((g) => A[g].filter((r) => r.strategy === st));
   const big = all.filter((r) => r.firstBigKillSec >= 0);
   console.log(
-    `${st} | ${cells.join(' | ')} | ${r2(avg(all, (r) => +r.won))} ${r2(avg(all, (r) => r.baseHp))} ${r2(avg(all, (r) => r.kills))}(${r2(avg(all, (r) => r.killsBy.base))}/${r2(avg(all, (r) => r.killsBy.spike))}/${r2(avg(all, (r) => r.killsBy.barrel))}/${r2(avg(all, (r) => r.killsBy.bury))}) ${r2(avg(all, (r) => r.breaches))} ${r2(avg(all, (r) => r.wallsBroken))} ${r2(avg(all, (r) => r.falls))} ${r2(avg(all, (r) => r.detour))} ${r2(avg(all, (r) => r.pathChanged))} ${r2(avg(all, (r) => +(r.firstBigKillSec >= 0 && r.firstBigKillSec <= 300)))} ${big.length ? r2(avg(big, (r) => r.firstBigKillSec)) : '-'}`,
+    `${st} | ${cells.join(' | ')} | ${r2(avg(all, (r) => +r.won))} ${r2(avg(all, (r) => r.baseHp))} ${r2(avg(all, (r) => r.kills))}(${r2(avg(all, (r) => r.killsBy.base))}/${r2(avg(all, (r) => r.killsBy.spike))}/${r2(avg(all, (r) => r.killsBy.barrel))}/${r2(avg(all, (r) => r.killsBy.bury))}/${r2(avg(all, (r) => r.killsBy.oil ?? 0))}) ${r2(avg(all, (r) => r.oils ?? 0))}/${r2(avg(all, (r) => r.oilBurns ?? 0))} ${r2(avg(all, (r) => r.climbs ?? 0))} ${r2(avg(all, (r) => r.breaches))} ${r2(avg(all, (r) => r.wallsBroken))} ${r2(avg(all, (r) => r.falls))} ${r2(avg(all, (r) => r.detour))} ${r2(avg(all, (r) => r.pathChanged))} ${r2(avg(all, (r) => +(r.firstBigKillSec >= 0 && r.firstBigKillSec <= 300)))} ${big.length ? r2(avg(big, (r) => r.firstBigKillSec)) : '-'}`,
   );
 }
 // 全勝（1シードごとに点が最大の型）

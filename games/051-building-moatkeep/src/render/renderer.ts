@@ -1,5 +1,5 @@
-import { T_BASE, T_MOAT, T_ROCK, T_WALL, type EnemyKind, type GameEvent, type GameState, type Side } from '../core/types';
-import { TUNE } from '../core/game';
+import { T_BASE, T_GRASS, T_MOAT, T_ROCK, T_WALL, type EnemyKind, type GameEvent, type GameState, type Side, type TrapKind } from '../core/types';
+import { TUNE, trapCost } from '../core/game';
 import {
   Interp,
   Particles,
@@ -14,7 +14,7 @@ import {
   clamp01,
   type LightSpot,
 } from './juice';
-import { drawEnemy, drawPlayer, drawShadow, drawLegend, tileGrass, tileRock, tileMoat, drawWall, drawSpike, drawBarrel, drawKeep, type EnemyShape } from './sprites';
+import { drawEnemy, drawPlayer, drawShadow, drawLegend, tileGrass, tileRock, tileMoat, drawWall, drawSpike, drawBarrel, drawOilPot, drawKeep, type EnemyShape } from './sprites';
 
 /** 1マスの大きさ（px） */
 export const TS = 32;
@@ -64,6 +64,12 @@ export class Renderer {
   private shotAt = -1e9;
   private now = 0;
   private lastState: GameState | null = null;
+  /** v0.3.0: 掘る／積むのキーを押したまま（main が毎フレーム入れる）→ 歩く先に影の列 */
+  trailWork: 'dig' | 'build' | null = null;
+  /** v0.3.0: 燃えている堀のマス */
+  private burnAt: { x: number; y: number; at: number }[] = [];
+  /** v0.3.0: 堀から登った敵の知らせ（方角ごとにまとめる） */
+  private climbAlerts: { side: Side; n: number; x: number; y: number; at: number; cells: { x: number; y: number; at: number }[] }[] = [];
 
   constructor(canvas: HTMLCanvasElement) {
     this.cw = TUNE.W * TS;
@@ -80,7 +86,38 @@ export class Renderer {
     this.report = null;
     this.trapLabels = [];
     this.arrows = [];
+    this.burnAt = [];
+    this.climbAlerts = [];
     this.lastState = null;
+  }
+
+  /** 拠点から見た方角（堀から登った敵の知らせ用） */
+  private sideOf(s: GameState, x: number, y: number): Side {
+    const dx = x - (s.base.x + s.base.w / 2 - 0.5);
+    const dy = y - (s.base.y + s.base.h / 2 - 0.5);
+    return Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 'N' : 'S') : dx < 0 ? 'W' : 'E';
+  }
+
+  /** 油壺から oilReach マス以内のつながった堀（core の chainCells と同じたどり方） */
+  private oilCells(s: GameState, x0: number, y0: number): Set<number> {
+    const i0 = y0 * s.W + x0;
+    const seen = new Map<number, number>([[i0, 0]]);
+    const q = [i0];
+    for (let h = 0; h < q.length; h++) {
+      const c = q[h];
+      const d = seen.get(c)!;
+      if (d >= TUNE.oilReach) continue;
+      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+        const nx = (c % s.W) + dx;
+        const ny = ((c / s.W) | 0) + dy;
+        if (nx < 0 || ny < 0 || nx >= s.W || ny >= s.H) continue;
+        const m = ny * s.W + nx;
+        if (seen.has(m) || s.tiles[m] !== T_MOAT) continue;
+        seen.set(m, d + 1);
+        q.push(m);
+      }
+    }
+    return new Set(seen.keys());
   }
 
   /** 押した瞬間に振る（作業キー） */
@@ -173,7 +210,7 @@ export class Renderer {
         }
         case 'trap':
           this.parts.emit(c.x, c.y, { count: 8, colors: ['#ffffff', '#ffd84a'], shape: 'spark', speed: [40, 100], life: [0.2, 0.45] });
-          this.floats.add(c.x, c.y - 16, ev.kind === 'spike' ? `トゲ -¥${TUNE.spikeCost}` : `樽 -¥${TUNE.barrelCost}`, '#ffd84a', 12);
+          this.floats.add(c.x, c.y - 16, `${ev.kind === 'spike' ? 'トゲ' : ev.kind === 'oil' ? '油壺' : '樽'} -¥${trapCost((ev.kind ?? 'spike') as TrapKind)}`, '#ffd84a', 12);
           this.swingAt = now;
           break;
         case 'hitWall': {
@@ -195,8 +232,36 @@ export class Renderer {
           this.floats.add(c.x, c.y - 14, '落ちた', '#9fd0f0', 12, 0.8);
           if (ev.id !== undefined) this.fallAt.set(ev.id, now);
           break;
-        case 'climb':
-          this.parts.emit(c.x, c.y + 4, { count: 5, colors: ['#9fd0f0'], shape: 'drop', speed: [30, 80], angle: -Math.PI / 2, spread: 1, gravity: 400, life: [0.2, 0.4] });
+        case 'climb': {
+          this.parts.emit(c.x, c.y + 4, { count: 8, colors: ['#9fd0f0', '#e0f4ff'], shape: 'drop', speed: [40, 110], angle: -Math.PI / 2, spread: 1, gravity: 400, life: [0.25, 0.5] });
+          // v0.3.0: 堀から登った敵の知らせ（同じ方角の3秒以内はまとめて「北の堀から3体登った」）
+          if (s.phase === 'wave' && ev.x !== undefined && ev.y !== undefined) {
+            const side = this.sideOf(s, ev.x, ev.y);
+            const g = this.climbAlerts.find((a) => a.side === side && now - a.at < 3000);
+            if (g) {
+              g.n++;
+              g.at = now;
+              g.x = ev.x;
+              g.y = ev.y;
+              g.cells.push({ x: ev.x, y: ev.y, at: now });
+            } else this.climbAlerts.push({ side, n: 1, x: ev.x, y: ev.y, at: now, cells: [{ x: ev.x, y: ev.y, at: now }] });
+          }
+          break;
+        }
+        case 'burnCell':
+          this.burnAt.push({ x: ev.x!, y: ev.y!, at: now });
+          this.parts.emit(c.x, c.y, { count: 12, colors: ['#fff1a8', '#ffa630', '#e8532b'], speed: [40, 140], angle: -Math.PI / 2, spread: 0.9, gravity: -60, life: [0.35, 0.8], size: [3, 6] });
+          this.parts.emit(c.x, c.y - 6, { count: 4, colors: ['rgba(60,50,45,0.6)'], shape: 'smoke', speed: [20, 50], angle: -Math.PI / 2, spread: 0.6, life: [0.8, 1.4], size: [8, 14] });
+          break;
+        case 'burn': {
+          const n = ev.n ?? 0;
+          this.floats.add(c.x, c.y - 24, n > 0 ? `油 ×${n} 撃破!` : '油が燃えた', '#ff8a3a', 16 + Math.min(10, n * 2), 1.4);
+          this.shake.add(0.3 + n * 0.04);
+          this.boomAt.push({ x: c.x, y: c.y, at: now });
+          break;
+        }
+        case 'planKeep':
+          this.setBanner('外堀の作り方に切り替えた', '「次の1つ」が外堀・内壁の手順を勧める', '#9fd0f0', 2600);
           break;
         case 'spike':
           this.parts.emit(c.x, c.y, { count: 4, colors: ['#ffffff', '#ff9a8a'], shape: 'spark', speed: [40, 110], life: [0.15, 0.3] });
@@ -256,6 +321,7 @@ export class Renderer {
             if (r.kills.spike) parts.push(`トゲ ${r.kills.spike}`);
             if (r.kills.barrel) parts.push(`樽 ${r.kills.barrel}`);
             if (r.kills.bury) parts.push(`生き埋め ${r.kills.bury}`);
+            if (r.kills.oil) parts.push(`油 ${r.kills.oil}`);
             const br = (Object.keys(r.breachBySide) as Side[]).filter((k) => r.breachBySide[k] > 0).map((k) => `${SIDE_NAME[k]}${r.breachBySide[k]}`);
             this.report = {
               lines: [
@@ -358,13 +424,33 @@ export class Renderer {
       const py = HUD_H + tr.y * TS;
       const inW = s.tiles[tr.y * W + tr.x] === T_MOAT;
       if (tr.kind === 'spike') drawSpike(ctx, px, py, TS, inW, tr.dur / TUNE.spikeDur, now);
-      else {
+      else if (tr.kind === 'oil') {
+        // 油壺: つながった堀に沈んだ敵の数（n/3）で油膜と火が育つ。届く堀を薄い油の色で
+        const cells = this.oilCells(s, tr.x, tr.y);
+        let sunk = 0;
+        for (const e of s.enemies) if (e.stuck > 0 && cells.has(e.y * W + e.x)) sunk++;
+        ctx.save();
+        ctx.fillStyle = `rgba(120,70,40,${0.12 + 0.05 * Math.sin(now / 300)})`;
+        for (const c of cells) if (c !== tr.y * W + tr.x) ctx.fillRect((c % W) * TS + 3, HUD_H + ((c / W) | 0) * TS + 3, TS - 6, TS - 6);
+        ctx.restore();
+        drawOilPot(ctx, px, py, TS, clamp01(sunk / TUNE.oilTrigger), now);
+        if (sunk > 0) this.smallLabel(px + TS / 2, py - 2, `${sunk}/${TUNE.oilTrigger}`, '#ff9a5a');
+      } else {
         let near = 0;
         for (const e of s.enemies) if (Math.abs(e.x - tr.x) <= 1 && Math.abs(e.y - tr.y) <= 1) near++;
         drawBarrel(ctx, px, py, TS, clamp01(near / TUNE.barrelTrigger), now);
         if (near > 0) this.smallLabel(px + TS / 2, py - 2, `${near}/${TUNE.barrelTrigger}`, '#ffb36a');
       }
     }
+    // 燃えている堀（0.9 秒）
+    this.burnAt = this.burnAt.filter((b) => now - b.at < 900);
+    for (const b of this.burnAt) {
+      const k = (now - b.at) / 900;
+      ctx.fillStyle = `rgba(255,${140 - k * 80},40,${0.55 * (1 - k)})`;
+      ctx.fillRect(b.x * TS, HUD_H + b.y * TS, TS, TS);
+    }
+    // 範囲の作業の影の列（押したまま歩くと、今いるマスと向きの先2マスに作業する）
+    this.drawTrailGhost(s, now);
     // 次の1つ
     if (s.hint && !s.over) {
       const pulse = 0.5 + 0.5 * Math.sin(now / 220);
@@ -449,7 +535,7 @@ export class Renderer {
       spots.push({ x: pp.x * TS + TS / 2, y: pp.y * TS + TS / 2, r: TS * 2.6, power: 0.85, flicker: 0.04 });
       // 堀でもがく敵の所は水が月明かりを返す（夜でも沈んだ走りが見える、v0.2.0）
       for (const e of s.enemies) if (e.stuck > 0) spots.push({ x: e.x * TS + TS / 2, y: e.y * TS + TS / 2, r: TS * 0.9, power: 0.55, flicker: 0.1 });
-      for (const tr of s.traps) if (tr.kind === 'barrel') spots.push({ x: tr.x * TS + TS / 2, y: tr.y * TS + TS / 2, r: TS * 1.1, power: 0.5, flicker: 0.2 });
+      for (const tr of s.traps) if (tr.kind !== 'spike') spots.push({ x: tr.x * TS + TS / 2, y: tr.y * TS + TS / 2, r: TS * 1.1, power: 0.5, flicker: 0.2 });
       this.boomAt = this.boomAt.filter((b) => now - b.at < 600);
       for (const b of this.boomAt) spots.push({ x: b.x, y: b.y - HUD_H, r: TS * 5 * (1 - (now - b.at) / 600), power: 1 });
       this.light.draw(ctx, 0, HUD_H, s.W * TS, s.H * TS, night, '#0a1030', spots, now);
@@ -471,6 +557,8 @@ export class Renderer {
     }
     // 出てくる方角の印（盤の縁）
     this.drawSideMarks(s, now);
+    // 堀から登った敵の知らせ
+    this.drawClimbAlerts(s, now);
     // 罠ごとの撃破（波のあと 6 秒）
     this.trapLabels = this.trapLabels.filter((l) => now - l.at < 6000);
     for (const l of this.trapLabels) {
@@ -610,6 +698,99 @@ export class Renderer {
     }
   }
 
+  /** v0.3.0: 押したまま歩く時の影の列（今いるマス＋向きの先2マス。作業できるマスだけ） */
+  private drawTrailGhost(s: GameState, now: number): void {
+    const w = this.trailWork;
+    if (!w || s.over || !TUNE.trail) return;
+    const ctx = this.ctx;
+    const p = s.player;
+    const d = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[p.face];
+    const a = 0.35 + 0.15 * Math.sin(now / 160);
+    let soil = s.soil;
+    for (let k = 0; k < 3; k++) {
+      const x = p.x + d[0] * k;
+      const y = p.y + d[1] * k;
+      if (x <= 0 || y <= 0 || x >= s.W - 1 || y >= s.H - 1) break;
+      const t = s.tiles[y * s.W + x];
+      if (t === T_ROCK || t === T_BASE) break;
+      if (t !== T_GRASS || s.traps.some((q) => q.x === x && q.y === y)) continue;
+      if (w === 'build') {
+        if (soil < TUNE.wall1Soil) break;
+        soil -= TUNE.wall1Soil;
+      }
+      const px = x * TS;
+      const py = HUD_H + y * TS;
+      ctx.save();
+      ctx.globalAlpha = a * (1 - k * 0.25);
+      if (w === 'dig') {
+        ctx.fillStyle = '#2b5f86';
+        ctx.fillRect(px + 3, py + 3, TS - 6, TS - 6);
+      } else {
+        ctx.fillStyle = '#8a6340';
+        ctx.fillRect(px + 3, py - TS * 0.15, TS - 6, TS * 1.05);
+      }
+      ctx.globalAlpha = 0.9 * (1 - k * 0.25);
+      ctx.strokeStyle = w === 'dig' ? '#9fd0f0' : '#e0b47a';
+      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(px + 3, py + 3, TS - 6, TS - 6);
+      ctx.restore();
+    }
+  }
+
+  /** v0.3.0: 堀から登った敵の知らせ: 登ったマスに拠点へ向く赤い矢印、方角ごとに「北の堀から3体登った」（v2 レビュー軽微#4） */
+  private drawClimbAlerts(s: GameState, now: number): void {
+    this.climbAlerts = this.climbAlerts.filter((a) => now - a.at < 2600);
+    if (!this.climbAlerts.length) return;
+    const ctx = this.ctx;
+    const bx = (s.base.x + s.base.w / 2) * TS;
+    const by = HUD_H + (s.base.y + s.base.h / 2) * TS;
+    for (const a of this.climbAlerts) {
+      for (const c of a.cells) {
+        const age = now - c.at;
+        if (age > 2000) continue;
+        const cc = this.cellCenter(c.x, c.y);
+        const ang = Math.atan2(by - cc.y, bx - cc.x);
+        const push = ((now / 12) % 10) - 5;
+        ctx.save();
+        ctx.globalAlpha = 1 - age / 2000;
+        ctx.translate(cc.x + Math.cos(ang) * (14 + push), cc.y + Math.sin(ang) * (14 + push));
+        ctx.rotate(ang);
+        ctx.fillStyle = '#ff5a4a';
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(9, 0);
+        ctx.lineTo(-5, -7);
+        ctx.lineTo(-2, 0);
+        ctx.lineTo(-5, 7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      const age = now - a.at;
+      const k = easeOutBack(clamp01((now - a.cells[0].at) / 220));
+      const c = this.cellCenter(a.x, a.y);
+      const text = `${SIDE_NAME[a.side]}の堀から${a.n}体登った!`;
+      ctx.save();
+      ctx.globalAlpha = age > 2000 ? 1 - (age - 2000) / 600 : 1;
+      ctx.font = `bold ${Math.round(13 * k)}px sans-serif`;
+      ctx.textAlign = 'center';
+      const w = ctx.measureText(text).width + 12;
+      const tx = Math.max(w / 2 + 4, Math.min(s.W * TS - w / 2 - 4, c.x));
+      const ty = Math.max(HUD_H + 18, c.y - 26);
+      ctx.fillStyle = 'rgba(40,0,0,0.75)';
+      ctx.fillRect(tx - w / 2, ty - 14, w, 19);
+      ctx.strokeStyle = '#ff5a4a';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(tx - w / 2, ty - 14, w, 19);
+      ctx.fillStyle = '#ffb0a0';
+      ctx.fillText(text, tx, ty);
+      ctx.restore();
+    }
+  }
+
   private drawTarget(s: GameState, now: number): void {
     if (s.over) return;
     const p = s.player;
@@ -631,7 +812,7 @@ export class Renderer {
     if (t === T_WALL) {
       const max = s.wallLvl[i] === 2 ? TUNE.wall2Hp : TUNE.wall1Hp;
       label = s.wallHp[i] < max ? 'K 直す 土1' : s.wallLvl[i] === 1 ? `K 厚壁 土${TUNE.wall2Soil}` : 'J 解体';
-    } else if (t === T_MOAT) label = 'K 埋め戻す 土1';
+    } else if (t === T_MOAT) label = TUNE.oil ? `K 埋め戻す 土1 / 3 油¥${TUNE.oilCost}` : 'K 埋め戻す 土1';
     else if (t !== T_ROCK && t !== T_BASE) label = `J 堀 / K 壁 土${TUNE.wall1Soil}`;
     if (label) this.smallLabel(tx * TS + TS / 2, HUD_H + ty * TS + TS + 12, label, '#ffffff');
   }
@@ -818,7 +999,7 @@ export class Renderer {
       ctx.font = '13px sans-serif';
       ctx.fillStyle = '#dfe6ee';
       const c = s.cur.kills;
-      ctx.fillText(`弩 ${c.base}・トゲ ${c.spike}・樽 ${c.barrel}・生き埋め ${c.bury}・抜かれた ${s.cur.breaches}`, cxm, 48);
+      ctx.fillText(`弩 ${c.base}・トゲ ${c.spike}・樽 ${c.barrel}・生き埋め ${c.bury}${c.oil ? `・油 ${c.oil}` : ''}・抜かれた ${s.cur.breaches}`, cxm, 48);
     } else if (bn) {
       ctx.font = 'bold 22px sans-serif';
       ctx.fillStyle = bn.color;
@@ -829,7 +1010,7 @@ export class Renderer {
     if (s.hint && !s.over) {
       ctx.font = 'bold 12px sans-serif';
       ctx.fillStyle = '#ffd84a';
-      ctx.fillText('次の1つ（光る枠）', 560, 18);
+      ctx.fillText(`次の1つ（光る枠${s.hint.plan === 'keep' ? '・外堀と内壁' : s.hint.plan === 'corridor' ? '・キルコリドー' : ''}）`, 560, 18);
       ctx.font = '12px sans-serif';
       ctx.fillStyle = '#f0e6c8';
       this.wrap(s.hint.text, 560, 35, 200, 15);
@@ -861,7 +1042,11 @@ export class Renderer {
     ctx.font = '12px sans-serif';
     ctx.fillStyle = '#ffd84a';
     ctx.textAlign = 'right';
-    ctx.fillText('壁・堀は止めるだけ ／ 倒すのは 弩(射程4)・樽・トゲ・生き埋め ／ J・K を押したまま歩くと1列', this.cw - 8, y0 + LEG_H - 6);
+    ctx.fillText(
+      TUNE.oil ? '壁・堀は止めるだけ ／ 倒すのは 弩(射程4)・樽・トゲ・油・生き埋め ／ J・K を押したまま歩くと1列' : '壁・堀は止めるだけ ／ 倒すのは 弩(射程4)・樽・トゲ・生き埋め ／ J・K を押したまま歩くと1列',
+      this.cw - 8,
+      y0 + LEG_H - 6,
+    );
     ctx.restore();
     const s = 20;
     drawLegend(
@@ -879,6 +1064,7 @@ export class Renderer {
         { label: '堀', draw: (c, x, y, z) => tileMoat(c, x, y, z, 0, 0, [true, true, true, true]) },
         { label: 'トゲ', draw: (c, x, y, z) => drawSpike(c, x, y, z, false) },
         { label: '樽', draw: (c, x, y, z) => drawBarrel(c, x, y, z) },
+        ...(TUNE.oil ? [{ label: '油壺', draw: (c: CanvasRenderingContext2D, x: number, y: number, z: number) => (tileMoat(c, x, y, z, 0, 0, [true, true, true, true]), drawOilPot(c, x, y, z)) }] : []),
         { label: '岩', draw: (c, x, y, z) => tileRock(c, x, y, z, 0, 0, '#6d6a64') },
         { label: '拠点(弩)', draw: (c, x, y, z) => drawKeep(c, x, y + z * 0.25, z / 2, 1) },
         {

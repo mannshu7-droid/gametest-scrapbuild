@@ -927,3 +927,61 @@ export function drawKeep(ctx: CanvasRenderingContext2D, x: number, y: number, s:
     ctx.restore();
   }
 }
+
+/**
+ * 油壺（堀に浮かべる素焼きの壺と、まわりに広がる油の膜）。armed 0〜1 で油膜が濃く・口の火が大きくなる（051 v0.3.0）。
+ * 水の上に置く罠（堀の中で効く物）の絵として次のゲームも使える。
+ */
+export function drawOilPot(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, armed = 0, t = 0): void {
+  const cx = x + s / 2;
+  const cy = y + s * 0.58;
+  const bob = Math.sin(t / 420 + x * 0.1) * s * 0.03;
+  ctx.save();
+  // 油の膜（虹色の照り）
+  const film = ctx.createRadialGradient(cx, cy + s * 0.12, 1, cx, cy + s * 0.12, s * 0.48);
+  film.addColorStop(0, `rgba(60,40,20,${0.45 + armed * 0.35})`);
+  film.addColorStop(0.6, `rgba(120,70,160,${0.18 + armed * 0.2})`);
+  film.addColorStop(1, 'rgba(60,140,120,0)');
+  ctx.fillStyle = film;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + s * 0.12, s * 0.48, s * 0.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 壺（素焼き）
+  const py = cy + bob;
+  ctx.fillStyle = '#a8643a';
+  ctx.strokeStyle = '#3e1f10';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.1, py - s * 0.28);
+  ctx.quadraticCurveTo(cx - s * 0.32, py - s * 0.12, cx - s * 0.22, py + s * 0.1);
+  ctx.lineTo(cx + s * 0.22, py + s * 0.1);
+  ctx.quadraticCurveTo(cx + s * 0.32, py - s * 0.12, cx + s * 0.1, py - s * 0.28);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // 照りと黒い帯
+  ctx.fillStyle = 'rgba(255,210,160,0.45)';
+  ctx.fillRect(cx - s * 0.17, py - s * 0.14, s * 0.05, s * 0.16);
+  ctx.fillStyle = '#2b1a10';
+  ctx.fillRect(cx - s * 0.22, py - s * 0.04, s * 0.44, s * 0.05);
+  // 口（油が覗く）
+  ctx.fillStyle = '#1a120a';
+  ctx.beginPath();
+  ctx.ellipse(cx, py - s * 0.28, s * 0.1, s * 0.04, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 水面の線（壺の下は水の中）
+  ctx.strokeStyle = 'rgba(200,230,255,0.6)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + s * 0.1, s * 0.27, s * 0.05, 0, 0, Math.PI);
+  ctx.stroke();
+  // 口の火（溜まるほど大きく）
+  const r = s * (0.05 + armed * 0.1) + Math.sin(t / 70) * s * 0.015;
+  ctx.fillStyle = `rgba(255,${190 - armed * 90},60,${0.55 + armed * 0.45})`;
+  ctx.beginPath();
+  ctx.moveTo(cx - r, py - s * 0.3);
+  ctx.quadraticCurveTo(cx, py - s * 0.3 - r * 3.2, cx + r, py - s * 0.3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}

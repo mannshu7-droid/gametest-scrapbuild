@@ -27,7 +27,7 @@ import {
  *
  * 数値は TUNE にまとめる（?tune= と --tune で上書き、プリセットで前の版を再現）。
  */
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 export const TUNE = {
   W: 24,
@@ -90,6 +90,14 @@ export const TUNE = {
   hintPlan: 1,
   /** 堀から隣の堀へ進むと、また沈んで登るまでの tick（2重の堀。v0.2.0 の選別で 20 は外堀を広く掘る型だけが得をしたので既定は 0＝v0.1.0 と同じ） */
   moatDeep: 0,
+  /** v0.3.0: 油壺（堀に置く ¥。つながった堀 oilReach マス以内に沈んだ敵が oilTrigger 体で燃え、その堀の敵みなに oilDmg）。0 で置けない */
+  oil: 1,
+  oilCost: 20,
+  oilTrigger: 3,
+  oilReach: 3,
+  oilDmg: 4,
+  /** v0.3.0: 1 なら、外堀（拠点から5マス）を4マス以上掘った人には「次の1つ」が外堀・内壁の手順に切り替わる */
+  hintKeep: 1,
 };
 export type Tune = typeof TUNE;
 const DEFAULT_TUNE: Tune = { ...TUNE };
@@ -106,7 +114,8 @@ export const WAVES = {
 };
 /** プリセット（前の版の再現） */
 const PRESETS: Record<string, { tune: Partial<Tune>; waves?: Partial<typeof WAVES> }> = {
-  '051v1': { tune: { trail: 0, buryChain: 0, hintPlan: 0, moatDeep: 0, prep0: 600, spikeCost: 8 }, waves: { spawnTicks: [80, 100, 120, 150], spread: [1, 1, 1, 1] } },
+  '051v1': { tune: { trail: 0, buryChain: 0, hintPlan: 0, moatDeep: 0, prep0: 600, spikeCost: 8, oil: 0, hintKeep: 0 }, waves: { spawnTicks: [80, 100, 120, 150], spread: [1, 1, 1, 1] } },
+  '051v2': { tune: { oil: 0, hintKeep: 0 } },
 };
 const DEFAULT_WAVES = JSON.parse(JSON.stringify(WAVES));
 
@@ -138,7 +147,7 @@ const SIDES: Side[] = ['N', 'E', 'S', 'W'];
 function emptyReport(wave: number): WaveReport {
   return {
     wave,
-    kills: { spike: 0, barrel: 0, bury: 0, base: 0 },
+    kills: { spike: 0, barrel: 0, bury: 0, base: 0, oil: 0 },
     perTrap: [],
     breaches: 0,
     baseDmg: 0,
@@ -258,7 +267,7 @@ export class Game {
       baseHp: this.base.hp,
       wavesCleared: 0,
       kills: 0,
-      killsBy: { spike: 0, barrel: 0, bury: 0, base: 0 },
+      killsBy: { spike: 0, barrel: 0, bury: 0, base: 0, oil: 0 },
       breaches: 0,
       wallsBuilt: 0,
       wallsUp: 0,
@@ -266,6 +275,9 @@ export class Game {
       moatsDug: 0,
       buries: 0,
       trailWorks: 0,
+      oils: 0,
+      oilBurns: 0,
+      climbs: 0,
       spikes: 0,
       barrels: 0,
       barrelBooms: 0,
@@ -495,7 +507,19 @@ export class Game {
   }
 
   private kills0 = 0;
+  /** v0.3.0: 外堀（r=5）を outerMoatN マス以上掘ったら「次の1つ」を外堀・内壁の手順へ（一度切り替えたら戻さない） */
+  keepMode = false;
+  /** 外堀の手順で土を貯めている途中（2未満で入り8で出る。soil だけで決まるので何度呼んでも同じ） */
+  private keepDig = false;
   private endOfTick(): void {
+    if (TUNE.hintKeep && TUNE.hintPlan && !this.keepMode) {
+      let n = 0;
+      for (let i = 0; i < this.tiles.length; i++) if (this.tiles[i] === T_MOAT && this.ringDist(i % this.W, (i / this.W) | 0) === 5) n++;
+      if (n >= 4) {
+        this.keepMode = true;
+        this.events.push({ t: 'planKeep' });
+      }
+    }
     const killedNow = this.m.kills - this.kills0;
     this.kills0 = this.m.kills;
     if (killedNow >= 5) {
@@ -694,11 +718,14 @@ export class Game {
       if (edge) return this.refuse('端には置けない');
       const kind: TrapKind = a.kind;
       if (kind === 'barrel' && t !== T_GRASS) return this.refuse('樽は草地だけ');
-      const cost = kind === 'spike' ? TUNE.spikeCost : TUNE.barrelCost;
+      if (kind === 'oil' && !TUNE.oil) return this.refuse('油壺は無い');
+      if (kind === 'oil' && t !== T_MOAT) return this.refuse('油壺は堀だけ');
+      const cost = trapCost(kind);
       if (this.money < cost) return this.refuse(`お金が足りない（¥${cost}）`);
       this.money -= cost;
       this.traps.push({ id: this.nextTrapId++, kind, x: tx, y: ty, dur: kind === 'spike' ? TUNE.spikeDur : 1, kills: 0 });
       if (kind === 'spike') this.m.spikes++;
+      else if (kind === 'oil') this.m.oils++;
       else this.m.barrels++;
       p.cd = TUNE.trapCd;
       this.worked = true;
@@ -708,16 +735,16 @@ export class Game {
   }
 
   /** (x,y) から堀をたどって buryChain マス以内の堀（(x,y) 自身は含めない。埋め戻した後に呼ぶ） */
-  chainCells(x: number, y: number): number[] {
+  chainCells(x: number, y: number, reach = TUNE.buryChain): number[] {
     const out: number[] = [];
-    if (TUNE.buryChain <= 0) return out;
+    if (reach <= 0) return out;
     const seen = new Map<number, number>();
     const q: number[] = [this.idx(x, y)];
     seen.set(q[0], 0);
     for (let h = 0; h < q.length; h++) {
       const c = q[h];
       const d = seen.get(c)!;
-      if (d >= TUNE.buryChain) continue;
+      if (d >= reach) continue;
       const cx = c % this.W;
       const cy = (c / this.W) | 0;
       for (const [, dx, dy] of DIRS) {
@@ -833,7 +860,10 @@ export class Game {
       const K = KINDS[e.kind];
       if (e.stuck > 0) {
         e.stuck--;
-        if (e.stuck === 0) this.events.push({ t: 'climb', x: e.x, y: e.y, id: e.id });
+        if (e.stuck === 0) {
+          this.m.climbs++;
+          this.events.push({ t: 'climb', x: e.x, y: e.y, id: e.id, kind: e.kind });
+        }
         continue;
       }
       if (this.touchesBase(e.x, e.y)) {
@@ -923,7 +953,7 @@ export class Game {
   }
 
   /** 傷つける。倒れたら true */
-  private hurt(e: Enemy, dmg: number, src: 'spike' | 'barrel' | 'bury' | 'base', trapId: number): boolean {
+  private hurt(e: Enemy, dmg: number, src: 'spike' | 'barrel' | 'bury' | 'base' | 'oil', trapId: number): boolean {
     if (e.hp <= 0) return false;
     e.hp -= dmg;
     this.events.push({ t: 'hurt', x: e.x, y: e.y, id: e.id, v: dmg, src });
@@ -976,6 +1006,23 @@ export class Game {
           this.events.push({ t: 'spike', x: tr.x, y: tr.y, id: tr.id });
         }
         if (tr.dur <= 0) gone.add(tr.id);
+      } else if (tr.kind === 'oil') {
+        // v0.3.0: 油壺。つながった堀（oilReach マス以内）に沈んだ敵が oilTrigger 体で燃える
+        if (this.tiles[this.idx(tr.x, tr.y)] !== T_MOAT) {
+          gone.add(tr.id);
+          continue;
+        }
+        const cells = new Set([this.idx(tr.x, tr.y), ...this.chainCells(tr.x, tr.y, TUNE.oilReach)]);
+        let sunk = 0;
+        for (const e of this.enemies) if (e.hp > 0 && e.stuck > 0 && cells.has(this.idx(e.x, e.y))) sunk++;
+        if (sunk >= TUNE.oilTrigger) {
+          let n = 0;
+          for (const e of this.enemies) if (e.hp > 0 && cells.has(this.idx(e.x, e.y))) if (this.hurt(e, TUNE.oilDmg, 'oil', tr.id)) n++;
+          for (const c of cells) this.events.push({ t: 'burnCell', x: c % this.W, y: (c / this.W) | 0 });
+          this.m.oilBurns++;
+          this.events.push({ t: 'burn', x: tr.x, y: tr.y, n, id: tr.id });
+          gone.add(tr.id);
+        }
       } else {
         let near = 0;
         for (const e of this.enemies) if (e.hp > 0 && Math.abs(e.x - tr.x) <= 1 && Math.abs(e.y - tr.y) <= 1) near++;
@@ -1005,7 +1052,120 @@ export class Game {
 
   hint(): Hint | null {
     if (this.over) return null;
-    return TUNE.hintPlan ? this.hintPlan() : this.hintV1();
+    if (!TUNE.hintPlan) return this.hintV1();
+    const h = this.keepMode ? this.hintKeep() : this.hintPlan();
+    if (h) h.plan = this.keepMode ? 'keep' : 'corridor';
+    return h;
+  }
+
+  /** 波の中の共通の手順: 堀に2体以上→埋め戻す、叩かれた壁（半分以下）→直す */
+  private hintWave(): Hint | null {
+    const p = this.player;
+    const near = (a: [number, number], b: [number, number]) => Math.abs(a[0] - p.x) + Math.abs(a[1] - p.y) - (Math.abs(b[0] - p.x) + Math.abs(b[1] - p.y));
+    const free = (x: number, y: number) => !this.traps.some((t) => t.x === x && t.y === y);
+    if (this.phase === 'wave' && this.soil >= TUNE.buryCost) {
+      let best: [number, number] | null = null;
+      let bn = 1;
+      for (const e of this.enemies) {
+        if (e.hp <= 0 || e.stuck <= 4 || this.tiles[this.idx(e.x, e.y)] !== T_MOAT || !free(e.x, e.y)) continue;
+        const n = this.buryCount(e.x, e.y);
+        if (n > bn || (n === bn && best && near([e.x, e.y], best) < 0)) {
+          bn = n;
+          best = [e.x, e.y];
+        }
+      }
+      if (best) return { x: best[0], y: best[1], op: 'build', text: `堀に${bn}体 → 埋め戻して生き埋め（土1、つながった堀にも流れる）` };
+    }
+    for (const e of this.enemies) {
+      if (e.bashing < 0 || this.tiles[e.bashing] !== T_WALL) continue;
+      const max = this.wallLvl[e.bashing] === 2 ? TUNE.wall2Hp : TUNE.wall1Hp;
+      if (this.wallHp[e.bashing] < max * 0.5 && this.soil >= TUNE.repairSoil)
+        return { x: e.bashing % this.W, y: (e.bashing / this.W) | 0, op: 'repair', text: `叩かれている壁（${this.wallHp[e.bashing]}/${max}）→ 直す 土1` };
+    }
+    return null;
+  }
+
+  /**
+   * v0.3.0 の「次の1つ」（外堀・内壁の手順、v2 レビュー中#3）。外堀（r=5）を4マス以上掘った人に切り替える。
+   * 波の中は共通（生き埋め→直す）。準備: 次の波の赤い道が外堀を渡る所を掘る → 内壁の輪を閉じる（穴なし）→
+   * 内壁の手前（r=4）の道に樽 → 外堀の道の所に油壺 → 道の当たる内壁を厚壁に → 外堀を1周つなぐ（土の取り場）
+   */
+  private hintKeep(): Hint | null {
+    const w = this.hintWave();
+    if (w) return w;
+    const p = this.player;
+    const near = (a: [number, number], b: [number, number]) => Math.abs(a[0] - p.x) + Math.abs(a[1] - p.y) - (Math.abs(b[0] - p.x) + Math.abs(b[1] - p.y));
+    const free = (x: number, y: number) => !this.traps.some((t) => t.x === x && t.y === y);
+    const tileAt = (x: number, y: number) => this.tiles[this.idx(x, y)];
+    const noEnemy = (x: number, y: number) => !this.enemies.some((e) => e.x === x && e.y === y);
+    const outer = (r: number, pred: (x: number, y: number) => boolean) => {
+      const cs: [number, number][] = [];
+      for (let y = 1; y < this.H - 1; y++) for (let x = 1; x < this.W - 1; x++) if (this.ringDist(x, y) === r && pred(x, y)) cs.push([x, y]);
+      return cs.sort(near);
+    };
+    // 土の取り場: 外堀（r=5）、1周つながったらその外（r=6・7）
+    const digOuter = (why: string): Hint | null => {
+      for (const r of [5, 6, 7]) {
+        const cs = outer(r, (x, y) => tileAt(x, y) === T_GRASS && free(x, y) && noEnemy(x, y) && !(x === p.x && y === p.y));
+        if (cs.length) return { x: cs[0][0], y: cs[0][1], op: 'dig', text: `${why} → ${r === 5 ? '外堀を伸ばす' : '外堀の外を掘る'} 土+1` };
+      }
+      return null;
+    };
+    // 道が外堀・内壁を横切る所
+    const cross = (r: number) => {
+      const out: [number, number][] = [];
+      for (const q of this.paths) for (const [x, y] of q.cells) if (this.ringDist(x, y) === r && !out.some((c) => c[0] === x && c[1] === y)) out.push([x, y]);
+      return out.sort(near);
+    };
+    // K1. 赤い道が外堀を渡る所を掘る
+    const k1 = cross(5).find(([x, y]) => tileAt(x, y) === T_GRASS && free(x, y) && noEnemy(x, y) && !(x === p.x && y === p.y));
+    if (k1) return { x: k1[0], y: k1[1], op: 'dig', text: '外堀の作り方: 赤い道が外堀を渡る所を掘る（落ちて3秒止まる、土+1）' };
+    // K1b. 1波の前: 内壁の手前（r=4）の真ん中の道に樽（1波は固まって来る）
+    if (this.wave === 0 && this.phase === 'prep' && !this.traps.some((t) => t.kind === 'barrel') && this.money >= TUNE.barrelCost) {
+      const mid = this.paths.find((_, j) => j % 3 === 1);
+      const c4 = mid?.cells.find(([x, y]) => this.ringDist(x, y) === 4 && tileAt(x, y) === T_GRASS && free(x, y));
+      if (c4) return { x: c4[0], y: c4[1], op: 'barrel', text: `赤い道の内壁の手前に樽 ¥${TUNE.barrelCost}（1波は固まって来る。3体寄ると爆発）` };
+    }
+    // 土の貯め方: 2を切ったら8まで外堀で掘る（1枚ごとに往復しない）
+    if (this.soil < TUNE.wall1Soil) this.keepDig = true;
+    else if (this.soil >= 8) this.keepDig = false;
+    // K2. 内壁の輪を閉じる（穴なし）
+    const ring: [number, number][] = [];
+    for (let y = 0; y < this.H; y++)
+      for (let x = 0; x < this.W; x++)
+        if (this.ringDist(x, y) === 3 && tileAt(x, y) === T_GRASS && free(x, y) && !(x === p.x && y === p.y) && noEnemy(x, y)) ring.push([x, y]);
+    if (ring.length) {
+      ring.sort(near);
+      const d = this.keepDig ? digOuter(`内壁の土を貯める（あと${ring.length}枚）`) : null;
+      if (d) return d;
+      if (this.soil >= TUNE.wall1Soil)
+      return { x: ring[0][0], y: ring[0][1], op: 'build', text: `内壁の輪を閉じる（あと${ring.length}枚）→ 土壁 土${TUNE.wall1Soil}（K を押したまま歩くと1列）` };
+    }
+    // K4. 内壁の手前（r=4）の真ん中の道に樽を1つ（2つ目からは油壺。方角ごとの樽は v0.3.0 の選別で外堀の型が1位を独り占めした）
+    if (this.money >= TUNE.barrelCost && !this.traps.some((t) => t.kind === 'barrel' && this.ringDist(t.x, t.y) === 4))
+      for (const q of this.paths.filter((_, j) => j % 3 === 1)) {
+        const c = q.cells.find(([x, y]) => this.ringDist(x, y) === 4 && tileAt(x, y) === T_GRASS && free(x, y));
+        if (c && !this.traps.some((t) => t.kind === 'barrel' && Math.abs(t.x - c[0]) + Math.abs(t.y - c[1]) <= 2))
+          return { x: c[0], y: c[1], op: 'barrel', text: `${SIDE_NAME[q.side]}の道の内壁の手前に樽 ¥${TUNE.barrelCost}（壁を叩く群れを一掃）` };
+      }
+    // K4b. 外堀の道の所に油壺（樽が置けた後。壁のある型では樽の方が得＝v0.3.0 の選別）（つながった堀に沈んだ群れを燃やす。手の届かない方角の見張り）
+    if (TUNE.oil && this.money >= TUNE.oilCost) {
+      const oils = this.traps.filter((t) => t.kind === 'oil');
+      const c = cross(5).find(
+        ([x, y]) => tileAt(x, y) === T_MOAT && free(x, y) && !oils.some((o) => Math.abs(o.x - x) + Math.abs(o.y - y) <= TUNE.oilReach),
+      );
+      if (c) return { x: c[0], y: c[1], op: 'oil', text: `外堀の道の所に油壺 ¥${TUNE.oilCost}（沈んだ敵が${TUNE.oilTrigger}体で燃える＝手の届かない方角の見張り）` };
+    }
+    // K5. 道の当たる内壁を厚壁に
+    const up = cross(3).find(([x, y]) => tileAt(x, y) === T_WALL && this.wallLvl[this.idx(x, y)] === 1 && this.wallHp[this.idx(x, y)] >= TUNE.wall1Hp);
+    if (up) {
+      if (this.soil >= TUNE.wall2Soil) return { x: up[0], y: up[1], op: 'up', text: `道の当たる内壁を厚壁に 土${TUNE.wall2Soil}（敵は一番薄い所を叩く）` };
+      return digOuter(`厚壁の土が足りない（土${TUNE.wall2Soil}）`);
+    }
+    // K6. 外堀を1周つなぐ（終わったら土を貯めておく＝埋め戻し・直す分）
+    if (outer(5, (x, y) => tileAt(x, y) === T_GRASS && free(x, y)).length) return digOuter('外堀を1周つなぐ（崩れと油が流れる）');
+    if (this.soil < 8) return digOuter(`埋め戻し・直す分の土を貯める（今 土${this.soil}）`);
+    return null;
   }
 
   /** キルコリドーの穴（最初の波の真ん中の道が輪 r=3 を横切る所。最初に決めて動かさない） */
@@ -1040,25 +1200,8 @@ export class Game {
     const p = this.player;
     const near = (a: [number, number], b: [number, number]) => Math.abs(a[0] - p.x) + Math.abs(a[1] - p.y) - (Math.abs(b[0] - p.x) + Math.abs(b[1] - p.y));
     const free = (x: number, y: number) => !this.traps.some((t) => t.x === x && t.y === y);
-    if (this.phase === 'wave' && this.soil >= TUNE.buryCost) {
-      let best: [number, number] | null = null;
-      let bn = 1;
-      for (const e of this.enemies) {
-        if (e.hp <= 0 || e.stuck <= 4 || this.tiles[this.idx(e.x, e.y)] !== T_MOAT || !free(e.x, e.y)) continue;
-        const n = this.buryCount(e.x, e.y);
-        if (n > bn || (n === bn && best && near([e.x, e.y], best) < 0)) {
-          bn = n;
-          best = [e.x, e.y];
-        }
-      }
-      if (best) return { x: best[0], y: best[1], op: 'build', text: `堀に${bn}体 → 埋め戻して生き埋め（土1、つながった堀にも流れる）` };
-    }
-    for (const e of this.enemies) {
-      if (e.bashing < 0 || this.tiles[e.bashing] !== T_WALL) continue;
-      const max = this.wallLvl[e.bashing] === 2 ? TUNE.wall2Hp : TUNE.wall1Hp;
-      if (this.wallHp[e.bashing] < max * 0.5 && this.soil >= TUNE.repairSoil)
-        return { x: e.bashing % this.W, y: (e.bashing / this.W) | 0, op: 'repair', text: `叩かれている壁（${this.wallHp[e.bashing]}/${max}）→ 直す 土1` };
-    }
+    const w = this.hintWave();
+    if (w) return w;
     const [gx, gy] = this.gap();
     const out4 = DIRS.map(([, dx, dy]) => [gx + dx, gy + dy] as [number, number]).find(([x, y]) => this.inside(x, y) && this.ringDist(x, y) === 4) ?? [gx, gy - 1];
     const quarry = (need: string): Hint | null => {
@@ -1198,6 +1341,10 @@ export class Game {
 }
 
 export const SIDE_NAME: Record<Side, string> = { N: '北', E: '東', S: '南', W: '西' };
+
+export function trapCost(k: TrapKind): number {
+  return k === 'spike' ? TUNE.spikeCost : k === 'oil' ? TUNE.oilCost : TUNE.barrelCost;
+}
 
 /** 準備の長さ（tick）。TUNE に関数を持たせない */
 export function prepOf(w: number): number {
