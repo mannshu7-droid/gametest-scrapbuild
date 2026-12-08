@@ -1,0 +1,999 @@
+import { mulberry32, randInt, type Rng } from './rng';
+import {
+  T_BASE,
+  T_GRASS,
+  T_MOAT,
+  T_ROCK,
+  T_WALL,
+  type Action,
+  type Dir,
+  type Enemy,
+  type EnemyKind,
+  type GameEvent,
+  type GameState,
+  type Hint,
+  type Metrics,
+  type Side,
+  type Trap,
+  type TrapKind,
+  type WaveReport,
+  type WaveSpec,
+} from './types';
+
+/**
+ * 051-building-moatkeep（建築単体）: 自由に掘って積める格子で、予告された大波から拠点を守る。
+ * 敵は道を歩かない。7DTD の経路コスト（移動 + 壁の HP ÷ 破壊力、geme-list 7_Days_to_Die/詳細設計.md §9.1）で
+ * 一番安い道を自分で探し、道の上の壁は殴って壊す。堀に落ちると登るまで動けない。
+ *
+ * 数値は TUNE にまとめる（?tune= と --tune で上書き、プリセットで前の版を再現）。
+ */
+export const VERSION = '0.1.0';
+
+export const TUNE = {
+  W: 24,
+  H: 18,
+  baseHp: 100,
+  startSoil: 4,
+  startMoney: 30,
+  /** 壁: 土壁（段1）・厚壁（段2） */
+  wall1Hp: 150,
+  wall2Hp: 400,
+  wall1Soil: 2,
+  wall2Soil: 3,
+  repairSoil: 1,
+  buryCost: 1,
+  buryDmg: 10,
+  /** 堀に落ちてから登るまで（tick） */
+  moatStuck: 30,
+  /** 1枚の壁を同じ tick に叩ける敵の数 */
+  bashCap: 3,
+  spikeCost: 8,
+  spikeDur: 30,
+  spikeEvery: 5,
+  barrelCost: 20,
+  barrelTrigger: 3,
+  barrelDmg: 6,
+  barrelR: 2,
+  /** 自分の動き・作業の待ち（tick） */
+  moveCd: 2,
+  digCd: 4,
+  buildCd: 4,
+  buryCd: 5,
+  trapCd: 3,
+  /** 波 */
+  waves: 4,
+  prep0: 600,
+  prep1: 450,
+  prep2: 450,
+  prep3: 450,
+  scoutEvery: 120,
+  scouts: 1,
+  clearBonus: 10,
+  /** 経路の重みの再計算（壁の HP だけが変わった時、tick おき） */
+  softRecalc: 5,
+  /** 岩のかたまりの数 */
+  rockClusters: 8,
+  /** 拠点の弩: 射程（拠点の四角からのチェビシェフ）・間隔・ダメージ */
+  baseRange: 4,
+  baseShotEvery: 4,
+  baseShotDmg: 1,
+  /** 1: 敵は壁の HP を経路のコストに入れる（7DTD 型）。0: 対照（壁を数えず真っすぐ叩きに来る） */
+  pathAware: 1,
+  /** 偵察が拠点に届いた時の傷 */
+  scoutBite: 1,
+};
+export type Tune = typeof TUNE;
+const DEFAULT_TUNE: Tune = { ...TUNE };
+
+/** 波ごとの数（WAVE_* は TUNE の外。プリセットで差し替える） */
+export const WAVES = {
+  grunt: [10, 16, 24, 36],
+  runner: [2, 5, 8, 12],
+  brute: [0, 1, 3, 6],
+  sides: [1, 1, 2, 3],
+  spawnTicks: [80, 100, 120, 150],
+};
+const DEFAULT_WAVES = JSON.parse(JSON.stringify(WAVES));
+
+export const KINDS: Record<EnemyKind, { hp: number; speed: number; brk: number; hitTicks: number; bite: number; reward: number }> = {
+  grunt: { hp: 3, speed: 5, brk: 2, hitTicks: 5, bite: 3, reward: 1 },
+  runner: { hp: 2, speed: 3, brk: 1, hitTicks: 4, bite: 2, reward: 1 },
+  brute: { hp: 12, speed: 7, brk: 8, hitTicks: 6, bite: 8, reward: 4 },
+};
+const KIND_LIST: EnemyKind[] = ['grunt', 'runner', 'brute'];
+
+export function applyPreset(name: string | null | undefined): void {
+  Object.assign(TUNE, DEFAULT_TUNE);
+  Object.assign(WAVES, JSON.parse(JSON.stringify(DEFAULT_WAVES)));
+  if (!name) return;
+  // 前の版の再現はここに足す（v0.1.0 が最初の版）
+}
+
+const DIRS: [Dir, number, number][] = [
+  ['up', 0, -1],
+  ['right', 1, 0],
+  ['down', 0, 1],
+  ['left', -1, 0],
+];
+const SIDES: Side[] = ['N', 'E', 'S', 'W'];
+
+function emptyReport(wave: number): WaveReport {
+  return {
+    wave,
+    kills: { spike: 0, barrel: 0, bury: 0, base: 0 },
+    perTrap: [],
+    breaches: 0,
+    baseDmg: 0,
+    breachBySide: { N: 0, E: 0, S: 0, W: 0 },
+    wallsBroken: 0,
+    falls: 0,
+    wallHits: [0, 0],
+    enemies: 0,
+  };
+}
+
+/** 小さな二分ヒープ（Dijkstra 用） */
+class Heap {
+  private k: number[] = [];
+  private v: number[] = [];
+  get size(): number {
+    return this.k.length;
+  }
+  push(key: number, val: number): void {
+    const k = this.k;
+    const v = this.v;
+    k.push(key);
+    v.push(val);
+    let i = k.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (k[p] <= k[i]) break;
+      [k[p], k[i]] = [k[i], k[p]];
+      [v[p], v[i]] = [v[i], v[p]];
+      i = p;
+    }
+  }
+  pop(): [number, number] {
+    const k = this.k;
+    const v = this.v;
+    const top: [number, number] = [k[0], v[0]];
+    const lk = k.pop()!;
+    const lv = v.pop()!;
+    if (k.length) {
+      k[0] = lk;
+      v[0] = lv;
+      let i = 0;
+      for (;;) {
+        const l = i * 2 + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < k.length && k[l] < k[m]) m = l;
+        if (r < k.length && k[r] < k[m]) m = r;
+        if (m === i) break;
+        [k[m], k[i]] = [k[i], k[m]];
+        [v[m], v[i]] = [v[i], v[m]];
+        i = m;
+      }
+    }
+    return top;
+  }
+}
+
+export class Game {
+  readonly seed: number;
+  private rng: Rng;
+  W: number;
+  H: number;
+  tiles: number[];
+  wallHp: number[];
+  wallLvl: number[];
+  traps: Trap[] = [];
+  enemies: Enemy[] = [];
+  player = { x: 0, y: 0, face: 'up' as Dir, cd: 0, work: 0 };
+  base = { x: 0, y: 0, w: 2, h: 2, hp: 0, maxHp: 0 };
+  soil: number;
+  money: number;
+  phase: GameState['phase'] = 'prep';
+  wave = 0;
+  countdown: number;
+  waveSpecs: WaveSpec[] = [];
+  tick = 0;
+  over = false;
+  won = false;
+  reports: WaveReport[] = [];
+  cur: WaveReport;
+  events: GameEvent[] = [];
+  private nextId = 1;
+  private nextTrapId = 1;
+  private fields: Record<EnemyKind, number[]> = { grunt: [], runner: [], brute: [] };
+  private dirty = 2; // 2 = 形が変わった, 1 = 壁の HP だけ, 0 = そのまま
+  private lastRecalc = -999;
+  private spawnQueue: { at: number; kind: EnemyKind; side: Side }[] = [];
+  private waveTick = 0;
+  private bashCount = new Map<number, number>();
+  private paths: { side: Side; cells: [number, number][] }[] = [];
+  private pathsAt = -999;
+  private prepSig = '';
+  private detourSum = 0;
+  private detourN = 0;
+  m: Metrics;
+
+  constructor(seed: number) {
+    this.seed = seed;
+    this.rng = mulberry32(seed * 2654435761 + 51);
+    const W = (this.W = TUNE.W);
+    const H = (this.H = TUNE.H);
+    this.tiles = new Array(W * H).fill(T_GRASS);
+    this.wallHp = new Array(W * H).fill(0);
+    this.wallLvl = new Array(W * H).fill(0);
+    this.base = { x: Math.floor(W / 2) - 1, y: Math.floor(H / 2) - 1, w: 2, h: 2, hp: TUNE.baseHp, maxHp: TUNE.baseHp };
+    for (let y = this.base.y; y < this.base.y + 2; y++) for (let x = this.base.x; x < this.base.x + 2; x++) this.tiles[y * W + x] = T_BASE;
+    this.genRocks();
+    this.player = { x: this.base.x + 1, y: this.base.y + 3, face: 'up', cd: 0, work: 0 };
+    this.soil = TUNE.startSoil;
+    this.money = TUNE.startMoney;
+    this.countdown = TUNE.prep0;
+    this.genWaves();
+    this.cur = emptyReport(0);
+    this.m = {
+      score: 0,
+      baseHp: this.base.hp,
+      wavesCleared: 0,
+      kills: 0,
+      killsBy: { spike: 0, barrel: 0, bury: 0, base: 0 },
+      breaches: 0,
+      wallsBuilt: 0,
+      wallsUp: 0,
+      repairs: 0,
+      moatsDug: 0,
+      buries: 0,
+      spikes: 0,
+      barrels: 0,
+      barrelBooms: 0,
+      falls: 0,
+      wallsBroken: 0,
+      wallHits: [0, 0],
+      detour: 0,
+      pathChanged: 0,
+      firstBigKillTick: -1,
+      bigKills: 0,
+      soilLeft: 0,
+      money: 0,
+      ticks: 0,
+    };
+    this.recalc();
+    this.prepSig = this.medianSig();
+  }
+
+  // ───────────── 盤面の生成 ─────────────
+
+  /** 拠点からのチェビシェフ距離（拠点の四角の外側を 1 とする） */
+  ringDist(x: number, y: number): number {
+    const b = this.base;
+    const dx = x < b.x ? b.x - x : x >= b.x + b.w ? x - (b.x + b.w - 1) : 0;
+    const dy = y < b.y ? b.y - y : y >= b.y + b.h ? y - (b.y + b.h - 1) : 0;
+    return Math.max(dx, dy);
+  }
+
+  private genRocks(): void {
+    const { W, H } = this;
+    for (let c = 0; c < TUNE.rockClusters; c++) {
+      let tries = 0;
+      for (;;) {
+        tries++;
+        const x = 2 + randInt(this.rng, W - 4);
+        const y = 2 + randInt(this.rng, H - 4);
+        if (this.ringDist(x, y) < 6 && tries < 50) continue;
+        const n = 2 + randInt(this.rng, 4);
+        let cx = x;
+        let cy = y;
+        for (let i = 0; i < n; i++) {
+          if (cx >= 1 && cy >= 1 && cx < W - 1 && cy < H - 1 && this.ringDist(cx, cy) >= 6) this.tiles[cy * W + cx] = T_ROCK;
+          const d = DIRS[randInt(this.rng, 4)];
+          cx += d[1];
+          cy += d[2];
+        }
+        break;
+      }
+    }
+  }
+
+  private genWaves(): void {
+    let last: Side | null = null;
+    for (let i = 0; i < TUNE.waves; i++) {
+      const ns = WAVES.sides[Math.min(i, WAVES.sides.length - 1)];
+      const pool = SIDES.slice();
+      const sides: Side[] = [];
+      // 1つ目は前の波と違う方角
+      while (sides.length < ns && pool.length) {
+        const j = randInt(this.rng, pool.length);
+        const s = pool[j];
+        if (sides.length === 0 && s === last && pool.length > 1 && ns < 4) continue;
+        sides.push(s);
+        pool.splice(j, 1);
+      }
+      last = sides[0];
+      const g = (a: number[]) => a[Math.min(i, a.length - 1)];
+      this.waveSpecs.push({ sides, grunt: g(WAVES.grunt), runner: g(WAVES.runner), brute: g(WAVES.brute) });
+    }
+  }
+
+  // ───────────── 経路（7DTD 型のコスト） ─────────────
+
+  idx(x: number, y: number): number {
+    return y * this.W + x;
+  }
+  inside(x: number, y: number): boolean {
+    return x >= 0 && y >= 0 && x < this.W && y < this.H;
+  }
+
+  /** 敵の種類 k が マス i に入るコスト（tick）。岩は通れない */
+  enterCost(i: number, k: EnemyKind): number {
+    const t = this.tiles[i];
+    const K = KINDS[k];
+    if (t === T_ROCK) return Infinity;
+    if (t === T_BASE) return 0;
+    if (t === T_MOAT) return K.speed + TUNE.moatStuck;
+    if (t === T_WALL) return TUNE.pathAware ? K.speed + Math.ceil(this.wallHp[i] / K.brk) * K.hitTicks : K.speed + K.hitTicks;
+    return K.speed;
+  }
+
+  private recalc(): void {
+    const N = this.W * this.H;
+    for (const k of KIND_LIST) {
+      const dist = new Array(N).fill(Infinity);
+      const h = new Heap();
+      for (let i = 0; i < N; i++)
+        if (this.tiles[i] === T_BASE) {
+          dist[i] = 0;
+          h.push(0, i);
+        }
+      while (h.size) {
+        const [d, c] = h.pop();
+        if (d > dist[c]) continue;
+        const cx = c % this.W;
+        const cy = (c / this.W) | 0;
+        const step = this.enterCost(c, k);
+        for (const [, dx, dy] of DIRS) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (!this.inside(nx, ny)) continue;
+          const m = this.idx(nx, ny);
+          const t = this.tiles[m];
+          if (t === T_ROCK || t === T_BASE) continue;
+          const nd = d + step;
+          if (nd < dist[m]) {
+            dist[m] = nd;
+            h.push(nd, m);
+          }
+        }
+      }
+      this.fields[k] = dist;
+    }
+    this.dirty = 0;
+    this.lastRecalc = this.tick;
+  }
+
+  /** 敵の種類 k が (x,y) から次に入るマス。tieKey で同点の向きを散らす */
+  private nextCell(x: number, y: number, k: EnemyKind, tieKey: number): number {
+    const f = this.fields[k];
+    let best = -1;
+    let bestV = Infinity;
+    for (let j = 0; j < 4; j++) {
+      const [, dx, dy] = DIRS[(j + tieKey) % 4];
+      const nx = x + dx;
+      const ny = y + dy;
+      if (!this.inside(nx, ny)) continue;
+      const m = this.idx(nx, ny);
+      const c = this.enterCost(m, k);
+      if (c === Infinity) continue;
+      const v = c + f[m];
+      if (v < bestV) {
+        bestV = v;
+        best = m;
+      }
+    }
+    return best;
+  }
+
+  /** 予想の道（雑兵が端の点からたどる道） */
+  tracePath(x: number, y: number, k: EnemyKind = 'grunt'): [number, number][] {
+    const out: [number, number][] = [[x, y]];
+    let cx = x;
+    let cy = y;
+    for (let s = 0; s < this.W * this.H; s++) {
+      if (this.touchesBase(cx, cy)) break;
+      const n = this.nextCell(cx, cy, k, 0);
+      if (n < 0) break;
+      cx = n % this.W;
+      cy = (n / this.W) | 0;
+      out.push([cx, cy]);
+      if (this.tiles[n] === T_BASE) break;
+    }
+    return out;
+  }
+
+  edgePoint(side: Side, frac: number): [number, number] {
+    const { W, H } = this;
+    if (side === 'N') return [Math.round(1 + frac * (W - 3)), 0];
+    if (side === 'S') return [Math.round(1 + frac * (W - 3)), H - 1];
+    if (side === 'W') return [0, Math.round(1 + frac * (H - 3))];
+    return [W - 1, Math.round(1 + frac * (H - 3))];
+  }
+
+  private currentSides(): Side[] {
+    if (this.phase === 'wave') return this.waveSpecs[this.wave].sides;
+    if (this.phase === 'prep') return this.waveSpecs[this.wave].sides;
+    return [];
+  }
+
+  private updatePaths(): void {
+    const out: { side: Side; cells: [number, number][] }[] = [];
+    for (const s of this.currentSides()) for (const fr of [0.25, 0.5, 0.75]) {
+      const [x, y] = this.edgePoint(s, fr);
+      out.push({ side: s, cells: this.tracePath(x, y) });
+    }
+    this.paths = out;
+    this.pathsAt = this.tick;
+  }
+
+  private medianSig(): string {
+    const s = this.currentSides()[0];
+    if (!s) return '';
+    const [x, y] = this.edgePoint(s, 0.5);
+    return this.tracePath(x, y)
+      .map(([a, b]) => a + ',' + b)
+      .join(';');
+  }
+
+  touchesBase(x: number, y: number): boolean {
+    for (const [, dx, dy] of DIRS) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (this.inside(nx, ny) && this.tiles[this.idx(nx, ny)] === T_BASE) return true;
+    }
+    return false;
+  }
+
+  // ───────────── 1 tick ─────────────
+
+  step(action: Action = { type: 'wait' }): void {
+    if (this.over) return;
+    this.events = [];
+    this.tick++;
+    this.bashCount.clear();
+    this.doPlayer(action);
+    if (this.dirty === 2 || (this.dirty === 1 && this.tick - this.lastRecalc >= TUNE.softRecalc)) this.recalc();
+    this.doPhase();
+    this.doEnemies();
+    this.doTraps();
+    this.doBase();
+    this.enemies = this.enemies.filter((e) => e.hp > 0);
+    if (this.dirty === 2) this.recalc();
+    if (this.tick - this.pathsAt >= 5 || this.pathsAt < 0) this.updatePaths();
+    this.endOfTick();
+  }
+
+  private kills0 = 0;
+  private endOfTick(): void {
+    const killedNow = this.m.kills - this.kills0;
+    this.kills0 = this.m.kills;
+    if (killedNow >= 5) {
+      this.m.bigKills++;
+      if (this.m.firstBigKillTick < 0) this.m.firstBigKillTick = this.tick;
+      this.events.push({ t: 'bigKill', n: killedNow });
+    }
+    if (this.base.hp <= 0 && !this.over) {
+      this.base.hp = 0;
+      this.over = true;
+      this.won = false;
+      this.phase = 'lost';
+      this.events.push({ t: 'lost' });
+    }
+    this.m.baseHp = this.base.hp;
+    this.m.soilLeft = this.soil;
+    this.m.money = this.money;
+    this.m.ticks = this.tick;
+    this.m.detour = this.detourN ? Math.round((this.detourSum / this.detourN) * 100) / 100 : 0;
+    this.m.score = this.base.hp * 10 + this.m.kills;
+  }
+
+  private doPlayer(a: Action): void {
+    const p = this.player;
+    if (p.cd > 0) p.cd--;
+    if (p.work > 0) p.work--;
+    if (a.type === 'wait') return;
+    if (a.type === 'face') {
+      p.face = a.dir;
+      return;
+    }
+    if (p.cd > 0) return;
+    if (a.type === 'move') {
+      p.face = a.dir;
+      const d = DIRS.find((q) => q[0] === a.dir)!;
+      const nx = p.x + d[1];
+      const ny = p.y + d[2];
+      if (!this.inside(nx, ny)) return;
+      const t = this.tiles[this.idx(nx, ny)];
+      if (t === T_ROCK || t === T_BASE) return;
+      p.x = nx;
+      p.y = ny;
+      p.cd = TUNE.moveCd;
+      return;
+    }
+    // 作業: 対象のマス（隣の4マス）
+    let tx: number;
+    let ty: number;
+    if (a.x !== undefined && a.y !== undefined) {
+      tx = a.x;
+      ty = a.y;
+      const dx = tx - p.x;
+      const dy = ty - p.y;
+      if (Math.abs(dx) + Math.abs(dy) !== 1) {
+        this.refuse('隣のマスだけ');
+        return;
+      }
+      p.face = dx > 0 ? 'right' : dx < 0 ? 'left' : dy > 0 ? 'down' : 'up';
+    } else {
+      const d = DIRS.find((q) => q[0] === p.face)!;
+      tx = p.x + d[1];
+      ty = p.y + d[2];
+    }
+    if (!this.inside(tx, ty)) return this.refuse('盤の外');
+    const i = this.idx(tx, ty);
+    const t = this.tiles[i];
+    if (t === T_ROCK) return this.refuse('岩は掘れない');
+    if (t === T_BASE) return this.refuse('拠点');
+    const edge = tx === 0 || ty === 0 || tx === this.W - 1 || ty === this.H - 1;
+    const trapHere = this.traps.find((q) => q.x === tx && q.y === ty);
+    const enemiesHere = this.enemies.filter((e) => e.x === tx && e.y === ty && e.hp > 0);
+    if (a.type === 'dig') {
+      if (trapHere) return this.refuse('罠がある');
+      if (t === T_WALL) {
+        const back = this.wallLvl[i] === 2 ? TUNE.wall1Soil + TUNE.wall2Soil : TUNE.wall1Soil;
+        this.soil += back;
+        this.tiles[i] = T_GRASS;
+        this.wallHp[i] = 0;
+        this.wallLvl[i] = 0;
+        this.dirty = 2;
+        p.cd = TUNE.digCd;
+        p.work = TUNE.digCd;
+        this.events.push({ t: 'unbuild', x: tx, y: ty, v: back });
+        return;
+      }
+      if (t === T_MOAT) return this.refuse('もう堀');
+      if (edge) return this.refuse('端は掘れない');
+      this.tiles[i] = T_MOAT;
+      this.soil += 1;
+      this.m.moatsDug++;
+      this.dirty = 2;
+      p.cd = TUNE.digCd;
+      p.work = TUNE.digCd;
+      this.events.push({ t: 'dig', x: tx, y: ty });
+      for (const e of enemiesHere) this.fall(e);
+      return;
+    }
+    if (a.type === 'build') {
+      if (trapHere) return this.refuse('罠がある');
+      if (t === T_MOAT) {
+        if (this.soil < TUNE.buryCost) return this.refuse(`土が足りない（埋め戻し 土${TUNE.buryCost}）`);
+        this.soil -= TUNE.buryCost;
+        this.tiles[i] = T_GRASS;
+        this.dirty = 2;
+        p.cd = TUNE.buryCd;
+        p.work = TUNE.buryCd;
+        this.m.buries++;
+        let n = 0;
+        for (const e of enemiesHere) {
+          if (this.hurt(e, TUNE.buryDmg, 'bury', -1)) n++;
+        }
+        this.events.push({ t: 'bury', x: tx, y: ty, n });
+        return;
+      }
+      if (t === T_WALL) {
+        const max = this.wallLvl[i] === 2 ? TUNE.wall2Hp : TUNE.wall1Hp;
+        if (this.wallHp[i] < max) {
+          if (this.soil < TUNE.repairSoil) return this.refuse(`土が足りない（直す 土${TUNE.repairSoil}）`);
+          this.soil -= TUNE.repairSoil;
+          this.wallHp[i] = max;
+          this.dirty = Math.max(this.dirty, 1);
+          this.m.repairs++;
+          p.cd = TUNE.buildCd;
+          p.work = TUNE.buildCd;
+          this.events.push({ t: 'repair', x: tx, y: ty });
+          return;
+        }
+        if (this.wallLvl[i] >= 2) return this.refuse('もう厚壁');
+        if (this.soil < TUNE.wall2Soil) return this.refuse(`土が足りない（厚壁 土${TUNE.wall2Soil}）`);
+        this.soil -= TUNE.wall2Soil;
+        this.wallLvl[i] = 2;
+        this.wallHp[i] = TUNE.wall2Hp;
+        this.dirty = 2;
+        this.m.wallsUp++;
+        p.cd = TUNE.buildCd;
+        p.work = TUNE.buildCd;
+        this.events.push({ t: 'build', x: tx, y: ty, v: 2 });
+        return;
+      }
+      if (edge) return this.refuse('端には積めない');
+      if (enemiesHere.length) return this.refuse('敵がいる');
+      if (tx === p.x && ty === p.y) return this.refuse('自分の足元');
+      if (this.soil < TUNE.wall1Soil) return this.refuse(`土が足りない（土壁 土${TUNE.wall1Soil}）`);
+      this.soil -= TUNE.wall1Soil;
+      this.tiles[i] = T_WALL;
+      this.wallLvl[i] = 1;
+      this.wallHp[i] = TUNE.wall1Hp;
+      this.dirty = 2;
+      this.m.wallsBuilt++;
+      p.cd = TUNE.buildCd;
+      p.work = TUNE.buildCd;
+      this.events.push({ t: 'build', x: tx, y: ty, v: 1 });
+      return;
+    }
+    if (a.type === 'trap') {
+      if (trapHere) return this.refuse('もう罠がある');
+      if (t === T_WALL) return this.refuse('壁の上には置けない');
+      if (edge) return this.refuse('端には置けない');
+      const kind: TrapKind = a.kind;
+      if (kind === 'barrel' && t !== T_GRASS) return this.refuse('樽は草地だけ');
+      const cost = kind === 'spike' ? TUNE.spikeCost : TUNE.barrelCost;
+      if (this.money < cost) return this.refuse(`お金が足りない（¥${cost}）`);
+      this.money -= cost;
+      this.traps.push({ id: this.nextTrapId++, kind, x: tx, y: ty, dur: kind === 'spike' ? TUNE.spikeDur : 1, kills: 0 });
+      if (kind === 'spike') this.m.spikes++;
+      else this.m.barrels++;
+      p.cd = TUNE.trapCd;
+      p.work = TUNE.trapCd;
+      this.events.push({ t: 'trap', x: tx, y: ty, kind });
+    }
+  }
+
+  private refuse(why: string): void {
+    this.events.push({ t: 'refuse', why });
+  }
+
+  // ───────────── 波 ─────────────
+
+  private doPhase(): void {
+    if (this.phase === 'prep') {
+      this.countdown--;
+      const spec = this.waveSpecs[this.wave];
+      if (TUNE.scouts && this.countdown > 60 && (prepOf(this.wave) - this.countdown) % TUNE.scoutEvery === TUNE.scoutEvery - 1) {
+        const s = spec.sides[randInt(this.rng, spec.sides.length)];
+        this.spawn('grunt', s, true);
+      }
+      if (this.countdown <= 0) {
+        this.phase = 'wave';
+        this.countdown = 0;
+        this.waveTick = 0;
+        if (this.medianSig() !== this.prepSig) this.m.pathChanged++;
+        const q: { kind: EnemyKind; side: Side }[] = [];
+        const add = (k: EnemyKind, n: number) => {
+          for (let j = 0; j < n; j++) q.push({ kind: k, side: spec.sides[j % spec.sides.length] });
+        };
+        add('grunt', spec.grunt);
+        add('runner', spec.runner);
+        add('brute', spec.brute);
+        // 種類を混ぜる（決定論の並べ替え）
+        for (let j = q.length - 1; j > 0; j--) {
+          const r = randInt(this.rng, j + 1);
+          [q[j], q[r]] = [q[r], q[j]];
+        }
+        const span = WAVES.spawnTicks[Math.min(this.wave, WAVES.spawnTicks.length - 1)];
+        this.spawnQueue = q.map((e, j) => ({ ...e, at: Math.floor((j * span) / Math.max(1, q.length)) }));
+        this.events.push({ t: 'waveStart', n: this.wave + 1, v: q.length });
+      }
+      return;
+    }
+    if (this.phase === 'wave') {
+      while (this.spawnQueue.length && this.spawnQueue[0].at <= this.waveTick) {
+        const s = this.spawnQueue.shift()!;
+        this.spawn(s.kind, s.side, false);
+      }
+      this.waveTick++;
+      if ((this.spawnQueue.length === 0 && this.enemies.length === 0) || this.waveTick > 1800) this.endWave();
+    }
+  }
+
+  private endWave(): void {
+    this.cur.perTrap = this.traps.filter((t) => t.kills > 0).map((t) => ({ id: t.id, kind: t.kind, x: t.x, y: t.y, kills: t.kills }));
+    // 使い切った罠の分は cur に残してある（removedTrapKills）
+    for (const r of this.spentTraps) this.cur.perTrap.push(r);
+    this.spentTraps = [];
+    for (const t of this.traps) t.kills = 0;
+    this.reports.push(this.cur);
+    this.events.push({ t: 'waveEnd', n: this.wave + 1 });
+    this.m.wavesCleared++;
+    const bonus = TUNE.clearBonus * (this.wave + 1);
+    this.money += bonus;
+    this.events.push({ t: 'bonus', v: bonus });
+    this.wave++;
+    if (this.wave >= TUNE.waves) {
+      this.over = true;
+      this.won = this.base.hp > 0;
+      this.phase = 'won';
+      this.events.push({ t: 'won' });
+      return;
+    }
+    this.phase = 'prep';
+    this.countdown = prepOf(this.wave);
+    this.cur = emptyReport(this.wave);
+    this.updatePaths();
+    this.prepSig = this.medianSig();
+  }
+  private spentTraps: WaveReport['perTrap'] = [];
+
+  private spawn(kind: EnemyKind, side: Side, scout: boolean): void {
+    let x = 0;
+    let y = 0;
+    for (let tries = 0; tries < 20; tries++) {
+      [x, y] = this.edgePoint(side, this.rng());
+      if (this.tiles[this.idx(x, y)] !== T_ROCK) break;
+    }
+    const K = KINDS[kind];
+    const e: Enemy = { id: this.nextId++, kind, x, y, hp: K.hp, maxHp: K.hp, cd: 1 + randInt(this.rng, 3), stuck: 0, side, wave: this.wave, scout, bashing: -1, walked: 0, sx: x, sy: y };
+    this.enemies.push(e);
+    this.cur.enemies++;
+    this.events.push({ t: 'spawn', x, y, id: e.id, kind });
+  }
+
+  // ───────────── 敵 ─────────────
+
+  private doEnemies(): void {
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      const K = KINDS[e.kind];
+      if (e.stuck > 0) {
+        e.stuck--;
+        if (e.stuck === 0) this.events.push({ t: 'climb', x: e.x, y: e.y, id: e.id });
+        continue;
+      }
+      if (this.touchesBase(e.x, e.y)) {
+        // 拠点に届いた: 噛みついて消える（耐久＝点）
+        const bite = e.scout ? TUNE.scoutBite : K.bite;
+        this.base.hp -= bite;
+        this.cur.breaches++;
+        this.cur.baseDmg += bite;
+        this.cur.breachBySide[e.side]++;
+        this.m.breaches++;
+        this.events.push({ t: 'base', x: e.x, y: e.y, id: e.id, v: bite, kind: e.kind });
+        this.finish(e);
+        e.hp = 0;
+        continue;
+      }
+      if (e.cd > 0) {
+        e.cd--;
+        continue;
+      }
+      const n = this.nextCell(e.x, e.y, e.kind, e.id);
+      if (n < 0) {
+        e.cd = 5;
+        continue;
+      }
+      const t = this.tiles[n];
+      if (t === T_WALL) {
+        const c = this.bashCount.get(n) ?? 0;
+        if (c >= TUNE.bashCap) {
+          e.cd = 1;
+          continue;
+        }
+        this.bashCount.set(n, c + 1);
+        e.bashing = n;
+        const lvl = this.wallLvl[n];
+        this.wallHp[n] -= K.brk;
+        this.cur.wallHits[lvl - 1]++;
+        this.m.wallHits[lvl - 1]++;
+        e.cd = K.hitTicks;
+        const nx = n % this.W;
+        const ny = (n / this.W) | 0;
+        if (this.wallHp[n] <= 0) {
+          this.tiles[n] = T_GRASS;
+          this.wallHp[n] = 0;
+          this.wallLvl[n] = 0;
+          this.dirty = 2;
+          this.cur.wallsBroken++;
+          this.m.wallsBroken++;
+          this.events.push({ t: 'breakWall', x: nx, y: ny, v: lvl });
+        } else {
+          this.dirty = Math.max(this.dirty, 1);
+          this.events.push({ t: 'hitWall', x: nx, y: ny, id: e.id, v: this.wallHp[n] });
+        }
+        continue;
+      }
+      e.bashing = -1;
+      const wasMoat = this.tiles[this.idx(e.x, e.y)] === T_MOAT;
+      e.x = n % this.W;
+      e.y = (n / this.W) | 0;
+      e.walked++;
+      if (t === T_MOAT) {
+        if (!wasMoat) this.fall(e);
+        else e.cd = K.speed * 2;
+      } else e.cd = K.speed;
+    }
+  }
+
+  private fall(e: Enemy): void {
+    e.stuck = TUNE.moatStuck;
+    e.cd = 0;
+    this.cur.falls++;
+    this.m.falls++;
+    this.events.push({ t: 'fall', x: e.x, y: e.y, id: e.id });
+  }
+
+  private finish(e: Enemy): void {
+    const b = this.base;
+    const tx = Math.max(b.x, Math.min(b.x + b.w - 1, e.sx));
+    const ty = Math.max(b.y, Math.min(b.y + b.h - 1, e.sy));
+    const best = Math.max(1, Math.abs(tx - e.sx) + Math.abs(ty - e.sy) - 1);
+    if (!e.scout) {
+      this.detourSum += e.walked / best;
+      this.detourN++;
+    }
+  }
+
+  /** 傷つける。倒れたら true */
+  private hurt(e: Enemy, dmg: number, src: 'spike' | 'barrel' | 'bury' | 'base', trapId: number): boolean {
+    if (e.hp <= 0) return false;
+    e.hp -= dmg;
+    this.events.push({ t: 'hurt', x: e.x, y: e.y, id: e.id, v: dmg, src });
+    if (e.hp > 0) return false;
+    const K = KINDS[e.kind];
+    this.money += K.reward;
+    this.m.kills++;
+    this.m.killsBy[src]++;
+    this.cur.kills[src]++;
+    const tr = trapId >= 0 ? this.traps.find((q) => q.id === trapId) : undefined;
+    if (tr) tr.kills++;
+    this.finish(e);
+    this.events.push({ t: 'kill', x: e.x, y: e.y, id: e.id, kind: e.kind, src, v: K.reward });
+    return true;
+  }
+
+  // ───────────── 拠点の弩 ─────────────
+
+  /** 射程の中で一番拠点に近い敵（同じなら HP の少ない方）を撃つ */
+  private doBase(): void {
+    if (this.tick % TUNE.baseShotEvery !== 0) return;
+    let best: Enemy | null = null;
+    let bd = Infinity;
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      const d = this.ringDist(e.x, e.y);
+      if (d > TUNE.baseRange) continue;
+      const k = d * 100 + e.hp;
+      if (k < bd) {
+        bd = k;
+        best = e;
+      }
+    }
+    if (!best) return;
+    this.events.push({ t: 'shot', x: best.x, y: best.y, id: best.id });
+    this.hurt(best, TUNE.baseShotDmg, 'base', -1);
+  }
+
+  // ───────────── 罠 ─────────────
+
+  private doTraps(): void {
+    const gone = new Set<number>();
+    for (const tr of this.traps) {
+      if (tr.kind === 'spike') {
+        if (this.tick % TUNE.spikeEvery !== 0) continue;
+        for (const e of this.enemies) {
+          if (e.hp <= 0 || e.x !== tr.x || e.y !== tr.y || tr.dur <= 0) continue;
+          tr.dur--;
+          this.hurt(e, 1, 'spike', tr.id);
+          this.events.push({ t: 'spike', x: tr.x, y: tr.y, id: tr.id });
+        }
+        if (tr.dur <= 0) gone.add(tr.id);
+      } else {
+        let near = 0;
+        for (const e of this.enemies) if (e.hp > 0 && Math.abs(e.x - tr.x) <= 1 && Math.abs(e.y - tr.y) <= 1) near++;
+        if (near >= TUNE.barrelTrigger) {
+          let n = 0;
+          for (const e of this.enemies)
+            if (e.hp > 0 && Math.abs(e.x - tr.x) <= TUNE.barrelR && Math.abs(e.y - tr.y) <= TUNE.barrelR) {
+              if (this.hurt(e, TUNE.barrelDmg, 'barrel', tr.id)) n++;
+            }
+          this.m.barrelBooms++;
+          this.events.push({ t: 'boom', x: tr.x, y: tr.y, n, id: tr.id });
+          gone.add(tr.id);
+        }
+      }
+    }
+    if (gone.size) {
+      for (const tr of this.traps)
+        if (gone.has(tr.id)) {
+          if (tr.kills > 0) this.spentTraps.push({ id: tr.id, kind: tr.kind, x: tr.x, y: tr.y, kills: tr.kills });
+          this.events.push({ t: 'trapGone', x: tr.x, y: tr.y, kind: tr.kind, id: tr.id });
+        }
+      this.traps = this.traps.filter((t) => !gone.has(t.id));
+    }
+  }
+
+  // ───────────── 「次の1つ」 ─────────────
+
+  hint(): Hint | null {
+    if (this.over) return null;
+    const mids = this.paths.filter((_, j) => j % 3 === 1);
+    // 一番多く通られるマス（真ん中の線どうしの重なり）を見る
+    for (const p of mids) {
+      const cells = p.cells;
+      // 拠点に近い側から外へ: 道の上の壁
+      for (let j = cells.length - 1; j >= 0; j--) {
+        const [x, y] = cells[j];
+        const i = this.idx(x, y);
+        if (this.tiles[i] !== T_WALL) continue;
+        const max = this.wallLvl[i] === 2 ? TUNE.wall2Hp : TUNE.wall1Hp;
+        const name = SIDE_NAME[p.side];
+        if (this.wallHp[i] < max && this.soil >= TUNE.repairSoil) return { x, y, op: 'repair', text: `${name}の道: この壁が叩かれる（${this.wallHp[i]}/${max}）→ 直す 土1` };
+        if (this.wallLvl[i] === 1 && this.soil >= TUNE.wall2Soil) return { x, y, op: 'up', text: `${name}の道: ここが一番薄い → 厚壁 土${TUNE.wall2Soil}` };
+        break;
+      }
+    }
+    for (const p of mids) {
+      const cells = p.cells;
+      const hasMoat = cells.some(([x, y]) => this.tiles[this.idx(x, y)] === T_MOAT);
+      const name = SIDE_NAME[p.side];
+      if (hasMoat) {
+        const mc = cells.find(([x, y]) => this.tiles[this.idx(x, y)] === T_MOAT && !this.traps.some((t) => t.x === x && t.y === y));
+        if (mc && this.money >= TUNE.spikeCost) return { x: mc[0], y: mc[1], op: 'spike', text: `${name}の道: 堀にトゲ ¥${TUNE.spikeCost}（落ちた敵を刺す）` };
+        continue;
+      }
+      const c = cells.find(([x, y]) => this.ringDist(x, y) === 3 && this.tiles[this.idx(x, y)] === T_GRASS);
+      const hasWall = cells.some(([x, y]) => this.tiles[this.idx(x, y)] === T_WALL);
+      if (c && !hasWall && this.soil >= TUNE.wall1Soil && !this.enemies.some((e) => e.x === c[0] && e.y === c[1]))
+        return { x: c[0], y: c[1], op: 'build', text: `${name}の道: ここに土壁 土${TUNE.wall1Soil}（敵は回り込むか叩く）` };
+      const c4 = cells.find(([x, y]) => this.ringDist(x, y) === 4 && this.tiles[this.idx(x, y)] === T_GRASS);
+      if (c4) return { x: c4[0], y: c4[1], op: 'dig', text: `${name}の道: ここに堀（落ちて${TUNE.moatStuck / 10}秒止まる、土+1）` };
+    }
+    return null;
+  }
+
+  // ───────────── state ─────────────
+
+  getState(): GameState {
+    if (this.pathsAt < 0) this.updatePaths();
+    return {
+      version: VERSION,
+      seed: this.seed,
+      tick: this.tick,
+      W: this.W,
+      H: this.H,
+      tiles: this.tiles.slice(),
+      wallHp: this.wallHp.slice(),
+      wallLvl: this.wallLvl.slice(),
+      traps: this.traps.map((t) => ({ ...t })),
+      enemies: this.enemies.map((e) => ({ ...e })),
+      player: { ...this.player },
+      base: { ...this.base },
+      soil: this.soil,
+      money: this.money,
+      phase: this.phase,
+      wave: this.wave,
+      waves: TUNE.waves,
+      countdown: this.countdown,
+      nextWave: this.wave < this.waveSpecs.length ? { ...this.waveSpecs[this.wave], sides: this.waveSpecs[this.wave].sides.slice() } : null,
+      paths: this.paths.map((p) => ({ side: p.side, cells: p.cells.map((c) => [c[0], c[1]] as [number, number]) })),
+      hint: this.hint(),
+      reports: JSON.parse(JSON.stringify(this.reports)),
+      cur: JSON.parse(JSON.stringify(this.cur)),
+      over: this.over,
+      won: this.won,
+      score: this.m.score,
+      events: this.events.slice(),
+      metrics: JSON.parse(JSON.stringify(this.m)),
+    };
+  }
+
+  /** 敵の種類ごとの距離の場（ボット・描画の参考。コピーを返す） */
+  field(k: EnemyKind): number[] {
+    return this.fields[k].slice();
+  }
+}
+
+export const SIDE_NAME: Record<Side, string> = { N: '北', E: '東', S: '南', W: '西' };
+
+/** 準備の長さ（tick）。TUNE に関数を持たせない */
+export function prepOf(w: number): number {
+  return [TUNE.prep0, TUNE.prep1, TUNE.prep2, TUNE.prep3][Math.min(w, 3)];
+}
