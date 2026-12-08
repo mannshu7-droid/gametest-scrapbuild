@@ -3,7 +3,7 @@
 export type Dir = 'up' | 'down' | 'left' | 'right';
 export type Side = 'N' | 'E' | 'S' | 'W';
 export type EnemyKind = 'grunt' | 'runner' | 'brute';
-export type TrapKind = 'spike' | 'barrel';
+export type TrapKind = 'spike' | 'barrel' | 'oil';
 /** 0 草地 1 岩 2 壁 3 堀 4 拠点 */
 export const T_GRASS = 0;
 export const T_ROCK = 1;
@@ -20,7 +20,7 @@ export type Action =
   | { type: 'dig'; x?: number; y?: number }
   /** 積む: 草地→土壁（土2）、土壁→厚壁（土3）、傷んだ壁→直す（土1）、堀→埋め戻す（土1、中の敵に大ダメージ＝生き埋め） */
   | { type: 'build'; x?: number; y?: number }
-  /** 罠: トゲ（¥8、草地か堀）・樽（¥20、草地、まわりに敵が3体溜まると爆発） */
+  /** 罠: トゲ（¥5、草地か堀）・樽（¥20、草地、まわりに敵が3体溜まると爆発）・油壺（¥20、堀だけ、つながった堀に3体沈むと燃える。v0.3.0） */
   | { type: 'trap'; kind: TrapKind; x?: number; y?: number };
 
 export interface ActionSpecEntry {
@@ -34,8 +34,8 @@ export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'move', params: { dir: 'up|down|left|right', work: 'dig|build?' }, description: '1マス歩く（0.2秒に1マス）。壁・堀は乗り越えられる。岩と拠点は通れない。向きも変わる。work を付けると離れたマスに掘る／積む（0.3秒、押しっぱなしの範囲の作業）' },
   { type: 'face', params: { dir: 'up|down|left|right' }, description: '向きだけ変える' },
   { type: 'dig', params: { x: 'number?', y: 'number?' }, description: '掘る（隣の4マス）。草地→堀で土+1、壁→解体で使った土を全部返す' },
-  { type: 'build', params: { x: 'number?', y: 'number?' }, description: '積む。草地→土壁(土2)・土壁→厚壁(土3)・傷んだ壁を直す(土1)・堀を埋め戻す(土1、中の敵を生き埋め。崩れた土はつながった堀を2マス先まで流れ、その中の敵も生き埋め)' },
-  { type: 'trap', params: { kind: 'spike|barrel', x: 'number?', y: 'number?' }, description: 'トゲ ¥8（草地・堀、上の敵を0.5秒ごとに1傷つける）／樽 ¥20（草地、隣に敵3体で爆発し2マス以内に6）' },
+  { type: 'build', params: { x: 'number?', y: 'number?' }, description: '積む。草地→土壁(土2)・土壁→厚壁(土3)・傷んだ壁を直す(土1)・堀を埋め戻す(土1、中の敵を生き埋め。崩れた土はつながった堀を3マス先まで流れ、その中の敵も生き埋め)' },
+  { type: 'trap', params: { kind: 'spike|barrel|oil', x: 'number?', y: 'number?' }, description: 'トゲ ¥5（草地・堀、上の敵を0.5秒ごとに1傷つける）／樽 ¥20（草地、隣に敵3体で爆発し2マス以内に6）／油壺 ¥20（堀だけ、つながった堀3マス以内に沈んだ敵が3体で燃え、その堀の敵みな4）' },
 ];
 
 export interface Enemy {
@@ -80,7 +80,7 @@ export interface WaveSpec {
 
 export interface WaveReport {
   wave: number;
-  kills: { spike: number; barrel: number; bury: number; base: number };
+  kills: { spike: number; barrel: number; bury: number; base: number; oil: number };
   /** 罠ごとの撃破（夜明けの「どの罠が何体」） */
   perTrap: { id: number; kind: TrapKind; x: number; y: number; kills: number }[];
   breaches: number;
@@ -109,8 +109,10 @@ export interface GameEvent {
 export interface Hint {
   x: number;
   y: number;
-  op: 'dig' | 'build' | 'up' | 'repair' | 'spike' | 'barrel';
+  op: 'dig' | 'build' | 'up' | 'repair' | 'spike' | 'barrel' | 'oil';
   text: string;
+  /** v0.3.0: 枠がどの作り方の手順か（corridor キルコリドー・keep 外堀と内壁） */
+  plan?: 'corridor' | 'keep';
 }
 
 export interface GameState {
@@ -156,7 +158,7 @@ export interface Metrics {
   baseHp: number;
   wavesCleared: number;
   kills: number;
-  killsBy: { spike: number; barrel: number; bury: number; base: number };
+  killsBy: { spike: number; barrel: number; bury: number; base: number; oil: number };
   breaches: number;
   wallsBuilt: number;
   wallsUp: number;
@@ -165,6 +167,10 @@ export interface Metrics {
   buries: number;
   /** 押しっぱなしの範囲の作業の回数（v0.2.0） */
   trailWorks: number;
+  /** v0.3.0: 置いた油壺・燃えた回数・堀から登った敵 */
+  oils: number;
+  oilBurns: number;
+  climbs: number;
   spikes: number;
   barrels: number;
   barrelBooms: number;

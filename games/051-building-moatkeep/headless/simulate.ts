@@ -9,7 +9,7 @@
 import { Game, TUNE, applyPreset, WAVES, VERSION } from '../src/core/game';
 import { T_BASE, T_GRASS, T_MOAT, T_ROCK, T_WALL, type Action, type Dir, type GameState } from '../src/core/types';
 
-type Op = 'dig' | 'build' | 'up' | 'repair' | 'bury' | 'spike' | 'barrel';
+type Op = 'dig' | 'build' | 'up' | 'repair' | 'bury' | 'spike' | 'barrel' | 'oil';
 interface Task {
   op: Op;
   x: number;
@@ -31,6 +31,7 @@ export const PERSONAS: BotCfg[] = [
   { name: 'p01', plan: 'キルコリドー＋稼いだ分を全部トゲと樽に、穴の脇を厚壁に（P01 の効率）' },
   { name: 'p02', plan: '外堀＋内壁＋直す＋夜は堀の生き埋め（P02 の慎重さと手を動かす楽しさ）' },
   { name: 'hint', plan: '「次の1つ」の光る枠だけに従う' },
+  { name: 'hintkeep', plan: '最初に外堀を5マス掘ってから「次の1つ」に従う（外堀・内壁の手順に切り替わるか、v0.3.0）' },
   { name: 'bare', plan: '何もしない（対照）' },
 ];
 
@@ -125,7 +126,7 @@ function soilNeed(s: GameState, t: Task): number {
   return 0;
 }
 function moneyNeed(t: Task): number {
-  return t.op === 'spike' ? TUNE.spikeCost : t.op === 'barrel' ? TUNE.barrelCost : 0;
+  return t.op === 'spike' ? TUNE.spikeCost : t.op === 'barrel' ? TUNE.barrelCost : t.op === 'oil' ? TUNE.oilCost : 0;
 }
 
 /** 今もやる意味がある作業か */
@@ -148,12 +149,14 @@ function valid(s: GameState, t: Task): boolean {
       return (tl === T_GRASS || tl === T_MOAT) && !trapAt(s, t.x, t.y);
     case 'barrel':
       return tl === T_GRASS && !trapAt(s, t.x, t.y);
+    case 'oil':
+      return TUNE.oil > 0 && tl === T_MOAT && !trapAt(s, t.x, t.y);
   }
 }
 
 function toAction(t: Task): Action {
   if (t.op === 'dig') return { type: 'dig', x: t.x, y: t.y };
-  if (t.op === 'spike' || t.op === 'barrel') return { type: 'trap', kind: t.op, x: t.x, y: t.y };
+  if (t.op === 'spike' || t.op === 'barrel' || t.op === 'oil') return { type: 'trap', kind: t.op, x: t.x, y: t.y };
   return { type: 'build', x: t.x, y: t.y };
 }
 
@@ -176,6 +179,7 @@ function nearest<T extends { x: number; y: number }>(s: GameState, list: T[]): T
 export class Bot {
   cfg: BotCfg;
   private gap: [number, number] | null = null;
+  private keepStarted = false;
   constructor(cfg: BotCfg) {
     this.cfg = cfg;
   }
@@ -206,7 +210,7 @@ export class Bot {
   private lastWants = new Map<number, Op>();
   private quarryRings(): number[] {
     const n = this.cfg.name;
-    return n === 'keep' || n === 'p02' || n === 'moat' ? [5, 6, 7] : [7, 8, 6];
+    return n === 'keep' || n === 'p02' || n === 'moat' || n === 'hintkeep' ? [5, 6, 7] : [7, 8, 6];
   }
 
   private idle(s: GameState): Action {
@@ -300,10 +304,23 @@ export class Bot {
         .filter((i) => s.tiles[i] === T_WALL && s.wallHp[i] < (s.wallLvl[i] === 2 ? TUNE.wall2Hp : TUNE.wall1Hp) * frac)
         .map((i) => ({ op: 'repair' as Op, x: i % s.W, y: (i / s.W) | 0 }));
 
-    if (n === 'hint') {
+    if (n === 'hintkeep' && s.wave === 0 && s.phase === 'prep' && !this.keepStarted) {
+      // 最初の準備で外堀（r=5）を5マス掘ってから枠に従う
+      const dug = ringCells(s, 5).filter(([x, y]) => at(s, x, y) === T_MOAT).length;
+      if (dug >= 5) this.keepStarted = true;
+      else {
+        const mid = s.paths.find((_, j) => j % 3 === 1);
+        const c0 = mid?.cells.find(([x, y]) => ringDist(s, x, y) === 5) ?? [s.base.x, s.base.y - 5];
+        const cs = ringCells(s, 5)
+          .filter(([x, y]) => at(s, x, y) === T_GRASS && !edge(s, x, y))
+          .sort((a, b) => Math.abs(a[0] - c0[0]) + Math.abs(a[1] - c0[1]) - (Math.abs(b[0] - c0[0]) + Math.abs(b[1] - c0[1])));
+        return cs.slice(0, 1).map(([x, y]) => ({ op: 'dig' as Op, x, y }));
+      }
+    }
+    if (n === 'hint' || n === 'hintkeep') {
       const h = s.hint;
       if (!h) return [];
-      const op: Op = h.op === 'up' ? 'up' : h.op === 'repair' ? 'repair' : h.op === 'dig' ? 'dig' : h.op === 'spike' ? 'spike' : h.op === 'barrel' ? 'barrel' : 'build';
+      const op: Op = h.op === 'up' ? 'up' : h.op === 'repair' ? 'repair' : h.op === 'dig' ? 'dig' : h.op === 'spike' ? 'spike' : h.op === 'barrel' ? 'barrel' : h.op === 'oil' ? 'oil' : 'build';
       // v0.2.0: 枠が土の取り場まで勧めるので、そのまま従う（埋め戻しは build の枠が堀の上に出る）
       if (TUNE.hintPlan) return [{ op: op === 'build' && at(s, h.x, h.y) === T_MOAT ? 'bury' : op, x: h.x, y: h.y }];
       // v0.1.0: 光る枠の作業。手が空いたら土を貯める（光る枠は土が2あれば壁を勧める）
@@ -318,8 +335,20 @@ export class Bot {
     if (n === 'wall' || n === 'keep' || n === 'p02') {
       out.push(...repairTasks(n === 'wall' ? 0.6 : 0.5));
     }
+    // v0.3.0: 油壺を、次の（今の）波の赤い道が堀を渡る所に（方角ごとに1つ、近くに油が無ければ）
+    const oilTasks = (rings: number[]) => {
+      if (!TUNE.oil) return [] as Task[];
+      const oils = s.traps.filter((t) => t.kind === 'oil');
+      const res: Task[] = [];
+      for (const p of s.paths.filter((_, j) => j % 3 === 1)) {
+        const c = p.cells.find(([x, y]) => rings.includes(ringDist(s, x, y)) && at(s, x, y) === T_MOAT && !trapAt(s, x, y));
+        if (c && !oils.some((o) => Math.abs(o.x - c[0]) + Math.abs(o.y - c[1]) <= TUNE.oilReach)) res.push({ op: 'oil', x: c[0], y: c[1] });
+      }
+      return res;
+    };
     if (n === 'moat') {
       for (const c of byNear(ring(3))) out.push({ op: 'dig', ...c });
+      out.push(...oilTasks([3, 4]));
       for (const c of byNear(ring(4))) out.push({ op: 'dig', ...c });
       return out;
     }
@@ -339,6 +368,7 @@ export class Bot {
           if (c) out.push({ op: 'barrel', x: c[0], y: c[1] });
         }
       }
+      if (n === 'p02') out.push(...oilTasks([5]));
       for (const c of byNear(ring(3))) out.push({ op: 'up', ...c });
       for (const c of byNear(ring(5))) out.push({ op: 'dig', ...c });
       return out;
@@ -403,7 +433,12 @@ export interface RunResult {
   baseHp: number;
   wavesCleared: number;
   kills: number;
-  killsBy: { spike: number; barrel: number; bury: number; base: number };
+  killsBy: { spike: number; barrel: number; bury: number; base: number; oil: number };
+  oils: number;
+  oilBurns: number;
+  climbs: number;
+  /** 最後に「次の1つ」が外堀の手順だったか */
+  keepMode: boolean;
   breaches: number;
   wallsBuilt: number;
   wallsUp: number;
@@ -451,6 +486,10 @@ export function runOne(seed: number, cfg: BotCfg): RunResult {
     moatsDug: m.moatsDug,
     buries: m.buries,
     trailWorks: m.trailWorks,
+    oils: m.oils,
+    oilBurns: m.oilBurns,
+    climbs: m.climbs,
+    keepMode: g.keepMode,
     spikes: m.spikes,
     barrels: m.barrels,
     falls: m.falls,
@@ -488,6 +527,11 @@ export function summarize(rs: RunResult[]) {
     spikeKills: avg((r) => r.killsBy.spike),
     barrelKills: avg((r) => r.killsBy.barrel),
     buryKills: avg((r) => r.killsBy.bury),
+    oilKills: avg((r) => r.killsBy.oil),
+    oils: avg((r) => r.oils),
+    oilBurns: avg((r) => r.oilBurns),
+    climbs: avg((r) => r.climbs),
+    keepMode: avg((r) => +r.keepMode),
     baseKills: avg((r) => r.killsBy.base),
     breaches: avg((r) => r.breaches),
     wallsBuilt: avg((r) => r.wallsBuilt),

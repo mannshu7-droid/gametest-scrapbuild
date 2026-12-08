@@ -51,5 +51,8 @@ startLoop({
     game.step(input.poll());
     afterStep();
   },
-  draw: (dt, now) => renderer.draw(game.getState(), now, dt),
+  draw: (dt, now) => {
+    renderer.trailWork = aiControlled ? null : input.heldWork();
+    renderer.draw(game.getState(), now, dt);
+  },
 });
