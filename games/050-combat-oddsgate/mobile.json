@@ -1,0 +1,20 @@
+{
+  "strategies": ["p01", "ev", "p02", "thin", "split", "strong", "bare"],
+  "maxTicks": 6000,
+  "actions": [
+    { "label": "斬る", "key": " " },
+    {
+      "label": "柵 F",
+      "key": "f",
+      "when": "s.phase === 'day' && s.fenceOn && s.fenceNext.some((n) => n.why === null && Math.max(Math.abs(s.gates[n.lane].x - s.player.x), Math.abs(s.gates[n.lane].y - s.player.y)) <= 1)",
+      "text": "(() => { const n = s.fenceNext.find((q) => Math.max(Math.abs(s.gates[q.lane].x - s.player.x), Math.abs(s.gates[q.lane].y - s.player.y)) <= 1); if (!n || n.why !== null) return '柵 F'; return '柵 F ' + ['北', '東', '南'][n.lane] + (s.forecast ? s.forecast[n.lane] + '%' : '') + ' ¥' + n.cost + ' +' + n.hp; })()"
+    }
+  ],
+  "shop": [],
+  "help": "十字で歩く、「斬る」で手の届く敵を最大4体まとめて薙ぎ払う。【昼】盤面の下の大きな字と各道の入口の雲に「今夜の本隊 北70%・東20%・南10%」（較正済み: 70% と出た夜の7割はその道から来る）と本隊の大きさ（少なめ×0.6〜大群×1.6）。門（道の柵の位置）のそばで「柵 F」を押すと柵を1枚足す（¥10。同じ門に重ねるほど1枚の耐久が減る、その日2本目以降の道の柵は¥20）。ボタンは足せる門のそばだけ明るく、道・見込み・値段・足す耐久が出る。【夜】本隊は1本の道から群れで来て、柵の前で止まって叩く（叩くたびに棘で傷つく）。溜まった群れを薙ぎ払いでまとめて斬る。本隊の雑兵の4割は分隊として6秒遅れてほかの道から来る＝走って塞げない時に2本目の柵が効く。柵の無い道を抜けた敵は拠点を削る（点＝お金＋拠点の耐久×5）。柵は夜明けに燃え尽きる。観戦の p01 は読んで本命に重ね、保険も張る型（平均1位）、ev は期待値で張る型、p02 は拠点寄りに守る型、thin は読まずに全部の道に1枚、split は全部の道に重ねる、strong は一番の道だけに重ねる、bare は柵なしの対照。【手触り】歩きの補間・薙ぎ払いの弧・柵を叩く火花と棘の数字・撃破の飛び散り・本隊（赤い旗）と分隊（橙の旗）と小勢の描き分け・暗い夜の松明と光る敵の目・日暮れと夜明けの帯の文字。",
+  "hud": [
+    "(s.phase === 'night' ? '夜' + s.night + '/' + s.nights + '　本隊: ' + (s.raidLane === null ? 'まだ' : ['北', '東', '南'][s.raidLane] + 'から') : '昼　' + (s.forecast ? '今夜の本隊 北' + s.forecast[0] + '%・東' + s.forecast[1] + '%・南' + s.forecast[2] + '%' : '予報なし')) + (s.raidSize !== null && s.raidSize !== undefined ? '　×' + s.raidSize.toFixed(2) : '')",
+    "'柵 ' + (s.fences.some((f) => f.layers > 0) ? s.fences.filter((f) => f.layers > 0).map((f) => ['北', '東', '南'][f.lane] + f.layers + '枚(' + Math.ceil(f.hp) + ')').join(' ') : 'なし') + '　次 ' + s.fenceNext.map((n) => ['北', '東', '南'][n.lane] + '¥' + n.cost).join(' ')",
+    "'拠点 ' + Math.ceil(s.baseHp) + '/' + s.baseMax + '　HP ' + Math.ceil(s.player.hp) + '　¥' + s.money + '　点 ' + s.metrics.score"
+  ]
+}
