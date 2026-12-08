@@ -13,7 +13,8 @@ export const T_BASE = 4;
 
 export type Action =
   | { type: 'wait' }
-  | { type: 'move'; dir: Dir }
+  /** work を付けると、歩いて離れたマスに掘る／積む（押しっぱなしの範囲の作業、v0.2.0） */
+  | { type: 'move'; dir: Dir; work?: 'dig' | 'build' }
   | { type: 'face'; dir: Dir }
   /** 掘る: 草地→堀（土+1）、壁→解体（使った土を全部返す、草地に戻る）。x,y 省略で向いているマス（隣の4マスのみ） */
   | { type: 'dig'; x?: number; y?: number }
@@ -30,10 +31,10 @@ export interface ActionSpecEntry {
 
 export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'wait', description: '1tick 何もしない' },
-  { type: 'move', params: { dir: 'up|down|left|right' }, description: '1マス歩く（0.2秒に1マス）。壁・堀は乗り越えられる。岩と拠点は通れない。向きも変わる' },
+  { type: 'move', params: { dir: 'up|down|left|right', work: 'dig|build?' }, description: '1マス歩く（0.2秒に1マス）。壁・堀は乗り越えられる。岩と拠点は通れない。向きも変わる。work を付けると離れたマスに掘る／積む（0.3秒、押しっぱなしの範囲の作業）' },
   { type: 'face', params: { dir: 'up|down|left|right' }, description: '向きだけ変える' },
   { type: 'dig', params: { x: 'number?', y: 'number?' }, description: '掘る（隣の4マス）。草地→堀で土+1、壁→解体で使った土を全部返す' },
-  { type: 'build', params: { x: 'number?', y: 'number?' }, description: '積む。草地→土壁(土2)・土壁→厚壁(土3)・傷んだ壁を直す(土1)・堀を埋め戻す(土1、中の敵を生き埋め)' },
+  { type: 'build', params: { x: 'number?', y: 'number?' }, description: '積む。草地→土壁(土2)・土壁→厚壁(土3)・傷んだ壁を直す(土1)・堀を埋め戻す(土1、中の敵を生き埋め。崩れた土はつながった堀を2マス先まで流れ、その中の敵も生き埋め)' },
   { type: 'trap', params: { kind: 'spike|barrel', x: 'number?', y: 'number?' }, description: 'トゲ ¥8（草地・堀、上の敵を0.5秒ごとに1傷つける）／樽 ¥20（草地、隣に敵3体で爆発し2マス以内に6）' },
 ];
 
@@ -162,6 +163,8 @@ export interface Metrics {
   repairs: number;
   moatsDug: number;
   buries: number;
+  /** 押しっぱなしの範囲の作業の回数（v0.2.0） */
+  trailWorks: number;
   spikes: number;
   barrels: number;
   barrelBooms: number;

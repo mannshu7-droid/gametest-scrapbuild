@@ -3,10 +3,10 @@ import type { Action, Dir } from '../core/types';
 /**
  * キーボード入力を1tick分のアクションに変換する。
  * WASD/矢印＝歩く（向きも変わる）、J（または Space）＝掘る、K（または E）＝積む／直す／埋め戻す、1＝トゲ、2＝樽。
- * 作業は向いているマス（足元の前の1マス）にする。Shift＋矢印で向きだけ変える。
+ * 作業は向いているマス（足元の前の1マス）にする。J/K を押したまま歩くと、離れたマスに掘る／積む（1列まとめて）。Shift＋矢印で向きだけ変える。
  * 10tps の間に押して離した短いタップも次の tick で1回効かせる。
  * タッチ（移植時に src/render/ に足す）: 左下の仮想スティック＝歩く、隣のマスをタップ＝そのマスを向く、
- * 右下の大ボタン「掘る」「積む」と小ボタン「トゲ」「樽」（使えない時は灰色で理由を出す）
+ * 右下の大ボタン「掘る」「積む」と小ボタン「トゲ」「樽」（使えない時は灰色で理由を出す）。大ボタンを押したままスティックを倒すと1列
  */
 export class Input {
   private pressed = new Set<string>();
@@ -54,7 +54,10 @@ export class Input {
       [['a', 'arrowleft'], 'left'],
       [['d', 'arrowright'], 'right'],
     ];
-    for (const [ks, d] of dirs) if (ks.some(down)) return this.shift ? { type: 'face', dir: d } : { type: 'move', dir: d };
+    // 掘る／積むのキーを押したまま歩く＝離れたマスに作業（範囲の作業、v0.2.0）
+    const held = (ks: string[]) => ks.some((k) => this.pressed.has(k));
+    const work = held(['j', ' ']) ? 'dig' : held(['k', 'e']) ? 'build' : undefined;
+    for (const [ks, d] of dirs) if (ks.some(down)) return this.shift ? { type: 'face', dir: d } : work ? { type: 'move', dir: d, work } : { type: 'move', dir: d };
     return { type: 'wait' };
   }
 }
