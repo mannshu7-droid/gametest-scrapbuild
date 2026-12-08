@@ -13,7 +13,7 @@ personas/        AIゲーマーのペルソナ定義（pNN-name.md）。実在�
 specs/NNN-*/     ゲームごとの仕様書（連番）
 games/NNN-*/     ゲーム実装（specs と同じ連番・名前）。索引は games/README.md
 reviews/         AIプレイのレビュー結果（NNN-name-vX.md）
-routine-state.md 自動ルーチンの現在位置と実行履歴
+routine-state.md 自動ルーチンの現在位置と実行履歴（題材の履歴も）
 tools/           共通スクリプト（single-html.mjs: 無人実行でブラウザAIPプレイ用の単一HTMLを作る、
                  mobile-html.mjs: 4回目にスマホ確認用のページを作る＝Artifactで公開）
 mobile/          スマホ確認用のページ（mobile/NNN-*.html、ボット観戦＋タッチ操作。games/NNN-*/mobile.json で設定）
@@ -24,6 +24,7 @@ mobile/          スマホ確認用のページ（mobile/NNN-*.html、ボット�
 6時間おきのスケジュールタスクが docs/routine.md に従って開発を進める。
 **4回で1サイクル＝1ゲーム**（BUILD+REVIEW → FIX+REVIEW → FIX → FINAL REVIEW）。
 ゲームは要素を1つに絞る（戦闘だけ/採掘だけ/建築だけ）: `games/NNN-<要素>-<名前>/`。
+**題材は毎サイクル、ユーザーのゲームリスト https://github.com/mannshu7-droid/geme-list （Steam 人気作の詳細設計・横断分析・ハヤトの野望型ペルソナ）から参考タイトルを選び、直近5サイクルと被らせない**（docs/routine.md「マンネリ対策とゲームリストの参照」、読めない時は docs/geme-list-snapshot.md）。
 実行時は必ず `routine-state.md` で現在位置を確認し、終了時に更新する。
 毎回 PR 作成 → main へマージ（リポジトリ: https://github.com/mannshu7-droid/gametest-scrapbuild ）。
 
