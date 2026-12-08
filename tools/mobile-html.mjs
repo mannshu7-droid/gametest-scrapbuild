@@ -190,7 +190,9 @@ ${safe(botCode)}
     state = aip().reset(seed());
     // Bot の作り方はゲームで違う: 名前を渡す型（036など）と、PERSONAS／STRATEGIES の要素を渡す型（027〜037の戦闘・046 の採掘など）
     // 046: PERSONAS に無い戦略（banker・prep など）は STRATEGIES の設定（BotConfig）から探す
-    const pool = CFG.hasBot ? [...(__BOTLIB__.PERSONAS ?? []), ...(__BOTLIB__.STRATEGIES ?? [])] : [];
+    // 050: STRATEGIES が名前→設定のオブジェクト（配列でない）のゲームもある。その時は名前の文字列で Bot を作る
+    const asList = (v) => (Array.isArray(v) ? v : []);
+    const pool = CFG.hasBot ? [...asList(__BOTLIB__.PERSONAS), ...asList(__BOTLIB__.STRATEGIES)] : [];
     const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
     bot = CFG.hasBot ? new __BOTLIB__.Bot(per ?? $('strategy').value) : null;
     status(state);

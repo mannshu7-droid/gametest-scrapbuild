@@ -1,7 +1,7 @@
 # 仕様書: 050-combat-oddsgate（オッズゲート — 確率つきの襲撃予報と一夜の柵）
 
 - 作成日: 2026-12-07
-- ステータス: PLAYABLE（v0.2.0、サイクル56・2回目。[v1レビュー](../../reviews/050-combat-oddsgate-v1.md)・[v2レビュー](../../reviews/050-combat-oddsgate-v2.md)で判定FIX）。`--preset 050v1`（ページは `?preset=050v1`）で v0.1.0 と同じラン
+- ステータス: **FINAL（v0.2.0、サイクル56完了、[finalレビュー](../../reviews/050-combat-oddsgate-final.md)で判定SCRAP＝系統打ち切り。3回目は省略）**。v2 時点: PLAYABLE（v0.2.0、サイクル56・2回目。[v1レビュー](../../reviews/050-combat-oddsgate-v1.md)・[v2レビュー](../../reviews/050-combat-oddsgate-v2.md)で判定FIX）。`--preset 050v1`（ページは `?preset=050v1`）で v0.1.0 と同じラン
 - 元になったレビュー: [reviews/049-flagship-spoutspire-final.md](../../reviews/049-flagship-spoutspire-final.md)（提案(1)「確率つきの襲撃予報」）
 - 要素: **戦闘（combat）単体**（採掘・建築の遠征は入れない。柵は「戦闘の場所を選ぶ置き物」で、積む・編むは無い）
 - フォーク元: **なし（新規に書いた）**。過去の戦闘単体（027 emberstake・033 spareglow・037 tellstep）はどれも「円い闘技場で熱のダイヤルを回す」作りで、
