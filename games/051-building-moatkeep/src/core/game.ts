@@ -27,7 +27,7 @@ import {
  *
  * 数値は TUNE にまとめる（?tune= と --tune で上書き、プリセットで前の版を再現）。
  */
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 export const TUNE = {
   W: 24,
@@ -47,7 +47,7 @@ export const TUNE = {
   moatStuck: 30,
   /** 1枚の壁を同じ tick に叩ける敵の数 */
   bashCap: 3,
-  spikeCost: 8,
+  spikeCost: 5,
   spikeDur: 30,
   spikeEvery: 5,
   barrelCost: 20,
@@ -62,7 +62,7 @@ export const TUNE = {
   trapCd: 3,
   /** 波 */
   waves: 4,
-  prep0: 600,
+  prep0: 500,
   prep1: 450,
   prep2: 450,
   prep3: 450,
@@ -81,6 +81,15 @@ export const TUNE = {
   pathAware: 1,
   /** 偵察が拠点に届いた時の傷 */
   scoutBite: 1,
+  /** v0.2.0: 1 なら「押しっぱなしで歩く」と離れたマスに作業する（掘る＝堀の筋・積む＝壁の列）。歩き＋作業で trailCd tick */
+  trail: 1,
+  trailCd: 3,
+  /** v0.2.0: 埋め戻しの崩れが、つながった堀を何マス先まで伝わるか（0 で v0.1.0 と同じ1マス） */
+  buryChain: 3,
+  /** v0.2.0: 1 なら「次の1つ」がキルコリドーの順に勧める（0 で v0.1.0 の枠） */
+  hintPlan: 1,
+  /** 堀から隣の堀へ進むと、また沈んで登るまでの tick（2重の堀。v0.2.0 の選別で 20 は外堀を広く掘る型だけが得をしたので既定は 0＝v0.1.0 と同じ） */
+  moatDeep: 0,
 };
 export type Tune = typeof TUNE;
 const DEFAULT_TUNE: Tune = { ...TUNE };
@@ -91,7 +100,13 @@ export const WAVES = {
   runner: [2, 5, 8, 12],
   brute: [0, 1, 3, 6],
   sides: [1, 1, 2, 3],
-  spawnTicks: [80, 100, 120, 150],
+  spawnTicks: [10, 100, 120, 150],
+  /** v0.2.0: 端のどれだけの幅から出るか（1 で端の全部、v0.1.0 は全部 1）。1波は真ん中から固まって来る */
+  spread: [0.1, 1, 1, 1],
+};
+/** プリセット（前の版の再現） */
+const PRESETS: Record<string, { tune: Partial<Tune>; waves?: Partial<typeof WAVES> }> = {
+  '051v1': { tune: { trail: 0, buryChain: 0, hintPlan: 0, moatDeep: 0, prep0: 600, spikeCost: 8 }, waves: { spawnTicks: [80, 100, 120, 150], spread: [1, 1, 1, 1] } },
 };
 const DEFAULT_WAVES = JSON.parse(JSON.stringify(WAVES));
 
@@ -106,7 +121,10 @@ export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, DEFAULT_TUNE);
   Object.assign(WAVES, JSON.parse(JSON.stringify(DEFAULT_WAVES)));
   if (!name) return;
-  // 前の版の再現はここに足す（v0.1.0 が最初の版）
+  const p = PRESETS[name];
+  if (!p) throw new Error('unknown preset ' + name);
+  Object.assign(TUNE, p.tune);
+  if (p.waves) Object.assign(WAVES, JSON.parse(JSON.stringify(p.waves)));
 }
 
 const DIRS: [Dir, number, number][] = [
@@ -247,6 +265,7 @@ export class Game {
       repairs: 0,
       moatsDug: 0,
       buries: 0,
+      trailWorks: 0,
       spikes: 0,
       barrels: 0,
       barrelBooms: 0,
@@ -263,6 +282,7 @@ export class Game {
     };
     this.recalc();
     this.prepSig = this.medianSig();
+    this.gap();
   }
 
   // ───────────── 盤面の生成 ─────────────
@@ -516,9 +536,24 @@ export class Game {
       if (!this.inside(nx, ny)) return;
       const t = this.tiles[this.idx(nx, ny)];
       if (t === T_ROCK || t === T_BASE) return;
+      const ox = p.x;
+      const oy = p.y;
       p.x = nx;
       p.y = ny;
       p.cd = TUNE.moveCd;
+      // v0.2.0: 押しっぱなしで歩くと、離れたマスに作業する（範囲の作業）
+      if (a.work && TUNE.trail) {
+        this.quiet = true;
+        this.worked = false;
+        this.workAt(a.work, ox, oy, 'spike');
+        this.quiet = false;
+        p.face = a.dir;
+        if (this.worked) {
+          p.cd = TUNE.trailCd;
+          p.work = TUNE.trailCd;
+          this.m.trailWorks++;
+        }
+      }
       return;
     }
     // 作業: 対象のマス（隣の4マス）
@@ -539,6 +574,16 @@ export class Game {
       tx = p.x + d[1];
       ty = p.y + d[2];
     }
+    this.workAt(a.type, tx, ty, a.type === 'trap' ? a.kind : 'spike');
+  }
+
+  private quiet = false;
+  private worked = false;
+
+  /** マス (tx,ty) に作業する（隣かどうかは呼ぶ側で確かめる） */
+  private workAt(type: 'dig' | 'build' | 'trap', tx: number, ty: number, trapKind: TrapKind): void {
+    const p = this.player;
+    const a = type === 'trap' ? { type, kind: trapKind } : { type };
     if (!this.inside(tx, ty)) return this.refuse('盤の外');
     const i = this.idx(tx, ty);
     const t = this.tiles[i];
@@ -557,6 +602,7 @@ export class Game {
         this.wallLvl[i] = 0;
         this.dirty = 2;
         p.cd = TUNE.digCd;
+        this.worked = true;
         p.work = TUNE.digCd;
         this.events.push({ t: 'unbuild', x: tx, y: ty, v: back });
         return;
@@ -568,6 +614,7 @@ export class Game {
       this.m.moatsDug++;
       this.dirty = 2;
       p.cd = TUNE.digCd;
+      this.worked = true;
       p.work = TUNE.digCd;
       this.events.push({ t: 'dig', x: tx, y: ty });
       for (const e of enemiesHere) this.fall(e);
@@ -581,11 +628,19 @@ export class Game {
         this.tiles[i] = T_GRASS;
         this.dirty = 2;
         p.cd = TUNE.buryCd;
+        this.worked = true;
         p.work = TUNE.buryCd;
         this.m.buries++;
         let n = 0;
         for (const e of enemiesHere) {
           if (this.hurt(e, TUNE.buryDmg, 'bury', -1)) n++;
+        }
+        // v0.2.0: 崩れた土がつながった堀を buryChain マス先まで流れ込む（中の敵も生き埋め）
+        for (const c of this.chainCells(tx, ty)) {
+          let k = 0;
+          for (const e of this.enemies) if (e.hp > 0 && e.x === c % this.W && e.y === ((c / this.W) | 0)) if (this.hurt(e, TUNE.buryDmg, 'bury', -1)) k++;
+          n += k;
+          this.events.push({ t: 'buryChain', x: c % this.W, y: (c / this.W) | 0, n: k });
         }
         this.events.push({ t: 'bury', x: tx, y: ty, n });
         return;
@@ -599,6 +654,7 @@ export class Game {
           this.dirty = Math.max(this.dirty, 1);
           this.m.repairs++;
           p.cd = TUNE.buildCd;
+          this.worked = true;
           p.work = TUNE.buildCd;
           this.events.push({ t: 'repair', x: tx, y: ty });
           return;
@@ -611,6 +667,7 @@ export class Game {
         this.dirty = 2;
         this.m.wallsUp++;
         p.cd = TUNE.buildCd;
+        this.worked = true;
         p.work = TUNE.buildCd;
         this.events.push({ t: 'build', x: tx, y: ty, v: 2 });
         return;
@@ -626,6 +683,7 @@ export class Game {
       this.dirty = 2;
       this.m.wallsBuilt++;
       p.cd = TUNE.buildCd;
+      this.worked = true;
       p.work = TUNE.buildCd;
       this.events.push({ t: 'build', x: tx, y: ty, v: 1 });
       return;
@@ -643,12 +701,41 @@ export class Game {
       if (kind === 'spike') this.m.spikes++;
       else this.m.barrels++;
       p.cd = TUNE.trapCd;
+      this.worked = true;
       p.work = TUNE.trapCd;
       this.events.push({ t: 'trap', x: tx, y: ty, kind });
     }
   }
 
+  /** (x,y) から堀をたどって buryChain マス以内の堀（(x,y) 自身は含めない。埋め戻した後に呼ぶ） */
+  chainCells(x: number, y: number): number[] {
+    const out: number[] = [];
+    if (TUNE.buryChain <= 0) return out;
+    const seen = new Map<number, number>();
+    const q: number[] = [this.idx(x, y)];
+    seen.set(q[0], 0);
+    for (let h = 0; h < q.length; h++) {
+      const c = q[h];
+      const d = seen.get(c)!;
+      if (d >= TUNE.buryChain) continue;
+      const cx = c % this.W;
+      const cy = (c / this.W) | 0;
+      for (const [, dx, dy] of DIRS) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (!this.inside(nx, ny)) continue;
+        const m = this.idx(nx, ny);
+        if (seen.has(m) || this.tiles[m] !== T_MOAT) continue;
+        seen.set(m, d + 1);
+        q.push(m);
+        out.push(m);
+      }
+    }
+    return out;
+  }
+
   private refuse(why: string): void {
+    if (this.quiet) return;
     this.events.push({ t: 'refuse', why });
   }
 
@@ -727,7 +814,8 @@ export class Game {
     let x = 0;
     let y = 0;
     for (let tries = 0; tries < 20; tries++) {
-      [x, y] = this.edgePoint(side, this.rng());
+      const sp = scout ? 1 : WAVES.spread[Math.min(this.wave, WAVES.spread.length - 1)];
+      [x, y] = this.edgePoint(side, 0.5 + (this.rng() - 0.5) * sp);
       if (this.tiles[this.idx(x, y)] !== T_ROCK) break;
     }
     const K = KINDS[kind];
@@ -807,7 +895,10 @@ export class Game {
       e.walked++;
       if (t === T_MOAT) {
         if (!wasMoat) this.fall(e);
-        else e.cd = K.speed * 2;
+        else if (TUNE.moatDeep > 0) {
+          this.fall(e);
+          e.stuck = TUNE.moatDeep;
+        } else e.cd = K.speed * 2;
       } else e.cd = K.speed;
     }
   }
@@ -914,6 +1005,121 @@ export class Game {
 
   hint(): Hint | null {
     if (this.over) return null;
+    return TUNE.hintPlan ? this.hintPlan() : this.hintV1();
+  }
+
+  /** キルコリドーの穴（最初の波の真ん中の道が輪 r=3 を横切る所。最初に決めて動かさない） */
+  private gapCell: [number, number] | null = null;
+  gap(): [number, number] {
+    if (this.gapCell) return this.gapCell;
+    const s = this.waveSpecs[0].sides[0];
+    const [x, y] = this.edgePoint(s, 0.5);
+    const c = this.tracePath(x, y).find(([a, b]) => this.ringDist(a, b) === 3);
+    this.gapCell = c ? [c[0], c[1]] : [this.base.x, this.base.y - 3];
+    return this.gapCell;
+  }
+
+  /** 埋め戻すと何体が生き埋めになるか（つながった堀も数える） */
+  buryCount(x: number, y: number): number {
+    const i = this.idx(x, y);
+    if (this.tiles[i] !== T_MOAT) return 0;
+    this.tiles[i] = T_GRASS;
+    const cells = new Set([i, ...this.chainCells(x, y)]);
+    this.tiles[i] = T_MOAT;
+    let n = 0;
+    for (const e of this.enemies) if (e.hp > 0 && e.stuck > 4 && cells.has(this.idx(e.x, e.y))) n++;
+    return n;
+  }
+
+  /**
+   * v0.2.0 の「次の1つ」: キルコリドーの手順を1つずつ勧める（v1 レビュー重大#2）。
+   * 波の中: 生き埋め（2体以上）→ 叩かれた壁を直す。準備: 穴に堀 → 輪を壁で閉じる（穴だけ残す）→ 穴の外に樽 → 穴の堀にトゲ → 穴の脇を厚壁。
+   * 土が足りなければ外（r=7）に堀を掘って土を取るよう勧める。
+   */
+  private hintPlan(): Hint | null {
+    const p = this.player;
+    const near = (a: [number, number], b: [number, number]) => Math.abs(a[0] - p.x) + Math.abs(a[1] - p.y) - (Math.abs(b[0] - p.x) + Math.abs(b[1] - p.y));
+    const free = (x: number, y: number) => !this.traps.some((t) => t.x === x && t.y === y);
+    if (this.phase === 'wave' && this.soil >= TUNE.buryCost) {
+      let best: [number, number] | null = null;
+      let bn = 1;
+      for (const e of this.enemies) {
+        if (e.hp <= 0 || e.stuck <= 4 || this.tiles[this.idx(e.x, e.y)] !== T_MOAT || !free(e.x, e.y)) continue;
+        const n = this.buryCount(e.x, e.y);
+        if (n > bn || (n === bn && best && near([e.x, e.y], best) < 0)) {
+          bn = n;
+          best = [e.x, e.y];
+        }
+      }
+      if (best) return { x: best[0], y: best[1], op: 'build', text: `堀に${bn}体 → 埋め戻して生き埋め（土1、つながった堀にも流れる）` };
+    }
+    for (const e of this.enemies) {
+      if (e.bashing < 0 || this.tiles[e.bashing] !== T_WALL) continue;
+      const max = this.wallLvl[e.bashing] === 2 ? TUNE.wall2Hp : TUNE.wall1Hp;
+      if (this.wallHp[e.bashing] < max * 0.5 && this.soil >= TUNE.repairSoil)
+        return { x: e.bashing % this.W, y: (e.bashing / this.W) | 0, op: 'repair', text: `叩かれている壁（${this.wallHp[e.bashing]}/${max}）→ 直す 土1` };
+    }
+    const [gx, gy] = this.gap();
+    const out4 = DIRS.map(([, dx, dy]) => [gx + dx, gy + dy] as [number, number]).find(([x, y]) => this.inside(x, y) && this.ringDist(x, y) === 4) ?? [gx, gy - 1];
+    const quarry = (need: string): Hint | null => {
+      for (const r of [7, 8, 6]) {
+        const cs: [number, number][] = [];
+        for (let y = 1; y < this.H - 1; y++)
+          for (let x = 1; x < this.W - 1; x++) if (this.ringDist(x, y) === r && this.tiles[this.idx(x, y)] === T_GRASS && free(x, y)) cs.push([x, y]);
+        if (cs.length) {
+          cs.sort(near);
+          return { x: cs[0][0], y: cs[0][1], op: 'dig', text: `土が足りない（${need}）→ 外に堀を掘って土+1（J を押したまま歩くと1列）` };
+        }
+      }
+      return null;
+    };
+    const tileAt = (x: number, y: number) => this.tiles[this.idx(x, y)];
+    // 1. 穴に堀（敵の通り道で、落ちて止まる）
+    for (const c of [[gx, gy], out4] as [number, number][])
+      if (tileAt(c[0], c[1]) === T_GRASS && free(c[0], c[1]) && !this.enemies.some((e) => e.x === c[0] && e.y === c[1]))
+        return { x: c[0], y: c[1], op: 'dig', text: 'ここが穴: 堀を掘る（敵は全部ここへ来て落ちる、土+1）' };
+    // 1b. 1波の前: 予想の道の上（r=5）に樽（1波は真ん中から固まって来る）
+    if (this.wave === 0 && this.phase === 'prep' && !this.traps.some((t) => t.kind === 'barrel') && this.money >= TUNE.barrelCost) {
+      const mid = this.paths.find((_, j) => j % 3 === 1);
+      const c5 = mid?.cells.find(([x, y]) => this.ringDist(x, y) === 5 && tileAt(x, y) === T_GRASS && free(x, y));
+      if (c5) return { x: c5[0], y: c5[1], op: 'barrel', text: `赤い道の上に樽 ¥${TUNE.barrelCost}（1波は固まって来る。3体寄ると爆発）` };
+    }
+    // 2. 輪（r=3）を壁で閉じる（穴だけ残す）
+    const ring: [number, number][] = [];
+    for (let y = 0; y < this.H; y++)
+      for (let x = 0; x < this.W; x++)
+        if (this.ringDist(x, y) === 3 && !(x === gx && y === gy) && tileAt(x, y) === T_GRASS && free(x, y) && !(x === p.x && y === p.y) && !this.enemies.some((e) => e.x === x && e.y === y))
+          ring.push([x, y]);
+    if (ring.length) {
+      ring.sort(near);
+      if (this.soil < TUNE.wall1Soil) return quarry(`輪の壁 土${TUNE.wall1Soil}`);
+      return { x: ring[0][0], y: ring[0][1], op: 'build', text: `輪を壁で閉じる（あと${ring.length}枚、穴だけ残す）→ 土壁 土${TUNE.wall1Soil}（K を押したまま歩くと1列）` };
+    }
+    // 3. 穴の外の横に樽
+    const side4 = DIRS.map(([, dx, dy]) => [out4[0] + dx, out4[1] + dy] as [number, number]).filter(
+      ([x, y]) => this.inside(x, y) && this.ringDist(x, y) === 4 && tileAt(x, y) === T_GRASS && free(x, y),
+    );
+    if (side4.length && !this.traps.some((t) => t.kind === 'barrel' && Math.abs(t.x - out4[0]) + Math.abs(t.y - out4[1]) <= 1)) {
+      if (this.money >= TUNE.barrelCost) return { x: side4[0][0], y: side4[0][1], op: 'barrel', text: `穴の外に樽 ¥${TUNE.barrelCost}（溜まった群れを一掃）` };
+    }
+    // 4. 穴の堀にトゲ
+    for (const c of [[gx, gy], out4] as [number, number][])
+      if (tileAt(c[0], c[1]) === T_MOAT && free(c[0], c[1]) && this.money >= TUNE.spikeCost) return { x: c[0], y: c[1], op: 'spike', text: `穴の堀にトゲ ¥${TUNE.spikeCost}（落ちた敵を刺す）` };
+    // 5. 穴の脇を厚壁に
+    for (let y = gy - 2; y <= gy + 2; y++)
+      for (let x = gx - 2; x <= gx + 2; x++) {
+        if (!this.inside(x, y) || Math.abs(x - gx) + Math.abs(y - gy) > 2 || this.ringDist(x, y) !== 3 || tileAt(x, y) !== T_WALL) continue;
+        const i = this.idx(x, y);
+        if (this.wallLvl[i] !== 1 || this.wallHp[i] < TUNE.wall1Hp) continue;
+        if (this.soil < TUNE.wall2Soil) return quarry(`厚壁 土${TUNE.wall2Soil}`);
+        return { x, y, op: 'up', text: `穴の脇を厚壁に 土${TUNE.wall2Soil}（壊し屋は脇を叩く）` };
+      }
+    // 6. 樽をもう1つ（穴の外の横、空いていれば）
+    if (side4.length && this.money >= TUNE.barrelCost) return { x: side4[0][0], y: side4[0][1], op: 'barrel', text: `穴の外に樽をもう1つ ¥${TUNE.barrelCost}` };
+    return null;
+  }
+
+  private hintV1(): Hint | null {
     const mids = this.paths.filter((_, j) => j % 3 === 1);
     // 一番多く通られるマス（真ん中の線どうしの重なり）を見る
     for (const p of mids) {

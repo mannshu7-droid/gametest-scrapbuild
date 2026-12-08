@@ -6,7 +6,7 @@
  *
  * ブラウザでも同じボットを動かせるように、CLI 部分は typeof process で守る（docs/ai-interface.md）。
  */
-import { Game, TUNE, applyPreset, WAVES } from '../src/core/game';
+import { Game, TUNE, applyPreset, WAVES, VERSION } from '../src/core/game';
 import { T_BASE, T_GRASS, T_MOAT, T_ROCK, T_WALL, type Action, type Dir, type GameState } from '../src/core/types';
 
 type Op = 'dig' | 'build' | 'up' | 'repair' | 'bury' | 'spike' | 'barrel';
@@ -58,6 +58,27 @@ const at = (s: GameState, x: number, y: number) => s.tiles[y * s.W + x];
 const edge = (s: GameState, x: number, y: number) => x === 0 || y === 0 || x === s.W - 1 || y === s.H - 1;
 const trapAt = (s: GameState, x: number, y: number) => s.traps.some((t) => t.x === x && t.y === y);
 const enemiesAt = (s: GameState, x: number, y: number) => s.enemies.filter((e) => e.x === x && e.y === y).length;
+
+/** 埋め戻すマス i と、そこから堀をたどって buryChain マス以内の堀 */
+function chainOf(s: GameState, i0: number): number[] {
+  const out = [i0];
+  const seen = new Map<number, number>([[i0, 0]]);
+  for (let h = 0; h < out.length; h++) {
+    const c = out[h];
+    const d = seen.get(c)!;
+    if (d >= TUNE.buryChain) continue;
+    for (const [, dx, dy] of DIRS) {
+      const nx = (c % s.W) + dx;
+      const ny = ((c / s.W) | 0) + dy;
+      if (nx < 0 || ny < 0 || nx >= s.W || ny >= s.H) continue;
+      const m = ny * s.W + nx;
+      if (seen.has(m) || s.tiles[m] !== T_MOAT) continue;
+      seen.set(m, d + 1);
+      out.push(m);
+    }
+  }
+  return out;
+}
 
 /** 自分から目標の隣（4近傍）まで、通れるマスを BFS して最初の一歩 */
 function approach(s: GameState, tx: number, ty: number): Action | null {
@@ -164,9 +185,28 @@ export class Bot {
     const t = this.pick(s);
     if (!t) return this.idle(s);
     const mv = approach(s, t.x, t.y);
-    if (mv) return mv;
+    if (mv) return this.withTrail(s, mv);
     if (s.player.cd > 0) return { type: 'wait' };
     return toAction(t);
+  }
+
+  /** v0.2.0: 歩く時に、離れるマスが「やりたい作業」なら押しっぱなしで一緒にやる（範囲の作業） */
+  private trailOn = true;
+  private withTrail(s: GameState, mv: Action): Action {
+    if (!this.trailOn || !TUNE.trail || mv.type !== 'move' || s.player.cd > 1) return mv;
+    const { x, y } = s.player;
+    if (at(s, x, y) !== T_GRASS || edge(s, x, y) || trapAt(s, x, y) || enemiesAt(s, x, y) > 0) return mv;
+    const key = y * s.W + x;
+    const w = this.lastWants.get(key);
+    if (w === 'build' && s.soil >= TUNE.wall1Soil) return { ...mv, work: 'build' };
+    if (w === 'dig') return { ...mv, work: 'dig' };
+    if (s.soil < 6 && this.quarryRings().includes(ringDist(s, x, y)) && !this.lastWants.has(key)) return { ...mv, work: 'dig' };
+    return mv;
+  }
+  private lastWants = new Map<number, Op>();
+  private quarryRings(): number[] {
+    const n = this.cfg.name;
+    return n === 'keep' || n === 'p02' || n === 'moat' ? [5, 6, 7] : [7, 8, 6];
   }
 
   private idle(s: GameState): Action {
@@ -179,7 +219,10 @@ export class Bot {
 
   /** 次にやる作業（土・お金が足りなければ土を掘る作業に差し替え） */
   private pick(s: GameState): Task | null {
-    const wants = this.wants(s).filter((t) => valid(s, t));
+    const all = this.wants(s);
+    this.lastWants.clear();
+    for (const t of all) if ((t.op === 'dig' || t.op === 'build') && !this.lastWants.has(t.y * s.W + t.x)) this.lastWants.set(t.y * s.W + t.x, t.op);
+    const wants = all.filter((t) => valid(s, t));
     for (const t of wants) {
       if (s.money < moneyNeed(t)) continue;
       if (s.soil < soilNeed(s, t)) {
@@ -195,9 +238,8 @@ export class Bot {
   /** 土を取る所（型ごと）。無ければ null */
   private quarry(s: GameState): Task | null {
     const n = this.cfg.name;
-    let rings: number[];
-    if (n === 'keep' || n === 'p02' || n === 'moat') rings = [5, 6, 7];
-    else rings = [7, 8, 6];
+    const rings = this.quarryRings();
+    void n;
     for (const r of rings) {
       const cells = ringCells(s, r)
         .filter(([x, y]) => at(s, x, y) === T_GRASS && !edge(s, x, y) && !trapAt(s, x, y))
@@ -228,13 +270,29 @@ export class Bot {
     // 道の上のマス（予想の線）
     const onPath = new Set<number>();
     for (const p of s.paths) for (const [x, y] of p.cells) onPath.add(y * s.W + x);
-    const buryTasks = (minN: number) =>
+    const buryTasksV1 = (minN: number) =>
       s.enemies
         .filter((e) => at(s, e.x, e.y) === T_MOAT && e.stuck > 4)
         .map((e) => ({ x: e.x, y: e.y, n: enemiesAt(s, e.x, e.y) }))
         .filter((c) => c.n >= minN && Math.abs(c.x - s.player.x) + Math.abs(c.y - s.player.y) <= 10)
         .sort((a, b) => b.n - a.n)
         .map((c) => ({ op: 'bury' as Op, x: c.x, y: c.y }));
+    const buryTasks = (minN: number) => {
+      if (TUNE.buryChain <= 0) return buryTasksV1(minN);
+      const stuckAt = new Map<number, number>();
+      for (const e of s.enemies) if (at(s, e.x, e.y) === T_MOAT && e.stuck > 4) stuckAt.set(e.y * s.W + e.x, (stuckAt.get(e.y * s.W + e.x) ?? 0) + 1);
+      const cand: { x: number; y: number; n: number }[] = [];
+      for (const [i] of stuckAt) {
+        const x = i % s.W;
+        const y = (i / s.W) | 0;
+        if (trapAt(s, x, y) || Math.abs(x - s.player.x) + Math.abs(y - s.player.y) > 10) continue;
+        // つながった堀（buryChain マス以内）の中の敵も数える
+        let n = 0;
+        for (const c of chainOf(s, i)) n += stuckAt.get(c) ?? 0;
+        if (n >= minN) cand.push({ x, y, n });
+      }
+      return cand.sort((a, b) => b.n - a.n).map((c) => ({ op: 'bury' as Op, x: c.x, y: c.y }));
+    };
     const repairTasks = (frac: number) =>
       s.enemies
         .filter((e) => e.bashing >= 0)
@@ -246,7 +304,9 @@ export class Bot {
       const h = s.hint;
       if (!h) return [];
       const op: Op = h.op === 'up' ? 'up' : h.op === 'repair' ? 'repair' : h.op === 'dig' ? 'dig' : h.op === 'spike' ? 'spike' : h.op === 'barrel' ? 'barrel' : 'build';
-      // 光る枠の作業。手が空いたら土を貯める（光る枠は土が2あれば壁を勧める）
+      // v0.2.0: 枠が土の取り場まで勧めるので、そのまま従う（埋め戻しは build の枠が堀の上に出る）
+      if (TUNE.hintPlan) return [{ op: op === 'build' && at(s, h.x, h.y) === T_MOAT ? 'bury' : op, x: h.x, y: h.y }];
+      // v0.1.0: 光る枠の作業。手が空いたら土を貯める（光る枠は土が2あれば壁を勧める）
       if (s.soil < 6 && s.phase === 'prep' && op === 'dig') return [{ op, x: h.x, y: h.y }, ...(this.quarry(s) ? [this.quarry(s)!] : [])];
       return s.soil < 2 && op !== 'dig' && op !== 'spike' ? [this.quarry(s)!].filter(Boolean) : [{ op, x: h.x, y: h.y }];
     }
@@ -306,15 +366,22 @@ export class Bot {
       // 穴に堀
       out.push({ op: 'dig', x: gx, y: gy });
       out.push({ op: 'dig', x: out4[0], y: out4[1] });
+      // 樽: 穴の外の横（v0.2.0: 輪より先。1波の群れが穴の前に溜まった所で一掃する）
+      const side4 = ring(4)
+        .filter(([x, y]) => Math.abs(x - out4[0]) + Math.abs(y - out4[1]) === 1)
+        .map(([x, y]) => ({ x, y }));
+      if (TUNE.trail && !s.traps.some((t) => t.kind === 'barrel')) {
+        // 1波の前: 予想の道の上（r=5）に樽＝固まって来る群れを一掃。2波から: 穴の外の横
+        const mid = s.paths.find((_, j) => j % 3 === 1);
+        const c5 = s.wave === 0 ? mid?.cells.find(([x, y]) => ringDist(s, x, y) === 5 && at(s, x, y) === T_GRASS) : undefined;
+        if (c5) out.push({ op: 'barrel', x: c5[0], y: c5[1] });
+        else for (const c of side4.slice(0, 1)) out.push({ op: 'barrel', ...c });
+      }
       // 輪（穴以外）を壁に
       for (const c of byNear(ring(3).filter(([x, y]) => !(x === gx && y === gy)))) out.push({ op: 'build', ...c });
       // トゲ（穴の堀）
       out.push({ op: 'spike', x: gx, y: gy });
       out.push({ op: 'spike', x: out4[0], y: out4[1] });
-      // 樽: 穴の外の横
-      const side4 = ring(4)
-        .filter(([x, y]) => Math.abs(x - out4[0]) + Math.abs(y - out4[1]) === 1)
-        .map(([x, y]) => ({ x, y }));
       if (n === 'p01') for (const c of side4) out.push({ op: 'barrel', ...c });
       // 穴の両脇を厚く
       const beside = ring(3).filter(([x, y]) => Math.abs(x - gx) + Math.abs(y - gy) <= 2 && !(x === gx && y === gy));
@@ -343,6 +410,7 @@ export interface RunResult {
   repairs: number;
   moatsDug: number;
   buries: number;
+  trailWorks: number;
   spikes: number;
   barrels: number;
   falls: number;
@@ -382,6 +450,7 @@ export function runOne(seed: number, cfg: BotCfg): RunResult {
     repairs: m.repairs,
     moatsDug: m.moatsDug,
     buries: m.buries,
+    trailWorks: m.trailWorks,
     spikes: m.spikes,
     barrels: m.barrels,
     falls: m.falls,
@@ -463,7 +532,7 @@ function main(argv: string[]) {
     out[nm] = summarize(rs);
   }
   if (argv.includes('--runs')) console.log(JSON.stringify(all));
-  else console.log(JSON.stringify({ version: '0.1.0', seeds: `${seeds[0]}-${seeds[seeds.length - 1]}`, tune: TUNE, summary: out }, null, 1));
+  else console.log(JSON.stringify({ version: VERSION, seeds: `${seeds[0]}-${seeds[seeds.length - 1]}`, tune: TUNE, summary: out }, null, 1));
 }
 
 if (typeof process !== 'undefined' && process.argv?.[1]?.includes('simulate')) main(process.argv.slice(2));

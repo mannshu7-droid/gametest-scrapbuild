@@ -103,6 +103,19 @@ export class Renderer {
     this.banner = { text, sub, color, at: this.now, ms };
   }
 
+  /** 押しっぱなしの範囲の作業: 続けて掘る／積むと「×N」を自分の頭の上に（v0.2.0） */
+  private streak = { op: '', n: 0, at: -1e9 };
+  private streakHit(s: GameState, op: string): void {
+    const now = this.now;
+    if (this.streak.op === op && now - this.streak.at < 700) this.streak.n++;
+    else this.streak = { op, n: 1, at: now };
+    this.streak.at = now;
+    if (this.streak.n >= 3) {
+      const c = this.cellCenter(s.player.x, s.player.y);
+      this.floats.add(c.x + 14, c.y - 26, `${op === 'dig' ? '堀' : '壁'} ×${this.streak.n}`, op === 'dig' ? '#9fd0f0' : '#e0b47a', 12 + Math.min(6, this.streak.n), 0.6);
+    }
+  }
+
   /** 1tick 分の出来事を拾う */
   consume(s: GameState, events: GameEvent[]): void {
     const now = performance.now();
@@ -111,6 +124,7 @@ export class Renderer {
       const c = ev.x !== undefined && ev.y !== undefined ? this.cellCenter(ev.x, ev.y) : { x: 0, y: 0 };
       switch (ev.t) {
         case 'dig':
+          this.streakHit(s, 'dig');
           this.parts.emit(c.x, c.y, { count: 14, colors: ['#6b4a2f', '#85603e', '#3e2a18'], speed: [60, 170], angle: -Math.PI / 2, spread: 1.2, gravity: 420, life: [0.35, 0.7], size: [2, 4], floor: c.y + 12 });
           this.parts.emit(c.x, c.y, { count: 5, colors: ['rgba(150,120,90,0.5)'], shape: 'smoke', speed: [10, 30], life: [0.5, 0.9], size: [6, 10] });
           this.floats.add(c.x, c.y - 10, '+土1', '#e0b47a', 12, 0.8);
@@ -122,6 +136,7 @@ export class Renderer {
           this.swingAt = now;
           break;
         case 'build':
+          this.streakHit(s, 'build');
           this.parts.emit(c.x, c.y + 10, { count: 12, colors: ['rgba(170,140,100,0.55)'], shape: 'smoke', speed: [20, 60], life: [0.5, 0.9], size: [6, 12] });
           this.parts.emit(c.x, c.y, { count: 8, colors: ev.v === 2 ? ['#c8ccd0', '#8d9096'] : ['#957049', '#7fae58'], speed: [40, 110], gravity: 300, life: [0.3, 0.6] });
           this.floats.add(c.x, c.y - 16, ev.v === 2 ? '厚壁!' : '土壁', ev.v === 2 ? '#dfe6ee' : '#e0b47a', ev.v === 2 ? 15 : 13);
@@ -146,6 +161,14 @@ export class Renderer {
           } else this.floats.add(c.x, c.y - 14, '埋め戻した', '#c8b08a', 12);
           this.swingAt = now;
           this.squashAt = now;
+          break;
+        }
+        case 'buryChain': {
+          // 崩れた土がつながった堀へ流れ込む（v0.2.0）
+          const n = ev.n ?? 0;
+          this.parts.emit(c.x, c.y, { count: 10 + n * 6, colors: ['#6b4a2f', '#85603e', '#2b3d4f'], speed: [40, 140], gravity: 420, life: [0.3, 0.7], size: [2, 4], floor: c.y + 12 });
+          this.parts.emit(c.x, c.y + 4, { count: 1, colors: ['rgba(150,110,70,0.7)'], shape: 'ring', speed: [0, 0], life: [0.45, 0.45], size: [16, 16] });
+          if (n > 0) this.floats.add(c.x, c.y - 12, `×${n}`, '#ffcf5a', 13, 0.9);
           break;
         }
         case 'trap':
@@ -424,6 +447,8 @@ export class Renderer {
       const kc = this.cellCenter(s.base.x, s.base.y);
       spots.push({ x: kc.x + TS / 2, y: kc.y + TS / 2 - HUD_H, r: TS * 5.5, power: 0.9, flicker: 0.05 });
       spots.push({ x: pp.x * TS + TS / 2, y: pp.y * TS + TS / 2, r: TS * 2.6, power: 0.85, flicker: 0.04 });
+      // 堀でもがく敵の所は水が月明かりを返す（夜でも沈んだ走りが見える、v0.2.0）
+      for (const e of s.enemies) if (e.stuck > 0) spots.push({ x: e.x * TS + TS / 2, y: e.y * TS + TS / 2, r: TS * 0.9, power: 0.55, flicker: 0.1 });
       for (const tr of s.traps) if (tr.kind === 'barrel') spots.push({ x: tr.x * TS + TS / 2, y: tr.y * TS + TS / 2, r: TS * 1.1, power: 0.5, flicker: 0.2 });
       this.boomAt = this.boomAt.filter((b) => now - b.at < 600);
       for (const b of this.boomAt) spots.push({ x: b.x, y: b.y - HUD_H, r: TS * 5 * (1 - (now - b.at) / 600), power: 1 });
@@ -666,11 +691,23 @@ export class Renderer {
       ctx.beginPath();
       ctx.ellipse(cx, cy + 5, size * 0.42 + Math.sin(now / 140) * 1.5, 4, 0, 0, Math.PI * 2);
       ctx.stroke();
+      // 沈んだ敵の種類の印（頭の上の小さな三角、種類の色）
+      ctx.fillStyle = KIND_COLOR[e.kind];
+      ctx.strokeStyle = '#0b0f14';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      const my = cy - size * 0.55 - 12;
+      ctx.moveTo(cx - 5, my - 6);
+      ctx.lineTo(cx + 5, my - 6);
+      ctx.lineTo(cx, my);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
       // 登るまでの残り
       ctx.strokeStyle = '#9fd0f0';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(cx, cy - size * 0.55, 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (e.stuck / TUNE.moatStuck));
+      ctx.arc(cx, cy - size * 0.55, 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (Math.min(1, e.stuck / TUNE.moatStuck)));
       ctx.stroke();
     } else {
       drawShadow(ctx, cx, cy + size * 0.42, size * 0.7);
@@ -819,6 +856,13 @@ export class Renderer {
     const y0 = HUD_H + TUNE.H * TS;
     ctx.fillStyle = '#1b2027';
     ctx.fillRect(0, y0, this.cw, LEG_H);
+    // v0.2.0: 規則の一行（v1 レビュー中#5「壁は止めるだけ」が画面に無い）
+    ctx.save();
+    ctx.font = '12px sans-serif';
+    ctx.fillStyle = '#ffd84a';
+    ctx.textAlign = 'right';
+    ctx.fillText('壁・堀は止めるだけ ／ 倒すのは 弩(射程4)・樽・トゲ・生き埋め ／ J・K を押したまま歩くと1列', this.cw - 8, y0 + LEG_H - 6);
+    ctx.restore();
     const s = 20;
     drawLegend(
       ctx,
