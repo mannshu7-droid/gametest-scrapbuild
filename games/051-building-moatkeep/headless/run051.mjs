@@ -1,11 +1,11 @@
 // 80シード×4組を nproc 並列で回して1つの JSON にまとめる。
-//   node headless/run051.mjs [出力.json] [--tune ...] [--strategies ...]
+//   node headless/run051.mjs [出力.json] [--tune ...] [--strategies ...]   （組は環境変数 SEED_GROUPS=321-400,401-480,... で変えられる）
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 const out = process.argv[2] ?? 'run051.json';
 const extra = process.argv.slice(3);
-const groups = ['1-80', '81-160', '161-240', '241-320'];
+const groups = process.env.SEED_GROUPS ? process.env.SEED_GROUPS.split(',') : ['1-80', '81-160', '161-240', '241-320'];
 const par = Math.max(1, Math.min(groups.length, cpus().length));
 const res = {};
 let next = 0;
