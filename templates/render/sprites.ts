@@ -985,3 +985,303 @@ export function drawOilPot(ctx: CanvasRenderingContext2D, x: number, y: number, 
   ctx.fill();
   ctx.restore();
 }
+
+// ───────────── 2026-12-09（052-combat-meltfield）: 野原で群れが溶けるランの部品 ─────────────
+
+/** コウモリ: 黒紫の体に羽ばたく2枚の翼と赤い目（flap は 0〜1 の羽ばたきの位相） */
+export function drawBat(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, flap = 0, flash = 0): void {
+  const u = size / 10;
+  const col = flash > 0 ? whiten('#4a2f5e', flash) : '#4a2f5e';
+  const wing = Math.sin(flap * Math.PI * 2);
+  ctx.save();
+  ctx.fillStyle = col;
+  ctx.strokeStyle = '#1a0f24';
+  ctx.lineWidth = Math.max(1, u * 0.5);
+  for (const sgn of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + sgn * u * 1.2, cy);
+    ctx.lineTo(cx + sgn * u * 5.2, cy - u * (1.5 + 2.2 * wing));
+    ctx.lineTo(cx + sgn * u * 4.2, cy + u * 0.6);
+    ctx.lineTo(cx + sgn * u * 3.2, cy - u * 0.1);
+    ctx.lineTo(cx + sgn * u * 2.4, cy + u * 1.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, u * 1.8, u * 2.1, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // 耳
+  ctx.beginPath();
+  ctx.moveTo(cx - u * 1.2, cy - u * 1.4);
+  ctx.lineTo(cx - u * 0.9, cy - u * 3);
+  ctx.lineTo(cx - u * 0.2, cy - u * 1.8);
+  ctx.moveTo(cx + u * 1.2, cy - u * 1.4);
+  ctx.lineTo(cx + u * 0.9, cy - u * 3);
+  ctx.lineTo(cx + u * 0.2, cy - u * 1.8);
+  ctx.fill();
+  ctx.fillStyle = '#ff4646';
+  ctx.fillRect(cx - u * 0.9, cy - u * 0.6, u * 0.6, u * 0.6);
+  ctx.fillRect(cx + u * 0.3, cy - u * 0.6, u * 0.6, u * 0.6);
+  ctx.restore();
+}
+
+/** 骨（骸骨の兵）: 白い頭蓋と肋骨、細い手足。bob は歩きの位相 */
+export function drawSkeleton(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, face = 1, bob = 0, flash = 0): void {
+  const u = size / 10;
+  const bone = flash > 0 ? '#ffffff' : '#e8e2cf';
+  const hop = bob > 0 ? -Math.abs(Math.sin(bob * Math.PI * 2)) * u * 0.7 : 0;
+  const st = bob > 0 ? Math.sin(bob * Math.PI * 2) : 0;
+  ctx.save();
+  ctx.translate(0, hop);
+  ctx.strokeStyle = bone;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(1.5, u * 0.8);
+  // 足と腕
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + u * 1.8);
+  ctx.lineTo(cx - u * 1.4 - st * u, cy + u * 4.6);
+  ctx.moveTo(cx, cy + u * 1.8);
+  ctx.lineTo(cx + u * 1.4 + st * u, cy + u * 4.6);
+  ctx.moveTo(cx - u * 1.8, cy - u * 0.6);
+  ctx.lineTo(cx - u * 2.8 + face * u, cy + u * 1.6);
+  ctx.moveTo(cx + u * 1.8, cy - u * 0.6);
+  ctx.lineTo(cx + u * 2.8 + face * u, cy + u * 1.6);
+  ctx.stroke();
+  // 背骨と肋
+  ctx.strokeStyle = '#4b4636';
+  ctx.lineWidth = Math.max(1, u * 0.4);
+  ctx.fillStyle = bone;
+  ctx.beginPath();
+  ctx.roundRect(cx - u * 1.9, cy - u * 1.2, u * 3.8, u * 3.2, u * 0.8);
+  ctx.fill();
+  ctx.stroke();
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 1.5, cy - u * 0.5 + i * u);
+    ctx.lineTo(cx + u * 1.5, cy - u * 0.5 + i * u);
+    ctx.stroke();
+  }
+  // 頭蓋
+  ctx.beginPath();
+  ctx.arc(cx + face * u * 0.3, cy - u * 3.1, u * 2.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#1b1b1b';
+  ctx.beginPath();
+  ctx.arc(cx + face * u * 0.3 - u * 0.8, cy - u * 3.3, u * 0.6, 0, Math.PI * 2);
+  ctx.arc(cx + face * u * 0.3 + u * 0.8, cy - u * 3.3, u * 0.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(cx + face * u * 0.3 - u * 0.7, cy - u * 2, u * 1.4, u * 0.35);
+  ctx.restore();
+}
+
+/** 経験の石: 値で色が変わる菱形（1＝青、2〜5＝緑、6以上＝赤）。t は時刻ms（きらめき） */
+export function drawGem(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, v: number, t = 0): void {
+  const col = v >= 6 ? '#ff5a6e' : v >= 2 ? '#47e08a' : '#4ab3ff';
+  const r = s * (v >= 6 ? 0.34 : v >= 2 ? 0.27 : 0.22);
+  const bob = Math.sin(t / 260 + cx * 0.1) * s * 0.05;
+  ctx.save();
+  ctx.translate(cx, cy + bob);
+  ctx.fillStyle = col;
+  ctx.strokeStyle = shade(col, -0.5);
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(0, -r);
+  ctx.lineTo(r * 0.7, 0);
+  ctx.lineTo(0, r);
+  ctx.lineTo(-r * 0.7, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 0.7);
+  ctx.lineTo(r * 0.3, -r * 0.1);
+  ctx.lineTo(0, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/** 宝箱: 金の縁の木箱と光（強敵が落とす。進化の鍵） */
+export function drawChest(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, t = 0): void {
+  const w = s * 0.8;
+  const h = s * 0.6;
+  ctx.save();
+  const glow = 0.5 + 0.5 * Math.sin(t / 200);
+  ctx.shadowColor = '#ffe066';
+  ctx.shadowBlur = 8 + glow * 10;
+  ctx.fillStyle = '#8a5a2b';
+  ctx.strokeStyle = '#3a2410';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(cx - w / 2, cy - h / 2, w, h, 3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#f2c94c';
+  ctx.fillRect(cx - w / 2, cy - h * 0.08, w, h * 0.16);
+  ctx.fillRect(cx - w * 0.1, cy - h / 2, w * 0.2, h);
+  ctx.fillStyle = '#fff3b0';
+  ctx.fillRect(cx - w * 0.06, cy - h * 0.06, w * 0.12, h * 0.12);
+  ctx.restore();
+}
+
+/** 武器のアイコン（HUD・選択肢）。id は whip/wand/knife/orbit/aura/pot。evo で金の縁 */
+export function drawWeaponIcon(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, id: string, evo = false): void {
+  ctx.save();
+  ctx.fillStyle = evo ? '#5a3d0a' : '#24303f';
+  ctx.strokeStyle = evo ? '#ffd84a' : '#8899aa';
+  ctx.lineWidth = evo ? 2 : 1;
+  ctx.beginPath();
+  ctx.roundRect(x, y, s, s, 4);
+  ctx.fill();
+  ctx.stroke();
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  const u = s / 10;
+  ctx.lineCap = 'round';
+  if (id === 'whip') {
+    ctx.strokeStyle = evo ? '#ff5a5a' : '#c98a4b';
+    ctx.lineWidth = u * 1.1;
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 3, cy + u * 3);
+    ctx.quadraticCurveTo(cx + u * 4, cy + u * 2, cx + u * 2, cy - u * 3);
+    ctx.stroke();
+  } else if (id === 'wand') {
+    ctx.strokeStyle = '#a77b4a';
+    ctx.lineWidth = u;
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 3, cy + u * 3);
+    ctx.lineTo(cx + u * 1.5, cy - u * 1.5);
+    ctx.stroke();
+    ctx.fillStyle = evo ? '#fff6a0' : '#8fd3ff';
+    ctx.beginPath();
+    ctx.arc(cx + u * 2, cy - u * 2, u * 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'knife') {
+    ctx.fillStyle = evo ? '#ffe9a0' : '#d8dee8';
+    for (const o of evo ? [-1.6, 0, 1.6] : [0]) {
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 3 + o * u, cy + u * 3);
+      ctx.lineTo(cx + u * 3 + o * u * 0.3, cy - u * 3);
+      ctx.lineTo(cx - u * 1.6 + o * u, cy + u * 3.4);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (id === 'orbit') {
+    ctx.fillStyle = evo ? '#ffd84a' : '#f4f0e0';
+    ctx.strokeStyle = '#7a6a3a';
+    for (let i = 0; i < (evo ? 3 : 2); i++) {
+      const a = (i / (evo ? 3 : 2)) * Math.PI * 2 + 0.4;
+      ctx.save();
+      ctx.translate(cx + Math.cos(a) * u * 2.4, cy + Math.sin(a) * u * 2.4);
+      ctx.rotate(a);
+      ctx.fillRect(-u * 1.2, -u * 1.6, u * 2.4, u * 3.2);
+      ctx.strokeRect(-u * 1.2, -u * 1.6, u * 2.4, u * 3.2);
+      ctx.restore();
+    }
+  } else if (id === 'aura') {
+    ctx.fillStyle = evo ? 'rgba(190,120,255,0.55)' : 'rgba(255,200,120,0.45)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#b08850';
+    ctx.fillRect(cx - u * 1.6, cy - u * 0.4, u * 3.2, u * 2.6);
+    ctx.fillStyle = '#ffdca0';
+    ctx.fillRect(cx - u * 0.4, cy - u * 2.4, u * 0.8, u * 2);
+  } else if (id === 'pot') {
+    ctx.fillStyle = evo ? '#ff3a6e' : '#ff8a2a';
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 2, cy - u * 3.5);
+    ctx.quadraticCurveTo(cx, cy - u * 6, cx + u * 2, cy - u * 3.5);
+    ctx.fill();
+    ctx.fillStyle = '#8a4a2a';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + u * 0.8, u * 3, u * 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#5a2a1a';
+    ctx.fillRect(cx - u * 1.4, cy - u * 3, u * 2.8, u * 1.4);
+  }
+  ctx.restore();
+}
+
+/** 受け身のアイコン（力の指輪・広がりの灯・速射の書・写しの鏡・磁石・心臓） */
+export function drawPassiveIcon(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, id: string): void {
+  ctx.save();
+  ctx.fillStyle = '#2a2638';
+  ctx.strokeStyle = '#8a80aa';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(x, y, s, s, 4);
+  ctx.fill();
+  ctx.stroke();
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  const u = s / 10;
+  if (id === 'might') {
+    ctx.strokeStyle = '#ffcf4a';
+    ctx.lineWidth = u * 1.2;
+    ctx.beginPath();
+    ctx.arc(cx, cy + u, u * 2.6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ff4a4a';
+    ctx.beginPath();
+    ctx.arc(cx, cy - u * 1.8, u * 1.3, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'area') {
+    ctx.fillStyle = '#ffe9a0';
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 1.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,233,160,0.7)';
+    ctx.lineWidth = u * 0.6;
+    for (const r of [2.8, 4]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, u * r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else if (id === 'haste') {
+    ctx.fillStyle = '#4a7adf';
+    ctx.fillRect(cx - u * 3, cy - u * 3.5, u * 6, u * 7);
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.moveTo(cx + u * 0.6, cy - u * 2.8);
+    ctx.lineTo(cx - u * 1.4, cy + u * 0.4);
+    ctx.lineTo(cx + u * 0.2, cy + u * 0.4);
+    ctx.lineTo(cx - u * 0.6, cy + u * 2.8);
+    ctx.lineTo(cx + u * 1.6, cy - u * 0.6);
+    ctx.lineTo(cx, cy - u * 0.6);
+    ctx.closePath();
+    ctx.fill();
+  } else if (id === 'amount') {
+    ctx.fillStyle = '#9fd8ff';
+    ctx.strokeStyle = '#3a6a8a';
+    ctx.fillRect(cx - u * 3.4, cy - u * 3, u * 4, u * 5);
+    ctx.strokeRect(cx - u * 3.4, cy - u * 3, u * 4, u * 5);
+    ctx.fillRect(cx - u * 0.6, cy - u * 1.6, u * 4, u * 5);
+    ctx.strokeRect(cx - u * 0.6, cy - u * 1.6, u * 4, u * 5);
+  } else if (id === 'magnet') {
+    ctx.strokeStyle = '#e04a4a';
+    ctx.lineWidth = u * 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy - u * 0.4, u * 2.4, Math.PI, 0);
+    ctx.lineTo(cx + u * 2.4, cy + u * 2.6);
+    ctx.moveTo(cx - u * 2.4, cy - u * 0.4);
+    ctx.lineTo(cx - u * 2.4, cy + u * 2.6);
+    ctx.stroke();
+    ctx.fillStyle = '#ddd';
+    ctx.fillRect(cx - u * 3.4, cy + u * 2.2, u * 2, u * 1.4);
+    ctx.fillRect(cx + u * 1.4, cy + u * 2.2, u * 2, u * 1.4);
+  } else if (id === 'heart') {
+    ctx.fillStyle = '#ff4a6a';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + u * 3.4);
+    ctx.bezierCurveTo(cx - u * 5, cy - u * 0.5, cx - u * 2.2, cy - u * 4.4, cx, cy - u * 1.6);
+    ctx.bezierCurveTo(cx + u * 2.2, cy - u * 4.4, cx + u * 5, cy - u * 0.5, cx, cy + u * 3.4);
+    ctx.fill();
+  }
+  ctx.restore();
+}

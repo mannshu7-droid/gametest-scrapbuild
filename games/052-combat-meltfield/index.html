@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Meltfield (052)</title>
+    <style>
+      body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #444; max-width: 100%; touch-action: none; }
+      .help { max-width: 960px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>メルトフィールド（052-combat-meltfield）</b>: 広い野原で夜明け（10:00）まで生き残る。<b>操作は歩くだけ、攻撃は自動、判断はレベルアップの3択だけ</b>。
+      最初に武器を1つ選ぶ（「〇〇だけで10分生き残る説」）。敵を倒すと経験の石を落とし、拾うとレベルアップ。<br />
+      WASD/矢印: 歩く（同時押しで斜め。止まると近い敵の方を向く） ｜ 1〜6: 選ぶ ｜ X: 見送る（HP+15） ｜ クリックでも選べる ｜ R: もう一度（終わった後）<br />
+      <b>進化</b>: 武器を Lv5 にして組の受け身（鞭＋心臓・魔弾の杖＋速射の書・投げナイフ＋写しの鏡・回る札＋広がりの灯・香炉＋磁石・火の壺＋力の指輪）を持ち、宝の主（3:00・5:00・7:00・9:00）の宝箱を取ると進化する。
+      分ごとに敵の種類と数が変わり、2:10・6:00 にコウモリが横切り、4:00・8:00・9:30 に輪で囲まれる。最後の1分は大波。<br />
+      ?seed=N、?tune=hpPerMin=0.2,…
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
