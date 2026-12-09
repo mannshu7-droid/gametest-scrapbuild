@@ -1,0 +1,49 @@
+{
+  "strategies": [
+    "p02",
+    "corridor",
+    "hintkeep",
+    "p01",
+    "moat",
+    "hint",
+    "keep",
+    "wall",
+    "trap",
+    "bare"
+  ],
+  "maxTicks": 20000,
+  "actions": [
+    {
+      "label": "掘る",
+      "key": "j",
+      "hold": true
+    },
+    {
+      "label": "積む",
+      "key": "k",
+      "hold": true
+    },
+    {
+      "label": "トゲ ¥5",
+      "key": "1",
+      "when": "s.money >= 5 && !s.over"
+    },
+    {
+      "label": "樽 ¥20",
+      "key": "2",
+      "when": "s.money >= 20 && !s.over"
+    },
+    {
+      "label": "油壺 ¥20",
+      "key": "3",
+      "when": "(() => { if (s.money < 20 || s.over) return false; const d = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[s.player.face]; const x = s.player.x + d[0], y = s.player.y + d[1]; return x >= 0 && y >= 0 && x < s.W && y < s.H && s.tiles[y * s.W + x] === 3; })()"
+    }
+  ],
+  "shop": [],
+  "help": "十字で歩き、向いているマスに「掘る」（堀ができて土が1つ増える）か「積む」（土1で土壁、壁に積むと厚壁、堀に積むと埋め戻し）。大ボタンを押したまま十字で歩くと、通ったマスに1列まとめて掘る／積む（1マス0.3秒）。「トゲ」（¥5）・「樽」（¥20、近くの敵をまとめて吹き飛ばす）・「油壺」（¥20、堀の上だけ。つながった堀に敵が3体沈むと燃えて、その堀の敵みなに4）は向いているマスに置く。【準備】盤面の上の数字が次の波までの残り。光る枠「次の1つ」が勧める手順に従うと、壁の輪に穴を1つ開けて穴に堀とトゲを置くキルコリドーができる（外堀を自分で5マス掘ると外堀・内壁の手順に切り替わる）。【波】敵は壁を壊すより回り込む方が安い道を選ぶ（壁は止めるだけ・堀は落とす・罠が倒す）。堀に落ちた敵は登るまで動けず、その上を埋め戻すと生き埋め（つながった堀を3マス先まで流れる）。拠点の耐久が0で負け、4波凌げば勝ち。観戦の p02 は外堀＋内壁＋直す慎重な型、corridor はキルコリドー、hintkeep は外堀を掘ってから「次の1つ」に従う型、p01 はキルコリドー＋稼ぎを全部罠に、moat は堀だけ、hint は枠だけ、keep・wall・trap は1つの手だけの型（ほぼ負け）、bare は何もしない対照。【手触り】歩きの補間・掘ると土煙・崩れの流れの「×n」・沈んだ敵の三角・燃える堀・堀から登った赤い矢印・夜の照り返し。",
+  "hud": [
+    "(s.phase === 'prep' ? '準備　次の波 ' + (s.wave + 1) + '/' + s.waves + ' まで ' + Math.ceil(s.countdown / 10) + '秒' : s.phase === 'wave' ? '波 ' + (s.wave + 1) + '/' + s.waves + '　残り ' + s.enemies.length + '体' : s.phase === 'won' ? '勝ち' : '負け') + '　拠点 ' + Math.ceil(s.base.hp) + '/' + s.base.maxHp",
+    "'土 ' + s.soil + '　¥' + s.money + '　撃破 ' + s.metrics.kills + '（埋 ' + s.metrics.killsBy.bury + '・トゲ ' + s.metrics.killsBy.spike + '・樽 ' + s.metrics.killsBy.barrel + '・油 ' + s.metrics.killsBy.oil + '）'",
+    "s.hint ? '次の1つ: ' + s.hint.text : ''"
+  ]
+}
