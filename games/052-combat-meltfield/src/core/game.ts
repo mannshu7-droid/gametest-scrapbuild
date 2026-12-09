@@ -17,7 +17,7 @@ import {
   type WeaponId,
 } from './types';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 export const TPS = 10;
 
 /** 調整できる値（--tune k=v、?tune=k=v） */
@@ -31,6 +31,14 @@ export const TUNE = {
   xpStep: 10,
   /** 1分ごとの敵の HP の伸び */
   hpPerMin: 0.2,
+  /** 8分目から（大鬼の輪・大波）の敵の HP の倍率。進化が要る時間（1 で v0.2.0） */
+  lateHp: 2.4,
+  /** 8分目から＝分の番号（0 始まり）がこれ以上 */
+  lateFrom: 7,
+  /** 進化した武器の威力の倍率（v0.2.0 は 1） */
+  evoMul: 1.5,
+  /** 9分の大波の宝の主の数（v0.2.0 は 2） */
+  lastElites: 2,
   /** 1分ごとの敵の速さの伸び */
   spdPerMin: 0.025,
   /** 湧く最低数の倍率 */
@@ -45,8 +53,12 @@ export const TUNE = {
   skipHeal: 15,
   /** 極（Lv5 の後に何度でも取れる伸び）あり（0 で v0.1.0 と同じ） */
   limit: 1,
-  /** 極1段の威力の伸び */
-  limitDmg: 0.1,
+  /** 極1段の威力の伸び（進化していない武器）。0 なら極は進化した武器だけ。v0.2.0 は 0.1 */
+  limitDmg: 0,
+  /** 極1段の威力の伸び（進化した武器）。v0.2.0 は 0.1 */
+  limitEvoDmg: 0.15,
+  /** 極は「持っている物を上げる」選択肢が3つ未満の時だけ出す（0 で v0.2.0＝いつでも） */
+  limitGate: 1,
   /** 回る札が休みに入る時に内側の敵を弾き出す（0 で無し） */
   orbitPush: 1,
   /** 火の溜まりが焼く間隔（tick）。v0.1.0 は 4 */
@@ -255,6 +267,15 @@ const V1_TABLES: Partial<Record<WeaponId, Partial<WeaponDef>>> = {
 };
 
 export function applyPreset(p: string | null | undefined): void {
+  if (p === '052v2' || p === '052v1') {
+    // v0.2.0: 極はどの武器にも +10%/段でいつでも出る・終盤の硬さ無し・進化の倍率無し
+    TUNE.limitDmg = 0.1;
+    TUNE.limitEvoDmg = 0.1;
+    TUNE.limitGate = 0;
+    TUNE.lateHp = 1;
+    TUNE.evoMul = 1;
+    TUNE.lastElites = 2;
+  }
   if (p === '052v1') {
     for (const [w, t] of Object.entries(V1_TABLES)) Object.assign(WEAPONS[w as WeaponId], JSON.parse(JSON.stringify(t)));
     TUNE.limit = 0;
@@ -431,7 +452,8 @@ export class Game {
     if (minute !== s.minute) {
       s.minute = minute;
       s.waveName = WAVES[minute].name;
-      s.events.push({ type: 'minute', n: minute, text: `${minute}:00 ${WAVES[minute].name}` });
+      const late = minute === TUNE.lateFrom && TUNE.lateHp > 1 ? `・敵が硬くなる（進化した武器で）` : '';
+      s.events.push({ type: 'minute', n: minute, text: `${minute}:00 ${WAVES[minute].name}${late}` });
     }
     if (s.tick >= s.runTicks) {
       s.over = true;
@@ -469,7 +491,7 @@ export class Game {
     const s = this.s;
     if (s.enemies.length >= TUNE.enemyCap && kind !== 'elite') return;
     const d = ENEMIES[kind];
-    const hp = Math.round(d.hp * (1 + TUNE.hpPerMin * s.minute));
+    const hp = Math.round(d.hp * (1 + TUNE.hpPerMin * s.minute) * (s.minute >= TUNE.lateFrom && kind !== 'elite' ? TUNE.lateHp : 1));
     s.enemies.push({ id: this.nextId++, kind, x, y, hp, maxHp: hp, vx, vy, life, stun: 0, lastHit: null, orbitWait: 0 });
   }
 
@@ -513,12 +535,13 @@ export class Game {
           this.spawnAt(ev.kind, p.x + Math.cos(a) * 8, p.y + Math.sin(a) * 8);
         }
       } else if (ev.type === 'elite') {
-        for (let i = 0; i < ev.n; i++) {
+        const n = ev.sec === 540 ? TUNE.lastElites : ev.n;
+        for (let i = 0; i < n; i++) {
           const q = this.ringPoint(11);
           this.spawnAt('elite', q.x, q.y);
         }
       }
-      s.events.push({ type: 'event', text: ev.text, kind: ev.kind });
+      s.events.push({ type: 'event', text: ev.sec === 540 ? `大波! 宝の主が${TUNE.lastElites}体` : ev.text, kind: ev.kind });
       const next = EVENTS.find((e) => e.type === 'elite' && e.sec > sec);
       s.nextEliteSec = next ? next.sec : -1;
     }
@@ -671,12 +694,17 @@ export class Game {
     const ex = w.ex ?? 0;
     return {
       w,
-      dmg: base.dmg * this.might() * (1 + TUNE.limitDmg * ex),
+      dmg: base.dmg * this.might() * (1 + this.limitRate(w.evo) * ex) * (w.evo ? TUNE.evoMul : 1),
       cd: Math.max(1, Math.round(base.cd * this.hasteMul())),
       amount: base.amount + (id === 'whip' || id === 'aura' || (id === 'pot' && !TUNE.potExtra) ? 0 : this.extra()),
       area: base.area * this.areaMul() * (1 + 0.03 * ex),
       pierce: base.pierce,
     };
+  }
+
+  /** 極1段の威力の伸び（進化した武器ほど伸びる） */
+  limitRate(evo: boolean): number {
+    return evo ? TUNE.limitEvoDmg : TUNE.limitDmg;
   }
 
   private nearestEnemies(n: number, maxD: number): Enemy[] {
@@ -1062,7 +1090,7 @@ export class Game {
   private limitChoice(w: WeaponId, ex: number): Choice {
     const wp = this.s.weapons.find((x) => x.id === w);
     const nm = wp?.evo ? WEAPONS[w].evoName : WEAPONS[w].name;
-    const pct = Math.round(TUNE.limitDmg * 100 * ex);
+    const pct = Math.round(this.limitRate(!!wp?.evo) * 100 * ex);
     const hint = wp && !wp.evo && this.pLv(WEAPONS[w].pair) === 0 ? `＋${PASSIVES[WEAPONS[w].pair].name}で進化: ${WEAPONS[w].evoName}` : '何度でも取れる';
     return { kind: 'weapon', id: w, toLv: 5 + ex, name: `${nm} 極+${ex}`, desc: `威力 +${pct}%・範囲 +${3 * ex}%（合計）`, hint };
   }
@@ -1083,8 +1111,10 @@ export class Game {
     for (const p of s.passives) if (p.lv < PASSIVES[p.id].max) pool.push({ c: this.passiveChoice(p.id, p.lv + 1), wt: 2 });
     if (s.weapons.length < MAX_W) for (const w of WEAPON_IDS) if (!s.weapons.find((x) => x.id === w)) pool.push({ c: this.weaponChoice(w, 1), wt: 1 });
     if (s.passives.length < MAX_P) for (const p of PASSIVE_IDS) if (!s.passives.find((x) => x.id === p)) pool.push({ c: this.passiveChoice(p, 1), wt: 1 });
-    // 極: Lv5（進化の後も）の武器は何度でも伸ばせる（全部最大でも「回復だけ」にならない）
-    if (TUNE.limit) for (const w of s.weapons) if (w.lv >= 5) pool.push({ c: this.limitChoice(w.id, (w.ex ?? 0) + 1), wt: 1 });
+    // 極: Lv5（進化の後も）の武器は何度でも伸ばせる（全部最大でも「回復だけ」にならない）。
+    // v0.3.0: 持っている物を上げる選択肢が3つ未満の時だけ（極が進化の代わりにならないように）
+    const ups = pool.filter((o) => o.c.toLv > 1).length;
+    if (TUNE.limit && (!TUNE.limitGate || ups < 3)) for (const w of s.weapons) if (w.lv >= 5 && this.limitRate(w.evo) > 0) pool.push({ c: this.limitChoice(w.id, (w.ex ?? 0) + 1), wt: 1 });
     const out: Choice[] = [];
     while (out.length < 3 && pool.length) {
       const tot = pool.reduce((a, b) => a + b.wt, 0);
