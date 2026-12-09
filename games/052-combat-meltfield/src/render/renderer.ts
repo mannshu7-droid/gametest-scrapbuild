@@ -2,7 +2,7 @@
  * 052-combat-meltfield の描画。ロジック（10tps）とは別に requestAnimationFrame で毎フレーム描く。
  * core の state は peek() で受け取り、書き換えない。出来事（events）は consume() で拾って粒子・数字・揺れにする。
  */
-import { ENEMIES, PASSIVES, WEAPONS, pairOf } from '../core/game';
+import { ENEMIES, PASSIVES, TUNE, WEAPONS, pairOf } from '../core/game';
 import type { Enemy, EnemyKind, GameEvent, GameState, PassiveId, WeaponId } from '../core/types';
 import { Flash, Floaters, Interp, Light, Particles, Shake, SmoothValue, clamp01, easeOutBack, easeOutCubic, glowFrame, type LightSpot } from './juice';
 import { drawBat, drawChest, drawEnemy, drawGem, drawLegend, drawPassiveIcon, drawPlayer, drawShadow, drawSkeleton, drawWeaponIcon, hash01, tileGrass } from './sprites';
@@ -171,7 +171,9 @@ export class Renderer {
     // 分の帯の直後（0.6秒以内）に出来事が来たら、1本にまとめる（「6:00 コウモリの川」と「コウモリの川!」が重ならない）
     const last = this.bands[this.bands.length - 1];
     if (!minute && big && last?.minute && this.now - last.t0 < 600) {
-      last.text = `${last.text.split(' ')[0]} ${text}`;
+      // 分の帯の「・敵が硬くなる…」のような添え書きは残す
+      const note = last.text.includes('・敵が') ? last.text.slice(last.text.indexOf('・敵が')) : '';
+      last.text = `${last.text.split(' ')[0]} ${text}${note}`;
       last.color = color;
       last.minute = false;
       last.t0 = this.now;
@@ -265,8 +267,16 @@ export class Renderer {
         break;
       case 'limit': {
         // 極: 武器の色の輪と「極+n」（終盤も数字が伸びる見た目）
-        this.floats.add(px(s.player.x), px(s.player.y) - 56, `${WEAPONS[e.w!].name} 極+${e.n}`, '#ffd84a', 17, 1.3);
+        const wd = WEAPONS[e.w!];
+        const nm = s.weapons.find((w) => w.id === e.w)?.evo ? wd.evoName : wd.name;
+        this.floats.add(px(s.player.x), px(s.player.y) - 56, `${nm} 極+${e.n}`, '#ffd84a', 17, 1.3);
         this.rings.push({ x: s.player.x, y: s.player.y, r: 1.8, color: '#ffd84a', t0: now, dur: 380 });
+        // 極5・極10…の節目: 帯の文字・二重の輪・揺れ（HUD の枠の色も段で変わる）
+        if (e.n! % 5 === 0) {
+          this.band(`${nm} 極${e.n}!`, e.n! >= 10 ? '#ff9af0' : '#ffd84a', true, 2400);
+          this.rings.push({ x: s.player.x, y: s.player.y, r: 3.2, color: e.n! >= 10 ? '#ff9af0' : '#fff2a0', t0: now, dur: 620 });
+          this.shake.add(0.12);
+        }
         break;
       }
       case 'push':
@@ -718,17 +728,31 @@ export class Renderer {
     let x = 8;
     const y = 20;
     for (const w of s.weapons) {
+      if (w.ex >= 5) {
+        // 極の段で武器の枠が変わる: 極5 で金の枠、極10 で桃色の脈打つ二重の枠
+        const tier10 = w.ex >= 10;
+        const pulse = tier10 ? 0.5 + 0.5 * Math.sin(now / 180) : 1;
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = tier10 ? `rgba(255,154,240,${0.55 + 0.45 * pulse})` : '#ffd84a';
+        ctx.strokeRect(x - 2, y - 2, S + 4, S + 4);
+        if (tier10) {
+          ctx.strokeStyle = 'rgba(255,216,74,0.9)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x - 4.5, y - 4.5, S + 9, S + 9);
+        }
+      }
       drawWeaponIcon(ctx, x, y, S, w.id, w.evo);
       this.pips(x, y + S + 2, S, w.evo ? 5 : w.lv, 5, w.evo ? '#ffd84a' : '#8fd3ff');
       if (w.ex > 0) {
-        // 極の段数（何度でも伸びる）
-        ctx.font = 'bold 11px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-        ctx.strokeText(`極${w.ex}`, x + S / 2, y - 3);
-        ctx.fillStyle = '#ffd84a';
-        ctx.fillText(`極${w.ex}`, x + S / 2, y - 3);
+        // 極の段数（何度でも伸びる）: アイコンの右下の札（経験の帯と重ならない）
+        const tag = `極${w.ex}`;
+        ctx.font = 'bold 10px sans-serif';
+        const tw = ctx.measureText(tag).width + 5;
+        ctx.fillStyle = 'rgba(0,0,0,0.8)';
+        ctx.fillRect(x + S - tw + 3, y + S - 11, tw, 12);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = w.ex >= 10 ? '#ff9af0' : '#ffd84a';
+        ctx.fillText(tag, x + S + 1, y + S - 1);
       }
       x += S + 4;
     }
@@ -746,13 +770,20 @@ export class Renderer {
       const has = s.passives.some((p) => p.id === pair);
       lines.push(`${WEAPONS[w.id].name} Lv${w.lv}/5 ＋ ${PASSIVES[pair].name}${has ? '✓' : '？'} → ${WEAPONS[w.id].evoName}`);
     }
+    // 終盤の硬さの予告（8分目から敵の HP ×lateHp。進化していないと削れない）
+    const lateSec = TUNE.lateFrom * 60;
+    const sec = s.tick / 10;
+    if (TUNE.lateHp > 1 && sec >= lateSec - 150 && sec < lateSec + 20 && s.weapons.some((w) => !w.evo)) {
+      const left = Math.max(0, Math.ceil(lateSec - sec));
+      lines.unshift(left > 0 ? `あと ${left} 秒で敵が硬くなる（×${TUNE.lateHp}）— 進化を急げ` : `敵が硬くなった — 進化した武器が頼り`);
+    }
     ctx.textAlign = 'left';
     ctx.font = '11px sans-serif';
     lines.slice(0, 4).forEach((l, i) => {
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.8)';
       ctx.strokeText(l, 8, y + S + 18 + i * 14);
-      ctx.fillStyle = l.includes('Lv5/5') && l.includes('✓') ? '#ffd84a' : '#cfe0ff';
+      ctx.fillStyle = l.includes('硬く') ? '#ff9a7a' : l.includes('Lv5/5') && l.includes('✓') ? '#ffd84a' : '#cfe0ff';
       ctx.fillText(l, 8, y + S + 18 + i * 14);
     });
     // 凡例（下の端）
