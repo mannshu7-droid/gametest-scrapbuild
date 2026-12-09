@@ -26,6 +26,42 @@ interface Band {
   t0: number;
   dur: number;
   big: boolean;
+  /** 分の帯（出来事が続いたら1本にまとめる） */
+  minute?: boolean;
+}
+
+/** 火の溜まりの絵（放射グラデーションを毎フレーム作らず、先に作った絵を伸ばして描く＝大波の fps） */
+function poolSprite(evo: boolean): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  const gr = g.createRadialGradient(64, 64, 6, 64, 64, 64);
+  gr.addColorStop(0, evo ? 'rgba(255,220,240,0.7)' : 'rgba(255,220,120,0.65)');
+  gr.addColorStop(0.6, evo ? 'rgba(255,60,120,0.5)' : 'rgba(255,110,30,0.45)');
+  gr.addColorStop(1, 'rgba(120,20,0,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 128, 128);
+  return c;
+}
+
+/** 分ごとの野原の色（昼→夕暮れ→宵→夜）。[分, r, g, b, a] */
+const SKY: [number, number, number, number, number][] = [
+  [0, 255, 240, 200, 0],
+  [3, 255, 220, 150, 0.06],
+  [5, 255, 160, 90, 0.12],
+  [7, 150, 80, 140, 0.16],
+  [8.5, 40, 40, 110, 0.22],
+  [10, 30, 30, 90, 0.26],
+];
+const GROUND_N = 32;
+function skyAt(min: number): string {
+  let i = 0;
+  while (i < SKY.length - 2 && SKY[i + 1][0] <= min) i++;
+  const a = SKY[i];
+  const b = SKY[i + 1];
+  const k = clamp01((min - a[0]) / (b[0] - a[0]));
+  const m = (j: number) => a[j] + (b[j] - a[j]) * k;
+  return `rgba(${m(1) | 0},${m(2) | 0},${m(3) | 0},${m(4).toFixed(2)})`;
 }
 
 interface Slash {
@@ -73,6 +109,10 @@ export class Renderer {
   private hurtAt = -1e9;
   private levelAt = -1e9;
   private now = 0;
+  private poolNorm: HTMLCanvasElement | null = null;
+  private ground: HTMLCanvasElement | null = null;
+  private groundTint = '';
+  private poolEvo: HTMLCanvasElement | null = null;
   /** レベルアップのカード（クリック・タップで選ぶ） */
   cards: CardRect[] = [];
   skipRect: CardRect | null = null;
@@ -93,12 +133,52 @@ export class Renderer {
     this.record = null;
   }
 
+  /** 地面の絵（GROUND_N×GROUND_N マス、端がつながる）を今の野原の色で作り直す。色は数秒に1回しか変わらない */
+  private bakeGround(tint: string): void {
+    const c = this.ground ?? document.createElement('canvas');
+    c.width = c.height = GROUND_N * TILE;
+    const g = c.getContext('2d')!;
+    for (let ty = 0; ty < GROUND_N; ty++)
+      for (let tx = 0; tx < GROUND_N; tx++) {
+        const x = tx * TILE;
+        const y = ty * TILE;
+        tileGrass(g, x, y, TILE, tx, ty);
+        const h = hash01(tx, ty, 7);
+        if (h < 0.05) {
+          // 小さな花
+          g.fillStyle = h < 0.025 ? '#f4e36a' : '#f08ab0';
+          g.beginPath();
+          g.arc(x + TILE * 0.3 + h * 200, y + TILE * 0.6, 2.5, 0, Math.PI * 2);
+          g.fill();
+        } else if (h > 0.97) {
+          g.fillStyle = '#8a8a7a';
+          g.beginPath();
+          g.ellipse(x + TILE * 0.5, y + TILE * 0.6, 6, 4, 0, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+    g.fillStyle = tint;
+    g.fillRect(0, 0, c.width, c.height);
+    this.ground = c;
+    this.groundTint = tint;
+  }
+
   private toScreen(x: number, y: number, cx: number, cy: number): { x: number; y: number } {
     return { x: (x - cx) * TILE + W / 2, y: (y - cy) * TILE + H / 2 };
   }
 
-  private band(text: string, color = '#ffe9a0', big = true, dur = 2200): void {
-    this.bands.push({ text, color, t0: this.now, dur, big });
+  private band(text: string, color = '#ffe9a0', big = true, dur = 2200, minute = false): void {
+    // 分の帯の直後（0.6秒以内）に出来事が来たら、1本にまとめる（「6:00 コウモリの川」と「コウモリの川!」が重ならない）
+    const last = this.bands[this.bands.length - 1];
+    if (!minute && big && last?.minute && this.now - last.t0 < 600) {
+      last.text = `${last.text.split(' ')[0]} ${text}`;
+      last.color = color;
+      last.minute = false;
+      last.t0 = this.now;
+      last.dur = Math.max(last.dur, dur);
+      return;
+    }
+    this.bands.push({ text, color, t0: this.now, dur, big, minute });
     if (this.bands.length > 4) this.bands.shift();
   }
 
@@ -177,11 +257,23 @@ export class Renderer {
         if (e.n! >= 12) this.shake.add(0.12);
         break;
       case 'minute':
-        this.band(e.text!, e.n === 9 ? '#ff8a6a' : '#ffe9a0', true, 2400);
+        this.band(e.text!, e.n === 9 ? '#ff8a6a' : '#ffe9a0', true, 2400, true);
         break;
       case 'event':
         this.band(e.text!, e.kind === 'elite' ? '#ffd84a' : '#ffb0a0', true, 2200);
         if (e.kind !== 'elite') this.shake.add(0.15);
+        break;
+      case 'limit': {
+        // 極: 武器の色の輪と「極+n」（終盤も数字が伸びる見た目）
+        this.floats.add(px(s.player.x), px(s.player.y) - 56, `${WEAPONS[e.w!].name} 極+${e.n}`, '#ffd84a', 17, 1.3);
+        this.rings.push({ x: s.player.x, y: s.player.y, r: 1.8, color: '#ffd84a', t0: now, dur: 380 });
+        break;
+      }
+      case 'push':
+        if ((e.n ?? 0) > 0) {
+          this.rings.push({ x: e.x!, y: e.y!, r: e.len! + 0.8, color: 'rgba(160,220,255,0.9)', t0: now, dur: 300 });
+          if (e.n! >= 4) this.shake.add(0.08);
+        }
         break;
       case 'record':
         this.record = { text: e.text!, t0: now };
@@ -213,43 +305,27 @@ export class Renderer {
     const cam = { x: cx - sh.x / TILE, y: cy - sh.y / TILE };
     const toS = (x: number, y: number) => this.toScreen(x, y, cam.x, cam.y);
 
-    // 地面
+    // 地面: 32×32マスの絵を先に作って敷き詰める（毎フレーム486枚のタイルを描かない＝大波の fps）。
+    // 分ごとの野原の色（昼→夕暮れ→宵→夜）もその絵に焼き込む（全画面の重ね塗りを足さない）
     ctx.save();
-    const x0 = Math.floor(cam.x - W / 2 / TILE) - 1;
-    const y0 = Math.floor(cam.y - H / 2 / TILE) - 1;
-    for (let ty = y0; ty <= y0 + H / TILE + 2; ty++)
-      for (let tx = x0; tx <= x0 + W / TILE + 2; tx++) {
-        const p = toS(tx, ty);
-        tileGrass(ctx, Math.round(p.x), Math.round(p.y), TILE, tx & 0xffff, ty & 0xffff);
-        const h = hash01(tx, ty, 7);
-        if (h < 0.05) {
-          // 小さな花
-          ctx.fillStyle = h < 0.025 ? '#f4e36a' : '#f08ab0';
-          ctx.beginPath();
-          ctx.arc(p.x + TILE * 0.3 + h * 200, p.y + TILE * 0.6, 2.5, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (h > 0.97) {
-          ctx.fillStyle = '#8a8a7a';
-          ctx.beginPath();
-          ctx.ellipse(p.x + TILE * 0.5, p.y + TILE * 0.6, 6, 4, 0, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
+    const tint = s.won ? 'rgba(0,0,0,0)' : skyAt(Math.floor(s.tick / 100) / 6); // 10秒ごとに1段（作り直しは10秒に1回）
+    if (!this.ground || this.groundTint !== tint) this.bakeGround(tint);
+    const GP = GROUND_N * TILE;
+    const ox0 = ((((cam.x * TILE - W / 2) % GP) + GP) % GP);
+    const oy0 = ((((cam.y * TILE - H / 2) % GP) + GP) % GP);
+    for (let gy = -oy0; gy < H; gy += GP) for (let gx = -ox0; gx < W; gx += GP) ctx.drawImage(this.ground!, Math.round(gx), Math.round(gy));
 
     // 火の溜まり
     for (const pool of s.pools) {
       const p = toS(pool.x, pool.y);
       const r = pool.r * TILE;
+      if (p.x < -r || p.y < -r || p.x > W + r || p.y > H + r) continue;
       const fade = clamp01(pool.life / 6);
-      const g = ctx.createRadialGradient(p.x, p.y, r * 0.1, p.x, p.y, r);
-      g.addColorStop(0, pool.evo ? `rgba(255,220,240,${0.7 * fade})` : `rgba(255,220,120,${0.65 * fade})`);
-      g.addColorStop(0.6, pool.evo ? `rgba(255,60,120,${0.5 * fade})` : `rgba(255,110,30,${0.45 * fade})`);
-      g.addColorStop(1, 'rgba(120,20,0,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-      ctx.fill();
-      if (Math.random() < 0.35)
+      const spr = pool.evo ? (this.poolEvo ??= poolSprite(true)) : (this.poolNorm ??= poolSprite(false));
+      ctx.globalAlpha = fade;
+      ctx.drawImage(spr, p.x - r, p.y - r, r * 2, r * 2);
+      ctx.globalAlpha = 1;
+      if (Math.random() < (s.pools.length > 12 ? 0.12 : 0.35))
         this.parts.emit(pool.x * TILE + (Math.random() - 0.5) * r, pool.y * TILE + (Math.random() - 0.5) * r * 0.6, {
           count: 1,
           colors: pool.evo ? ['#ff6aa0', '#ffd0e0'] : ['#ffb040', '#ff6a20'],
@@ -459,8 +535,12 @@ export class Renderer {
     const dark = s.won ? 0 : t >= 510 ? Math.min(0.55, (t - 510) / 60) : 0;
     if (dark > 0) {
       const spots: LightSpot[] = [{ x: pp.x, y: pp.y, r: 230, flicker: 0.05 }];
+      // 明かりは画面の中の溜まり 10 個まで（大波で数十個重なると重い）
+      let nl = 0;
       for (const pool of s.pools) {
         const p = toS(pool.x, pool.y);
+        if (p.x < -80 || p.y < -80 || p.x > W + 80 || p.y > H + 80 || nl >= 10) continue;
+        nl++;
         spots.push({ x: p.x, y: p.y, r: pool.r * TILE * 2.2, power: 0.8, flicker: 0.2 });
       }
       this.light.draw(ctx, 0, 0, W, H, dark, '#0a0a24', spots, now);
@@ -640,6 +720,16 @@ export class Renderer {
     for (const w of s.weapons) {
       drawWeaponIcon(ctx, x, y, S, w.id, w.evo);
       this.pips(x, y + S + 2, S, w.evo ? 5 : w.lv, 5, w.evo ? '#ffd84a' : '#8fd3ff');
+      if (w.ex > 0) {
+        // 極の段数（何度でも伸びる）
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+        ctx.strokeText(`極${w.ex}`, x + S / 2, y - 3);
+        ctx.fillStyle = '#ffd84a';
+        ctx.fillText(`極${w.ex}`, x + S / 2, y - 3);
+      }
       x += S + 4;
     }
     x += 6;
@@ -786,8 +876,8 @@ export class Renderer {
       ctx.font = 'bold 18px sans-serif';
       ctx.fillText(`${i + 1}. ${c.name}`, x + 66, y + 32);
       ctx.font = '12px sans-serif';
-      ctx.fillStyle = c.toLv === 1 ? '#7aff9a' : '#9fd8ff';
-      ctx.fillText(c.kind === 'heal' ? '' : c.toLv === 1 ? '新しい' : `Lv${c.toLv - 1} → Lv${c.toLv}`, x + 66, y + 50);
+      ctx.fillStyle = c.toLv === 1 ? '#7aff9a' : c.toLv > 5 ? '#ffd84a' : '#9fd8ff';
+      ctx.fillText(c.kind === 'heal' ? '' : c.toLv === 1 ? '新しい' : c.toLv > 5 ? `極 +${c.toLv - 6} → +${c.toLv - 5}（何度でも）` : `Lv${c.toLv - 1} → Lv${c.toLv}`, x + 66, y + 50);
       ctx.fillStyle = '#dfe6f0';
       ctx.font = '13px sans-serif';
       this.wrap(c.desc, x + 12, y + 76, cw - 24, 17);

@@ -368,33 +368,43 @@ export interface LightSpot {
  * 暗さ darkness（0〜1）の幕を張り、明かりの所だけ丸く抜く。別のキャンバスで作って重ねる（本体の絵を消さない）
  */
 export class Light {
-  private cv: HTMLCanvasElement | OffscreenCanvas | null = null;
+  private cv: HTMLCanvasElement | null = null;
+  /**
+   * scale: 明かりの幕を作る解像度（2026-12-09 052 v2: 0.5 で画素が1/4。明かりはぼかしなので拡大しても見た目は同じ、
+   * GPU の無い端末・大波で fps が落ちない）。幕は普通のキャンバス（OffscreenCanvas からの重ねはソフト描画で重かった）
+   */
+  constructor(public scale = 0.5) {}
   draw(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, darkness: number, tint: string, spots: LightSpot[], now: number): void {
     if (darkness <= 0.01) return;
-    if (!this.cv || this.cv.width !== w || this.cv.height !== h) {
-      this.cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+    const k = this.scale;
+    const cw = Math.max(1, Math.round(w * k));
+    const ch = Math.max(1, Math.round(h * k));
+    if (!this.cv || this.cv.width !== cw || this.cv.height !== ch) {
+      this.cv = Object.assign(document.createElement('canvas'), { width: cw, height: ch });
     }
     const c = this.cv.getContext('2d') as CanvasRenderingContext2D;
     c.globalCompositeOperation = 'source-over';
-    c.clearRect(0, 0, w, h);
+    c.clearRect(0, 0, cw, ch);
     c.fillStyle = tint;
     c.globalAlpha = darkness;
-    c.fillRect(0, 0, w, h);
+    c.fillRect(0, 0, cw, ch);
     c.globalAlpha = 1;
     c.globalCompositeOperation = 'destination-out';
     for (const s of spots) {
       const fl = s.flicker ? 1 + Math.sin(now * 0.013 + s.x) * s.flicker * 0.5 + Math.sin(now * 0.031 + s.y) * s.flicker * 0.5 : 1;
-      const r = s.r * fl;
+      const r = s.r * fl * k;
+      const sx = s.x * k;
+      const sy = s.y * k;
       // 049 final: 補間・カメラが1フレームだけ NaN になると createRadialGradient が例外を投げて描画が止まるので、その明かりだけ飛ばす
-      if (!Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(r) || r <= 0) continue;
-      const g = c.createRadialGradient(s.x, s.y, r * 0.15, s.x, s.y, r);
+      if (!Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(r) || r <= 0) continue;
+      const g = c.createRadialGradient(sx, sy, r * 0.15, sx, sy, r);
       g.addColorStop(0, `rgba(0,0,0,${s.power ?? 1})`);
       g.addColorStop(1, 'rgba(0,0,0,0)');
       c.fillStyle = g;
-      c.fillRect(s.x - r, s.y - r, r * 2, r * 2);
+      c.fillRect(sx - r, sy - r, r * 2, r * 2);
     }
     c.globalCompositeOperation = 'source-over';
-    ctx.drawImage(this.cv as CanvasImageSource, x, y);
+    ctx.drawImage(this.cv, x, y, w, h);
   }
 }
 
