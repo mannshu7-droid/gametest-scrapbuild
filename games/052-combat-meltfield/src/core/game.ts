@@ -17,7 +17,7 @@ import {
   type WeaponId,
 } from './types';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 export const TPS = 10;
 
 /** 調整できる値（--tune k=v、?tune=k=v） */
@@ -43,6 +43,28 @@ export const TUNE = {
   firstPack: 14,
   /** 見送りの回復 */
   skipHeal: 15,
+  /** 極（Lv5 の後に何度でも取れる伸び）あり（0 で v0.1.0 と同じ） */
+  limit: 1,
+  /** 極1段の威力の伸び */
+  limitDmg: 0.1,
+  /** 回る札が休みに入る時に内側の敵を弾き出す（0 で無し） */
+  orbitPush: 1,
+  /** 火の溜まりが焼く間隔（tick）。v0.1.0 は 4 */
+  poolIv: 5,
+  /** 火の溜まりが重なると重ねて焼く（1 で v0.1.0 と同じ） */
+  poolStack: 1,
+  /** 火の溜まりの威力の倍率（調整用） */
+  potMul: 1,
+  /** 囲まれた時に1つ目の壺を足元へ（0 で無し） */
+  potFeet: 1,
+  /** 写しの鏡で壺が増える（0 で増えない） */
+  potExtra: 0,
+  /** 撃破の手柄を一番削った武器に（0 で最後の一撃＝v0.1.0） */
+  credit: 1,
+  /** 火の溜まりの上の敵の足の倍率（1 で鈍らない＝v0.1.0） */
+  potSlow: 0.5,
+  /** ナイフで倒した敵の経験の石は手元へ転がってくる（0 で無し） */
+  knifeGem: 1,
 };
 
 export interface EnemyDef {
@@ -128,12 +150,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     name: '鞭',
     evoName: '血の鞭',
     pair: 'heart',
-    desc: '向いた横へ横薙ぎ（Lv2 で両側）',
+    desc: '左右へ横薙ぎ（向いた側から）',
     evoDesc: '両側を大きく薙ぎ、倒すと HP が少し戻る',
-    dmg: [14, 18, 24, 30, 38],
-    cd: [12, 12, 11, 11, 10],
-    amount: [1, 2, 2, 2, 2],
-    area: [2.4, 2.4, 2.7, 2.7, 3.0],
+    dmg: [16, 21, 27, 34, 44],
+    cd: [11, 11, 10, 10, 9],
+    amount: [2, 2, 2, 2, 2],
+    area: [2.4, 2.6, 2.8, 3.0, 3.3],
     pierce: [0, 0, 0, 0, 0],
     evo: { dmg: 60, cd: 9, amount: 2, area: 3.6, pierce: 0 },
   },
@@ -156,11 +178,11 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     pair: 'amount',
     desc: '歩いた向きへナイフ（貫く。2本目からは後ろへも）',
     evoDesc: '扇に千本、何体も貫く',
-    dmg: [9, 10, 12, 14, 16],
+    dmg: [10, 12, 14, 16, 19],
     cd: [6, 6, 5, 5, 4],
     amount: [2, 2, 3, 3, 4],
     area: [1, 1, 1, 1, 1],
-    pierce: [1, 2, 2, 3, 3],
+    pierce: [1, 2, 3, 3, 4],
     evo: { dmg: 14, cd: 2, amount: 4, area: 1, pierce: 5 },
   },
   orbit: {
@@ -169,8 +191,8 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     pair: 'area',
     desc: '自分のまわりを札が回る（3秒回って休む）',
     evoDesc: '6枚が休まず大きく回る',
-    dmg: [10, 12, 14, 17, 20],
-    cd: [24, 22, 20, 18, 16],
+    dmg: [12, 14, 16, 19, 22],
+    cd: [20, 18, 16, 14, 12],
     amount: [2, 2, 3, 3, 4],
     area: [2.0, 2.1, 2.2, 2.3, 2.4],
     pierce: [0, 0, 0, 0, 0],
@@ -195,12 +217,12 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     pair: 'might',
     desc: '敵の群れへ壺を投げ、火の溜まりを残す',
     evoDesc: '4つの大きな業火',
-    dmg: [5, 6, 7, 8, 10],
+    dmg: [5, 6, 7, 9, 10],
     cd: [30, 28, 26, 24, 22],
     amount: [1, 1, 2, 2, 3],
     area: [1.0, 1.1, 1.2, 1.3, 1.5],
     pierce: [0, 0, 0, 0, 0],
-    evo: { dmg: 16, cd: 28, amount: 4, area: 2.0, pierce: 0 },
+    evo: { dmg: 12, cd: 28, amount: 3, area: 2.0, pierce: 0 },
   },
 };
 
@@ -223,8 +245,28 @@ export function pairOf(p: PassiveId): WeaponId {
   return WEAPON_IDS.find((w) => WEAPONS[w].pair === p)!;
 }
 
-export function applyPreset(_p: string | null | undefined): void {
-  // v0.1.0 が最初の版（前の版は無い）
+/** v0.1.0 の武器の表（--preset 052v1 で戻す） */
+const V1_TABLES: Partial<Record<WeaponId, Partial<WeaponDef>>> = {
+  whip: { dmg: [14, 18, 24, 30, 38], cd: [12, 12, 11, 11, 10], amount: [1, 2, 2, 2, 2], area: [2.4, 2.4, 2.7, 2.7, 3.0], evo: { dmg: 60, cd: 9, amount: 2, area: 3.6, pierce: 0 } },
+  knife: { dmg: [9, 10, 12, 14, 16], pierce: [1, 2, 2, 3, 3] },
+  orbit: { dmg: [10, 12, 14, 17, 20], cd: [24, 22, 20, 18, 16] },
+  aura: { dmg: [5, 7, 9, 11, 13] },
+  pot: { dmg: [5, 6, 7, 8, 10], evo: { dmg: 16, cd: 28, amount: 4, area: 2.0, pierce: 0 } },
+};
+
+export function applyPreset(p: string | null | undefined): void {
+  if (p === '052v1') {
+    for (const [w, t] of Object.entries(V1_TABLES)) Object.assign(WEAPONS[w as WeaponId], JSON.parse(JSON.stringify(t)));
+    TUNE.limit = 0;
+    TUNE.orbitPush = 0;
+    TUNE.poolIv = 4;
+    TUNE.poolStack = 1;
+    TUNE.potFeet = 0;
+    TUNE.potExtra = 1;
+    TUNE.credit = 0;
+    TUNE.potSlow = 1;
+    TUNE.knifeGem = 0;
+  }
 }
 
 const zeroBy = (): Record<WeaponId, number> => ({ whip: 0, wand: 0, knife: 0, orbit: 0, aura: 0, pot: 0 });
@@ -559,6 +601,8 @@ export class Game {
       }
       if (dist > 0.01) {
         let sp = d.spd * spdMul;
+        // 火の溜まりの上では足が鈍る（火の壺だけでも逃げ切れる）
+        if (e.burnAt !== undefined && s.tick - e.burnAt <= TUNE.poolIv) sp *= TUNE.potSlow;
         if (e.kind === 'bat') sp *= 0.85 + 0.3 * Math.sin((s.tick + e.id * 7) * 0.4);
         const step = Math.min(sp, dist);
         e.x += (dx / dist) * step;
@@ -601,6 +645,10 @@ export class Game {
     const real = Math.min(e.hp, dmg);
     e.hp -= dmg;
     e.lastHit = w;
+    if (TUNE.credit) {
+      const dw = (e.dw ??= [0, 0, 0, 0, 0, 0]);
+      dw[WEAPON_IDS.indexOf(w)] += real;
+    }
     const m = this.s.metrics;
     m.dmgBy[w] += real;
     const mi = Math.min(m.dmgPerMin.length - 1, this.s.minute);
@@ -620,12 +668,13 @@ export class Game {
     const d = WEAPONS[id];
     const i = w.lv - 1;
     const base = w.evo ? d.evo : { dmg: d.dmg[i], cd: d.cd[i], amount: d.amount[i], area: d.area[i], pierce: d.pierce[i] };
+    const ex = w.ex ?? 0;
     return {
       w,
-      dmg: base.dmg * this.might(),
+      dmg: base.dmg * this.might() * (1 + TUNE.limitDmg * ex),
       cd: Math.max(1, Math.round(base.cd * this.hasteMul())),
-      amount: base.amount + (id === 'whip' || id === 'aura' ? 0 : this.extra()),
-      area: base.area * this.areaMul(),
+      amount: base.amount + (id === 'whip' || id === 'aura' || (id === 'pot' && !TUNE.potExtra) ? 0 : this.extra()),
+      area: base.area * this.areaMul() * (1 + 0.03 * ex),
       pierce: base.pierce,
     };
   }
@@ -665,6 +714,7 @@ export class Game {
           }
           if (w.active > 0) continue;
           w.cd = st.cd;
+          if (TUNE.orbitPush) this.orbitPush(st.area, st.dmg);
           continue;
         }
       }
@@ -732,10 +782,16 @@ export class Game {
         case 'pot': {
           // 7マス以内の敵の中から、まわりに一番敵が多い所へ（無ければ自分の前）
           const cand = this.nearestEnemies(40, 7);
+          // 囲まれている（1.6マス以内に4体）時は、1つ目を足元に落とす（火の壺だけでも身を守れる）
+          let close = 0;
+          if (TUNE.potFeet) for (const o of cand) if ((o.x - p.x) ** 2 + (o.y - p.y) ** 2 <= 1.6 * 1.6) close++;
           for (let k = 0; k < st.amount; k++) {
             let tx = p.x + p.face * 2;
             let ty = p.y;
-            if (cand.length) {
+            if (k === 0 && close >= 4) {
+              tx = p.x;
+              ty = p.y;
+            } else if (cand.length) {
               let best = cand[0];
               let bestN = -1;
               for (let t = 0; t < 6; t++) {
@@ -749,7 +805,7 @@ export class Game {
               tx = best.x;
               ty = best.y;
             }
-            s.pools.push({ id: this.nextId++, x: tx, y: ty, r: st.area, life: w.evo ? 40 : 30, dmg: st.dmg, evo: w.evo });
+            s.pools.push({ id: this.nextId++, x: tx, y: ty, r: st.area, life: w.evo ? 40 : 30, dmg: st.dmg * TUNE.potMul, evo: w.evo });
             s.events.push({ type: 'throw', w: 'pot', x: tx, y: ty, len: st.area, evo: w.evo });
           }
           break;
@@ -757,6 +813,31 @@ export class Game {
       }
     }
     for (const e of s.enemies) if (e.orbitWait > 0) e.orbitWait--;
+  }
+
+  /** 回る札が休みに入る時、札の輪の内側の敵を輪の外へ弾き出す（内側に入られる弱さの手当て） */
+  private orbitPush(area: number, dmg: number): void {
+    const s = this.s;
+    const p = s.player;
+    let n = 0;
+    for (const i of this.near(p.x, p.y, area)) {
+      const e = s.enemies[i];
+      if (e.hp <= 0 || e.kind === 'elite') continue;
+      const dx = e.x - p.x;
+      const dy = e.y - p.y;
+      const d = Math.hypot(dx, dy);
+      if (d > area) continue;
+      const to = area + 0.8;
+      const k = ENEMIES[e.kind].kb;
+      const ux = d > 0.01 ? dx / d : 1;
+      const uy = d > 0.01 ? dy / d : 0;
+      e.x += ux * (to - d) * k;
+      e.y += uy * (to - d) * k;
+      e.stun = Math.max(e.stun, 6);
+      this.hurt(e, dmg * 0.5, 'orbit');
+      n++;
+    }
+    s.events.push({ type: 'push', x: p.x, y: p.y, len: area, n });
   }
 
   private updateShots(): void {
@@ -785,10 +866,15 @@ export class Game {
   private updatePools(): void {
     const s = this.s;
     for (const pl of s.pools) {
-      if (pl.life % 4 === 0) {
+      if (pl.life % TUNE.poolIv === 0) {
         for (const i of this.near(pl.x, pl.y, pl.r)) {
           const e = s.enemies[i];
-          if ((e.x - pl.x) ** 2 + (e.y - pl.y) ** 2 <= (pl.r + ENEMIES[e.kind].r * 0.5) ** 2) this.hurt(e, pl.dmg, 'pot');
+          // 溜まりが重なっても、同じ敵を焼くのは間隔ごとに1回（v0.1.0 は重ねて焼けた＝火の壺の取りすぎの元）
+          if (TUNE.poolStack === 0 && e.burnAt !== undefined && s.tick - e.burnAt < TUNE.poolIv) continue;
+          if ((e.x - pl.x) ** 2 + (e.y - pl.y) ** 2 <= (pl.r + ENEMIES[e.kind].r * 0.5) ** 2) {
+            e.burnAt = s.tick;
+            this.hurt(e, pl.dmg, 'pot');
+          }
         }
       }
       pl.life--;
@@ -809,7 +895,15 @@ export class Game {
       }
       n++;
       m.kills++;
-      const w = e.lastHit ?? 'whip';
+      // 手柄: 一番削った武器（v0.1.0 は最後の一撃＝火の溜まりが他の武器の削った敵を焼いて手柄を取っていた）
+      let w: WeaponId = e.lastHit ?? 'whip';
+      if (TUNE.credit && e.dw) {
+        let bi = WEAPON_IDS.indexOf(w);
+        e.dw.forEach((v, i) => {
+          if (v > e.dw![bi]) bi = i;
+        });
+        w = WEAPON_IDS[bi];
+      }
       m.killsBy[w]++;
       this.recordKills[w]++;
       m.killsPerMin[Math.min(m.killsPerMin.length - 1, s.minute)]++;
@@ -837,7 +931,7 @@ export class Game {
           }
         }
         best.v += v;
-      } else s.gems.push({ id: this.nextId++, x: e.x, y: e.y, v, pull: false });
+      } else s.gems.push({ id: this.nextId++, x: e.x, y: e.y, v, pull: TUNE.knifeGem > 0 && w === 'knife' });
     }
     s.enemies = alive;
     return n;
@@ -965,6 +1059,14 @@ export class Game {
     return parts.join('・');
   }
 
+  private limitChoice(w: WeaponId, ex: number): Choice {
+    const wp = this.s.weapons.find((x) => x.id === w);
+    const nm = wp?.evo ? WEAPONS[w].evoName : WEAPONS[w].name;
+    const pct = Math.round(TUNE.limitDmg * 100 * ex);
+    const hint = wp && !wp.evo && this.pLv(WEAPONS[w].pair) === 0 ? `＋${PASSIVES[WEAPONS[w].pair].name}で進化: ${WEAPONS[w].evoName}` : '何度でも取れる';
+    return { kind: 'weapon', id: w, toLv: 5 + ex, name: `${nm} 極+${ex}`, desc: `威力 +${pct}%・範囲 +${3 * ex}%（合計）`, hint };
+  }
+
   private passiveChoice(p: PassiveId, toLv: number): Choice {
     const d = PASSIVES[p];
     const w = pairOf(p);
@@ -981,6 +1083,8 @@ export class Game {
     for (const p of s.passives) if (p.lv < PASSIVES[p.id].max) pool.push({ c: this.passiveChoice(p.id, p.lv + 1), wt: 2 });
     if (s.weapons.length < MAX_W) for (const w of WEAPON_IDS) if (!s.weapons.find((x) => x.id === w)) pool.push({ c: this.weaponChoice(w, 1), wt: 1 });
     if (s.passives.length < MAX_P) for (const p of PASSIVE_IDS) if (!s.passives.find((x) => x.id === p)) pool.push({ c: this.passiveChoice(p, 1), wt: 1 });
+    // 極: Lv5（進化の後も）の武器は何度でも伸ばせる（全部最大でも「回復だけ」にならない）
+    if (TUNE.limit) for (const w of s.weapons) if (w.lv >= 5) pool.push({ c: this.limitChoice(w.id, (w.ex ?? 0) + 1), wt: 1 });
     const out: Choice[] = [];
     while (out.length < 3 && pool.length) {
       const tot = pool.reduce((a, b) => a + b.wt, 0);
@@ -1011,7 +1115,8 @@ export class Game {
         v = w && this.pLv(c.id as PassiveId) === 0 ? 5 : 1 + c.toLv * 0.1;
       } else if (c.kind === 'weapon') {
         const pair = WEAPONS[c.id as WeaponId].pair;
-        if (c.toLv > 1) v = this.pLv(pair) > 0 ? 4 + c.toLv * 0.1 : 3 + c.toLv * 0.1;
+        if (c.toLv > 5) v = 0.8;
+        else if (c.toLv > 1) v = this.pLv(pair) > 0 ? 4 + c.toLv * 0.1 : 3 + c.toLv * 0.1;
         else v = s.weapons.length < 2 ? 3.5 : 1.5;
       }
       if (v > bestV) {
@@ -1026,8 +1131,11 @@ export class Game {
     const s = this.s;
     if (kind === 'weapon') {
       const w = s.weapons.find((x) => x.id === id);
-      if (w) w.lv++;
-      else s.weapons.push({ id, lv: 1, evo: false, cd: 0, active: 0 });
+      if (w && w.lv >= 5) {
+        w.ex = (w.ex ?? 0) + 1;
+        s.events.push({ type: 'limit', w: id, n: w.ex, x: s.player.x, y: s.player.y });
+      } else if (w) w.lv++;
+      else s.weapons.push({ id, lv: 1, evo: false, cd: 0, active: 0, ex: 0 });
     } else {
       const p = s.passives.find((x) => x.id === id);
       if (p) p.lv++;
@@ -1042,7 +1150,7 @@ export class Game {
 
   private updatePower(): void {
     const s = this.s;
-    s.metrics.powerLv = s.weapons.reduce((a, w) => a + w.lv + (w.evo ? 3 : 0), 0) + s.passives.reduce((a, p) => a + p.lv, 0);
+    s.metrics.powerLv = s.weapons.reduce((a, w) => a + w.lv + (w.evo ? 3 : 0) + (w.ex ?? 0), 0) + s.passives.reduce((a, p) => a + p.lv, 0);
   }
 
   private pick(index: number): void {
@@ -1055,7 +1163,7 @@ export class Game {
       s.events.push({ type: 'heal', x: s.player.x, y: s.player.y, n: c ? 30 : TUNE.skipHeal });
     } else {
       this.applyUp(c.kind, c.id as WeaponId & PassiveId);
-      s.metrics.picks.push(`${c.id}${c.toLv}`);
+      s.metrics.picks.push(c.toLv > 5 ? `${c.id}+${c.toLv - 5}` : `${c.id}${c.toLv}`);
       s.events.push({ type: 'pick', text: `${c.name} Lv${c.toLv}`, x: s.player.x, y: s.player.y });
     }
     s.choices = null;

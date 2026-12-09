@@ -65,6 +65,7 @@ export class Bot {
     cs.forEach((ch, i) => {
       let v = 0;
       if (ch.kind === 'heal') v = 0.5;
+      else if (ch.kind === 'weapon' && ch.toLv > 5) v = c.pick === 'only' ? 2.6 : 1.5; // 極は組・受け身の後
       else if (ch.kind === 'weapon') {
         if (c.pick === 'only') v = owned(ch.id) ? 10 : -1;
         else if (owned(ch.id)) v = pLv(WEAPONS[ch.id as WeaponId].pair) > 0 ? 6 + ch.toLv * 0.1 : 4 + ch.toLv * 0.1;

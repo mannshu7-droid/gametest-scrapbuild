@@ -20,6 +20,8 @@ export interface Weapon {
   cd: number;
   /** 回る札: 残りの回る時間（tick） */
   active: number;
+  /** 極（Lv5 の後に何度でも取れる伸び）の段数。威力 +10%/段・範囲 +3%/段 */
+  ex: number;
 }
 
 export interface Passive {
@@ -45,6 +47,10 @@ export interface Enemy {
   lastHit: WeaponId | null;
   /** 回る札・火の壺などの再ヒットを待つ tick（武器ごと、簡略のため札だけ） */
   orbitWait: number;
+  /** 火の溜まりで焼かれた最後の tick（溜まりが重なっても焼くのは間隔ごとに1回） */
+  burnAt?: number;
+  /** 武器ごとに削った量（WEAPON_IDS の順）。撃破の手柄は一番削った武器 */
+  dw?: number[];
 }
 
 export interface Gem {
@@ -91,7 +97,7 @@ export type ChoiceKind = 'weapon' | 'passive' | 'heal';
 export interface Choice {
   kind: ChoiceKind;
   id: WeaponId | PassiveId | 'heal';
-  /** 取った後の Lv（新規は 1） */
+  /** 取った後の Lv（新規は 1。極は 6 以上＝5＋段数） */
   toLv: number;
   name: string;
   desc: string;
@@ -116,6 +122,8 @@ export interface GameEvent {
     | 'hurt'
     | 'heal'
     | 'combo'
+    | 'limit'
+    | 'push'
     | 'minute'
     | 'event'
     | 'record'
