@@ -244,6 +244,9 @@ interface Floater {
   t: number;
   max: number;
   size: number;
+  /** addMerge で使う元の字と数 */
+  base?: string;
+  n?: number;
 }
 export class Floaters {
   private fs: Floater[] = [];
@@ -252,6 +255,24 @@ export class Floaters {
     const near = this.fs.filter((f) => Math.abs(f.x - x) < 20 && f.t < 0.3).length;
     this.fs.push({ x: x + near * 6, y: y - near * 10, text, color, t: 0, max: life, size });
     if (this.fs.length > 60) this.fs.shift();
+  }
+  /**
+   * 2026-12-09（052 v0.1.0、051-final の持ち越し）: 同じ字が近く（r px 以内）で続いたら1つにまとめて「字 ×n」にする（大群で字が重ならない）。
+   * まとめた時は少し大きくして寿命を延ばす
+   */
+  addMerge(x: number, y: number, text: string, color = '#fff', size = 14, life = 0.9, r = 70): void {
+    const f = this.fs.find((q) => q.base === text && q.t < q.max * 0.6 && Math.abs(q.x - x) < r && Math.abs(q.y - y) < r);
+    if (!f) {
+      this.add(x, y, text, color, size, life);
+      const g = this.fs[this.fs.length - 1];
+      g.base = text;
+      g.n = 1;
+      return;
+    }
+    f.n = (f.n ?? 1) + 1;
+    f.text = `${text} ×${f.n}`;
+    f.size = Math.min(size * 1.8, size + f.n * 0.6);
+    f.t = Math.min(f.t, f.max * 0.2);
   }
   update(dt: number): void {
     for (const f of this.fs) f.t += dt;
