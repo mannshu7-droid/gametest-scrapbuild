@@ -34,9 +34,14 @@ export interface RunResult {
   drillsPlaced: number;
   beltsPlaced: number;
   maxDrills: number;
-  spent: { drill: number; belt: number; lift: number };
+  spent: { drill: number; belt: number; lift: number; beltUp: number; blade: number };
   bottleneck: string[];
   walked: number;
+  beltLv: number;
+  bladeLv: number;
+  maxEntries: number;
+  moneyLeft: number;
+  items: number;
 }
 
 export function runOne(seed: number, cfg: PlanCfg): RunResult {
@@ -71,6 +76,11 @@ export function runOne(seed: number, cfg: PlanCfg): RunResult {
     spent: m.spent,
     bottleneck: m.bottleneck,
     walked: m.walked,
+    beltLv: s.beltLv,
+    bladeLv: s.bladeLv,
+    maxEntries: m.maxEntries,
+    moneyLeft: s.money,
+    items: s.lift.items,
   };
 }
 

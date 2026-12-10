@@ -8,7 +8,7 @@
 import { mulberry32, randInt, type Rng } from './rng';
 import { DX, DY, DIR_NAMES, T, type Action, type Dir, type Ev, type GameState, type Machine, type Pocket, type TileKind } from './types';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 /** 調整できる数値（?tune=k=v や --tune k=v で変える） */
 export const TUNE = {
@@ -30,33 +30,61 @@ export const TUNE = {
   drillBuf: 10,
   /** ドリルの届く範囲（チェビシェフ距離） */
   drillR: 2,
-  drillBase: 20,
-  drillStep: 10,
+  drillBase: 50,
+  drillStep: 30,
+  /** 刃の強化（全部のドリル）: Lv2・Lv3 の1個の tick と値段（-1 で強化なし＝v1） */
+  drill2: 9,
+  drill3: 6,
+  bladeCost2: 200,
+  bladeCost3: 400,
   beltCost: 1,
-  /** ベルトが1マス運ぶ tick */
-  beltTicks: 2,
+  /** ベルトが1マス運ぶ tick（Lv1〜3）。1本の流れの上限は毎分 600/tick 個（v2: 150/200/300） */
+  beltTicks: 4,
+  belt2: 3,
+  belt3: 2,
+  /** ベルトの強化の値段（-1 で強化なし＝v1） */
+  beltCost2: 200,
+  beltCost3: 400,
   liftCap: 20,
   /** 巻き上げ機 Lv1〜4 が1個上げる tick（毎分 100/150/200/300 個） */
   lift1: 6,
   lift2: 4,
   lift3: 3,
   lift4: 2,
-  liftCost2: 40,
-  liftCost3: 80,
-  liftCost4: 140,
+  liftCost2: 120,
+  liftCost3: 250,
+  liftCost4: 400,
   /** 段ごとの1マスの鉱石の数 */
-  ore0: 4,
-  ore1: 7,
-  ore2: 11,
+  ore0: 6,
+  ore1: 13,
+  ore2: 20,
+  /** 段ごとの1個の値打ち（＝ノルマ・¥）。v1 は 1/1/1 */
+  val0: 1,
+  val1: 2,
+  val2: 3,
+  /** 1 で v0.1.0 の規則（律速の判定・計画役の広げ方） */
+  v1: 0,
   /** 段ごとの鉱脈の数 */
   pockets0: 3,
   pockets1: 4,
   pockets2: 3,
 };
 
-export function applyPreset(_name: string | null | undefined): void {
-  /* v0.1.0 が最初の版（前の版の再現はまだ無い） */
+/** 前の版を再現する（--preset 053v1 / ?preset=053v1） */
+export function applyPreset(name: string | null | undefined): void {
+  if (name === '053v1') {
+    Object.assign(TUNE, {
+      beltTicks: 2, beltCost2: -1, beltCost3: -1, bladeCost2: -1, bladeCost3: -1, ore0: 4, ore1: 7, ore2: 11, val0: 1, val1: 1, val2: 1,
+      drillBase: 20, drillStep: 10, liftCost2: 40, liftCost3: 80, liftCost4: 140, v1: 1,
+    });
+  }
 }
+
+export const tierVal = (t: number) => [TUNE.val0, TUNE.val1, TUNE.val2][t] ?? 1;
+export const beltTicksOf = (lv: number) => [TUNE.beltTicks, TUNE.belt2, TUNE.belt3][Math.max(0, Math.min(2, lv - 1))];
+export const drillTicksOf = (lv: number) => [TUNE.drillTicks, TUNE.drill2, TUNE.drill3][Math.max(0, Math.min(2, lv - 1))];
+const bladeCostOf = (lv: number) => (lv >= 3 || TUNE.bladeCost2 < 0 ? -1 : [TUNE.bladeCost2, TUNE.bladeCost3][lv - 1]);
+const beltCostOf = (lv: number) => (lv >= 3 || TUNE.beltCost2 < 0 ? -1 : [TUNE.beltCost2, TUNE.beltCost3][lv - 1]);
 
 const liftTicks = (lv: number) => [TUNE.lift1, TUNE.lift2, TUNE.lift3, TUNE.lift4][Math.max(0, Math.min(3, lv - 1))];
 const liftCostOf = (lv: number) => (lv >= 4 ? -1 : [TUNE.liftCost2, TUNE.liftCost3, TUNE.liftCost4][lv - 1]);
@@ -159,7 +187,7 @@ export class Game {
           tier[c] = tr;
         }
         cells.sort((a, b) => a - b);
-        pockets.push({ id: pockets.length, tier: tr as 0 | 1 | 2, cells, total: per * cells.length });
+        pockets.push({ id: pockets.length, tier: tr as 0 | 1 | 2, cells, total: per * cells.length * tierVal(tr) });
         made++;
       }
     }
@@ -178,8 +206,8 @@ export class Game {
       tier,
       pockets,
       machines: [],
-      player: { x: sx + 2, y: 0, face: 1, cd: 0, bag: 0, bagCap: TUNE.bagCap, lay: false, digCell: -1, digProg: 0, swung: false },
-      lift: { lv: 1, queue: 0, cap: TUNE.liftCap, cd: liftTicks(1), delivered: 0, full: false },
+      player: { x: sx + 2, y: 0, face: 1, cd: 0, bag: 0, bagT: [], bagCap: TUNE.bagCap, lay: false, digCell: -1, digProg: 0, swung: false },
+      lift: { lv: 1, queue: 0, qT: [], cap: TUNE.liftCap, cd: liftTicks(1), delivered: 0, items: 0, full: false },
       money: 0,
       quota,
       limit: TUNE.limit,
@@ -187,7 +215,11 @@ export class Game {
       won: false,
       drillCost: TUNE.drillBase,
       liftCost: liftCostOf(1),
-      rates: { drill: 0, lift: Math.round(600 / liftTicks(1)), inflow: 0 },
+      beltLv: 1,
+      beltCost: beltCostOf(1),
+      bladeLv: 1,
+      bladeCost: bladeCostOf(1),
+      rates: { drill: 0, lift: Math.round(600 / liftTicks(1)), inflow: 0, lane: Math.round(600 / beltTicksOf(1)), entries: 0 },
       bottleneck: 'hand',
       events: [],
       metrics: {
@@ -200,7 +232,7 @@ export class Game {
         handIn: 0,
         liftFullTicks: 0,
         beltJamTicks: 0,
-        spent: { drill: 0, belt: 0, lift: 0 },
+        spent: { drill: 0, belt: 0, lift: 0, beltUp: 0, blade: 0 },
         drillsPlaced: 0,
         beltsPlaced: 0,
         maxDrills: 0,
@@ -208,6 +240,8 @@ export class Game {
         halfTick: -1,
         q3Tick: -1,
         walked: 0,
+        maxEntries: 0,
+        beltUpTick: [],
       },
     };
   }
@@ -279,6 +313,7 @@ export class Game {
           if (p.digProg >= TUNE.oreTicks) {
             p.digProg = 0;
             p.bag++;
+            p.bagT.push(s.tier[ni]);
             s.metrics.handMined++;
             this.takeOre(ni, 'hand');
           } else this.ev({ k: 'chip', x: nx, y: ny, tile: t as TileKind });
@@ -303,7 +338,7 @@ export class Game {
         s.money -= cost;
         s.metrics.spent.drill += cost;
         s.metrics.drillsPlaced++;
-        const m: Machine = { id: this.nextId++, kind: 'drill', x: p.x, y: p.y, dir: 0, cd: TUNE.drillTicks, buf: 0, mined: 0, item: null, jam: 0, paid: cost };
+        const m: Machine = { id: this.nextId++, kind: 'drill', x: p.x, y: p.y, dir: 0, cd: TUNE.drillTicks, buf: 0, bufT: [], mined: 0, item: null, jam: 0, paid: cost };
         this.addMachine(m);
         this.ev({ k: 'place', kind: 'drill', x: p.x, y: p.y, cost });
         if (s.metrics.firstDrillTick < 0) {
@@ -321,6 +356,35 @@ export class Game {
         p.lay = a.on;
         return;
       case 'upgrade': {
+        if (a.what === 'drill') {
+          const c = s.bladeCost;
+          if (c < 0 || s.money < c) {
+            this.ev({ k: 'deny', x: p.x, y: p.y, why: c < 0 ? '刃は最大' : `¥${c} 要る` });
+            return;
+          }
+          s.money -= c;
+          s.metrics.spent.blade += c;
+          s.bladeLv++;
+          s.bladeCost = bladeCostOf(s.bladeLv);
+          this.ev({ k: 'upgrade', lv: s.bladeLv, cost: c, what: 'drill' });
+          this.ev({ k: 'banner', text: `ドリルの刃 Lv${s.bladeLv}（1台 毎分 ${Math.round(600 / drillTicksOf(s.bladeLv))} 個）`, color: '#ffd84a' });
+          return;
+        }
+        if (a.what === 'belt') {
+          const c = s.beltCost;
+          if (c < 0 || s.money < c) {
+            this.ev({ k: 'deny', x: p.x, y: p.y, why: c < 0 ? 'ベルトは最大' : `¥${c} 要る` });
+            return;
+          }
+          s.money -= c;
+          s.metrics.spent.beltUp += c;
+          s.beltLv++;
+          s.beltCost = beltCostOf(s.beltLv);
+          s.metrics.beltUpTick.push(s.tick);
+          this.ev({ k: 'upgrade', lv: s.beltLv, cost: c, what: 'belt' });
+          this.ev({ k: 'banner', text: `ベルト Lv${s.beltLv}（1本 毎分 ${Math.round(600 / beltTicksOf(s.beltLv))} 個）`, color: '#ffcf6a' });
+          return;
+        }
         const c = s.liftCost;
         if (c < 0 || s.money < c) {
           this.ev({ k: 'deny', x: s.shaftX, y: 0, why: c < 0 ? '巻き上げ機は最大' : `¥${c} 要る` });
@@ -331,7 +395,7 @@ export class Game {
         s.lift.lv++;
         s.liftCost = liftCostOf(s.lift.lv);
         s.lift.cd = Math.min(s.lift.cd, liftTicks(s.lift.lv));
-        this.ev({ k: 'upgrade', lv: s.lift.lv, cost: c });
+        this.ev({ k: 'upgrade', lv: s.lift.lv, cost: c, what: 'lift' });
         this.ev({ k: 'banner', text: `巻き上げ機 Lv${s.lift.lv}（毎分 ${Math.round(600 / liftTicks(s.lift.lv))} 個）`, color: '#7fd6ff' });
         return;
       }
@@ -398,6 +462,7 @@ export class Game {
       if (m.kind === 'drill') {
         const take = Math.min(m.buf, s.player.bagCap - s.player.bag);
         s.player.bag += take;
+        s.player.bagT.push(...m.bufT.splice(0, take));
       }
       this.ev({ k: 'remove', kind: m.kind, x: m.x, y: m.y, refund: back });
     }
@@ -427,7 +492,7 @@ export class Game {
     s.metrics.beltsPlaced++;
     const x = from % s.W;
     const y = Math.floor(from / s.W);
-    this.addMachine({ id: this.nextId++, kind: 'belt', x, y, dir: d, cd: 0, buf: 0, mined: 0, item: null, jam: 0, paid: TUNE.beltCost });
+    this.addMachine({ id: this.nextId++, kind: 'belt', x, y, dir: d, cd: 0, buf: 0, bufT: [], mined: 0, item: null, jam: 0, paid: TUNE.beltCost });
     this.ev({ k: 'place', kind: 'belt', x, y, cost: TUNE.beltCost });
   }
 
@@ -439,6 +504,7 @@ export class Game {
       const n = Math.min(m.buf, p.bagCap - p.bag);
       m.buf -= n;
       p.bag += n;
+      p.bagT.push(...m.bufT.splice(0, n));
       this.ev({ k: 'pickup', x: p.x, y: p.y, n });
     }
   }
@@ -452,6 +518,7 @@ export class Game {
     if (n <= 0) return;
     p.bag -= n;
     s.lift.queue += n;
+    s.lift.qT.push(...p.bagT.splice(0, n));
     s.metrics.handIn += n;
     this.inflowLog.push(s.tick, n);
     this.ev({ k: 'deliver', n, by: 'hand' });
@@ -490,8 +557,9 @@ export class Game {
       if (m.cd > 0) continue;
       const t = this.nearestOre(m.x, m.y);
       if (t < 0) continue;
-      m.cd = TUNE.drillTicks;
+      m.cd = drillTicksOf(s.bladeLv);
       m.buf++;
+      m.bufT.push(s.tier[t]);
       m.mined++;
       s.metrics.drillMined++;
       this.takeOre(t, 'drill', m);
@@ -509,6 +577,7 @@ export class Game {
         if (s.lift.queue < s.lift.cap) {
           m.buf--;
           s.lift.queue++;
+          s.lift.qT.push(m.bufT.shift() ?? 0);
           this.inflowLog.push(s.tick, 1);
           this.flowed();
           return;
@@ -518,7 +587,7 @@ export class Game {
       const b = this.mAt.get(i);
       if (b && b.kind === 'belt' && !b.item && (b.dir + 2) % 4 !== d) {
         m.buf--;
-        b.item = { id: this.nextId++, t: 0 };
+        b.item = { id: this.nextId++, t: 0, tier: m.bufT.shift() ?? 0 };
         return;
       }
     }
@@ -536,11 +605,12 @@ export class Game {
     const s = this.s;
     const belts = s.machines.filter((m) => m.kind === 'belt');
     const moved = new Set<number>();
+    const bt = beltTicksOf(s.beltLv);
     for (const b of belts) if (b.item) b.item.t++;
     for (let pass = 0; pass < 64; pass++) {
       let any = false;
       for (const b of belts) {
-        if (!b.item || moved.has(b.id) || b.item.t < TUNE.beltTicks) continue;
+        if (!b.item || moved.has(b.id) || b.item.t < bt) continue;
         const x = b.x + DX[b.dir];
         const y = b.y + DY[b.dir];
         if (x < 0 || y < 0 || x >= s.W || y >= s.H) continue;
@@ -548,6 +618,7 @@ export class Game {
         if (s.tiles[i] === T.SHAFT) {
           if (s.lift.queue < s.lift.cap) {
             s.lift.queue++;
+            s.lift.qT.push(b.item.tier);
             b.item = null;
             moved.add(b.id);
             this.inflowLog.push(s.tick, 1);
@@ -558,7 +629,7 @@ export class Game {
         }
         const n = this.mAt.get(i);
         if (n && n.kind === 'belt' && !n.item && !moved.has(n.id)) {
-          n.item = { id: b.item.id, t: 0 };
+          n.item = { id: b.item.id, t: 0, tier: b.item.tier };
           b.item = null;
           moved.add(b.id);
           moved.add(n.id);
@@ -569,7 +640,7 @@ export class Game {
     }
     let jams = 0;
     for (const b of belts) {
-      if (b.item && b.item.t >= TUNE.beltTicks + 1) {
+      if (b.item && b.item.t >= bt + 1) {
         b.jam++;
         jams++;
       } else b.jam = 0;
@@ -590,9 +661,12 @@ export class Game {
     if (L.cd > 0) return;
     L.cd = liftTicks(L.lv);
     L.queue--;
-    L.delivered++;
-    s.money++;
-    this.ev({ k: 'up', n: 1 });
+    const tr = L.qT.shift() ?? 0;
+    const v = tierVal(tr);
+    L.delivered += v;
+    L.items++;
+    s.money += v;
+    this.ev({ k: 'up', n: v, tier: tr });
   }
 
   private bookkeep(): void {
@@ -600,15 +674,18 @@ export class Game {
     const m = s.metrics;
     const d = s.lift.delivered;
     const min = Math.floor((s.tick - 1) / 600);
-    m.upPerMin[min] = (m.upPerMin[min] ?? 0) + s.events.filter((e) => e.k === 'up').length;
+    for (const e of s.events) if (e.k === 'up') m.upPerMin[min] = (m.upPerMin[min] ?? 0) + e.n;
+    m.upPerMin[min] = m.upPerMin[min] ?? 0;
     // 直近1分の流入
     while (this.inflowLog.length && this.inflowLog[0] < s.tick - 600) this.inflowLog.splice(0, 2);
     let inflow = 0;
     for (let i = 1; i < this.inflowLog.length; i += 2) inflow += this.inflowLog[i];
     const span = Math.min(600, Math.max(1, s.tick));
     let drillRate = 0;
-    for (const mm of s.machines) if (mm.kind === 'drill' && this.oreInRange(mm.x, mm.y)) drillRate += 600 / TUNE.drillTicks;
-    s.rates = { drill: Math.round(drillRate), lift: Math.round(600 / liftTicks(s.lift.lv)), inflow: Math.round((inflow * 600) / span) };
+    for (const mm of s.machines) if (mm.kind === 'drill' && this.oreInRange(mm.x, mm.y)) drillRate += 600 / drillTicksOf(s.bladeLv);
+    const entries = this.entries();
+    m.maxEntries = Math.max(m.maxEntries, entries);
+    s.rates = { drill: Math.round(drillRate), lift: Math.round(600 / liftTicks(s.lift.lv)), inflow: Math.round((inflow * 600) / span), lane: Math.round(600 / beltTicksOf(s.beltLv)), entries };
     s.bottleneck = this.findBottleneck();
     if (s.tick % 600 === 0) m.bottleneck.push(s.bottleneck);
     if (m.halfTick < 0 && d * 2 >= s.quota) {
@@ -647,7 +724,44 @@ export class Game {
     }
     if (jam >= 2) return 'belt';
     if (drills === 0) return 'hand';
+    // v2: ベルトに出したいのに出せずに溜まっているドリルがある＝ベルト（1本の流れの上限）
+    if (!TUNE.v1 && this.beltStarved() > 0) return 'belt';
     return 'drill';
+  }
+
+  /** 縦坑への入口（ベルトが縦坑へ入るマス）の数 */
+  entries(): number {
+    const s = this.s;
+    const set = new Set<number>();
+    for (const b of s.machines) {
+      if (b.kind !== 'belt') continue;
+      const x = b.x + DX[b.dir];
+      const y = b.y + DY[b.dir];
+      if (x === s.shaftX && y >= 0 && y < s.H) set.add(y);
+    }
+    return set.size;
+  }
+
+  /** ベルトに出す口があるのに溜まって（4個以上）掘る手が止まりかけのドリルの数 */
+  beltStarved(): number {
+    const s = this.s;
+    let n = 0;
+    for (const m of s.machines) {
+      if (m.kind !== 'drill' || m.buf < 4) continue;
+      let belt = false;
+      let shaft = false;
+      for (let d = 0; d < 4; d++) {
+        const x = m.x + DX[d];
+        const y = m.y + DY[d];
+        if (x < 0 || y < 0 || x >= s.W || y >= s.H) continue;
+        const i = this.idx(x, y);
+        if (s.tiles[i] === T.SHAFT) shaft = true;
+        const b = this.mAt.get(i);
+        if (b && b.kind === 'belt' && (b.dir + 2) % 4 !== d) belt = true;
+      }
+      if (belt && !shaft) n++;
+    }
+    return n;
   }
 
   /** 1個も運べない時間を数えるための補助: 鉱脈ごとの残り */

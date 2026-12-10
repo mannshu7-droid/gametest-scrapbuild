@@ -2,7 +2,7 @@
  * 計画役: ボット（headless/simulate.ts）と画面の「次の1つ」が同じ判断を使う。純TS・state だけを見る。
  * 決定論（乱数は rng.ts の mulberry32 のみ）。
  */
-import { TUNE, isSolid } from './game';
+import { TUNE, beltTicksOf, drillTicksOf, isSolid, tierVal } from './game';
 import { mulberry32 } from './rng';
 import { DIR_NAMES, DX, DY, T, type Action, type Dir, type GameState, type Machine, type Pocket } from './types';
 
@@ -17,14 +17,22 @@ export interface PlanCfg {
   order: 'near' | 'rich';
   /** 大きい鉱脈（残り30個以上）にドリルを2台 */
   double: boolean;
+  /** v2: 入口のベルトが上限なら、別の入口へ新しいベルトを引く（広げる判断） */
+  spread?: boolean;
+  /** v2: ベルトの強化 'bottleneck'（ベルトが律速の時）／'never' */
+  beltUp?: 'bottleneck' | 'never';
+  /** v2: 刃の強化 'idle'（置く所が無くてお金が余った時）／'early'（ドリル3台からすぐ）／'never'（既定） */
+  blade?: 'idle' | 'early' | 'never';
   random?: boolean;
 }
 
 export const STRATEGIES: PlanCfg[] = [
-  { name: 'p01', plan: '深くて多い鉱脈から・巻き上げ機を先に上げる・大きい鉱脈にドリル2台（工場長）', useDrills: true, useBelts: true, lift: 'early', order: 'rich', double: true },
-  { name: 'p02', plan: '「次の1つ」に従う（近い鉱脈から1台ずつ、詰まったら巻き上げ機）', useDrills: true, useBelts: true, lift: 'bottleneck', order: 'near', double: false },
+  { name: 'p01', plan: '深くて多い鉱脈から・巻き上げ機を先に上げる・大きい鉱脈にドリル2台（工場長）。入口が上限なら別の入口へ', useDrills: true, useBelts: true, lift: 'early', order: 'rich', double: true, spread: true, beltUp: 'bottleneck', blade: 'early' },
+  { name: 'p02', plan: '「次の1つ」に従う（近い鉱脈から1台ずつ、入口が上限なら別の入口へ、詰まったら巻き上げ機・ベルトを上げる）', useDrills: true, useBelts: true, lift: 'bottleneck', order: 'near', double: false, spread: true, beltUp: 'bottleneck', blade: 'idle' },
+  { name: 'merge', plan: '次の1つに従うが、ベルトはいつも今ある1本に合流させ、ベルトも上げない（広げる判断の対照）', useDrills: true, useBelts: true, lift: 'bottleneck', order: 'near', double: false, spread: false, beltUp: 'never', blade: 'idle' },
+  { name: 'mergeup', plan: '今ある1本に合流させるが、ベルトが詰まったらベルトを上げる（お金で解く対照）', useDrills: true, useBelts: true, lift: 'bottleneck', order: 'near', double: false, spread: false, beltUp: 'bottleneck', blade: 'idle' },
   { name: 'half', plan: 'ドリルは置くがベルトは敷かない（溜まった物を拾って運ぶ半自動）', useDrills: true, useBelts: false, lift: 'bottleneck', order: 'near', double: false },
-  { name: 'nolift', plan: '次の1つに従うが巻き上げ機を上げない（律速の対照）', useDrills: true, useBelts: true, lift: 'never', order: 'near', double: false },
+  { name: 'nolift', plan: '次の1つに従うが巻き上げ機を上げない（律速の対照）', useDrills: true, useBelts: true, lift: 'never', order: 'near', double: false, spread: true, beltUp: 'bottleneck' },
   { name: 'hand', plan: '手で掘って背負って運ぶだけ（自動化しない対照）', useDrills: false, useBelts: false, lift: 'never', order: 'near', double: false },
   { name: 'random', plan: 'でたらめに歩き・置き・敷く（対照）', useDrills: true, useBelts: true, lift: 'bottleneck', order: 'near', double: false, random: true },
 ];
@@ -168,7 +176,7 @@ function beltReachesShaft(s: GameState, belt: Map<number, Machine>, start: numbe
 }
 
 /** ドリルの場所から縦坑（またはつながったベルト）までのベルトの道。[ドリル, ベルト…, 行き先] */
-export function beltRoute(s: GameState, spot: number): number[] {
+export function beltRoute(s: GameState, spot: number, avoidBelts = false): number[] {
   const belts = new Map<number, Machine>();
   const drills = new Set<number>();
   for (const m of s.machines) {
@@ -176,7 +184,9 @@ export function beltRoute(s: GameState, spot: number): number[] {
     else drills.add(m.y * s.W + m.x);
   }
   drills.delete(spot);
-  const { dist, prev } = dijkstra(s, spot, { belt: true, avoid: drills });
+  const avoid = new Set(drills);
+  if (avoidBelts) for (const k of belts.keys()) avoid.add(k);
+  const { dist, prev } = dijkstra(s, spot, { belt: true, avoid });
   let best = -1;
   let bd = INF;
   for (let i = 0; i < dist.length; i++) {
@@ -193,12 +203,56 @@ export function beltRoute(s: GameState, spot: number): number[] {
   return path;
 }
 
+/** ベルトのマスから向きをたどって着く縦坑のマス（着かなければ -1） */
+export function beltEntry(s: GameState, belt: Map<number, Machine>, start: number): number {
+  let c = start;
+  for (let k = 0; k < 200; k++) {
+    const b = belt.get(c);
+    if (!b) return -1;
+    const x = b.x + DX[b.dir];
+    const y = b.y + DY[b.dir];
+    if (x < 0 || y < 0 || x >= s.W || y >= s.H) return -1;
+    c = y * s.W + x;
+    if (s.tiles[c] === T.SHAFT) return c;
+  }
+  return -1;
+}
+
+/** 入口（縦坑のマス）ごとに、そこへ流れ込む生きたドリルの台数 */
+export function entryLoad(s: GameState): Map<number, number> {
+  const belts = new Map<number, Machine>();
+  for (const m of s.machines) if (m.kind === 'belt') belts.set(m.y * s.W + m.x, m);
+  const out = new Map<number, number>();
+  for (const m of s.machines) {
+    if (m.kind !== 'drill' || !drillAlive(s, m)) continue;
+    for (let d = 0; d < 4; d++) {
+      const x = m.x + DX[d];
+      const y = m.y + DY[d];
+      if (x < 0 || y < 0 || x >= s.W || y >= s.H) continue;
+      const i = y * s.W + x;
+      if (s.tiles[i] === T.SHAFT) break;
+      const b = belts.get(i);
+      if (b && (b.dir + 2) % 4 !== d) {
+        const e = beltEntry(s, belts, i);
+        if (e >= 0) out.set(e, (out.get(e) ?? 0) + 1);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** 1本のベルトに何台のドリルまで乗せられるか */
+export const laneDrills = (s: GameState) => Math.max(1, Math.floor(drillTicksOf(s.bladeLv) / beltTicksOf(s.beltLv)));
+
 interface Build {
   pocket: Pocket;
   spot: number;
   route: number[];
   cost: number;
   walk: number;
+  /** 新しい入口へ引く（今の入口が上限） */
+  fresh?: boolean;
 }
 
 export class Planner {
@@ -249,6 +303,18 @@ export class Planner {
         return { type: 'upgrade' };
       }
     }
+    // 1b. ベルトの強化（1本の流れの上限が律速の時）
+    if (!TUNE.v1 && this.cfg.useBelts && this.cfg.beltUp === 'bottleneck' && s.beltCost > 0 && s.bottleneck === 'belt') {
+      if (s.money >= s.beltCost) {
+        this.lastHint = { text: `ベルトを上げる（¥${s.beltCost}）—1本 毎分 ${s.rates.lane} が上限`, x: s.shaftX + 1, y: 0 };
+        return { type: 'upgrade', what: 'belt' };
+      }
+    }
+    // 1c. 刃の強化（早め: ドリル3台から）
+    if (!TUNE.v1 && this.cfg.blade === 'early' && s.bladeCost > 0 && s.money >= s.bladeCost && drills.length >= 3) {
+      this.lastHint = { text: `ドリルの刃を上げる（¥${s.bladeCost}）—全部のドリルが速くなる`, x: drills[0].x, y: drills[0].y };
+      return { type: 'upgrade', what: 'drill' };
+    }
     // 2. 掘り尽くしたドリルを片付ける（全額返る）
     if (this.cfg.useDrills) {
       const dead = drills.filter((m) => !drillAlive(s, m) && m.buf === 0);
@@ -288,7 +354,7 @@ export class Planner {
         const sy = (b.spot - sx) / s.W;
         const need = s.drillCost + (this.cfg.useBelts ? Math.max(0, b.route.length - 2) : 0);
         if (s.money >= need) {
-          this.lastHint = { text: `ここにドリル（¥${s.drillCost}）${this.cfg.useBelts && b.route.length > 2 ? `→縦坑までベルト ${b.route.length - 2} マス` : ''}`, x: sx, y: sy };
+          this.lastHint = { text: `ここにドリル（¥${s.drillCost}）${this.cfg.useBelts && b.route.length > 2 ? `→${b.fresh ? '別の入口へ' : '縦坑まで'}ベルト ${b.route.length - 2} マス` : ''}`, x: sx, y: sy };
           if (b.spot === here) {
             if (s.tiles[here] !== T.TUN) return { type: 'wait' };
             if (this.cfg.useBelts && b.route.length > 2) {
@@ -302,6 +368,11 @@ export class Planner {
         // お金が足りない: 手で掘って貯める
         this.lastHint = { text: `手で掘って ¥${need} 貯める→鉱脈の横にドリル（あと ¥${need - s.money}）`, x: sx, y: sy };
       }
+    }
+    // 5b. 置く所が無くお金が余る: 刃を上げる（全部のドリルが速くなる）
+    if (!TUNE.v1 && this.cfg.blade === 'idle' && s.bladeCost > 0 && s.money >= s.bladeCost && drills.some((d) => drillAlive(s, d)) && !this.bestBuild(s, here, dist)) {
+      this.lastHint = { text: `ドリルの刃を上げる（¥${s.bladeCost}）—置く所が無い時のお金の使い道`, x: drills[0].x, y: drills[0].y };
+      return { type: 'upgrade', what: 'drill' };
     }
     // 6. 手で掘る
     const m = this.handTarget(s, dist, drills);
@@ -412,13 +483,30 @@ export class Planner {
       const pbx = pb.spot % s.W;
       const pby = (pb.spot - pbx) / s.W;
       const reach = Math.abs(pbx - s.shaftX) * 6 + pby * 4;
-      const v = this.cfg.order === 'near' ? -reach : (left * 10) / (reach + 60);
+      const v = this.cfg.order === 'near' ? -reach : (left * (TUNE.v1 ? 1 : tierVal(pk.tier)) * 10) / (reach + 60);
       if (v > bv) {
         bv = v;
         best = pb;
       }
     }
-    if (best && this.cfg.useBelts) best.route = beltRoute(s, best.spot);
+    if (best && this.cfg.useBelts) {
+      best.route = beltRoute(s, best.spot);
+      // v2: 合流先の入口が上限（1本に乗せられる台数）なら、今あるベルトを避けて別の入口へ
+      if (!TUNE.v1 && this.cfg.spread && best.route.length > 1) {
+        const belts = new Map<number, Machine>();
+        for (const m of s.machines) if (m.kind === 'belt') belts.set(m.y * s.W + m.x, m);
+        const last = best.route[best.route.length - 1];
+        const e = s.tiles[last] === T.SHAFT ? last : beltEntry(s, belts, last);
+        const load = entryLoad(s).get(e) ?? 0;
+        if (load + 1 > laneDrills(s)) {
+          const alt = beltRoute(s, best.spot, true);
+          if (alt.length > 1) {
+            best.route = alt;
+            best.fresh = true;
+          }
+        }
+      }
+    }
     if (best && this.cfg.useBelts && best.route.length === 0) return null;
     return best;
   }

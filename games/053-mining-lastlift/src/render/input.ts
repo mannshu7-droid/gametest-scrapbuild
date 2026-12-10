@@ -22,7 +22,9 @@ export class Input {
         if (k === ' ') this.queued.push({ type: 'place', kind: 'drill' });
         if (k === 'b') this.queued.push({ type: 'lay', on: !this.layOn });
         if (k === 'x') this.queued.push({ type: 'remove' });
-        if (k === 'u') this.queued.push({ type: 'upgrade' });
+        if (k === 'u') this.queued.push({ type: 'upgrade', what: 'lift' });
+        if (k === 'i') this.queued.push({ type: 'upgrade', what: 'belt' });
+        if (k === 'o') this.queued.push({ type: 'upgrade', what: 'drill' });
       }
       this.pressed.add(k);
       this.tapped.add(k);
