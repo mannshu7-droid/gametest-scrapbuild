@@ -47,6 +47,8 @@ const config = {
   help: cfg.help ?? '',
   // 048: 盤面の外に大きな字で出す行（state を s として読む JS の式の配列）。スマホでは盤面の中の HUD の小さな字が読めないため
   hud: cfg.hud ?? [],
+  // 052: true なら十字の代わりに仮想スティック（指を置いてドラッグ、8方向に量子化して矢印キーの組を押す）
+  stick: cfg.stick === true,
   hasBot: botCode.length > 0,
 };
 // </script> がコードの中に出ると壊れるので逃がす
@@ -92,6 +94,9 @@ input[type=number] { width: 6.5em; font-family: var(--mono); }
 .dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 4px; }
 .dpad button { padding: 0; font-size: 20px; min-height: 0; }
 .dpad .c { visibility: hidden; }
+.stick { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--line); background: radial-gradient(circle, var(--panel) 0 55%, transparent 56%); position: relative; touch-action: none; }
+.stick .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); opacity: .85; transition: transform 60ms ease-out; pointer-events: none; }
+.stick.on .knob { transition: none; }
 .acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
 .acts button { min-width: 64px; }
 .shop { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -129,6 +134,7 @@ input[type=number] { width: 6.5em; font-family: var(--mono); }
       <button data-key="ArrowLeft" aria-label="左">◀</button><span class="c"></span><button data-key="ArrowRight" aria-label="右">▶</button>
       <span class="c"></span><button data-key="ArrowDown" aria-label="下">▼</button><span class="c"></span>
     </div>
+    <div class="stick" id="stick" hidden aria-label="仮想スティック"><div class="knob" id="knob"></div></div>
     <div class="acts" id="acts"></div>
   </div>
   <div class="shop" id="shop"></div>
@@ -243,6 +249,38 @@ ${safe(botCode)}
       key(on ? 'keydown' : 'keyup', k);
     });
   }
+  // 仮想スティック: 中心から 14px 以上離れたら 8方向に量子化し、必要な矢印キーだけ押し続ける（離すと全部離す）
+  function setupStick() {
+    $('dpad').hidden = true;
+    const el = $('stick'), knob = $('knob');
+    el.hidden = false;
+    const held = new Set();
+    const R = 44;
+    const set = (want) => {
+      for (const k of [...held]) if (!want.has(k)) { held.delete(k); key('keyup', k); }
+      for (const k of want) if (!held.has(k)) { held.add(k); key('keydown', k); }
+    };
+    const move = (e) => {
+      const r = el.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
+      knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      const want = new Set();
+      if (d >= 14) {
+        const oct = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+        const ux = Math.round(Math.cos(oct * Math.PI / 4)), uy = Math.round(Math.sin(oct * Math.PI / 4));
+        if (ux > 0) want.add('ArrowRight'); if (ux < 0) want.add('ArrowLeft');
+        if (uy > 0) want.add('ArrowDown'); if (uy < 0) want.add('ArrowUp');
+      }
+      set(want);
+    };
+    const end = (e) => { e.preventDefault(); el.classList.remove('on'); knob.style.transform = ''; set(new Set()); };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); move(e); });
+    el.addEventListener('pointermove', (e) => { if (el.classList.contains('on')) { e.preventDefault(); move(e); } });
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
   function build() {
     for (const s of CFG.strategies) { const o = document.createElement('option'); o.value = o.textContent = s; $('strategy').appendChild(o); }
     for (const v of [1, 4, 16]) {
@@ -251,6 +289,7 @@ ${safe(botCode)}
       $('speeds').appendChild(b);
     }
     for (const b of $('dpad').querySelectorAll('button')) holdButton(b, b.dataset.key);
+    if (CFG.stick) setupStick();
     for (const a of CFG.actions) {
       const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
       (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
