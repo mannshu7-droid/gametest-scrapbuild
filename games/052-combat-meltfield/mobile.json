@@ -1,0 +1,19 @@
+{
+  "strategies": ["p01", "p02", "hint", "only-aura", "only-whip", "only-pot", "only-wand", "only-knife", "only-orbit", "random", "still"],
+  "maxTicks": 7000,
+  "stick": true,
+  "actions": [
+    { "label": "1", "key": "1", "when": "!!s.choices && s.choices.length >= 1", "text": "s.choices && s.choices[0] ? (s.recommend === 0 ? '★' : '') + s.choices[0].name + (s.choices[0].kind === 'heal' ? '' : ' Lv' + s.choices[0].toLv) : '1'" },
+    { "label": "2", "key": "2", "when": "!!s.choices && s.choices.length >= 2", "text": "s.choices && s.choices[1] ? (s.recommend === 1 ? '★' : '') + s.choices[1].name + (s.choices[1].kind === 'heal' ? '' : ' Lv' + s.choices[1].toLv) : '2'" },
+    { "label": "3", "key": "3", "when": "!!s.choices && s.choices.length >= 3", "text": "s.choices && s.choices[2] ? (s.recommend === 2 ? '★' : '') + s.choices[2].name + (s.choices[2].kind === 'heal' ? '' : ' Lv' + s.choices[2].toLv) : '3'" },
+    { "label": "4", "key": "4", "when": "!!s.choices && s.choices.length >= 4", "text": "s.choices && s.choices[3] ? (s.recommend === 3 ? '★' : '') + s.choices[3].name + (s.choices[3].kind === 'heal' ? '' : ' Lv' + s.choices[3].toLv) : '4'" },
+    { "label": "見送り（HP+15）", "key": "x", "when": "!!s.choices && s.weapons.length > 0" }
+  ],
+  "shop": [],
+  "help": "左下の丸い仮想スティックを指でドラッグして歩きます（8方向、離すと止まって一番近い敵を向く）。攻撃は自動。経験の石を拾ってレベルが上がると時間が止まり、強化の3択が出ます: 盤面のカードをタップするか、下のボタン（★が「次の1つ」のおすすめ）で選びます。最初の1枚が企画の宣言（「香炉だけで10分生き残る説」など）。武器が Lv5 ＋組の受け身を持って宝の主（3:00・5:00・7:00・9:00）の宝箱を取ると進化し、進化した武器は極（何度でも +15%）で伸び続けます。7:00 から敵が硬くなり、最後の1分は大波。10:00 の夜明けまで生き残れば勝ち。観戦の p01 は組み合わせを先に揃える型、p02 は「次の1つ」に従う回る札から、hint は鞭から「次の1つ」だけ、only-〇〇 は1つの武器だけの説（香炉は成功・鞭や壺は五分・札は失敗）、random はでたらめ、still は動かない対照。【手触り】歩きの補間・溶けた数の「×n」・進化の帯・極5の金の枠・極10の脈打つ二重の枠・夜の明かり。",
+  "hud": [
+    "(s.over ? (s.won ? '夜明け—勝ち' : '倒れた') + '　' : '') + Math.floor(s.tick / 600) + ':' + String(Math.floor(s.tick / 10) % 60).padStart(2, '0') + ' / 10:00　HP ' + Math.ceil(s.player.hp) + '/' + s.player.maxHp + '　Lv ' + s.level",
+    "'撃破 ' + s.metrics.kills + '　' + s.weapons.map((w) => ({ whip: '鞭', wand: '杖', knife: 'ナイフ', orbit: '札', aura: '香炉', pot: '壺' })[w.id] + (w.evo ? '★' : '') + w.lv + (w.ex ? '+' + w.ex : '')).join(' ')",
+    "s.choices ? 'レベルアップ! カードを選ぶ' + (s.choices[s.recommend] ? '（次の1つ: ' + s.choices[s.recommend].name + '）' : '') : (s.waveName || '')"
+  ]
+}
