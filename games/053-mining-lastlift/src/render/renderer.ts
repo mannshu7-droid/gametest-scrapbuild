@@ -331,6 +331,37 @@ export class Renderer {
       const hx = this.wx(this.hint.x) - camX;
       const hy = this.wy(this.hint.y) - camY;
       glowFrame(ctx, hx + 1, hy + 1, S - 2, S - 2, '#7fd6ff', 0.5 + 0.5 * Math.sin(now / 260), true);
+      // v3: ベルトを敷く道を点線で（別の入口へは黄緑、流れる向きに点が動く）
+      const rt = this.hint.route;
+      if (rt && rt.length > 1) {
+        ctx.save();
+        ctx.strokeStyle = this.hint.fresh ? 'rgba(170,255,120,0.9)' : 'rgba(127,214,255,0.75)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([6, 6]);
+        ctx.lineDashOffset = -now / 40;
+        ctx.beginPath();
+        rt.forEach((c, k) => {
+          const cx = this.wx(c % s.W) - camX + S / 2;
+          const cy = this.wy(Math.floor(c / s.W)) - camY + S / 2;
+          if (k === 0) ctx.moveTo(cx, cy);
+          else ctx.lineTo(cx, cy);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (this.hint.fresh) {
+          // 札は置き場所の下に（縦坑の口は運び上げの数字と重なるため）
+          const lx = hx + S / 2;
+          const ly = hy + S + 18;
+          ctx.font = 'bold 12px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = 'rgba(8,14,22,0.75)';
+          ctx.fillRect(lx - 44, ly - 16, 88, 16);
+          ctx.fillStyle = '#b4ff8a';
+          ctx.fillText('→新しい入口へ', lx, ly - 4);
+          ctx.textAlign = 'left';
+        }
+        ctx.restore();
+      }
     }
     // ベルト（下）→ ドリル
     const bt = beltTicksOf(s.beltLv);
@@ -569,13 +600,16 @@ export class Renderer {
     const y2 = 52;
     ctx.font = 'bold 13px sans-serif';
     const parts: [string, string, boolean][] = [
-      ['hand', s.machines.some((m) => m.kind === 'drill') ? `ドリル ${s.rates.drill}/分 刃${s.bladeLv}${s.bladeCost > 0 ? `(O ¥${s.bladeCost})` : ''}` : '手掘りだけ', s.bottleneck === 'drill' || s.bottleneck === 'hand'],
-      ['belt', `ベルト 1本${s.rates.lane}/分×入口${s.rates.entries}${s.beltCost > 0 ? `(I ¥${s.beltCost})` : ''}`, s.bottleneck === 'belt'],
-      ['lift', `巻き上げ ${s.rates.lift}/分${s.liftCost > 0 ? `(U ¥${s.liftCost})` : ''}`, s.bottleneck === 'lift'],
+      ['hand', s.machines.some((m) => m.kind === 'drill') ? `ドリル ${s.rates.drill}${s.bladeCost > 0 ? ` O¥${s.bladeCost}` : ''}` : '手掘りだけ', s.bottleneck === 'drill' || s.bottleneck === 'hand'],
+      ['belt', `ベルト ${s.rates.lane}×${s.rates.entries}${s.beltCost > 0 ? ` I¥${s.beltCost}` : ''}`, s.bottleneck === 'belt'],
+      ['lift', `巻き上げ ${s.rates.lift}${s.liftCost > 0 ? ` U¥${s.liftCost}` : ''}`, s.bottleneck === 'lift'],
     ];
+    // v3: 詰まりの一文は赤い札の中へ（帯を短く）
+    const hotTip: Record<string, string> = { hand: '←詰まり', drill: '←詰まり', belt: '←詰まり 別の入口か', lift: '←詰まり' };
     let x = 12;
     for (let i = 0; i < parts.length; i++) {
-      const [, label, hot] = parts[i];
+      const [, base, hot] = parts[i];
+      const label = hot ? `${base} ${hotTip[s.bottleneck] ?? ''}` : base;
       const w = ctx.measureText(label).width + 16;
       ctx.fillStyle = hot ? 'rgba(255,80,60,0.85)' : '#2c3640';
       ctx.beginPath();
@@ -591,11 +625,7 @@ export class Renderer {
       }
     }
     ctx.fillStyle = '#9fd0ff';
-    ctx.fillText(`流れ ${s.rates.inflow}/分`, x + 6, y2 + 1);
-    x += ctx.measureText(`流れ ${s.rates.inflow}/分`).width + 20;
-    const why = { hand: '詰まり: 手で運ぶだけ', drill: '詰まり: ドリル', belt: '詰まり: ベルト（別の入口か I）', lift: '詰まり: 巻き上げ（U）' }[s.bottleneck] ?? '';
-    ctx.fillStyle = '#ff9a8a';
-    ctx.fillText(why, x, y2 + 1);
+    ctx.fillText(`＝流れ ${s.rates.inflow}/分`, x + 4, y2 + 1);
     if (this.hint.text) {
       // 次の1つ: 盤面の下の帯
       const hy = this.H - LEG_H - 24;
@@ -718,9 +748,10 @@ export class Renderer {
       `ドリル最大 ${m.maxDrills} 台（刃 Lv${s.bladeLv}）・ベルト ${m.beltsPlaced} マス（Lv${s.beltLv}・入口 ${m.maxEntries}）・巻き上げ機 Lv${s.lift.lv}`,
       `分ごとの運び上げ: ${m.upPerMin.map((v) => v ?? 0).join(' / ')}`,
       `分ごとの詰まり: ${m.bottleneck.map((b) => ({ hand: '手', drill: 'ドリル', belt: 'ベルト', lift: '巻き上げ' })[b] ?? b).join(' / ')}`,
+      s.won ? `持ち帰り ¥${s.money}（使わずに残したお金がこの鉱山の稼ぎ）` : `残ったお金 ¥${s.money}`,
       'R でもう一度（別の鉱山）',
     ];
-    lines.forEach((l, i) => ctx.fillText(l, 480, 290 + i * 30));
+    lines.forEach((l, i) => ctx.fillText(l, 480, 284 + i * 28));
     ctx.textAlign = 'left';
   }
 }

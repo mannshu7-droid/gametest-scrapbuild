@@ -41,6 +41,10 @@ export interface Hint {
   text: string;
   x: number;
   y: number;
+  /** ベルトを敷く道（マスの番号、置き場所→縦坑）。画面に点線で出す（v3） */
+  route?: number[];
+  /** 別の入口へ（今あるベルトを避けた新しい道） */
+  fresh?: boolean;
 }
 
 const INF = 1e9;
@@ -354,7 +358,7 @@ export class Planner {
         const sy = (b.spot - sx) / s.W;
         const need = s.drillCost + (this.cfg.useBelts ? Math.max(0, b.route.length - 2) : 0);
         if (s.money >= need) {
-          this.lastHint = { text: `ここにドリル（¥${s.drillCost}）${this.cfg.useBelts && b.route.length > 2 ? `→${b.fresh ? '別の入口へ' : '縦坑まで'}ベルト ${b.route.length - 2} マス` : ''}`, x: sx, y: sy };
+          this.lastHint = { text: `ここにドリル（¥${s.drillCost}）${this.cfg.useBelts && b.route.length > 2 ? `→${b.fresh ? '別の入口へ' : '縦坑まで'}ベルト ${b.route.length - 2} マス` : ''}`, x: sx, y: sy, route: this.cfg.useBelts && b.route.length > 2 ? b.route : undefined, fresh: !!b.fresh };
           if (b.spot === here) {
             if (s.tiles[here] !== T.TUN) return { type: 'wait' };
             if (this.cfg.useBelts && b.route.length > 2) {
