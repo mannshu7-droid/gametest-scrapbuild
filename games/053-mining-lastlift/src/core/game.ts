@@ -8,7 +8,7 @@
 import { mulberry32, randInt, type Rng } from './rng';
 import { DX, DY, DIR_NAMES, T, type Action, type Dir, type Ev, type GameState, type Machine, type Pocket, type TileKind } from './types';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 /** 調整できる数値（?tune=k=v や --tune k=v で変える） */
 export const TUNE = {
@@ -31,6 +31,8 @@ export const TUNE = {
   /** ドリルの届く範囲（チェビシェフ距離） */
   drillR: 2,
   drillBase: 50,
+  /** 最初の1台だけの値段（v3。-1 で drillBase と同じ＝v2） */
+  drillFirst: 35,
   drillStep: 30,
   /** 刃の強化（全部のドリル）: Lv2・Lv3 の1個の tick と値段（-1 で強化なし＝v1） */
   drill2: 9,
@@ -38,8 +40,8 @@ export const TUNE = {
   bladeCost2: 200,
   bladeCost3: 400,
   beltCost: 1,
-  /** ベルトが1マス運ぶ tick（Lv1〜3）。1本の流れの上限は毎分 600/tick 個（v2: 150/200/300） */
-  beltTicks: 4,
+  /** ベルトが1マス運ぶ tick（Lv1〜3）。1本の流れの上限は毎分 600/tick 個（v3: 120/200/300、v2 は Lv1 が 4tick＝150） */
+  beltTicks: 5,
   belt2: 3,
   belt3: 2,
   /** ベルトの強化の値段（-1 で強化なし＝v1） */
@@ -51,7 +53,8 @@ export const TUNE = {
   lift2: 4,
   lift3: 3,
   lift4: 2,
-  liftCost2: 120,
+  /** v3: 90（v2 は 120） */
+  liftCost2: 90,
   liftCost3: 250,
   liftCost4: 400,
   /** 段ごとの1マスの鉱石の数 */
@@ -75,9 +78,10 @@ export function applyPreset(name: string | null | undefined): void {
   if (name === '053v1') {
     Object.assign(TUNE, {
       beltTicks: 2, beltCost2: -1, beltCost3: -1, bladeCost2: -1, bladeCost3: -1, ore0: 4, ore1: 7, ore2: 11, val0: 1, val1: 1, val2: 1,
-      drillBase: 20, drillStep: 10, liftCost2: 40, liftCost3: 80, liftCost4: 140, v1: 1,
+      drillBase: 20, drillStep: 10, liftCost2: 40, liftCost3: 80, liftCost4: 140, v1: 1, drillFirst: -1,
     });
   }
+  if (name === '053v2') Object.assign(TUNE, { drillFirst: -1, beltTicks: 4, liftCost2: 120 });
 }
 
 export const tierVal = (t: number) => [TUNE.val0, TUNE.val1, TUNE.val2][t] ?? 1;
@@ -213,7 +217,7 @@ export class Game {
       limit: TUNE.limit,
       over: false,
       won: false,
-      drillCost: TUNE.drillBase,
+      drillCost: TUNE.drillFirst >= 0 ? TUNE.drillFirst : TUNE.drillBase,
       liftCost: liftCostOf(1),
       beltLv: 1,
       beltCost: beltCostOf(1),
@@ -448,7 +452,13 @@ export class Game {
     this.s.machines.push(m);
     this.mAt.set(this.idx(m.x, m.y), m);
     this.s.metrics.maxDrills = Math.max(this.s.metrics.maxDrills, this.drillCount());
-    this.s.drillCost = TUNE.drillBase + TUNE.drillStep * this.drillCount();
+    this.s.drillCost = this.nextDrillCost();
+  }
+
+  /** 次のドリルの値段（最初の1台だけ drillFirst） */
+  private nextDrillCost(): number {
+    if (TUNE.drillFirst >= 0 && this.s.metrics.drillsPlaced === 0) return TUNE.drillFirst;
+    return TUNE.drillBase + TUNE.drillStep * this.drillCount();
   }
 
   private removeMachine(m: Machine, refund: boolean): void {
@@ -466,7 +476,7 @@ export class Game {
       }
       this.ev({ k: 'remove', kind: m.kind, x: m.x, y: m.y, refund: back });
     }
-    s.drillCost = TUNE.drillBase + TUNE.drillStep * this.drillCount();
+    s.drillCost = this.nextDrillCost();
   }
 
   drillCount(): number {
@@ -699,7 +709,7 @@ export class Game {
       m.clearTick = s.tick;
       const sec = Math.round(s.tick / 10);
       const medal = s.tick <= 2400 ? '金' : s.tick <= 3600 ? '銀' : '銅';
-      this.ev({ k: 'banner', text: `全部運び上げた—帰れる! ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}（${medal}）`, color: '#ffd84a' });
+      this.ev({ k: 'banner', text: `全部運び上げた—帰れる! ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}（${medal}）持ち帰り ¥${s.money}`, color: '#ffd84a' });
       return;
     }
     const left = s.limit - s.tick;

@@ -202,7 +202,7 @@ export interface ActionSpecEntry {
 export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'wait', params: {}, description: '何もしない（1tick）' },
   { type: 'move', params: { dir: 'up|right|down|left' }, description: '歩く。土・石に向かうと掘る（数tick押し続ける）、鉱石に向かうと1個ずつ手で掘って背負い袋へ。縦坑に入ると背負い袋を巻き上げ機に入れる' },
-  { type: 'place', params: { kind: 'drill' }, description: '今いるマスにドリルを置く（周り5×5に鉱石が要る）。値段は ¥20＋置いている台数×¥10' },
+  { type: 'place', params: { kind: 'drill' }, description: '今いるマスにドリルを置く（周り5×5に鉱石が要る）。値段は最初の1台 ¥35、2台目から ¥50＋置いている台数×¥30' },
   { type: 'remove', params: {}, description: '今いるマスのドリル・ベルトを片付ける（値段を全額返す）' },
   { type: 'lay', params: { on: 'boolean' }, description: 'ベルトを敷きながら歩く（離れたマスに、歩いた向きのベルトを1マス ¥1 で置く）' },
   { type: 'upgrade', params: { what: 'lift|belt|drill（省略で lift）' }, description: '巻き上げ機（lift）・全部のベルト（belt、1本の流れの上限が上がる）・全部のドリルの刃（drill、掘る速さ）を強化する（どこからでも）' },
