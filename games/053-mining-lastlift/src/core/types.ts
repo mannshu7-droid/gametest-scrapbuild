@@ -31,6 +31,8 @@ export interface BeltItem {
   id: number;
   /** このマスに来てからの tick（beltTicks で次へ） */
   t: number;
+  /** 鉱石の段（0 銅・1 銀・2 金）。値打ち＝TUNE.val0〜2 */
+  tier: number;
 }
 
 export interface Machine {
@@ -44,6 +46,8 @@ export interface Machine {
   cd: number;
   /** ドリル: たまった鉱石（出す先が無い時、自分が拾える） */
   buf: number;
+  /** ドリル: たまった鉱石の段（古い順、長さ＝buf） */
+  bufT: number[];
   /** ドリル: 掘った数 */
   mined: number;
   /** ベルト: 上に乗っている鉱石 */
@@ -61,6 +65,8 @@ export interface Player {
   /** 次に動けるまでの tick */
   cd: number;
   bag: number;
+  /** 背負い袋の中の段（長さ＝bag） */
+  bagT: number[];
   bagCap: number;
   /** ベルトを敷きながら歩く */
   lay: boolean;
@@ -75,9 +81,14 @@ export interface Lift {
   lv: number;
   /** 縦坑に入って上がるのを待つ鉱石 */
   queue: number;
+  /** 縦坑の溜まりの段（古い順、長さ＝queue） */
+  qT: number[];
   cap: number;
   cd: number;
+  /** 運び上げた値打ちの合計（＝ノルマの進み・¥） */
   delivered: number;
+  /** 運び上げた個数 */
+  items: number;
   /** 直前の tick に満杯だった */
   full: boolean;
 }
@@ -88,10 +99,10 @@ export type Ev =
   | { k: 'ore'; x: number; y: number; by: 'hand' | 'drill'; mx?: number; my?: number }
   | { k: 'deplete'; x: number; y: number; pocket: number; pocketDone: boolean }
   | { k: 'deliver'; n: number; by: 'hand' | 'lift' }
-  | { k: 'up'; n: number }
+  | { k: 'up'; n: number; tier: number }
   | { k: 'place'; kind: 'drill' | 'belt'; x: number; y: number; cost: number }
   | { k: 'remove'; kind: 'drill' | 'belt'; x: number; y: number; refund: number }
-  | { k: 'upgrade'; lv: number; cost: number }
+  | { k: 'upgrade'; lv: number; cost: number; what: 'lift' | 'belt' | 'drill' }
   | { k: 'pickup'; x: number; y: number; n: number }
   | { k: 'deny'; x: number; y: number; why: string }
   | { k: 'banner'; text: string; color?: string };
@@ -115,7 +126,7 @@ export interface Metrics {
   /** 詰まっていたベルト×tick の合計 */
   beltJamTicks: number;
   /** 使ったお金 */
-  spent: { drill: number; belt: number; lift: number };
+  spent: { drill: number; belt: number; lift: number; beltUp: number; blade: number };
   drillsPlaced: number;
   beltsPlaced: number;
   maxDrills: number;
@@ -126,6 +137,10 @@ export interface Metrics {
   q3Tick: number;
   /** 歩いたマス */
   walked: number;
+  /** 縦坑への入口（ベルトが縦坑に入るマス）の最大数 */
+  maxEntries: number;
+  /** ベルトの強化をした tick（-1 まだ） */
+  beltUpTick: number[];
 }
 
 export interface GameState {
@@ -156,8 +171,14 @@ export interface GameState {
   /** 次のドリルの値段・巻き上げ機の次の値段（-1 は最大） */
   drillCost: number;
   liftCost: number;
-  /** 毎分の能力（掘る・巻き上げる） */
-  rates: { drill: number; lift: number; inflow: number };
+  /** ベルトの段（1〜3）と次の値段（-1 は最大） */
+  beltLv: number;
+  beltCost: number;
+  /** ドリルの刃の段（1〜3、全部のドリルが速くなる）と次の値段（-1 は最大） */
+  bladeLv: number;
+  bladeCost: number;
+  /** 毎分の能力（掘る・巻き上げる・ベルト1本・縦坑への入口の数） */
+  rates: { drill: number; lift: number; inflow: number; lane: number; entries: number };
   /** 今の律速 */
   bottleneck: string;
   events: Ev[];
@@ -170,7 +191,7 @@ export type Action =
   | { type: 'place'; kind: 'drill' }
   | { type: 'remove' }
   | { type: 'lay'; on: boolean }
-  | { type: 'upgrade' };
+  | { type: 'upgrade'; what?: 'lift' | 'belt' | 'drill' };
 
 export interface ActionSpecEntry {
   type: Action['type'];
@@ -184,5 +205,5 @@ export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'place', params: { kind: 'drill' }, description: '今いるマスにドリルを置く（周り5×5に鉱石が要る）。値段は ¥20＋置いている台数×¥10' },
   { type: 'remove', params: {}, description: '今いるマスのドリル・ベルトを片付ける（値段を全額返す）' },
   { type: 'lay', params: { on: 'boolean' }, description: 'ベルトを敷きながら歩く（離れたマスに、歩いた向きのベルトを1マス ¥1 で置く）' },
-  { type: 'upgrade', params: {}, description: '巻き上げ機を強化する（どこからでも）' },
+  { type: 'upgrade', params: { what: 'lift|belt|drill（省略で lift）' }, description: '巻き上げ機（lift）・全部のベルト（belt、1本の流れの上限が上がる）・全部のドリルの刃（drill、掘る速さ）を強化する（どこからでも）' },
 ];

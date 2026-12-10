@@ -3,8 +3,8 @@
  * 毎フレーム描く（startLoop）。位置の補間・掘る振り・破片と土煙・鉱石のきらめきと飛ぶかけら・
  * ベルトの流れ・ドリルの回る刃・巻き上げ機の滑車と籠・「+¥n」・画面の揺れ・深さの暗がりとランプ・節目の帯。
  */
-import { TUNE } from '../core/game';
-import { Planner, type Hint } from '../core/plan';
+import { TUNE, beltTicksOf } from '../core/game';
+import { Planner, entryLoad, laneDrills, type Hint } from '../core/plan';
 import { DX, DY, T, type GameState } from '../core/types';
 import { Floaters, Interp, Light, Particles, Shake, SmoothValue, clamp01, easeOutBack, glowFrame, hereMarker, type LightSpot } from './juice';
 import {
@@ -55,6 +55,8 @@ export class Renderer {
   readonly H = 720;
   private interp = new Interp(200, 2.5);
   private itemInterp = new Interp(TUNE.beltTicks * 100, 1.5);
+  private itemLv = 1;
+  private entryTags: { y: number; load: number }[] = [];
   private cam = new SmoothValue(8, 400);
   private particles = new Particles(700);
   private floaters = new Floaters();
@@ -82,6 +84,7 @@ export class Renderer {
   reset(): void {
     this.interp = new Interp(200, 2.5);
     this.itemInterp = new Interp(TUNE.beltTicks * 100, 1.5);
+    this.itemLv = 1;
     this.cam = new SmoothValue(8, 400);
     this.particles = new Particles(700);
     this.floaters = new Floaters();
@@ -156,8 +159,9 @@ export class Renderer {
         case 'up': {
           const cx = this.wx(s.shaftX) + S / 2;
           const gy = this.wy(1);
-          this.floaters.addMerge(cx + 30, gy - S * 2.2, '+¥1', '#ffd84a', 15, 0.9, 60);
-          this.particles.emit(cx, gy - S * 0.4, { count: 2, colors: ['#ffd84a', '#fff1a8'], speed: [60, 140], angle: -Math.PI / 2, spread: 0.8, life: [0.4, 0.8], size: [3, 4], shape: 'circle', gravity: 500 });
+          const gem = GEM[e.tier] ?? GEM[0];
+          this.floaters.addMerge(cx + 30, gy - S * 2.2, `+¥${e.n}`, e.tier === 2 ? '#ffd84a' : e.tier === 1 ? '#cfeeff' : '#f0a070', 15 + e.tier * 2, 0.9, 60);
+          this.particles.emit(cx, gy - S * 0.4, { count: 1 + e.tier, colors: [gem, '#fff1a8'], speed: [60, 140], angle: -Math.PI / 2, spread: 0.8, life: [0.4, 0.8], size: [3, 4], shape: 'circle', gravity: 500 });
           this.liftSpin += 0.9;
           break;
         }
@@ -188,10 +192,19 @@ export class Renderer {
           this.floaters.add(cx, cy - 18, `拾った +${e.n}`, '#8cff9a', 15, 1);
           break;
         }
-        case 'upgrade':
+        case 'upgrade': {
           this.shake.add(0.3);
+          const col = e.what === 'belt' ? '#f2c14e' : e.what === 'drill' ? '#ffd84a' : '#7fd6ff';
+          if (e.what !== 'lift') {
+            // ベルト・刃: 全部の機械がいっせいに光る
+            for (const m of s.machines) {
+              if ((e.what === 'belt') !== (m.kind === 'belt')) continue;
+              this.particles.emit(this.wx(m.x) + S / 2, this.wy(m.y) + S / 2, { count: 3, colors: [col, '#ffffff'], speed: [30, 90], life: [0.3, 0.6], size: [2, 3], shape: 'spark' });
+            }
+          }
           this.particles.emit(this.wx(s.shaftX) + S / 2, this.wy(0), { count: 24, colors: ['#7fd6ff', '#ffffff', '#ffd84a'], speed: [80, 260], life: [0.5, 1], size: [2, 5], gravity: 300 });
           break;
+        }
         case 'deny':
           this.deny = { text: e.why, until: now + 1400 };
           break;
@@ -233,6 +246,7 @@ export class Renderer {
     this.drawWorld(s, camX, camY, viewH, pp, now);
     ctx.restore();
 
+    this.drawMinuteGraph(s);
     this.drawHud(s, now);
     this.drawLegendBar(s);
     this.drawBanners(now);
@@ -319,7 +333,12 @@ export class Renderer {
       glowFrame(ctx, hx + 1, hy + 1, S - 2, S - 2, '#7fd6ff', 0.5 + 0.5 * Math.sin(now / 260), true);
     }
     // ベルト（下）→ ドリル
-    const beltPh = now / (TUNE.beltTicks * 100 * 2);
+    const bt = beltTicksOf(s.beltLv);
+    if (this.itemLv !== s.beltLv) {
+      this.itemLv = s.beltLv;
+      this.itemInterp = new Interp(bt * 100, 1.5);
+    }
+    const beltPh = now / (bt * 100 * 2);
     const keepItems: number[] = [];
     for (const m of s.machines) {
       if (m.kind !== 'belt') continue;
@@ -335,7 +354,15 @@ export class Renderer {
       const sx = this.wx(ip.x) - camX + S / 2;
       const sy = this.wy(ip.y) - camY + S / 2;
       if (sy < -S || sy > viewH + S) continue;
-      drawOreChunk(ctx, sx, sy, S * 0.2, GEM[(m.item.id * 7) % 3 === 0 ? 1 : 0]);
+      const tr = m.item.tier ?? 0;
+      if (tr === 2) {
+        // 金は光る（値打ち3）
+        ctx.fillStyle = `rgba(255,215,80,${0.25 + 0.15 * Math.sin(now / 150 + m.item.id)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, S * 0.34, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      drawOreChunk(ctx, sx, sy, S * (0.18 + tr * 0.03), GEM[tr]);
     }
     this.itemInterp.keep(keepItems);
     for (const m of s.machines) {
@@ -390,7 +417,27 @@ export class Renderer {
       if (this.cageY > deepest) this.cageDir = -1;
       if (this.cageY < 0.2) this.cageDir = 1;
     }
-    drawLiftCage(ctx, this.wx(s.shaftX) - camX, this.wy(this.cageY) - camY, S, clamp01(s.lift.queue / 8), GEM[0]);
+    drawLiftCage(ctx, this.wx(s.shaftX) - camX, this.wy(this.cageY) - camY, S, clamp01(s.lift.queue / 8), GEM[s.lift.qT[0] ?? 0]);
+    // 縦坑への入口ごとの「乗っているドリル/1本の上限」（広げる判断の札）
+    if (s.tick % 5 === 0 || !this.entryTags.length) {
+      this.entryTags = [...entryLoad(s).entries()].map(([c, load]) => ({ y: Math.floor(c / s.W), load }));
+    }
+    const cap = laneDrills(s);
+    for (const t of this.entryTags) {
+      const ty = this.wy(t.y) - camY;
+      if (ty < -S || ty > viewH + S) continue;
+      const over = t.load >= cap;
+      const tx = this.wx(s.shaftX) - camX - S * 1.9;
+      ctx.fillStyle = over ? 'rgba(200,50,40,0.9)' : 'rgba(20,40,30,0.85)';
+      ctx.beginPath();
+      ctx.roundRect(tx, ty + S * 0.2, S * 1.8, S * 0.6, 4);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`入口 ${t.load}/${cap}台`, tx + S * 0.9, ty + S * 0.62);
+      ctx.textAlign = 'left';
+    }
     if (ground > -S * 3 && ground < viewH + S * 3) {
       drawHeadframe(ctx, shx, ground, S, this.liftSpin + (s.lift.queue > 0 ? now / 300 : 0), s.lift.lv);
       // 縦坑の溜まり
@@ -522,9 +569,9 @@ export class Renderer {
     const y2 = 52;
     ctx.font = 'bold 13px sans-serif';
     const parts: [string, string, boolean][] = [
-      ['hand', s.machines.some((m) => m.kind === 'drill') ? `ドリル ${s.rates.drill}/分` : '手掘りだけ', s.bottleneck === 'drill' || s.bottleneck === 'hand'],
-      ['belt', `ベルト${s.bottleneck === 'belt' ? ' 詰まり' : ''}`, s.bottleneck === 'belt'],
-      ['lift', `巻き上げ Lv${s.lift.lv} ${s.rates.lift}/分${s.liftCost > 0 ? `（強化 ¥${s.liftCost}）` : ''}`, s.bottleneck === 'lift'],
+      ['hand', s.machines.some((m) => m.kind === 'drill') ? `ドリル ${s.rates.drill}/分 刃${s.bladeLv}${s.bladeCost > 0 ? `(O ¥${s.bladeCost})` : ''}` : '手掘りだけ', s.bottleneck === 'drill' || s.bottleneck === 'hand'],
+      ['belt', `ベルト 1本${s.rates.lane}/分×入口${s.rates.entries}${s.beltCost > 0 ? `(I ¥${s.beltCost})` : ''}`, s.bottleneck === 'belt'],
+      ['lift', `巻き上げ ${s.rates.lift}/分${s.liftCost > 0 ? `(U ¥${s.liftCost})` : ''}`, s.bottleneck === 'lift'],
     ];
     let x = 12;
     for (let i = 0; i < parts.length; i++) {
@@ -546,7 +593,7 @@ export class Renderer {
     ctx.fillStyle = '#9fd0ff';
     ctx.fillText(`流れ ${s.rates.inflow}/分`, x + 6, y2 + 1);
     x += ctx.measureText(`流れ ${s.rates.inflow}/分`).width + 20;
-    const why = { hand: '詰まり: 手で運ぶだけ', drill: '詰まり: ドリルが足りない', belt: '詰まり: ベルトが詰まる', lift: '詰まり: 巻き上げ機（強化を）' }[s.bottleneck] ?? '';
+    const why = { hand: '詰まり: 手で運ぶだけ', drill: '詰まり: ドリル', belt: '詰まり: ベルト（別の入口か I）', lift: '詰まり: 巻き上げ（U）' }[s.bottleneck] ?? '';
     ctx.fillStyle = '#ff9a8a';
     ctx.fillText(why, x, y2 + 1);
     if (this.hint.text) {
@@ -562,6 +609,39 @@ export class Renderer {
       ctx.fillText(t, this.W / 2, hy + 16);
       ctx.textAlign = 'left';
     }
+  }
+
+  /** 右上の小さなグラフ: 分ごとの運び上げ（今の分は伸びていく棒） */
+  private drawMinuteGraph(s: GameState): void {
+    const ctx = this.ctx;
+    const vals = s.metrics.upPerMin.map((v) => v ?? 0);
+    if (!vals.length) return;
+    const n = Math.ceil(s.limit / 600);
+    const w = 18 * n + 16;
+    const h = 64;
+    const x0 = this.W - w - 8;
+    const y0 = HUD_H + 8;
+    ctx.fillStyle = 'rgba(8,10,14,0.72)';
+    ctx.fillRect(x0, y0, w, h);
+    const max = Math.max(150, ...vals);
+    const cur = Math.floor(Math.max(0, s.tick - 1) / 600);
+    for (let i = 0; i < n; i++) {
+      const v = vals[i] ?? 0;
+      const bh = ((h - 24) * v) / max;
+      const bx = x0 + 8 + i * 18;
+      ctx.fillStyle = '#2a2f36';
+      ctx.fillRect(bx, y0 + h - 14 - (h - 24), 14, h - 24);
+      ctx.fillStyle = i === cur && !s.over ? '#8cff9a' : i >= 4 ? '#ffb36b' : '#7fd6ff';
+      ctx.fillRect(bx, y0 + h - 14 - bh, 14, bh);
+      ctx.fillStyle = '#9aa';
+      ctx.font = '9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${i + 1}`, bx + 7, y0 + h - 4);
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#cfe';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText(`分ごとの運び上げ（最高 ${Math.max(...vals)}）`, x0 + 6, y0 + 11);
   }
 
   private drawLegendBar(s: GameState): void {
@@ -583,7 +663,7 @@ export class Renderer {
     ctx.fillStyle = '#b8ab98';
     ctx.font = '12px sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(`1個運び上げると ノルマも ¥ も1つ進む｜鉱脈 残り ${s.pockets.filter((pk) => pk.cells.some((c) => s.ore[c] > 0)).length}/${s.pockets.length} 本`, this.W - 10, this.H - 12);
+    ctx.fillText(`運び上げると ノルマも ¥ も 銅1・銀2・金3 進む｜鉱脈 残り ${s.pockets.filter((pk) => pk.cells.some((c) => s.ore[c] > 0)).length}/${s.pockets.length} 本`, this.W - 10, this.H - 12);
     ctx.textAlign = 'left';
   }
 
@@ -635,7 +715,7 @@ export class Renderer {
     const lines = [
       `手で掘った ${m.handMined}（${Math.round((m.handMined / tot) * 100)}%）／ドリルが掘った ${m.drillMined}（${Math.round((m.drillMined / tot) * 100)}%）`,
       `最初のドリル ${m.firstDrillTick < 0 ? '—' : (m.firstDrillTick / 10).toFixed(0) + '秒'}／流れ始めた ${m.firstFlowTick < 0 ? '—' : (m.firstFlowTick / 10).toFixed(0) + '秒'}／半分 ${m.halfTick < 0 ? '—' : (m.halfTick / 10).toFixed(0) + '秒'}`,
-      `ドリル最大 ${m.maxDrills} 台・ベルト ${m.beltsPlaced} マス・巻き上げ機 Lv${s.lift.lv}`,
+      `ドリル最大 ${m.maxDrills} 台（刃 Lv${s.bladeLv}）・ベルト ${m.beltsPlaced} マス（Lv${s.beltLv}・入口 ${m.maxEntries}）・巻き上げ機 Lv${s.lift.lv}`,
       `分ごとの運び上げ: ${m.upPerMin.map((v) => v ?? 0).join(' / ')}`,
       `分ごとの詰まり: ${m.bottleneck.map((b) => ({ hand: '手', drill: 'ドリル', belt: 'ベルト', lift: '巻き上げ' })[b] ?? b).join(' / ')}`,
       'R でもう一度（別の鉱山）',
