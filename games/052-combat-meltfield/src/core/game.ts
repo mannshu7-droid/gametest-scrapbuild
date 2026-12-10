@@ -17,7 +17,7 @@ import {
   type WeaponId,
 } from './types';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.3.1';
 export const TPS = 10;
 
 /** 調整できる値（--tune k=v、?tune=k=v） */
@@ -1187,6 +1187,8 @@ export class Game {
     const s = this.s;
     const cs = s.choices!;
     const c = cs[index];
+    // 最初の武器の3択は見送れない（武器なしのランになるのを防ぐ。v0.3.1、ボットは見送らないので結果は変わらない）
+    if (!c && s.weapons.length === 0) return;
     if (!c || c.kind === 'heal') {
       s.player.hp = Math.min(s.player.maxHp, s.player.hp + (c ? 30 : TUNE.skipHeal));
       s.metrics.picks.push(c ? 'heal' : 'skip');

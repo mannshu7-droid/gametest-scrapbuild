@@ -97,6 +97,12 @@ input[type=number] { width: 6.5em; font-family: var(--mono); }
 .stick { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--line); background: radial-gradient(circle, var(--panel) 0 55%, transparent 56%); position: relative; touch-action: none; }
 .stick .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); opacity: .85; transition: transform 60ms ease-out; pointer-events: none; }
 .stick.on .knob { transition: none; }
+/* 052: スティック型は操作パッドを画面の下に固定する（縦画面で盤面とスティックを同時に見る） */
+.pad.float { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); }
+.pad.float .stick { width: 120px; height: 120px; }
+.pad.float .stick .knob { left: 35px; top: 35px; }
+.pad.float .acts button { min-height: 36px; padding: 6px 10px; }
+body.padspace { padding-bottom: 180px; }
 .acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
 .acts button { min-width: 64px; }
 .shop { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -227,10 +233,11 @@ ${safe(botCode)}
     $('tabPlay').setAttribute('aria-pressed', String(m === 'play'));
     $('watch').hidden = m !== 'watch';
     $('play').hidden = m !== 'play';
+    document.body.classList.toggle('padspace', m === 'play' && CFG.stick);
     if (m === 'watch') { aip().takeControl(); } else { setRunning(false); aip().release(); }
   }
   function holdButton(btn, k) {
-    const down = (e) => { e.preventDefault(); btn.classList.add('down'); key('keydown', k); };
+    const down = (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; btn.classList.add('down'); key('keydown', k); };
     const up = (e) => { e.preventDefault(); if (!btn.classList.contains('down')) return; btn.classList.remove('down'); key('keyup', k); };
     btn.addEventListener('pointerdown', down);
     btn.addEventListener('pointerup', up);
@@ -238,7 +245,7 @@ ${safe(botCode)}
     btn.addEventListener('pointerleave', up);
   }
   function tapButton(btn, k) {
-    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); key('keydown', k); setTimeout(() => key('keyup', k), 120); });
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; key('keydown', k); setTimeout(() => key('keyup', k), 120); });
   }
   function toggleButton(btn, k) {
     btn.setAttribute('aria-pressed', 'false');
@@ -252,10 +259,11 @@ ${safe(botCode)}
   // 仮想スティック: 中心から 14px 以上離れたら 8方向に量子化し、必要な矢印キーだけ押し続ける（離すと全部離す）
   function setupStick() {
     $('dpad').hidden = true;
+    $('dpad').parentElement.classList.add('float');
     const el = $('stick'), knob = $('knob');
     el.hidden = false;
     const held = new Set();
-    const R = 44;
+    const R = 40;
     const set = (want) => {
       for (const k of [...held]) if (!want.has(k)) { held.delete(k); key('keyup', k); }
       for (const k of want) if (!held.has(k)) { held.add(k); key('keydown', k); }
