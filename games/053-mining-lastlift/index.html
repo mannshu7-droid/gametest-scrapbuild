@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Last Lift (053)</title>
+    <style>
+      body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #444; max-width: 100%; touch-action: none; }
+      .help { max-width: 960px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>ラストリフト（053-mining-lastlift）</b>: この鉱山の鉱脈を<b>全部運び上げるまで帰れない</b>。最終便は 8:00。運び上げた1個が「ノルマの1つ」と「¥1」を同時に進める。<br />
+      はじめは手で掘って背負い袋（8個）に詰め、縦坑まで運ぶ（苦行）。¥ が貯まったら鉱脈の横に<b>ドリル</b>（周り5×5を自動で掘る）、<b>ベルト</b>を敷いて縦坑へつなぐと自動で流れる。
+      流れが速くなると<b>巻き上げ機</b>が詰まる（縦坑の溜まりが赤くなる）ので強化する。どこが詰まっているかは上の帯が赤く示す。<br />
+      WASD/矢印: 歩く・掘る（押し続ける） ｜ Space: ドリル ｜ B: ベルトを敷きながら歩く（入/切、¥1/マス） ｜ X: 足元の機械を片付ける（全額返る） ｜ U: 巻き上げ機の強化 ｜ H: 次の1つの表示 ｜ R: もう一度（終わった後）<br />
+      金 4:00 以内・銀 6:00 以内・銅 8:00 以内。?seed=N、?tune=drillTicks=10,…
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

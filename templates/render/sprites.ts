@@ -1285,3 +1285,263 @@ export function drawPassiveIcon(ctx: CanvasRenderingContext2D, x: number, y: num
   }
   ctx.restore();
 }
+
+// ───────────── 2026-12-10（053-mining-lastlift）: 横から見た地下・機械をつなぐ部品 ─────────────
+
+/** 横から見た坑道: 暗い土の奥壁に梁と、上下がつながっていれば梯子 */
+export function tileTunnel(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, ladder: boolean, beam: boolean): void {
+  ctx.fillStyle = (tx + ty) % 2 ? '#2a1f18' : '#2d2119';
+  ctx.fillRect(x, y, s, s);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  for (let i = 0; i < 3; i++) {
+    const px = x + s * hash01(tx, ty, i + 70);
+    const py = y + s * hash01(tx, ty, i + 80);
+    ctx.fillRect(px, py, 3, 2);
+  }
+  if (beam) {
+    // 天井の梁と柱（坑道らしさ）
+    ctx.fillStyle = '#6b4a2b';
+    ctx.fillRect(x, y, s, s * 0.09);
+    ctx.fillStyle = '#4e3520';
+    ctx.fillRect(x + 1, y, s * 0.08, s);
+  }
+  if (ladder) {
+    ctx.strokeStyle = '#a77a45';
+    ctx.lineWidth = Math.max(2, s * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.3, y);
+    ctx.lineTo(x + s * 0.3, y + s);
+    ctx.moveTo(x + s * 0.7, y);
+    ctx.lineTo(x + s * 0.7, y + s);
+    for (let k = 0; k < 3; k++) {
+      const yy = y + s * (0.18 + k * 0.32);
+      ctx.moveTo(x + s * 0.3, yy);
+      ctx.lineTo(x + s * 0.7, yy);
+    }
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  }
+}
+
+/** 縦坑: 両側のレールと巻き上げの綱（上に巻き上げ機の櫓） */
+export function tileShaft(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, ty: number): void {
+  ctx.fillStyle = '#17120f';
+  ctx.fillRect(x, y, s, s);
+  ctx.fillStyle = '#5a4a3a';
+  ctx.fillRect(x + 2, y, s * 0.1, s);
+  ctx.fillRect(x + s * 0.9 - 2, y, s * 0.1, s);
+  ctx.fillStyle = '#3c3128';
+  if (ty % 2 === 0) ctx.fillRect(x, y + s * 0.45, s, s * 0.08);
+  ctx.strokeStyle = 'rgba(200,190,170,0.6)';
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.5, y);
+  ctx.lineTo(x + s * 0.5, y + s);
+  ctx.stroke();
+}
+
+/** 鉱石のかけら（ベルト・背負い袋・飛ぶ粒）。gem は段の色 */
+export function drawOreChunk(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, gem: string): void {
+  ctx.fillStyle = '#4a4a4a';
+  ctx.beginPath();
+  ctx.moveTo(cx - r, cy + r * 0.3);
+  ctx.lineTo(cx - r * 0.4, cy - r * 0.8);
+  ctx.lineTo(cx + r * 0.7, cy - r * 0.6);
+  ctx.lineTo(cx + r, cy + r * 0.4);
+  ctx.lineTo(cx + r * 0.2, cy + r * 0.9);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#1a1a1a';
+  ctx.stroke();
+  ctx.fillStyle = gem;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - r * 0.55);
+  ctx.lineTo(cx + r * 0.45, cy);
+  ctx.lineTo(cx, cy + r * 0.5);
+  ctx.lineTo(cx - r * 0.45, cy);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  ctx.fillRect(cx - r * 0.2, cy - r * 0.35, Math.max(1, r * 0.2), Math.max(1, r * 0.2));
+}
+
+/**
+ * ベルト: 黒いゴムの帯に流れる向きの山形（t で流れる）。dir 0上 1右 2下 3左。jam（0〜1）で赤く脈打つ
+ */
+export function drawBelt(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, dir: number, t = 0, jam = 0): void {
+  ctx.save();
+  ctx.translate(x + s / 2, y + s / 2);
+  ctx.rotate((dir - 1) * (Math.PI / 2));
+  const w = s * 0.62;
+  ctx.fillStyle = '#3b3b40';
+  ctx.fillRect(-s / 2, -w / 2, s, w);
+  ctx.fillStyle = '#8a8f99';
+  ctx.fillRect(-s / 2, -w / 2 - 2, s, 3);
+  ctx.fillRect(-s / 2, w / 2 - 1, s, 3);
+  ctx.strokeStyle = jam > 0 ? `rgba(255,${120 - jam * 80},90,0.95)` : '#f2c14e';
+  ctx.lineWidth = 2;
+  const ph = ((t % 1) + 1) % 1;
+  for (let k = -1; k < 2; k++) {
+    const cx = (k + ph) * (s / 2);
+    if (cx < -s / 2 + 2 || cx > s / 2 - 2) continue;
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.18, -w * 0.28);
+    ctx.lineTo(cx + w * 0.1, 0);
+    ctx.lineTo(cx - w * 0.18, w * 0.28);
+    ctx.stroke();
+  }
+  if (jam > 0) {
+    ctx.fillStyle = `rgba(255,60,40,${0.25 * jam})`;
+    ctx.fillRect(-s / 2, -w / 2, s, w);
+  }
+  ctx.restore();
+}
+
+/**
+ * ドリル: 黄色い箱にエンジンの煙突、狙った鉱石の方へ回る刃。spin（ms）で刃が回る、busy=false で灰色の止まった姿。
+ * aim はラジアン（刃の向き）。buf（0〜1）は溜まりの帯
+ */
+export function drawDrill(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, aim: number, spin: number, busy: boolean, buf = 0): void {
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  ctx.save();
+  // 刃（腕の先の円錐）
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(aim);
+  ctx.fillStyle = '#6d6d6d';
+  ctx.fillRect(0, -s * 0.07, s * 0.42, s * 0.14);
+  const bx = s * 0.42;
+  ctx.fillStyle = busy ? '#cfd6de' : '#8a8f96';
+  ctx.beginPath();
+  ctx.moveTo(bx, -s * 0.16);
+  ctx.lineTo(bx + s * 0.3, 0);
+  ctx.lineTo(bx, s * 0.16);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#333';
+  ctx.stroke();
+  if (busy) {
+    ctx.strokeStyle = '#555';
+    const k = (spin / 60) % 1;
+    for (let i = 0; i < 3; i++) {
+      const xx = bx + ((i / 3 + k) % 1) * s * 0.28;
+      const hh = s * 0.16 * (1 - (xx - bx) / (s * 0.3));
+      ctx.beginPath();
+      ctx.moveTo(xx, -hh);
+      ctx.lineTo(xx + s * 0.04, hh);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+  // 本体
+  const shake = busy ? Math.sin(spin / 25) * 0.8 : 0;
+  ctx.fillStyle = busy ? '#f0b429' : '#9c8a5a';
+  ctx.strokeStyle = '#3a2a08';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(x + s * 0.16 + shake, y + s * 0.28, s * 0.68, s * 0.56, 4);
+  ctx.fill();
+  ctx.stroke();
+  // 黒黄の縞
+  ctx.fillStyle = '#2b2b2b';
+  for (let i = 0; i < 3; i++) ctx.fillRect(x + s * (0.22 + i * 0.2) + shake, y + s * 0.72, s * 0.08, s * 0.1);
+  // 煙突
+  ctx.fillStyle = '#555';
+  ctx.fillRect(x + s * 0.62 + shake, y + s * 0.1, s * 0.12, s * 0.2);
+  // 窓（ランプ）
+  ctx.fillStyle = busy ? '#fff2a8' : '#555';
+  ctx.beginPath();
+  ctx.arc(cx + shake, y + s * 0.5, s * 0.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // 溜まりの帯
+  if (buf > 0) {
+    ctx.fillStyle = '#111';
+    ctx.fillRect(x + s * 0.16, y + s * 0.9, s * 0.68, s * 0.08);
+    ctx.fillStyle = buf >= 1 ? '#ff5a4a' : '#7fe07f';
+    ctx.fillRect(x + s * 0.16, y + s * 0.9, s * 0.68 * Math.min(1, buf), s * 0.08);
+  }
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
+
+/** 地上の巻き上げ機の櫓: 鉄骨の三角と回る滑車。spin（ラジアン）、lv で旗の数 */
+export function drawHeadframe(ctx: CanvasRenderingContext2D, cx: number, ground: number, s: number, spin: number, lv: number): void {
+  ctx.save();
+  const h = s * 2.6;
+  ctx.strokeStyle = '#6f7b88';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.7, ground);
+  ctx.lineTo(cx, ground - h);
+  ctx.lineTo(cx + s * 0.7, ground);
+  ctx.moveTo(cx - s * 0.45, ground - h * 0.35);
+  ctx.lineTo(cx + s * 0.45, ground - h * 0.35);
+  ctx.moveTo(cx - s * 0.25, ground - h * 0.65);
+  ctx.lineTo(cx + s * 0.25, ground - h * 0.65);
+  ctx.moveTo(cx + s * 0.7, ground);
+  ctx.lineTo(cx + s * 1.3, ground - h * 0.5);
+  ctx.lineTo(cx, ground - h);
+  ctx.stroke();
+  // 滑車
+  const wy = ground - h;
+  ctx.fillStyle = '#2b2f36';
+  ctx.beginPath();
+  ctx.arc(cx, wy, s * 0.32, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#c9d2dc';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  for (let i = 0; i < 3; i++) {
+    const a = spin + (i * Math.PI * 2) / 3;
+    ctx.beginPath();
+    ctx.moveTo(cx, wy);
+    ctx.lineTo(cx + Math.cos(a) * s * 0.3, wy + Math.sin(a) * s * 0.3);
+    ctx.stroke();
+  }
+  // 段の旗
+  for (let i = 0; i < lv; i++) {
+    ctx.fillStyle = ['#7fd6ff', '#8cff9a', '#ffd84a', '#ff8a5a'][i] ?? '#fff';
+    ctx.fillRect(cx + s * 0.75 + i * s * 0.22, ground - h * 0.45 - s * 0.1, s * 0.16, s * 0.28);
+  }
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
+
+/** 巻き上げの籠: 鉄の枠に鉱石の山（load 0〜1） */
+export function drawLiftCage(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, load: number, gem = '#ffb347'): void {
+  ctx.save();
+  ctx.fillStyle = '#4b5563';
+  ctx.fillRect(x + s * 0.12, y + s * 0.2, s * 0.76, s * 0.66);
+  ctx.strokeStyle = '#c0c8d2';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x + s * 0.12, y + s * 0.2, s * 0.76, s * 0.66);
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.5, y);
+  ctx.lineTo(x + s * 0.5, y + s * 0.2);
+  ctx.stroke();
+  const n = Math.round(load * 4);
+  for (let i = 0; i < n; i++) drawOreChunk(ctx, x + s * (0.28 + (i % 2) * 0.44), y + s * (0.68 - Math.floor(i / 2) * 0.22), s * 0.12, gem);
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
+
+/** 背負い袋（HUD・頭の上）: 麻の袋に数 */
+export function drawSack(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, fill: number): void {
+  ctx.save();
+  ctx.fillStyle = fill >= 1 ? '#d9824b' : '#c9a66b';
+  ctx.strokeStyle = '#4a3416';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.18, cy - s * 0.4);
+  ctx.quadraticCurveTo(cx - s * 0.5, cy + s * 0.1, cx - s * 0.35, cy + s * 0.42);
+  ctx.lineTo(cx + s * 0.35, cy + s * 0.42);
+  ctx.quadraticCurveTo(cx + s * 0.5, cy + s * 0.1, cx + s * 0.18, cy - s * 0.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#4a3416';
+  ctx.fillRect(cx - s * 0.2, cy - s * 0.42, s * 0.4, s * 0.08);
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
