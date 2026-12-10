@@ -1,0 +1,1547 @@
+/**
+ * 共通スプライト（Canvas 2D で手続き的に描く。画像ファイルを使わない）
+ *
+ * 2026-12-02: キャラクターにアニメの引数（PlayerLook の walk/swing/flash/squash/idle、drawEnemy の anim）と足元の影 drawShadow を足した。
+ * 動きは juice.ts（補間・粒子・数字のポップ・揺れ・明かり）と組で使う。改良したらこのテンプレートへ戻す
+ *
+ * 目的: レビュー・観戦で「キャラクター／敵／土／石／鉱石／建物」が一目で分かること。
+ * 単色の円や四角（ドット）だけで描かない（2026-11-24、ユーザー指摘「すべてがドットでわからない」への対応）。
+ *
+ * 使い方: このファイルを games/NNN-名前/src/render/sprites.ts へコピーして import する（各ゲームは独立したフォーク）。
+ * - 描画専用。core（ゲームロジック）からは import しない。乱数は使わず、座標のハッシュで模様を決める（毎フレーム同じ絵）
+ * - 関数はすべて (ctx, 左上x, 左上y, 一辺px, ...) か (ctx, 中心x, 中心y, 大きさpx, ...)。大きさに比例して描く
+ */
+
+/** 座標から決まる 0〜1 の擬似乱数（描画の模様用。ゲームの乱数ではない） */
+export function hash01(x: number, y: number, k = 0): number {
+  let h = (x * 374761393 + y * 668265263 + k * 1442695041) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+export function shade(hex: string, f: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const c = (v: number) => Math.max(0, Math.min(255, Math.round(f >= 0 ? v + (255 - v) * f : v * (1 + f))));
+  return `rgb(${c((n >> 16) & 255)},${c((n >> 8) & 255)},${c(n & 255)})`;
+}
+/** 2026-12-02: 被弾の白フラッシュ用。hex 色を白へ k（0〜1）だけ寄せる */
+function whiten(hex: string, k: number): string {
+  return k > 0 ? shade(hex, Math.min(1, k)) : hex;
+}
+
+/** 2026-12-02: 足元の影（キャラクターを地面に置く。cx・足元の y・幅 w） */
+export function drawShadow(ctx: CanvasRenderingContext2D, cx: number, footY: number, w: number, alpha = 0.35): void {
+  ctx.save();
+  ctx.fillStyle = `rgba(0,0,0,${alpha})`;
+  ctx.beginPath();
+  ctx.ellipse(cx, footY, w / 2, w / 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+// ───────────── 地形タイル（左上 x,y・一辺 s、tx,ty はタイル座標＝模様の種） ─────────────
+
+/** 掘った床: 暗い地面に小石 */
+export function tileFloor(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number): void {
+  ctx.fillStyle = '#1c1a18';
+  ctx.fillRect(x, y, s, s);
+  ctx.fillStyle = '#2a2622';
+  for (let i = 0; i < 3; i++) {
+    const px = x + hash01(tx, ty, i) * (s - 3);
+    const py = y + hash01(tx, ty, i + 9) * (s - 3);
+    ctx.fillRect(px, py, 2, 2);
+  }
+}
+
+/** 土: 茶色に濃淡の粒と、上辺の明るい縁（柔らかい・掘りやすい） */
+export function tileDirt(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number): void {
+  ctx.fillStyle = '#6b4a2f';
+  ctx.fillRect(x, y, s, s);
+  for (let i = 0; i < 7; i++) {
+    const px = x + hash01(tx, ty, i) * (s - 3);
+    const py = y + hash01(tx, ty, i + 20) * (s - 3);
+    ctx.fillStyle = i % 2 ? '#553821' : '#85603e';
+    ctx.fillRect(px, py, 2 + (i % 3 === 0 ? 1 : 0), 2);
+  }
+  ctx.fillStyle = 'rgba(255,220,170,0.10)';
+  ctx.fillRect(x, y, s, 2);
+  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+  ctx.strokeRect(x + 0.5, y + 0.5, s - 1, s - 1);
+}
+
+/** 石: 灰色の石積み（2段のブロックと目地、立体の縁）＝硬い */
+export function tileRock(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, base = '#707070'): void {
+  ctx.fillStyle = base;
+  ctx.fillRect(x, y, s, s);
+  ctx.strokeStyle = shade(base, -0.45);
+  ctx.lineWidth = 1;
+  const h = s / 2;
+  const off = (ty + tx) % 2 ? s * 0.5 : s * 0.25;
+  ctx.beginPath();
+  ctx.moveTo(x, y + h + 0.5);
+  ctx.lineTo(x + s, y + h + 0.5);
+  ctx.moveTo(x + off + 0.5, y);
+  ctx.lineTo(x + off + 0.5, y + h);
+  ctx.moveTo(x + ((off + s * 0.5) % s) + 0.5, y + h);
+  ctx.lineTo(x + ((off + s * 0.5) % s) + 0.5, y + s);
+  ctx.stroke();
+  // 立体の縁: 上左が明るく、下右が暗い
+  ctx.fillStyle = shade(base, 0.25);
+  ctx.fillRect(x, y, s, 1.5);
+  ctx.fillRect(x, y, 1.5, s);
+  ctx.fillStyle = shade(base, -0.5);
+  ctx.fillRect(x, y + s - 1.5, s, 1.5);
+  ctx.fillRect(x + s - 1.5, y, 1.5, s);
+  // ひび
+  if (hash01(tx, ty, 77) < 0.4) {
+    ctx.strokeStyle = shade(base, -0.55);
+    ctx.beginPath();
+    const cx = x + s * (0.3 + 0.4 * hash01(tx, ty, 5));
+    ctx.moveTo(cx, y + 3);
+    ctx.lineTo(cx + s * 0.12, y + s * 0.3);
+    ctx.lineTo(cx - s * 0.05, y + s * 0.42);
+    ctx.stroke();
+  }
+}
+
+/** 鉱石: 石の中に色つきの結晶（ひし形）ときらめき */
+export function tileOre(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, gem: string): void {
+  tileRock(ctx, x, y, s, tx, ty, '#5c5c5c');
+  const n = 3;
+  for (let i = 0; i < n; i++) {
+    const cx = x + s * (0.22 + 0.56 * hash01(tx, ty, i + 30));
+    const cy = y + s * (0.22 + 0.56 * hash01(tx, ty, i + 40));
+    const r = s * (0.13 + 0.06 * hash01(tx, ty, i + 50));
+    ctx.fillStyle = gem;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx + r * 0.75, cy);
+    ctx.lineTo(cx, cy + r);
+    ctx.lineTo(cx - r * 0.75, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = shade(gem, -0.5);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.fillRect(cx - r * 0.3, cy - r * 0.5, 2, 2);
+  }
+}
+
+/** ガス溜まり: 緑の地面に泡 */
+export function tileGas(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, t = 0): void {
+  ctx.fillStyle = '#2f5e3c';
+  ctx.fillRect(x, y, s, s);
+  ctx.strokeStyle = '#8fe0a5';
+  for (let i = 0; i < 3; i++) {
+    const r = s * (0.08 + 0.06 * hash01(tx, ty, i));
+    const cx = x + s * (0.2 + 0.6 * hash01(tx, ty, i + 3));
+    const cy = y + s * (0.85 - ((hash01(tx, ty, i + 6) + t * 0.02) % 1) * 0.7);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+/** 崩れやすい岩: 石に赤いひびの網 */
+export function tileUnstable(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number): void {
+  tileRock(ctx, x, y, s, tx, ty, '#6a4a4a');
+  ctx.strokeStyle = '#ff6b5a';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.15, y + s * 0.2);
+  ctx.lineTo(x + s * 0.45, y + s * 0.5);
+  ctx.lineTo(x + s * 0.35, y + s * 0.85);
+  ctx.moveTo(x + s * 0.45, y + s * 0.5);
+  ctx.lineTo(x + s * 0.85, y + s * 0.4);
+  ctx.stroke();
+  ctx.lineWidth = 1;
+}
+
+/** 霧（未調査）: 暗い地面に「?」 */
+export function tileFog(ctx: CanvasRenderingContext2D, x: number, y: number, s: number): void {
+  ctx.fillStyle = '#23232c';
+  ctx.fillRect(x, y, s, s);
+  ctx.fillStyle = '#4a4a5c';
+  ctx.font = `bold ${Math.round(s * 0.5)}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('?', x + s / 2, y + s / 2 + 1);
+  ctx.textAlign = 'start';
+  ctx.textBaseline = 'alphabetic';
+}
+
+/** 割れ目: 紫に光る裂け目 */
+export function tileRift(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, t = 0): void {
+  ctx.fillStyle = '#2a1640';
+  ctx.fillRect(x, y, s, s);
+  const glow = 0.6 + 0.4 * Math.sin(t / 3);
+  ctx.strokeStyle = `rgba(200,140,255,${glow})`;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.5, y + 2);
+  ctx.lineTo(x + s * 0.38, y + s * 0.35);
+  ctx.lineTo(x + s * 0.6, y + s * 0.6);
+  ctx.lineTo(x + s * 0.45, y + s - 2);
+  ctx.stroke();
+  ctx.lineWidth = 1;
+}
+
+// ───────────── キャラクター（中心 cx,cy・大きさ size＝おおよその背丈） ─────────────
+
+export interface PlayerLook {
+  /** 向き（-1 左 / 1 右） */
+  face?: number;
+  /** 服の色 */
+  body?: string;
+  /** 持ち物: 'pick'（つるはし）| 'sword'（剣） */
+  tool?: 'pick' | 'sword';
+  /** ヘルメットのランプ */
+  lamp?: boolean;
+  /** 目立たせる外周の光（ダッシュ可能など） */
+  glow?: string | null;
+  /** 2026-12-02 アニメ: 歩きの位相（0〜1、動いている間だけ進める）。0 で立ち姿 */
+  walk?: number;
+  /** 2026-12-02 アニメ: 振り（0〜1、攻撃・掘るの1振り。0 で構え） */
+  swing?: number;
+  /** 2026-12-02 アニメ: 白フラッシュ（0〜1、被弾） */
+  flash?: number;
+  /** 2026-12-02 アニメ: 伸び縮み（+で縦に伸び、−で潰れる。着地・作業の弾み） */
+  squash?: number;
+  /** 2026-12-02 アニメ: 待機の呼吸（時刻ms。省略で止まる） */
+  idle?: number;
+}
+
+/**
+ * プレイヤー: 頭（顔と目）・ヘルメット・胴・足・道具を持った人の形。白い縁取りで地形から浮かせる。
+ * 2026-12-02: walk（足を交互に振り、体が上下に弾む）・swing（道具を振り下ろす）・flash（被弾で白く）・squash・idle（呼吸）
+ */
+export function drawPlayer(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, look: PlayerLook = {}): void {
+  const f = look.face ?? 1;
+  const u = size / 10;
+  const walk = look.walk ?? 0;
+  const ph = walk * Math.PI * 2;
+  const step = walk > 0 ? Math.sin(ph) : 0;
+  const bob = walk > 0 ? -Math.abs(Math.sin(ph)) * u * 0.9 : look.idle !== undefined ? Math.sin(look.idle / 420) * u * 0.25 : 0;
+  const sq = (look.squash ?? 0) + (look.idle !== undefined && walk === 0 ? Math.sin(look.idle / 420) * 0.02 : 0);
+  const fl = look.flash ?? 0;
+  ctx.save();
+  if (look.glow) {
+    ctx.fillStyle = look.glow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.62, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 伸び縮みは足元を支点に
+  const foot = cy + u * 4.6;
+  ctx.translate(cx, foot + bob);
+  ctx.scale(1 - sq * 0.5, 1 + sq);
+  ctx.translate(-cx, -foot);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  // 道具（肩を軸に回す。swing 0→1 で振りかぶり→振り下ろし）
+  const sw = look.swing ?? 0;
+  const swingA = sw > 0 ? (sw < 0.35 ? -(sw / 0.35) * 1.1 : -1.1 + ((sw - 0.35) / 0.65) * 2.3) : walk > 0 ? step * 0.15 : 0;
+  ctx.save();
+  ctx.translate(cx + f * u * 1.6, cy + u * 0.2);
+  ctx.rotate(f * swingA);
+  ctx.translate(-(cx + f * u * 1.6), -(cy + u * 0.2));
+  ctx.strokeStyle = '#8a5a2b';
+  ctx.lineWidth = Math.max(1.5, u * 0.8);
+  ctx.beginPath();
+  ctx.moveTo(cx + f * u * 2, cy + u * 1.5);
+  ctx.lineTo(cx + f * u * 4.2, cy - u * 2.5);
+  ctx.stroke();
+  if ((look.tool ?? 'pick') === 'pick') {
+    ctx.strokeStyle = whiten('#d8dde3', fl);
+    ctx.lineWidth = Math.max(1.5, u * 0.9);
+    ctx.beginPath();
+    ctx.moveTo(cx + f * u * 2.6, cy - u * 3.6);
+    ctx.quadraticCurveTo(cx + f * u * 4.4, cy - u * 3.4, cx + f * u * 5.6, cy - u * 1.6);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = '#e8eef5';
+    ctx.lineWidth = Math.max(1.5, u * 0.9);
+    ctx.beginPath();
+    ctx.moveTo(cx + f * u * 4.2, cy - u * 2.5);
+    ctx.lineTo(cx + f * u * 5.4, cy - u * 5);
+    ctx.stroke();
+  }
+  // 振りの残像（振り下ろしの間だけ）
+  if (sw > 0.35 && sw < 0.9) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = u * 1.2;
+    ctx.beginPath();
+    ctx.arc(cx + f * u * 1.6, cy + u * 0.2, u * 5.2, f > 0 ? -1.9 : Math.PI + 1.9 - 1.4, f > 0 ? -1.9 + 1.4 : Math.PI + 1.9);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // 足（歩きで交互に前後）
+  ctx.strokeStyle = '#2b2f3a';
+  ctx.lineWidth = Math.max(1.5, u * 1.1);
+  ctx.beginPath();
+  ctx.moveTo(cx - u * 1, cy + u * 2);
+  ctx.lineTo(cx - u * 1.3 + step * u * 1.4, cy + u * 4.6 - Math.max(0, step) * u * 0.6);
+  ctx.moveTo(cx + u * 1, cy + u * 2);
+  ctx.lineTo(cx + u * 1.3 - step * u * 1.4, cy + u * 4.6 - Math.max(0, -step) * u * 0.6);
+  ctx.stroke();
+  // 胴（服）
+  ctx.fillStyle = whiten(look.body ?? '#2f7fd8', fl);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = Math.max(1, u * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(cx - u * 2.2, cy + u * 2.4);
+  ctx.lineTo(cx - u * 1.8, cy - u * 1.2);
+  ctx.lineTo(cx + u * 1.8, cy - u * 1.2);
+  ctx.lineTo(cx + u * 2.2, cy + u * 2.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // 頭（肌色の顔）
+  ctx.fillStyle = whiten('#f2c9a0', fl);
+  ctx.beginPath();
+  ctx.arc(cx, cy - u * 2.8, u * 1.9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // ヘルメット
+  ctx.fillStyle = whiten('#f1c40f', fl);
+  ctx.beginPath();
+  ctx.arc(cx, cy - u * 3.1, u * 2.05, Math.PI, 0);
+  ctx.closePath();
+  ctx.fill();
+  if (look.lamp ?? true) {
+    ctx.fillStyle = '#fffbe0';
+    ctx.beginPath();
+    ctx.arc(cx + f * u * 1.2, cy - u * 4.1, u * 0.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 目（向いている側に寄せる。被弾中は「><」）
+  ctx.fillStyle = '#1a1a1a';
+  if (fl > 0.3) {
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.lineWidth = Math.max(1, u * 0.4);
+    for (const ex of [cx + f * u * 0.4, cx + f * u * 1.3]) {
+      ctx.beginPath();
+      ctx.moveTo(ex - u * 0.35, cy - u * 2.8);
+      ctx.lineTo(ex + u * 0.35, cy - u * 2.4);
+      ctx.moveTo(ex - u * 0.35, cy - u * 2.0);
+      ctx.lineTo(ex + u * 0.35, cy - u * 2.4);
+      ctx.stroke();
+    }
+  } else {
+    // まばたき（idle の時刻で約3秒に1回）
+    const blink = look.idle !== undefined && look.idle % 3100 < 110;
+    const eh = blink ? u * 0.15 : u * 0.8;
+    ctx.fillRect(cx + f * u * 0.4 - u * 0.35, cy - u * 2.7 + (u * 0.8 - eh) / 2, u * 0.7, eh);
+    ctx.fillRect(cx + f * u * 1.3 - u * 0.35, cy - u * 2.7 + (u * 0.8 - eh) / 2, u * 0.7, eh);
+  }
+  ctx.restore();
+}
+
+/** 2026-12-02: 敵のアニメ（すべて省略可。省略で止まった絵＝前と同じ） */
+export interface EnemyAnim {
+  /** 歩き・待機の位相（0〜1、くり返し） */
+  bob?: number;
+  /** 白フラッシュ（0〜1、被弾） */
+  flash?: number;
+  /** 伸び縮み（+縦に伸びる、−潰れる） */
+  squash?: number;
+  /** 突き出し（0〜1、攻撃の瞬間に向いている側へ寄る） */
+  lunge?: number;
+  /** 振りかぶり（0〜1、重兵の予兆で後ろへ反る） */
+  windup?: number;
+}
+
+export type EnemyShape = 'grunt' | 'runner' | 'brute' | 'archer';
+
+/**
+ * 敵: 種類ごとに形を変えた怪物（目・牙・角・手足）。暗い縁取りで地形と区別し、プレイヤー（人の形・黄色いヘルメット）と混ざらない。
+ * - grunt（雑兵）: 丸い体に2本の角と牙
+ * - runner（走り屋）: 細身のトゲトゲ、尖った耳、前傾
+ * - brute（重兵）: 大きな四角い体に太い腕と棍棒
+ * - archer（射手）: フードをかぶった細い体と弓
+ */
+export function drawEnemy(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  shape: EnemyShape,
+  color: string,
+  face = -1,
+  anim: EnemyAnim = {},
+): void {
+  const u = size / 10;
+  ctx.save();
+  // 2026-12-02: アニメ（弾み・突き出し・振りかぶり・伸び縮み・白フラッシュ）
+  {
+    const b = anim.bob ?? 0;
+    const hop = b > 0 ? -Math.abs(Math.sin(b * Math.PI * 2)) * u * 0.8 : 0;
+    const lx = face * ((anim.lunge ?? 0) * u * 2.2 - (anim.windup ?? 0) * u * 1.2);
+    const foot = cy + u * 4.6;
+    const sq = (anim.squash ?? 0) + (b > 0 ? Math.sin(b * Math.PI * 4) * 0.05 : 0);
+    ctx.translate(cx + lx, foot + hop);
+    ctx.rotate(-face * (anim.windup ?? 0) * 0.25);
+    ctx.scale(1 - sq * 0.5, 1 + sq);
+    ctx.translate(-cx, -foot);
+    if (anim.flash) color = whiten(color, anim.flash);
+  }
+  ctx.lineJoin = 'round';
+  const dark = shade(color, -0.55);
+  ctx.strokeStyle = dark;
+  ctx.lineWidth = Math.max(1, u * 0.6);
+  // 足
+  ctx.beginPath();
+  ctx.moveTo(cx - u * 1.6, cy + u * 2.6);
+  ctx.lineTo(cx - u * 2.0, cy + u * 4.6);
+  ctx.moveTo(cx + u * 1.6, cy + u * 2.6);
+  ctx.lineTo(cx + u * 2.0, cy + u * 4.6);
+  ctx.stroke();
+  ctx.fillStyle = color;
+  if (shape === 'brute') {
+    // 棍棒
+    ctx.strokeStyle = '#6b4219';
+    ctx.lineWidth = Math.max(2, u * 1.3);
+    ctx.beginPath();
+    ctx.moveTo(cx + face * u * 3.4, cy + u * 1.5);
+    ctx.lineTo(cx + face * u * 5.2, cy - u * 3.5);
+    ctx.stroke();
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = Math.max(1, u * 0.6);
+    ctx.beginPath();
+    ctx.roundRect(cx - u * 3.6, cy - u * 3.6, u * 7.2, u * 6.6, u * 1.6);
+    ctx.fill();
+    ctx.stroke();
+    // 角
+    ctx.fillStyle = '#efe6d0';
+    for (const sgn of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + sgn * u * 2.2, cy - u * 3.4);
+      ctx.lineTo(cx + sgn * u * 3.4, cy - u * 5.6);
+      ctx.lineTo(cx + sgn * u * 1.2, cy - u * 3.6);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (shape === 'runner') {
+    ctx.beginPath();
+    ctx.moveTo(cx - face * u * 3.4, cy + u * 1.2);
+    for (let i = 0; i <= 6; i++) {
+      const a = Math.PI + (i / 6) * Math.PI;
+      const r = i % 2 ? u * 3.4 : u * 2.4;
+      ctx.lineTo(cx + Math.cos(a) * r, cy - u * 0.2 + Math.sin(a) * r);
+    }
+    ctx.lineTo(cx + face * u * 3.4, cy + u * 1.2);
+    ctx.lineTo(cx, cy + u * 2.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (shape === 'archer') {
+    // 弓
+    ctx.strokeStyle = '#c8a06a';
+    ctx.lineWidth = Math.max(1.2, u * 0.6);
+    ctx.beginPath();
+    ctx.arc(cx + face * u * 2.8, cy - u * 0.5, u * 3.2, -Math.PI / 2.2, Math.PI / 2.2, face < 0);
+    ctx.stroke();
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = Math.max(1, u * 0.6);
+    // フード（三角）＋胴
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 5);
+    ctx.lineTo(cx + u * 2.8, cy + u * 2.8);
+    ctx.lineTo(cx - u * 2.8, cy + u * 2.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // grunt: 丸い体＋角
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 3.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#efe6d0';
+    for (const sgn of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + sgn * u * 1.4, cy - u * 2.8);
+      ctx.lineTo(cx + sgn * u * 2.4, cy - u * 4.8);
+      ctx.lineTo(cx + sgn * u * 0.4, cy - u * 3.2);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  // 目（白目＋黒目、怒った眉）
+  const ey = shape === 'archer' ? cy - u * 1 : cy - u * 1.2;
+  for (const sgn of [-1, 1]) {
+    const ex = cx + sgn * u * 1.2 + face * u * 0.4;
+    ctx.fillStyle = '#fff6d6';
+    ctx.beginPath();
+    ctx.arc(ex, ey, u * 0.9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#111';
+    ctx.beginPath();
+    ctx.arc(ex + face * u * 0.3, ey + u * 0.1, u * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = Math.max(1, u * 0.45);
+    ctx.beginPath();
+    ctx.moveTo(ex - u * 0.9, ey - u * 1.0 - sgn * u * 0.3);
+    ctx.lineTo(ex + u * 0.9, ey - u * 1.0 + sgn * u * 0.3);
+    ctx.stroke();
+  }
+  // 口と牙
+  if (shape !== 'archer') {
+    ctx.fillStyle = '#2a0c0c';
+    ctx.fillRect(cx - u * 1.4, cy + u * 0.6, u * 2.8, u * 0.9);
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 1.1, cy + u * 0.6);
+    ctx.lineTo(cx - u * 0.7, cy + u * 1.4);
+    ctx.lineTo(cx - u * 0.3, cy + u * 0.6);
+    ctx.moveTo(cx + u * 0.3, cy + u * 0.6);
+    ctx.lineTo(cx + u * 0.7, cy + u * 1.4);
+    ctx.lineTo(cx + u * 1.1, cy + u * 0.6);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ───────────── 建物・設置物（左上 x,y・一辺 s） ─────────────
+
+/** 木の柵（バリケード）: 横板2枚と杭 */
+export function drawBarricade(ctx: CanvasRenderingContext2D, x: number, y: number, s: number): void {
+  ctx.fillStyle = '#8b5a2b';
+  ctx.strokeStyle = '#4a2c12';
+  for (const fx of [0.15, 0.5, 0.85]) {
+    ctx.fillRect(x + s * fx - s * 0.07, y + s * 0.12, s * 0.14, s * 0.8);
+    ctx.strokeRect(x + s * fx - s * 0.07, y + s * 0.12, s * 0.14, s * 0.8);
+  }
+  for (const fy of [0.3, 0.62]) {
+    ctx.fillStyle = '#a8713c';
+    ctx.fillRect(x + 1, y + s * fy, s - 2, s * 0.14);
+    ctx.strokeRect(x + 1, y + s * fy, s - 2, s * 0.14);
+  }
+}
+
+/** 砲台（タレット）: 石の台座と回る砲身 */
+export function drawTurret(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, aim = 0, active = true): void {
+  ctx.fillStyle = '#3d4a5a';
+  ctx.strokeStyle = '#a9c6e8';
+  ctx.beginPath();
+  ctx.roundRect(x + s * 0.12, y + s * 0.45, s * 0.76, s * 0.45, 3);
+  ctx.fill();
+  ctx.stroke();
+  const cx = x + s / 2;
+  const cy = y + s * 0.45;
+  ctx.strokeStyle = active ? '#4aa3e0' : '#2a4a66';
+  ctx.lineWidth = Math.max(2, s * 0.14);
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + Math.cos(aim) * s * 0.42, cy + Math.sin(aim) * s * 0.42);
+  ctx.stroke();
+  ctx.lineWidth = 1;
+  ctx.fillStyle = active ? '#4aa3e0' : '#2a4a66';
+  ctx.beginPath();
+  ctx.arc(cx, cy, s * 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#d8ecff';
+  ctx.stroke();
+}
+
+/** 拠点（家）: 三角屋根と扉 */
+export function drawHouse(ctx: CanvasRenderingContext2D, cx: number, bottom: number, s: number, roof = '#3498db'): void {
+  const w = s * 0.9;
+  const h = s * 0.55;
+  ctx.fillStyle = '#d9c7a3';
+  ctx.strokeStyle = '#3b3024';
+  ctx.fillRect(cx - w / 2, bottom - h, w, h);
+  ctx.strokeRect(cx - w / 2, bottom - h, w, h);
+  ctx.fillStyle = roof;
+  ctx.beginPath();
+  ctx.moveTo(cx - w * 0.62, bottom - h);
+  ctx.lineTo(cx, bottom - h - s * 0.4);
+  ctx.lineTo(cx + w * 0.62, bottom - h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#6b4219';
+  ctx.fillRect(cx - w * 0.12, bottom - h * 0.6, w * 0.24, h * 0.6);
+}
+
+/** 篝火: 薪と炎（熱 0〜1 で炎の大きさ） */
+export function drawCampfire(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, t = 0, power = 0.5): void {
+  ctx.strokeStyle = '#6b4219';
+  ctx.lineWidth = Math.max(2, s * 0.12);
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.4, cy + s * 0.3);
+  ctx.lineTo(cx + s * 0.4, cy + s * 0.12);
+  ctx.moveTo(cx + s * 0.4, cy + s * 0.3);
+  ctx.lineTo(cx - s * 0.4, cy + s * 0.12);
+  ctx.stroke();
+  ctx.lineWidth = 1;
+  const fl = (0.55 + 0.45 * power) * (1 + 0.08 * Math.sin(t * 0.9));
+  const layer = (col: string, k: number) => {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(cx - s * 0.3 * k, cy + s * 0.2);
+    ctx.quadraticCurveTo(cx - s * 0.35 * k, cy - s * 0.2 * fl * k, cx, cy - s * 0.65 * fl * k);
+    ctx.quadraticCurveTo(cx + s * 0.35 * k, cy - s * 0.2 * fl * k, cx + s * 0.3 * k, cy + s * 0.2);
+    ctx.closePath();
+    ctx.fill();
+  };
+  layer('#e8532b', 1);
+  layer('#ffa630', 0.72);
+  layer('#fff1a8', 0.42);
+}
+
+/** 支柱（坑道の柱）: 縦の木材と上下の梁 */
+export function drawProp(ctx: CanvasRenderingContext2D, x: number, top: number, s: number, h: number): void {
+  ctx.fillStyle = '#c88a3e';
+  ctx.strokeStyle = '#5a3612';
+  ctx.fillRect(x + s / 2 - s * 0.12, top, s * 0.24, h);
+  ctx.strokeRect(x + s / 2 - s * 0.12, top, s * 0.24, h);
+  ctx.fillStyle = '#8b5a2b';
+  ctx.fillRect(x + 2, top, s - 4, s * 0.16);
+  ctx.fillRect(x + 2, top + h - s * 0.16, s - 4, s * 0.16);
+}
+
+// ───────────── 凡例 ─────────────
+
+export interface LegendItem {
+  label: string;
+  draw: (ctx: CanvasRenderingContext2D, x: number, y: number, s: number) => void;
+}
+
+/** 凡例を1行で描く（左上 x,y、アイコン一辺 s）。返り値は使った幅 */
+export function drawLegend(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, items: LegendItem[], maxW = Infinity): number {
+  ctx.save();
+  ctx.font = `${Math.max(10, Math.round(s * 0.62))}px sans-serif`;
+  ctx.textBaseline = 'middle';
+  let cx = x;
+  let cy = y;
+  for (const it of items) {
+    const w = s + 4 + ctx.measureText(it.label).width + 10;
+    if (cx + w - x > maxW && cx > x) {
+      cx = x;
+      cy += s + 4;
+    }
+    it.draw(ctx, cx, cy, s);
+    ctx.fillStyle = '#cfd6e0';
+    ctx.fillText(it.label, cx + s + 4, cy + s / 2);
+    cx += w;
+  }
+  ctx.restore();
+  return cy + s - y;
+}
+
+// ───────────── 2026-12-08（051-building-moatkeep）: 掘って積める格子の部品 ─────────────
+
+/** 草地: 緑の地面に濃淡の草の房（掘れる・積める空き地） */
+export function tileGrass(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number): void {
+  ctx.fillStyle = (tx + ty) % 2 ? '#4f7a3a' : '#4a7436';
+  ctx.fillRect(x, y, s, s);
+  for (let i = 0; i < 5; i++) {
+    const px = x + 2 + hash01(tx, ty, i) * (s - 6);
+    const py = y + 4 + hash01(tx, ty, i + 11) * (s - 7);
+    ctx.strokeStyle = i % 2 ? '#6c9a4a' : '#3a5f2a';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(px, py + 3);
+    ctx.lineTo(px - 1.5, py - 1);
+    ctx.moveTo(px + 1, py + 3);
+    ctx.lineTo(px + 2.5, py - 1.5);
+    ctx.stroke();
+  }
+  ctx.lineWidth = 1;
+}
+
+/**
+ * 堀: 掘った溝。縁（隣が堀でない辺）に土の崖、底は暗い水と波紋。隣どうしの堀はつながって見える。
+ * open は [上,右,下,左] の「隣が堀でない」か。t は時刻ms（波紋）
+ */
+export function tileMoat(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, open: [boolean, boolean, boolean, boolean], t = 0): void {
+  ctx.fillStyle = '#2b3d4f';
+  ctx.fillRect(x, y, s, s);
+  // 水のゆらぎ
+  const ph = t / 700 + hash01(tx, ty, 3) * 6;
+  ctx.fillStyle = 'rgba(120,170,210,0.22)';
+  for (let i = 0; i < 2; i++) {
+    const wy = y + s * (0.35 + i * 0.3) + Math.sin(ph + i * 2) * 2;
+    ctx.fillRect(x + s * 0.15 + Math.cos(ph + i) * 3, wy, s * 0.5, 1.5);
+  }
+  // 崖（土の縁）
+  const e = Math.max(3, s * 0.2);
+  ctx.fillStyle = '#5a3d24';
+  if (open[0]) ctx.fillRect(x, y, s, e);
+  if (open[2]) ctx.fillRect(x, y + s - e * 0.6, s, e * 0.6);
+  if (open[3]) ctx.fillRect(x, y, e * 0.7, s);
+  if (open[1]) ctx.fillRect(x + s - e * 0.7, y, e * 0.7, s);
+  ctx.fillStyle = '#7a5434';
+  if (open[0]) ctx.fillRect(x, y, s, 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  if (open[0]) ctx.fillRect(x, y + e, s, 2);
+}
+
+/**
+ * 壁: lvl 1 土壁（土嚢を積んだ茶色の段と草の頭）、lvl 2 厚壁（石の積みと木の梁）。
+ * hp は 0〜1（減るほどひびが増え、2割を切ると欠ける）。手前（下側）に厚みを描いて立体に見せる
+ */
+export function drawWall(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, lvl: number, hp: number, tx: number, ty: number): void {
+  const top = y - s * 0.22;
+  const h = s * 1.22;
+  ctx.save();
+  if (lvl >= 2) {
+    ctx.fillStyle = '#6f7378';
+    ctx.fillRect(x + 1, top, s - 2, h);
+    ctx.strokeStyle = '#3c3f44';
+    ctx.lineWidth = 1;
+    const rows = 4;
+    for (let r = 0; r < rows; r++) {
+      const ry = top + (h / rows) * r;
+      ctx.strokeRect(x + 1.5, ry + 0.5, s - 3, h / rows);
+      const off = r % 2 ? s * 0.5 : s * 0.25;
+      ctx.beginPath();
+      ctx.moveTo(x + off, ry);
+      ctx.lineTo(x + off, ry + h / rows);
+      ctx.stroke();
+      ctx.fillStyle = r === 0 ? '#9aa0a6' : 'rgba(255,255,255,0.06)';
+      ctx.fillRect(x + 2, ry + 1, s - 4, 2);
+    }
+    ctx.fillStyle = '#7a4f28';
+    ctx.fillRect(x, top + h * 0.48, s, s * 0.12);
+    ctx.fillStyle = '#c8ccd0';
+    ctx.fillRect(x + 1, top, s - 2, 2);
+  } else {
+    ctx.fillStyle = '#7b5634';
+    ctx.fillRect(x + 1, top + 2, s - 2, h - 2);
+    // 土嚢の段
+    for (let r = 0; r < 3; r++) {
+      const ry = top + 4 + r * (h / 3.2);
+      for (let c = 0; c < 2; c++) {
+        const cx = x + 2 + c * (s / 2) + (r % 2 ? s * 0.12 : 0);
+        ctx.fillStyle = (r + c) % 2 ? '#957049' : '#8a6340';
+        ctx.beginPath();
+        ctx.roundRect(cx, ry, s * 0.46, h / 3.6, 4);
+        ctx.fill();
+        ctx.strokeStyle = '#4e331c';
+        ctx.stroke();
+      }
+    }
+    // 草の頭
+    ctx.fillStyle = '#5f8c42';
+    ctx.fillRect(x + 1, top, s - 2, 4);
+    ctx.fillStyle = '#7fae58';
+    ctx.fillRect(x + 1, top, s - 2, 1.5);
+  }
+  // 手前の影
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillRect(x + 1, y + s - 3, s - 2, 3);
+  // ひび
+  const dmg = 1 - Math.max(0, Math.min(1, hp));
+  if (dmg > 0.05) {
+    ctx.strokeStyle = 'rgba(20,12,6,0.85)';
+    ctx.lineWidth = 1.4;
+    const n = Math.ceil(dmg * 5);
+    for (let i = 0; i < n; i++) {
+      let px = x + s * (0.2 + hash01(tx, ty, i + 40) * 0.6);
+      let py = top + h * (0.1 + hash01(tx, ty, i + 50) * 0.4);
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      for (let k = 0; k < 3; k++) {
+        px += (hash01(tx, ty, i * 7 + k) - 0.5) * s * 0.35;
+        py += s * 0.14;
+        ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    if (hp < 0.2) {
+      ctx.fillStyle = '#2f2418';
+      ctx.beginPath();
+      ctx.moveTo(x + s * 0.55, top);
+      ctx.lineTo(x + s * 0.85, top);
+      ctx.lineTo(x + s * 0.72, top + h * 0.3);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+/** トゲ: 板に打った鉄のトゲ。水の中（堀）なら水面から突き出す。dur は残り 0〜1 */
+export function drawSpike(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, inWater: boolean, dur = 1, t = 0): void {
+  ctx.save();
+  if (!inWater) {
+    ctx.fillStyle = '#6b4a2a';
+    ctx.fillRect(x + s * 0.1, y + s * 0.55, s * 0.8, s * 0.3);
+    ctx.strokeStyle = '#3a2612';
+    ctx.strokeRect(x + s * 0.1, y + s * 0.55, s * 0.8, s * 0.3);
+  }
+  const n = dur > 0.5 ? 4 : dur > 0.2 ? 3 : 2;
+  for (let i = 0; i < n; i++) {
+    const bx = x + s * (0.18 + (i * 0.64) / Math.max(1, n - 1));
+    const base = y + s * (inWater ? 0.72 : 0.6);
+    const tip = base - s * (0.45 + (i % 2) * 0.1);
+    ctx.fillStyle = '#c9ced4';
+    ctx.strokeStyle = '#3a3f46';
+    ctx.beginPath();
+    ctx.moveTo(bx - s * 0.07, base);
+    ctx.lineTo(bx, tip);
+    ctx.lineTo(bx + s * 0.07, base);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    ctx.fillRect(bx - 0.5, tip + 2, 1, s * 0.12);
+  }
+  if (inWater) {
+    ctx.strokeStyle = 'rgba(190,220,240,0.5)';
+    ctx.beginPath();
+    ctx.ellipse(x + s / 2, y + s * 0.74, s * 0.38 + Math.sin(t / 300) * 1.5, s * 0.08, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** 樽（火薬）: 赤い樽に帯と導火線。armed は 0〜1（まわりの敵が起爆の数に近いほど導火線が燃えて光る） */
+export function drawBarrel(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, armed = 0, t = 0): void {
+  const cx = x + s / 2;
+  const w = s * 0.56;
+  const top = y + s * 0.18;
+  const h = s * 0.7;
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(cx, y + s * 0.9, w * 0.55, s * 0.08, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#b8402e';
+  ctx.strokeStyle = '#4a160e';
+  ctx.beginPath();
+  ctx.roundRect(cx - w / 2, top, w, h, 5);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#d8604a';
+  ctx.fillRect(cx - w / 2 + 3, top + 2, 3, h - 4);
+  ctx.fillStyle = '#3b3b3b';
+  ctx.fillRect(cx - w / 2, top + h * 0.22, w, 3);
+  ctx.fillRect(cx - w / 2, top + h * 0.7, w, 3);
+  // 危険の印
+  ctx.fillStyle = '#ffd84a';
+  ctx.beginPath();
+  ctx.moveTo(cx, top + h * 0.33);
+  ctx.lineTo(cx + 5, top + h * 0.6);
+  ctx.lineTo(cx - 5, top + h * 0.6);
+  ctx.closePath();
+  ctx.fill();
+  // 導火線
+  ctx.strokeStyle = '#d9c39a';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cx + 2, top);
+  ctx.quadraticCurveTo(cx + 7, top - 6, cx + 4, top - 10);
+  ctx.stroke();
+  if (armed > 0) {
+    const r = 2 + armed * 3 + Math.sin(t / 60) * 1;
+    ctx.fillStyle = `rgba(255,${200 - armed * 120},60,${0.5 + armed * 0.5})`;
+    ctx.beginPath();
+    ctx.arc(cx + 4, top - 10, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * 砦（拠点）: 2×2 マスの石の塔。上に弩（aim の向き）と旗。hp 0〜1 で旗の色と壁のひび。
+ * x,y は左上、s は1マス
+ */
+export function drawKeep(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, hp: number, t = 0, aim = -Math.PI / 2, recoil = 0): void {
+  const w = s * 2;
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(x + 4, y + w - 6, w - 4, 8);
+  // 台
+  ctx.fillStyle = '#8d8a80';
+  ctx.strokeStyle = '#3d3a34';
+  ctx.fillRect(x + 3, y + s * 0.5, w - 6, w - s * 0.5 - 2);
+  ctx.strokeRect(x + 3.5, y + s * 0.5 + 0.5, w - 7, w - s * 0.5 - 3);
+  for (let r = 0; r < 4; r++) {
+    const ry = y + s * 0.5 + r * (s * 0.36);
+    ctx.beginPath();
+    ctx.moveTo(x + 4, ry);
+    ctx.lineTo(x + w - 4, ry);
+    ctx.stroke();
+  }
+  // 胸壁
+  ctx.fillStyle = '#a7a397';
+  for (let i = 0; i < 5; i++) ctx.fillRect(x + 4 + i * (w - 8) / 4.6, y + s * 0.32, (w - 8) / 7, s * 0.2);
+  // 扉
+  ctx.fillStyle = '#5a3a1e';
+  ctx.beginPath();
+  ctx.roundRect(x + w / 2 - s * 0.28, y + w - s * 0.62, s * 0.56, s * 0.6, [8, 8, 0, 0]);
+  ctx.fill();
+  // 旗
+  const fx = x + w * 0.78;
+  ctx.strokeStyle = '#2a2a2a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(fx, y + s * 0.34);
+  ctx.lineTo(fx, y - s * 0.35);
+  ctx.stroke();
+  ctx.fillStyle = hp > 0.5 ? '#3a8fd8' : hp > 0.25 ? '#e0a030' : '#d83a3a';
+  const wav = Math.sin(t / 200) * 3;
+  ctx.beginPath();
+  ctx.moveTo(fx, y - s * 0.35);
+  ctx.lineTo(fx + s * 0.5, y - s * 0.25 + wav);
+  ctx.lineTo(fx, y - s * 0.1);
+  ctx.closePath();
+  ctx.fill();
+  // 弩（屋上の真ん中）
+  const ax = x + w * 0.42;
+  const ay = y + s * 0.42;
+  ctx.translate(ax, ay);
+  ctx.rotate(aim + Math.PI / 2);
+  ctx.translate(0, recoil * 3);
+  ctx.fillStyle = '#6b4626';
+  ctx.fillRect(-2.5, -s * 0.42, 5, s * 0.5);
+  ctx.strokeStyle = '#2f2010';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(0, -s * 0.12, s * 0.32, Math.PI * 1.15, Math.PI * 1.85);
+  ctx.stroke();
+  ctx.restore();
+  // ひび
+  if (hp < 0.7) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(30,20,10,0.8)';
+    ctx.lineWidth = 1.5;
+    const n = Math.ceil((1 - hp) * 6);
+    for (let i = 0; i < n; i++) {
+      let px = x + 8 + hash01(i, 3, 77) * (w - 16);
+      let py = y + s * 0.6 + hash01(i, 5, 77) * s * 0.6;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      for (let k = 0; k < 3; k++) {
+        px += (hash01(i, k, 78) - 0.5) * 10;
+        py += 6;
+        ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+/**
+ * 油壺（堀に浮かべる素焼きの壺と、まわりに広がる油の膜）。armed 0〜1 で油膜が濃く・口の火が大きくなる（051 v0.3.0）。
+ * 水の上に置く罠（堀の中で効く物）の絵として次のゲームも使える。
+ */
+export function drawOilPot(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, armed = 0, t = 0): void {
+  const cx = x + s / 2;
+  const cy = y + s * 0.58;
+  const bob = Math.sin(t / 420 + x * 0.1) * s * 0.03;
+  ctx.save();
+  // 油の膜（虹色の照り）
+  const film = ctx.createRadialGradient(cx, cy + s * 0.12, 1, cx, cy + s * 0.12, s * 0.48);
+  film.addColorStop(0, `rgba(60,40,20,${0.45 + armed * 0.35})`);
+  film.addColorStop(0.6, `rgba(120,70,160,${0.18 + armed * 0.2})`);
+  film.addColorStop(1, 'rgba(60,140,120,0)');
+  ctx.fillStyle = film;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + s * 0.12, s * 0.48, s * 0.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 壺（素焼き）
+  const py = cy + bob;
+  ctx.fillStyle = '#a8643a';
+  ctx.strokeStyle = '#3e1f10';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.1, py - s * 0.28);
+  ctx.quadraticCurveTo(cx - s * 0.32, py - s * 0.12, cx - s * 0.22, py + s * 0.1);
+  ctx.lineTo(cx + s * 0.22, py + s * 0.1);
+  ctx.quadraticCurveTo(cx + s * 0.32, py - s * 0.12, cx + s * 0.1, py - s * 0.28);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // 照りと黒い帯
+  ctx.fillStyle = 'rgba(255,210,160,0.45)';
+  ctx.fillRect(cx - s * 0.17, py - s * 0.14, s * 0.05, s * 0.16);
+  ctx.fillStyle = '#2b1a10';
+  ctx.fillRect(cx - s * 0.22, py - s * 0.04, s * 0.44, s * 0.05);
+  // 口（油が覗く）
+  ctx.fillStyle = '#1a120a';
+  ctx.beginPath();
+  ctx.ellipse(cx, py - s * 0.28, s * 0.1, s * 0.04, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 水面の線（壺の下は水の中）
+  ctx.strokeStyle = 'rgba(200,230,255,0.6)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + s * 0.1, s * 0.27, s * 0.05, 0, 0, Math.PI);
+  ctx.stroke();
+  // 口の火（溜まるほど大きく）
+  const r = s * (0.05 + armed * 0.1) + Math.sin(t / 70) * s * 0.015;
+  ctx.fillStyle = `rgba(255,${190 - armed * 90},60,${0.55 + armed * 0.45})`;
+  ctx.beginPath();
+  ctx.moveTo(cx - r, py - s * 0.3);
+  ctx.quadraticCurveTo(cx, py - s * 0.3 - r * 3.2, cx + r, py - s * 0.3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+// ───────────── 2026-12-09（052-combat-meltfield）: 野原で群れが溶けるランの部品 ─────────────
+
+/** コウモリ: 黒紫の体に羽ばたく2枚の翼と赤い目（flap は 0〜1 の羽ばたきの位相） */
+export function drawBat(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, flap = 0, flash = 0): void {
+  const u = size / 10;
+  const col = flash > 0 ? whiten('#4a2f5e', flash) : '#4a2f5e';
+  const wing = Math.sin(flap * Math.PI * 2);
+  ctx.save();
+  ctx.fillStyle = col;
+  ctx.strokeStyle = '#1a0f24';
+  ctx.lineWidth = Math.max(1, u * 0.5);
+  for (const sgn of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + sgn * u * 1.2, cy);
+    ctx.lineTo(cx + sgn * u * 5.2, cy - u * (1.5 + 2.2 * wing));
+    ctx.lineTo(cx + sgn * u * 4.2, cy + u * 0.6);
+    ctx.lineTo(cx + sgn * u * 3.2, cy - u * 0.1);
+    ctx.lineTo(cx + sgn * u * 2.4, cy + u * 1.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, u * 1.8, u * 2.1, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // 耳
+  ctx.beginPath();
+  ctx.moveTo(cx - u * 1.2, cy - u * 1.4);
+  ctx.lineTo(cx - u * 0.9, cy - u * 3);
+  ctx.lineTo(cx - u * 0.2, cy - u * 1.8);
+  ctx.moveTo(cx + u * 1.2, cy - u * 1.4);
+  ctx.lineTo(cx + u * 0.9, cy - u * 3);
+  ctx.lineTo(cx + u * 0.2, cy - u * 1.8);
+  ctx.fill();
+  ctx.fillStyle = '#ff4646';
+  ctx.fillRect(cx - u * 0.9, cy - u * 0.6, u * 0.6, u * 0.6);
+  ctx.fillRect(cx + u * 0.3, cy - u * 0.6, u * 0.6, u * 0.6);
+  ctx.restore();
+}
+
+/** 骨（骸骨の兵）: 白い頭蓋と肋骨、細い手足。bob は歩きの位相 */
+export function drawSkeleton(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, face = 1, bob = 0, flash = 0): void {
+  const u = size / 10;
+  const bone = flash > 0 ? '#ffffff' : '#e8e2cf';
+  const hop = bob > 0 ? -Math.abs(Math.sin(bob * Math.PI * 2)) * u * 0.7 : 0;
+  const st = bob > 0 ? Math.sin(bob * Math.PI * 2) : 0;
+  ctx.save();
+  ctx.translate(0, hop);
+  ctx.strokeStyle = bone;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(1.5, u * 0.8);
+  // 足と腕
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + u * 1.8);
+  ctx.lineTo(cx - u * 1.4 - st * u, cy + u * 4.6);
+  ctx.moveTo(cx, cy + u * 1.8);
+  ctx.lineTo(cx + u * 1.4 + st * u, cy + u * 4.6);
+  ctx.moveTo(cx - u * 1.8, cy - u * 0.6);
+  ctx.lineTo(cx - u * 2.8 + face * u, cy + u * 1.6);
+  ctx.moveTo(cx + u * 1.8, cy - u * 0.6);
+  ctx.lineTo(cx + u * 2.8 + face * u, cy + u * 1.6);
+  ctx.stroke();
+  // 背骨と肋
+  ctx.strokeStyle = '#4b4636';
+  ctx.lineWidth = Math.max(1, u * 0.4);
+  ctx.fillStyle = bone;
+  ctx.beginPath();
+  ctx.roundRect(cx - u * 1.9, cy - u * 1.2, u * 3.8, u * 3.2, u * 0.8);
+  ctx.fill();
+  ctx.stroke();
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 1.5, cy - u * 0.5 + i * u);
+    ctx.lineTo(cx + u * 1.5, cy - u * 0.5 + i * u);
+    ctx.stroke();
+  }
+  // 頭蓋
+  ctx.beginPath();
+  ctx.arc(cx + face * u * 0.3, cy - u * 3.1, u * 2.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#1b1b1b';
+  ctx.beginPath();
+  ctx.arc(cx + face * u * 0.3 - u * 0.8, cy - u * 3.3, u * 0.6, 0, Math.PI * 2);
+  ctx.arc(cx + face * u * 0.3 + u * 0.8, cy - u * 3.3, u * 0.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(cx + face * u * 0.3 - u * 0.7, cy - u * 2, u * 1.4, u * 0.35);
+  ctx.restore();
+}
+
+/** 経験の石: 値で色が変わる菱形（1＝青、2〜5＝緑、6以上＝赤）。t は時刻ms（きらめき） */
+export function drawGem(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, v: number, t = 0): void {
+  const col = v >= 6 ? '#ff5a6e' : v >= 2 ? '#47e08a' : '#4ab3ff';
+  const r = s * (v >= 6 ? 0.34 : v >= 2 ? 0.27 : 0.22);
+  const bob = Math.sin(t / 260 + cx * 0.1) * s * 0.05;
+  ctx.save();
+  ctx.translate(cx, cy + bob);
+  ctx.fillStyle = col;
+  ctx.strokeStyle = shade(col, -0.5);
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(0, -r);
+  ctx.lineTo(r * 0.7, 0);
+  ctx.lineTo(0, r);
+  ctx.lineTo(-r * 0.7, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 0.7);
+  ctx.lineTo(r * 0.3, -r * 0.1);
+  ctx.lineTo(0, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/** 宝箱: 金の縁の木箱と光（強敵が落とす。進化の鍵） */
+export function drawChest(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, t = 0): void {
+  const w = s * 0.8;
+  const h = s * 0.6;
+  ctx.save();
+  const glow = 0.5 + 0.5 * Math.sin(t / 200);
+  ctx.shadowColor = '#ffe066';
+  ctx.shadowBlur = 8 + glow * 10;
+  ctx.fillStyle = '#8a5a2b';
+  ctx.strokeStyle = '#3a2410';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(cx - w / 2, cy - h / 2, w, h, 3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#f2c94c';
+  ctx.fillRect(cx - w / 2, cy - h * 0.08, w, h * 0.16);
+  ctx.fillRect(cx - w * 0.1, cy - h / 2, w * 0.2, h);
+  ctx.fillStyle = '#fff3b0';
+  ctx.fillRect(cx - w * 0.06, cy - h * 0.06, w * 0.12, h * 0.12);
+  ctx.restore();
+}
+
+/** 武器のアイコン（HUD・選択肢）。id は whip/wand/knife/orbit/aura/pot。evo で金の縁 */
+export function drawWeaponIcon(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, id: string, evo = false): void {
+  ctx.save();
+  ctx.fillStyle = evo ? '#5a3d0a' : '#24303f';
+  ctx.strokeStyle = evo ? '#ffd84a' : '#8899aa';
+  ctx.lineWidth = evo ? 2 : 1;
+  ctx.beginPath();
+  ctx.roundRect(x, y, s, s, 4);
+  ctx.fill();
+  ctx.stroke();
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  const u = s / 10;
+  ctx.lineCap = 'round';
+  if (id === 'whip') {
+    ctx.strokeStyle = evo ? '#ff5a5a' : '#c98a4b';
+    ctx.lineWidth = u * 1.1;
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 3, cy + u * 3);
+    ctx.quadraticCurveTo(cx + u * 4, cy + u * 2, cx + u * 2, cy - u * 3);
+    ctx.stroke();
+  } else if (id === 'wand') {
+    ctx.strokeStyle = '#a77b4a';
+    ctx.lineWidth = u;
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 3, cy + u * 3);
+    ctx.lineTo(cx + u * 1.5, cy - u * 1.5);
+    ctx.stroke();
+    ctx.fillStyle = evo ? '#fff6a0' : '#8fd3ff';
+    ctx.beginPath();
+    ctx.arc(cx + u * 2, cy - u * 2, u * 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'knife') {
+    ctx.fillStyle = evo ? '#ffe9a0' : '#d8dee8';
+    for (const o of evo ? [-1.6, 0, 1.6] : [0]) {
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 3 + o * u, cy + u * 3);
+      ctx.lineTo(cx + u * 3 + o * u * 0.3, cy - u * 3);
+      ctx.lineTo(cx - u * 1.6 + o * u, cy + u * 3.4);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (id === 'orbit') {
+    ctx.fillStyle = evo ? '#ffd84a' : '#f4f0e0';
+    ctx.strokeStyle = '#7a6a3a';
+    for (let i = 0; i < (evo ? 3 : 2); i++) {
+      const a = (i / (evo ? 3 : 2)) * Math.PI * 2 + 0.4;
+      ctx.save();
+      ctx.translate(cx + Math.cos(a) * u * 2.4, cy + Math.sin(a) * u * 2.4);
+      ctx.rotate(a);
+      ctx.fillRect(-u * 1.2, -u * 1.6, u * 2.4, u * 3.2);
+      ctx.strokeRect(-u * 1.2, -u * 1.6, u * 2.4, u * 3.2);
+      ctx.restore();
+    }
+  } else if (id === 'aura') {
+    ctx.fillStyle = evo ? 'rgba(190,120,255,0.55)' : 'rgba(255,200,120,0.45)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#b08850';
+    ctx.fillRect(cx - u * 1.6, cy - u * 0.4, u * 3.2, u * 2.6);
+    ctx.fillStyle = '#ffdca0';
+    ctx.fillRect(cx - u * 0.4, cy - u * 2.4, u * 0.8, u * 2);
+  } else if (id === 'pot') {
+    ctx.fillStyle = evo ? '#ff3a6e' : '#ff8a2a';
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 2, cy - u * 3.5);
+    ctx.quadraticCurveTo(cx, cy - u * 6, cx + u * 2, cy - u * 3.5);
+    ctx.fill();
+    ctx.fillStyle = '#8a4a2a';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + u * 0.8, u * 3, u * 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#5a2a1a';
+    ctx.fillRect(cx - u * 1.4, cy - u * 3, u * 2.8, u * 1.4);
+  }
+  ctx.restore();
+}
+
+/** 受け身のアイコン（力の指輪・広がりの灯・速射の書・写しの鏡・磁石・心臓） */
+export function drawPassiveIcon(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, id: string): void {
+  ctx.save();
+  ctx.fillStyle = '#2a2638';
+  ctx.strokeStyle = '#8a80aa';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(x, y, s, s, 4);
+  ctx.fill();
+  ctx.stroke();
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  const u = s / 10;
+  if (id === 'might') {
+    ctx.strokeStyle = '#ffcf4a';
+    ctx.lineWidth = u * 1.2;
+    ctx.beginPath();
+    ctx.arc(cx, cy + u, u * 2.6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ff4a4a';
+    ctx.beginPath();
+    ctx.arc(cx, cy - u * 1.8, u * 1.3, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'area') {
+    ctx.fillStyle = '#ffe9a0';
+    ctx.beginPath();
+    ctx.arc(cx, cy, u * 1.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,233,160,0.7)';
+    ctx.lineWidth = u * 0.6;
+    for (const r of [2.8, 4]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, u * r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else if (id === 'haste') {
+    ctx.fillStyle = '#4a7adf';
+    ctx.fillRect(cx - u * 3, cy - u * 3.5, u * 6, u * 7);
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.moveTo(cx + u * 0.6, cy - u * 2.8);
+    ctx.lineTo(cx - u * 1.4, cy + u * 0.4);
+    ctx.lineTo(cx + u * 0.2, cy + u * 0.4);
+    ctx.lineTo(cx - u * 0.6, cy + u * 2.8);
+    ctx.lineTo(cx + u * 1.6, cy - u * 0.6);
+    ctx.lineTo(cx, cy - u * 0.6);
+    ctx.closePath();
+    ctx.fill();
+  } else if (id === 'amount') {
+    ctx.fillStyle = '#9fd8ff';
+    ctx.strokeStyle = '#3a6a8a';
+    ctx.fillRect(cx - u * 3.4, cy - u * 3, u * 4, u * 5);
+    ctx.strokeRect(cx - u * 3.4, cy - u * 3, u * 4, u * 5);
+    ctx.fillRect(cx - u * 0.6, cy - u * 1.6, u * 4, u * 5);
+    ctx.strokeRect(cx - u * 0.6, cy - u * 1.6, u * 4, u * 5);
+  } else if (id === 'magnet') {
+    ctx.strokeStyle = '#e04a4a';
+    ctx.lineWidth = u * 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy - u * 0.4, u * 2.4, Math.PI, 0);
+    ctx.lineTo(cx + u * 2.4, cy + u * 2.6);
+    ctx.moveTo(cx - u * 2.4, cy - u * 0.4);
+    ctx.lineTo(cx - u * 2.4, cy + u * 2.6);
+    ctx.stroke();
+    ctx.fillStyle = '#ddd';
+    ctx.fillRect(cx - u * 3.4, cy + u * 2.2, u * 2, u * 1.4);
+    ctx.fillRect(cx + u * 1.4, cy + u * 2.2, u * 2, u * 1.4);
+  } else if (id === 'heart') {
+    ctx.fillStyle = '#ff4a6a';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + u * 3.4);
+    ctx.bezierCurveTo(cx - u * 5, cy - u * 0.5, cx - u * 2.2, cy - u * 4.4, cx, cy - u * 1.6);
+    ctx.bezierCurveTo(cx + u * 2.2, cy - u * 4.4, cx + u * 5, cy - u * 0.5, cx, cy + u * 3.4);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ───────────── 2026-12-10（053-mining-lastlift）: 横から見た地下・機械をつなぐ部品 ─────────────
+
+/** 横から見た坑道: 暗い土の奥壁に梁と、上下がつながっていれば梯子 */
+export function tileTunnel(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, ladder: boolean, beam: boolean): void {
+  ctx.fillStyle = (tx + ty) % 2 ? '#2a1f18' : '#2d2119';
+  ctx.fillRect(x, y, s, s);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  for (let i = 0; i < 3; i++) {
+    const px = x + s * hash01(tx, ty, i + 70);
+    const py = y + s * hash01(tx, ty, i + 80);
+    ctx.fillRect(px, py, 3, 2);
+  }
+  if (beam) {
+    // 天井の梁と柱（坑道らしさ）
+    ctx.fillStyle = '#6b4a2b';
+    ctx.fillRect(x, y, s, s * 0.09);
+    ctx.fillStyle = '#4e3520';
+    ctx.fillRect(x + 1, y, s * 0.08, s);
+  }
+  if (ladder) {
+    ctx.strokeStyle = '#a77a45';
+    ctx.lineWidth = Math.max(2, s * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.3, y);
+    ctx.lineTo(x + s * 0.3, y + s);
+    ctx.moveTo(x + s * 0.7, y);
+    ctx.lineTo(x + s * 0.7, y + s);
+    for (let k = 0; k < 3; k++) {
+      const yy = y + s * (0.18 + k * 0.32);
+      ctx.moveTo(x + s * 0.3, yy);
+      ctx.lineTo(x + s * 0.7, yy);
+    }
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  }
+}
+
+/** 縦坑: 両側のレールと巻き上げの綱（上に巻き上げ機の櫓） */
+export function tileShaft(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, ty: number): void {
+  ctx.fillStyle = '#17120f';
+  ctx.fillRect(x, y, s, s);
+  ctx.fillStyle = '#5a4a3a';
+  ctx.fillRect(x + 2, y, s * 0.1, s);
+  ctx.fillRect(x + s * 0.9 - 2, y, s * 0.1, s);
+  ctx.fillStyle = '#3c3128';
+  if (ty % 2 === 0) ctx.fillRect(x, y + s * 0.45, s, s * 0.08);
+  ctx.strokeStyle = 'rgba(200,190,170,0.6)';
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.5, y);
+  ctx.lineTo(x + s * 0.5, y + s);
+  ctx.stroke();
+}
+
+/** 鉱石のかけら（ベルト・背負い袋・飛ぶ粒）。gem は段の色 */
+export function drawOreChunk(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, gem: string): void {
+  ctx.fillStyle = '#4a4a4a';
+  ctx.beginPath();
+  ctx.moveTo(cx - r, cy + r * 0.3);
+  ctx.lineTo(cx - r * 0.4, cy - r * 0.8);
+  ctx.lineTo(cx + r * 0.7, cy - r * 0.6);
+  ctx.lineTo(cx + r, cy + r * 0.4);
+  ctx.lineTo(cx + r * 0.2, cy + r * 0.9);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#1a1a1a';
+  ctx.stroke();
+  ctx.fillStyle = gem;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - r * 0.55);
+  ctx.lineTo(cx + r * 0.45, cy);
+  ctx.lineTo(cx, cy + r * 0.5);
+  ctx.lineTo(cx - r * 0.45, cy);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  ctx.fillRect(cx - r * 0.2, cy - r * 0.35, Math.max(1, r * 0.2), Math.max(1, r * 0.2));
+}
+
+/**
+ * ベルト: 黒いゴムの帯に流れる向きの山形（t で流れる）。dir 0上 1右 2下 3左。jam（0〜1）で赤く脈打つ
+ */
+export function drawBelt(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, dir: number, t = 0, jam = 0): void {
+  ctx.save();
+  ctx.translate(x + s / 2, y + s / 2);
+  ctx.rotate((dir - 1) * (Math.PI / 2));
+  const w = s * 0.62;
+  ctx.fillStyle = '#3b3b40';
+  ctx.fillRect(-s / 2, -w / 2, s, w);
+  ctx.fillStyle = '#8a8f99';
+  ctx.fillRect(-s / 2, -w / 2 - 2, s, 3);
+  ctx.fillRect(-s / 2, w / 2 - 1, s, 3);
+  ctx.strokeStyle = jam > 0 ? `rgba(255,${120 - jam * 80},90,0.95)` : '#f2c14e';
+  ctx.lineWidth = 2;
+  const ph = ((t % 1) + 1) % 1;
+  for (let k = -1; k < 2; k++) {
+    const cx = (k + ph) * (s / 2);
+    if (cx < -s / 2 + 2 || cx > s / 2 - 2) continue;
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.18, -w * 0.28);
+    ctx.lineTo(cx + w * 0.1, 0);
+    ctx.lineTo(cx - w * 0.18, w * 0.28);
+    ctx.stroke();
+  }
+  if (jam > 0) {
+    ctx.fillStyle = `rgba(255,60,40,${0.25 * jam})`;
+    ctx.fillRect(-s / 2, -w / 2, s, w);
+  }
+  ctx.restore();
+}
+
+/**
+ * ドリル: 黄色い箱にエンジンの煙突、狙った鉱石の方へ回る刃。spin（ms）で刃が回る、busy=false で灰色の止まった姿。
+ * aim はラジアン（刃の向き）。buf（0〜1）は溜まりの帯
+ */
+export function drawDrill(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, aim: number, spin: number, busy: boolean, buf = 0): void {
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  ctx.save();
+  // 刃（腕の先の円錐）
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(aim);
+  ctx.fillStyle = '#6d6d6d';
+  ctx.fillRect(0, -s * 0.07, s * 0.42, s * 0.14);
+  const bx = s * 0.42;
+  ctx.fillStyle = busy ? '#cfd6de' : '#8a8f96';
+  ctx.beginPath();
+  ctx.moveTo(bx, -s * 0.16);
+  ctx.lineTo(bx + s * 0.3, 0);
+  ctx.lineTo(bx, s * 0.16);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#333';
+  ctx.stroke();
+  if (busy) {
+    ctx.strokeStyle = '#555';
+    const k = (spin / 60) % 1;
+    for (let i = 0; i < 3; i++) {
+      const xx = bx + ((i / 3 + k) % 1) * s * 0.28;
+      const hh = s * 0.16 * (1 - (xx - bx) / (s * 0.3));
+      ctx.beginPath();
+      ctx.moveTo(xx, -hh);
+      ctx.lineTo(xx + s * 0.04, hh);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+  // 本体
+  const shake = busy ? Math.sin(spin / 25) * 0.8 : 0;
+  ctx.fillStyle = busy ? '#f0b429' : '#9c8a5a';
+  ctx.strokeStyle = '#3a2a08';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(x + s * 0.16 + shake, y + s * 0.28, s * 0.68, s * 0.56, 4);
+  ctx.fill();
+  ctx.stroke();
+  // 黒黄の縞
+  ctx.fillStyle = '#2b2b2b';
+  for (let i = 0; i < 3; i++) ctx.fillRect(x + s * (0.22 + i * 0.2) + shake, y + s * 0.72, s * 0.08, s * 0.1);
+  // 煙突
+  ctx.fillStyle = '#555';
+  ctx.fillRect(x + s * 0.62 + shake, y + s * 0.1, s * 0.12, s * 0.2);
+  // 窓（ランプ）
+  ctx.fillStyle = busy ? '#fff2a8' : '#555';
+  ctx.beginPath();
+  ctx.arc(cx + shake, y + s * 0.5, s * 0.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // 溜まりの帯
+  if (buf > 0) {
+    ctx.fillStyle = '#111';
+    ctx.fillRect(x + s * 0.16, y + s * 0.9, s * 0.68, s * 0.08);
+    ctx.fillStyle = buf >= 1 ? '#ff5a4a' : '#7fe07f';
+    ctx.fillRect(x + s * 0.16, y + s * 0.9, s * 0.68 * Math.min(1, buf), s * 0.08);
+  }
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
+
+/** 地上の巻き上げ機の櫓: 鉄骨の三角と回る滑車。spin（ラジアン）、lv で旗の数 */
+export function drawHeadframe(ctx: CanvasRenderingContext2D, cx: number, ground: number, s: number, spin: number, lv: number): void {
+  ctx.save();
+  const h = s * 2.6;
+  ctx.strokeStyle = '#6f7b88';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.7, ground);
+  ctx.lineTo(cx, ground - h);
+  ctx.lineTo(cx + s * 0.7, ground);
+  ctx.moveTo(cx - s * 0.45, ground - h * 0.35);
+  ctx.lineTo(cx + s * 0.45, ground - h * 0.35);
+  ctx.moveTo(cx - s * 0.25, ground - h * 0.65);
+  ctx.lineTo(cx + s * 0.25, ground - h * 0.65);
+  ctx.moveTo(cx + s * 0.7, ground);
+  ctx.lineTo(cx + s * 1.3, ground - h * 0.5);
+  ctx.lineTo(cx, ground - h);
+  ctx.stroke();
+  // 滑車
+  const wy = ground - h;
+  ctx.fillStyle = '#2b2f36';
+  ctx.beginPath();
+  ctx.arc(cx, wy, s * 0.32, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#c9d2dc';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  for (let i = 0; i < 3; i++) {
+    const a = spin + (i * Math.PI * 2) / 3;
+    ctx.beginPath();
+    ctx.moveTo(cx, wy);
+    ctx.lineTo(cx + Math.cos(a) * s * 0.3, wy + Math.sin(a) * s * 0.3);
+    ctx.stroke();
+  }
+  // 段の旗
+  for (let i = 0; i < lv; i++) {
+    ctx.fillStyle = ['#7fd6ff', '#8cff9a', '#ffd84a', '#ff8a5a'][i] ?? '#fff';
+    ctx.fillRect(cx + s * 0.75 + i * s * 0.22, ground - h * 0.45 - s * 0.1, s * 0.16, s * 0.28);
+  }
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
+
+/** 巻き上げの籠: 鉄の枠に鉱石の山（load 0〜1） */
+export function drawLiftCage(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, load: number, gem = '#ffb347'): void {
+  ctx.save();
+  ctx.fillStyle = '#4b5563';
+  ctx.fillRect(x + s * 0.12, y + s * 0.2, s * 0.76, s * 0.66);
+  ctx.strokeStyle = '#c0c8d2';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x + s * 0.12, y + s * 0.2, s * 0.76, s * 0.66);
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.5, y);
+  ctx.lineTo(x + s * 0.5, y + s * 0.2);
+  ctx.stroke();
+  const n = Math.round(load * 4);
+  for (let i = 0; i < n; i++) drawOreChunk(ctx, x + s * (0.28 + (i % 2) * 0.44), y + s * (0.68 - Math.floor(i / 2) * 0.22), s * 0.12, gem);
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
+
+/** 背負い袋（HUD・頭の上）: 麻の袋に数 */
+export function drawSack(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, fill: number): void {
+  ctx.save();
+  ctx.fillStyle = fill >= 1 ? '#d9824b' : '#c9a66b';
+  ctx.strokeStyle = '#4a3416';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.18, cy - s * 0.4);
+  ctx.quadraticCurveTo(cx - s * 0.5, cy + s * 0.1, cx - s * 0.35, cy + s * 0.42);
+  ctx.lineTo(cx + s * 0.35, cy + s * 0.42);
+  ctx.quadraticCurveTo(cx + s * 0.5, cy + s * 0.1, cx + s * 0.18, cy - s * 0.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#4a3416';
+  ctx.fillRect(cx - s * 0.2, cy - s * 0.42, s * 0.4, s * 0.08);
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
