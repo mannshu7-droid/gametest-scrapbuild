@@ -537,6 +537,8 @@ export interface QueuedBanner {
   key: string;
   n: number;
   t0: number;
+  /** 列に入った時刻（ms、古い帯を捨てる時に見る） */
+  at?: number;
 }
 
 /**
@@ -546,7 +548,8 @@ export interface QueuedBanner {
 export class BannerQueue {
   cur: QueuedBanner | null = null;
   private wait: QueuedBanner[] = [];
-  push(text: string, color: string, key = text, now = 0): void {
+  /** at: 古さを測る時計（省略で now。早送りする画面はゲームの時刻 tick×100 を渡す） */
+  push(text: string, color: string, key = text, now = 0, at = now): void {
     if (this.cur && this.cur.key === key && key !== text) {
       this.cur.n++;
       this.cur.text = text;
@@ -557,13 +560,22 @@ export class BannerQueue {
     if (w) {
       w.n++;
       w.text = text;
+      w.at = at;
       return;
     }
-    this.wait.push({ text, color, key, n: 1, t0: 0 });
+    this.wait.push({ text, color, key, n: 1, t0: 0, at });
     if (this.wait.length > 6) this.wait.shift();
   }
-  /** 今出す帯と、出てからの割合（0〜1）。dur は1本の長さ（ms） */
-  get(now: number, dur = 2200): { b: QueuedBanner; k: number } | null {
+  /**
+   * 今出す帯と、出てからの割合（0〜1）。dur は1本の長さ（ms）。
+   * maxAge（ms、2026-12-11）: 列で待つ間にこれより古くなった帯は捨てる（×16 の早送りで1分前の帯が出続けない）。
+   * 一番新しい1本と key が 'end' の帯は捨てない
+   */
+  get(now: number, dur = 2200, maxAge = 0, atNow = now): { b: QueuedBanner; k: number } | null {
+    if (maxAge > 0 && this.wait.length > 1) {
+      const last = this.wait[this.wait.length - 1];
+      this.wait = this.wait.filter((b) => b === last || b.key === 'end' || atNow - (b.at ?? atNow) <= maxAge);
+    }
     const d = this.wait.length > 2 ? dur * 0.55 : dur;
     if (this.cur && now - this.cur.t0 >= d) this.cur = null;
     if (!this.cur && this.wait.length) {

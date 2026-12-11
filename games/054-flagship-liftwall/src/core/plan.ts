@@ -30,6 +30,8 @@ export interface PlanCfg {
   prep: number;
   /** 次の波の守りの分のお金を地下で使わずに取っておく */
   reserve: boolean;
+  /** v2: 取り置きを始めるのは波の何 tick 前から（省略で常に＝v1） */
+  reserveFrom?: number;
   /** 3択の好み（武器・受け身の順） */
   wpri: string[];
   ppri: string[];
@@ -39,11 +41,12 @@ const W1 = ['whip', 'wand', 'pot', 'aura'];
 const P1 = ['might', 'mason', 'oil', 'miner'];
 export const STRATEGIES: PlanCfg[] = [
   { name: 'p01', plan: '工場長: 深くて多い鉱脈から・巻き上げ機を先に・大きい鉱脈にドリル2台。守りは西の堀＋油壺と東の壁だが波の15秒前まで掘る。3択は壺と油職人（火炎壺）狙い', useDrills: true, useBelts: true, lift: 'early', order: 'rich', double: true, spread: true, beltUp: 'bottleneck', blade: 'early', defense: 'corridor', prep: 150, reserve: false, wpri: ['pot', 'whip', 'aura', 'wand'], ppri: ['oil', 'might', 'miner', 'mason'] },
-  { name: 'p02', plan: '「次の1つ」に従う: 近い鉱脈から1台ずつ・波の30秒前に地上へ戻って西に堀＋油壺、東に壁（敵が西へ来るまで）。次の波の守りの分は取っておく', useDrills: true, useBelts: true, lift: 'bottleneck', double: false, spread: true, beltUp: 'bottleneck', blade: 'idle', order: 'near', defense: 'corridor', prep: 300, reserve: true, wpri: W1, ppri: P1 },
-  { name: 'p02rich', plan: 'p02 と同じ守りで、深くて多い鉱脈から掘る（掘る順番の企画の対照）', useDrills: true, useBelts: true, lift: 'bottleneck', double: false, spread: true, beltUp: 'bottleneck', blade: 'idle', order: 'rich', defense: 'corridor', prep: 300, reserve: true, wpri: W1, ppri: P1 },
-  { name: 'walls', plan: '壁だけ説: p02 の採掘＋両側に壁を積むだけ（堀・油壺なし）', useDrills: true, useBelts: true, lift: 'bottleneck', double: false, spread: true, beltUp: 'bottleneck', blade: 'idle', order: 'near', defense: 'walls', prep: 300, reserve: true, wpri: W1, ppri: P1 },
-  { name: 'moat', plan: '堀だけ説: p02 の採掘＋両側に堀と油壺（壁なし）', useDrills: true, useBelts: true, lift: 'bottleneck', double: false, spread: true, beltUp: 'bottleneck', blade: 'idle', order: 'near', defense: 'moat', prep: 300, reserve: true, wpri: W1, ppri: P1 },
-  { name: 'nodef', plan: '守らない: p02 の採掘＋自分の武器だけで戦う（守りの値打ちの対照）', useDrills: true, useBelts: true, lift: 'bottleneck', double: false, spread: true, beltUp: 'bottleneck', blade: 'idle', order: 'near', defense: 'none', prep: 300, reserve: false, wpri: W1, ppri: P1 },
+  { name: 'p02', plan: '「次の1つ」に従う（v2）: 値打ち÷距離の大きい鉱脈から1台ずつ・波の30秒前に地上へ戻って西に堀＋油壺、東に壁（敵が西へ来るまで）。次の波の守りの分は取っておく', useDrills: true, useBelts: true, lift: 'bottleneck', double: false, spread: true, beltUp: 'bottleneck', blade: 'idle', order: 'rich', defense: 'corridor', prep: 300, reserve: true, wpri: W1, ppri: P1 },
+  { name: 'p02win', plan: 'p02 で、守りの分の取り置きを波の60秒前からに縮める（取り置きの窓の対照）', useDrills: true, useBelts: true, lift: 'bottleneck', double: false, spread: true, beltUp: 'bottleneck', blade: 'idle', order: 'rich', defense: 'corridor', prep: 300, reserve: true, reserveFrom: 600, wpri: W1, ppri: P1 },
+  { name: 'near', plan: 'v1 の p02（近い鉱脈から・守りの分はいつも取っておく）＝掘る順番の対照', useDrills: true, useBelts: true, lift: 'bottleneck', double: false, spread: true, beltUp: 'bottleneck', blade: 'idle', order: 'near', defense: 'corridor', prep: 300, reserve: true, wpri: W1, ppri: P1 },
+  { name: 'walls', plan: '壁だけ説: p02 の採掘＋両側に壁を積むだけ（堀・油壺なし）', useDrills: true, useBelts: true, lift: 'bottleneck', double: false, spread: true, beltUp: 'bottleneck', blade: 'idle', order: 'rich', defense: 'walls', prep: 300, reserve: true, wpri: W1, ppri: P1 },
+  { name: 'moat', plan: '堀だけ説: p02 の採掘＋両側に堀と油壺（壁なし）', useDrills: true, useBelts: true, lift: 'bottleneck', double: false, spread: true, beltUp: 'bottleneck', blade: 'idle', order: 'rich', defense: 'moat', prep: 300, reserve: true, wpri: W1, ppri: P1 },
+  { name: 'nodef', plan: '守らない: p02 の採掘＋自分の武器だけで戦う（守りの値打ちの対照）', useDrills: true, useBelts: true, lift: 'bottleneck', double: false, spread: true, beltUp: 'bottleneck', blade: 'idle', order: 'rich', defense: 'none', prep: 300, reserve: false, wpri: W1, ppri: P1 },
   { name: 'hand', plan: '手だけ: 機械を置かず手で掘って運ぶ。守りは p02 と同じ（自動化の値打ちの対照）', useDrills: false, useBelts: false, lift: 'never', order: 'near', double: false, defense: 'corridor', prep: 300, reserve: true, wpri: W1, ppri: P1 },
   { name: 'random', plan: 'でたらめに歩き・置き・敷く（対照）', useDrills: true, useBelts: true, lift: 'bottleneck', order: 'near', double: false, random: true, defense: 'none', prep: 300, reserve: false, wpri: W1, ppri: P1 },
 ];
@@ -465,7 +468,8 @@ export class Planner {
     }
     // 守りの分のお金を取っておく（地下で使わない）
     // 最初のドリルまでは取っておかない（最初の機械を早く）
-    const keep = this.cfg.reserve && s.metrics.drillsPlaced > 0 ? this.reserveFor(s) : 0;
+    const inWindow = this.cfg.reserveFrom === undefined || (nw >= 0 && nw <= this.cfg.reserveFrom);
+    const keep = this.cfg.reserve && inWindow && s.metrics.drillsPlaced > 0 ? this.reserveFor(s) : 0;
     if (keep > 0) {
       const view = { ...s, money: Math.max(0, s.money - keep) } as GameState;
       const a = this.decideMine(view);
