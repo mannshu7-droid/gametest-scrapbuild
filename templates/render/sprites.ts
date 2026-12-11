@@ -1275,6 +1275,48 @@ export function drawPassiveIcon(ctx: CanvasRenderingContext2D, x: number, y: num
     ctx.fillStyle = '#ddd';
     ctx.fillRect(cx - u * 3.4, cy + u * 2.2, u * 2, u * 1.4);
     ctx.fillRect(cx + u * 1.4, cy + u * 2.2, u * 2, u * 1.4);
+  } else if (id === 'mason') {
+    // 石工: レンガ積みとこて
+    ctx.fillStyle = '#b5653a';
+    for (let r = 0; r < 3; r++)
+      for (let c = 0; c < 2; c++) ctx.fillRect(cx - u * 3.4 + c * u * 3.4 + (r % 2) * u * 1.2, cy - u * 2.2 + r * u * 1.8, u * 3, u * 1.4);
+    ctx.fillStyle = '#ccd';
+    ctx.beginPath();
+    ctx.moveTo(cx + u * 1.5, cy - u * 3.8);
+    ctx.lineTo(cx + u * 4, cy - u * 2.4);
+    ctx.lineTo(cx + u * 2.2, cy - u * 1.6);
+    ctx.fill();
+  } else if (id === 'miner') {
+    // 鉱夫: つるはしと金のかけら
+    ctx.strokeStyle = '#a07040';
+    ctx.lineWidth = u;
+    ctx.beginPath();
+    ctx.moveTo(cx - u * 3, cy + u * 3.2);
+    ctx.lineTo(cx + u * 1.6, cy - u * 1.4);
+    ctx.stroke();
+    ctx.strokeStyle = '#c8d0d8';
+    ctx.lineWidth = u * 1.1;
+    ctx.beginPath();
+    ctx.arc(cx + u * 1.6, cy - u * 1.4, u * 3, Math.PI * 0.95, Math.PI * 1.75);
+    ctx.stroke();
+    ctx.fillStyle = '#ffd23a';
+    ctx.beginPath();
+    ctx.arc(cx + u * 2.6, cy + u * 2.4, u * 1.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === 'oil') {
+    // 油職人: 油のしずくと火
+    ctx.fillStyle = '#3a2a1a';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 3.6);
+    ctx.quadraticCurveTo(cx + u * 3, cy + u * 0.6, cx, cy + u * 3.2);
+    ctx.quadraticCurveTo(cx - u * 3, cy + u * 0.6, cx, cy - u * 3.6);
+    ctx.fill();
+    ctx.fillStyle = '#ff9a2a';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - u * 0.4);
+    ctx.quadraticCurveTo(cx + u * 1.6, cy + u * 1.4, cx, cy + u * 2.4);
+    ctx.quadraticCurveTo(cx - u * 1.6, cy + u * 1.4, cx, cy - u * 0.4);
+    ctx.fill();
   } else if (id === 'heart') {
     ctx.fillStyle = '#ff4a6a';
     ctx.beginPath();
@@ -1544,4 +1586,140 @@ export function drawSack(ctx: CanvasRenderingContext2D, cx: number, cy: number, 
   ctx.fillRect(cx - s * 0.2, cy - s * 0.42, s * 0.4, s * 0.08);
   ctx.restore();
   ctx.lineWidth = 1;
+}
+
+// ───────────── 2026-12-11（054-flagship-liftwall）: 横から見た地上の守り ─────────────
+
+/**
+ * 横から見た壁（地上の1マス）。lvl 1 木の柵・2 石積み・3 鉄で補強。hp は 0〜1（減るほどひびと欠け、2割を切ると傾く）。
+ * 自分は通れる門の絵（真ん中に細い戸）を描いて「自分だけ通れる」を見せる
+ */
+export function drawPalisade(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, lvl: number, hp: number, tx: number, t = 0): void {
+  ctx.save();
+  const lean = hp < 0.2 ? Math.sin(t / 90 + tx) * 0.04 : 0;
+  ctx.translate(x + s / 2, y + s);
+  ctx.rotate(lean);
+  ctx.translate(-s / 2, -s);
+  const top = -s * 0.35;
+  const h = s * 1.35;
+  if (lvl <= 1) {
+    for (let k = 0; k < 4; k++) {
+      const px = k * (s / 4) + 1;
+      const pw = s / 4 - 2;
+      ctx.fillStyle = k % 2 ? '#8a5a2b' : '#9c6a35';
+      ctx.fillRect(px, top + 4, pw, h - 4);
+      ctx.beginPath();
+      ctx.moveTo(px, top + 4);
+      ctx.lineTo(px + pw / 2, top - 2);
+      ctx.lineTo(px + pw, top + 4);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#5a3a1a';
+    ctx.fillRect(0, top + h * 0.3, s, 3);
+    ctx.fillRect(0, top + h * 0.72, s, 3);
+  } else {
+    const base = lvl === 2 ? '#8c8c8c' : '#6f7784';
+    ctx.fillStyle = shade(base, -0.25);
+    ctx.fillRect(0, top, s, h);
+    for (let r = 0; r < 4; r++)
+      for (let c = 0; c < 3; c++) {
+        const bx = c * (s / 3) + (r % 2 ? s / 6 : 0) - (r % 2 ? s / 3 : 0);
+        ctx.fillStyle = shade(base, (hash01(tx * 3 + c, r, 7) - 0.5) * 0.3);
+        ctx.fillRect(Math.max(0, bx + 1), top + r * (h / 4) + 1, Math.min(s / 3 - 2, s - Math.max(0, bx + 1)), h / 4 - 2);
+      }
+    // 胸壁
+    ctx.fillStyle = shade(base, 0.1);
+    for (let c = 0; c < 3; c++) ctx.fillRect(c * (s / 3) + 2, top - 6, s / 3 - 6, 7);
+    if (lvl >= 3) {
+      ctx.fillStyle = '#3a404a';
+      ctx.fillRect(0, top + h * 0.25, s, 4);
+      ctx.fillRect(0, top + h * 0.65, s, 4);
+      ctx.fillStyle = '#c8d0d8';
+      for (let c = 0; c < 4; c++) ctx.fillRect(c * (s / 4) + 3, top + h * 0.25 + 1, 2, 2);
+    }
+  }
+  // 自分だけ通れる戸
+  ctx.fillStyle = 'rgba(30,20,10,0.75)';
+  ctx.fillRect(s * 0.38, top + h * 0.45, s * 0.24, h * 0.55);
+  // ひび
+  if (hp < 0.75) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    const n = hp < 0.25 ? 4 : hp < 0.5 ? 3 : 2;
+    for (let k = 0; k < n; k++) {
+      const sx = hash01(tx, k, 3) * s;
+      ctx.moveTo(sx, top + hash01(tx, k, 4) * h * 0.4);
+      ctx.lineTo(sx + (hash01(tx, k, 5) - 0.5) * s * 0.5, top + h * (0.4 + hash01(tx, k, 6) * 0.5));
+    }
+    ctx.stroke();
+  }
+  // HP の帯
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(2, top - 12, s - 4, 4);
+  ctx.fillStyle = hp > 0.5 ? '#8cff9a' : hp > 0.25 ? '#ffd84a' : '#ff5a4a';
+  ctx.fillRect(2, top - 12, (s - 4) * Math.max(0, Math.min(1, hp)), 4);
+  ctx.restore();
+}
+
+/**
+ * 横から見た拠点（巻き上げ機の櫓の足元の砦）。幅 3 マス、hp は 0〜1（減ると煙と火）。
+ * 櫓（drawHeadframe）はこの上に重ねて描く
+ */
+export function drawCoreFort(ctx: CanvasRenderingContext2D, cx: number, ground: number, s: number, hp: number, t = 0, hurt = 0): void {
+  ctx.save();
+  const w = s * 3;
+  const h = s * 1.3;
+  const x = cx - w / 2;
+  const y = ground - h;
+  ctx.fillStyle = '#5a4634';
+  ctx.fillRect(x, y, w, h);
+  for (let r = 0; r < 3; r++)
+    for (let c = 0; c < 7; c++) {
+      ctx.fillStyle = shade('#7a6248', (hash01(c, r, 11) - 0.5) * 0.3);
+      ctx.fillRect(x + c * (w / 7) + (r % 2 ? 4 : 0) + 1, y + r * (h / 3) + 1, w / 7 - 3, h / 3 - 2);
+    }
+  // 屋根の胸壁と旗
+  ctx.fillStyle = '#8a7258';
+  for (let c = 0; c < 6; c++) ctx.fillRect(x + c * (w / 6) + 2, y - 7, w / 6 - 6, 8);
+  ctx.strokeStyle = '#3a2a1a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x + 8, y - 7);
+  ctx.lineTo(x + 8, y - s * 1.1);
+  ctx.stroke();
+  ctx.fillStyle = hp > 0.3 ? '#e0453a' : '#777';
+  ctx.beginPath();
+  const wv = Math.sin(t / 200) * 3;
+  ctx.moveTo(x + 9, y - s * 1.1);
+  ctx.lineTo(x + 26, y - s * 0.98 + wv);
+  ctx.lineTo(x + 9, y - s * 0.82);
+  ctx.fill();
+  // 門
+  ctx.fillStyle = '#2a1a0e';
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.35, ground);
+  ctx.lineTo(cx - s * 0.35, ground - s * 0.55);
+  ctx.arc(cx, ground - s * 0.55, s * 0.35, Math.PI, 0);
+  ctx.lineTo(cx + s * 0.35, ground);
+  ctx.fill();
+  // 窓の灯
+  ctx.fillStyle = `rgba(255,200,90,${0.7 + 0.2 * Math.sin(t / 300)})`;
+  ctx.fillRect(x + w * 0.12, y + h * 0.3, 6, 8);
+  ctx.fillRect(x + w * 0.82, y + h * 0.3, 6, 8);
+  if (hurt > 0) {
+    ctx.fillStyle = `rgba(255,60,40,${hurt * 0.45})`;
+    ctx.fillRect(x, y - 8, w, h + 8);
+  }
+  if (hp < 0.5) {
+    // 煙
+    ctx.fillStyle = 'rgba(60,60,60,0.5)';
+    for (let k = 0; k < 3; k++) {
+      const ph = ((t / 900 + k / 3) % 1);
+      ctx.beginPath();
+      ctx.arc(x + w * (0.3 + k * 0.2), y - ph * s * 1.5, 5 + ph * 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
 }
