@@ -528,3 +528,53 @@ export function hereMarker(ctx: CanvasRenderingContext2D, cx: number, foot: numb
   ctx.stroke();
   ctx.restore();
 }
+
+// ─────────────── 2026-12-11（054 v0.1.0、053-final の持ち越し）: 節目の帯を1本ずつ ───────────────
+
+export interface QueuedBanner {
+  text: string;
+  color: string;
+  key: string;
+  n: number;
+  t0: number;
+}
+
+/**
+ * 節目の帯の列: 同時に1本だけ出し、後の物は待たせる。同じ key の帯は「×n」で1本に合流する（表示中でも待ちでも）。
+ * 待ちが多い時は1本の時間を縮める（×16 の観戦で遅れない）
+ */
+export class BannerQueue {
+  cur: QueuedBanner | null = null;
+  private wait: QueuedBanner[] = [];
+  push(text: string, color: string, key = text, now = 0): void {
+    if (this.cur && this.cur.key === key && key !== text) {
+      this.cur.n++;
+      this.cur.text = text;
+      this.cur.t0 = Math.max(this.cur.t0, now - 300);
+      return;
+    }
+    const w = this.wait.find((b) => b.key === key && key !== text);
+    if (w) {
+      w.n++;
+      w.text = text;
+      return;
+    }
+    this.wait.push({ text, color, key, n: 1, t0: 0 });
+    if (this.wait.length > 6) this.wait.shift();
+  }
+  /** 今出す帯と、出てからの割合（0〜1）。dur は1本の長さ（ms） */
+  get(now: number, dur = 2200): { b: QueuedBanner; k: number } | null {
+    const d = this.wait.length > 2 ? dur * 0.55 : dur;
+    if (this.cur && now - this.cur.t0 >= d) this.cur = null;
+    if (!this.cur && this.wait.length) {
+      this.cur = this.wait.shift()!;
+      this.cur.t0 = now;
+    }
+    if (!this.cur) return null;
+    return { b: this.cur, k: (now - this.cur.t0) / d };
+  }
+  clear(): void {
+    this.cur = null;
+    this.wait = [];
+  }
+}

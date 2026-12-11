@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Lift Wall (054)</title>
+    <style>
+      body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #444; max-width: 100%; touch-action: none; }
+      .help { max-width: 960px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>リフトウォール（054-flagship-liftwall）</b>: 地下で鉱石を掘って縦坑へ流し、運び上げた ¥ で地上の拠点を守る。<b>波は予告つき</b>（2:00・4:30・7:00、9:30 に大波）。大波を凌げば勝ち、拠点が落ちたら負け。<br />
+      地下: 手で掘って背負い袋で縦坑へ（苦行）→ <b>ドリル</b>（周り5×5を自動で掘る）→ <b>ベルト</b>で縦坑へつなぐと波の間も鉱石が上がってくる。詰まり（上の帯の赤）を見て巻き上げ機・ベルト・刃を強化。<br />
+      地上: 敵は左右の端から、「歩く＋壁の HP÷壊す力＋堀を登る時間」が<b>安い側</b>を選んで来る（上の地図の 西 n%・東 n%）。<b>壁</b>（¥10、自分は通れる）で片側を高くし、もう片側に<b>堀</b>（地上から下へ2マス掘る、1段に2体まで沈む）と<b>油壺</b>（¥40、堀に3体沈むと燃える・1回 ¥10）でまとめて焼く。地上に立てば武器が自動で当たり、倒すとレベルアップの3択（武器 Lv5＋組の受け身で進化）。<br />
+      WASD/矢印: 歩く・掘る ｜ Space: その場に合う物（地上＝壁・堀の底＝油壺・坑道＝ドリル） ｜ F: 壁 ｜ J: 油壺 ｜ B: 敷きながら歩く（地下＝ベルト・地上＝壁） ｜ X: 片付け ｜ U/I/O: 巻き上げ機・ベルト・刃 ｜ K/L: 壁・油の強化 ｜ 1/2/3: カード ｜ H: 次の1つ ｜ R: もう一度<br />
+      ?seed=N、?tune=oilDmg=80,…
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
