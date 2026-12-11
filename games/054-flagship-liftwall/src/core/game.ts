@@ -32,7 +32,7 @@ import {
   type WeaponId,
 } from './types';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 /** 調整できる数値（?tune=k=v や --tune k=v で変える） */
 export const TUNE = {
@@ -124,9 +124,12 @@ export const TUNE = {
   hpMul: 1,
   /** 波ごとの敵の HP の倍率 */
   wh1: 1,
-  wh2: 1.8,
-  wh3: 3,
-  wh4: 4.5,
+  wh2: 2.2,
+  wh3: 5,
+  wh4: 10,
+  /** 第3波の数（v0.2.0 で表に出した） */
+  w3W: 60,
+  w3B: 8,
   bigW: 200,
   bigB: 25,
   // ── 自分の武器（052 から） ──
@@ -139,10 +142,24 @@ export const TUNE = {
   /** 次の段までの経験＝xpBase＋xpStep×段 */
   xpBase: 5,
   xpStep: 5,
+  // ── v0.2.0 ──
+  /** 主脈（深い所の大きい金の脈。第 motherWave 波を凌ぐと見える）: 0 で無し */
+  mother: 1,
+  motherWave: 1,
+  motherCells: 12,
+  motherOre: 30,
+  /** 第3波・大波の別働隊（高い方の道から来る割合） */
+  flank3: 0.25,
+  flank4: 0.15,
+  /** 波を凌ぐと宝箱（1段上がる。進化できる武器があれば必ず進化の札） */
+  chest: 1,
 };
 
-export function applyPreset(_name: string | null | undefined): void {
-  /* v0.1.0 が最初の版 */
+const V1: Partial<typeof TUNE> = { mother: 0, chest: 0, flank3: 0, flank4: 0, wh2: 1.8, wh3: 3, wh4: 4.5 };
+
+/** 前の版の規則に戻す（--preset 054v1 ＝ v0.1.0） */
+export function applyPreset(name: string | null | undefined): void {
+  if (name === '054v1') Object.assign(TUNE, V1);
 }
 
 export const tierVal = (t: number) => [TUNE.val0, TUNE.val1, TUNE.val2][t] ?? 1;
@@ -167,7 +184,7 @@ export function waveTable(): WaveDef[] {
   return [
     { at: 1200, walkers: Math.round(12 * m), brutes: 0, span: 80, hpMul: TUNE.wh1 * h, name: '第1波', big: false },
     { at: 2700, walkers: Math.round(30 * m), brutes: Math.round(3 * m), span: 150, hpMul: TUNE.wh2 * h, name: '第2波', big: false },
-    { at: 4200, walkers: Math.round(60 * m), brutes: Math.round(8 * m), span: 220, hpMul: TUNE.wh3 * h, name: '第3波', big: false },
+    { at: 4200, walkers: Math.round(TUNE.w3W * m), brutes: Math.round(TUNE.w3B * m), span: 220, hpMul: TUNE.wh3 * h, name: '第3波', big: false },
     { at: 5700, walkers: Math.round(TUNE.bigW * m), brutes: Math.round(TUNE.bigB * m), span: 400, hpMul: TUNE.wh4 * h, name: '大波', big: true },
   ];
 }
@@ -293,6 +310,22 @@ export class Game {
         made++;
       }
     }
+    // v0.2.0: 主脈（深い所に隠れた大きい金の脈。硬い岩の下にあって、第 motherWave 波を凌ぐと見える）
+    let mother: number[] = [];
+    if (TUNE.mother) {
+      const n = Math.max(2, TUNE.motherCells);
+      const w = Math.ceil(n / 2);
+      for (let tries = 0; tries < 200; tries++) {
+        const x0 = 2 + randInt(r, W - 4 - w);
+        if (x0 + w - 1 >= sx - 3 && x0 <= sx + 3) continue;
+        const cells: number[] = [];
+        for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < w && cells.length < n; dx++) cells.push((H - 3 + dy) * W + x0 + dx);
+        if (cells.some((c) => tiles[c] === T.ORE)) continue;
+        mother = cells;
+        break;
+      }
+      for (const c of mother) tiles[c] = T.HARD;
+    }
     for (let i = 0; i < W * H; i++) hp[i] = tiles[i] === T.DIRT ? TUNE.digDirt : tiles[i] === T.STONE ? TUNE.digStone : tiles[i] === T.HARD ? TUNE.digHard : 0;
     return {
       version: VERSION,
@@ -342,6 +375,8 @@ export class Game {
       active: -1,
       spawned: 0,
       westShare: 0.5,
+      mother,
+      motherShown: false,
       choices: [],
       over: false,
       won: false,
@@ -1047,7 +1082,14 @@ export class Game {
     const s = this.s;
     const cw = this.sideCost(true) * (1 + TUNE.sideNoise * (2 * this.crng() - 1));
     const ce = this.sideCost(false) * (1 + TUNE.sideNoise * (2 * this.crng() - 1));
-    const west = cw < ce || (cw === ce && this.crng() < 0.5);
+    let west = cw < ce || (cw === ce && this.crng() < 0.5);
+    // v0.2.0: 第3波と大波は別働隊（決まった割合が高い方の道から来る＝挟み撃ち）
+    const wi = s.active;
+    const fl = wi === 2 ? TUNE.flank3 : wi === 3 ? TUNE.flank4 : 0;
+    if (fl > 0) {
+      const i = s.spawned;
+      if (Math.floor((i + 1) * fl) > Math.floor(i * fl)) west = !west;
+    }
     const hp = Math.round((kind === 'brute' ? TUNE.hpB : TUNE.hpW) * hpMul);
     const x = west ? 0 : s.W - 1;
     const e: Enemy = { id: this.nextId++, kind, x, d: 0, dir: west ? 1 : -1, hp, maxHp: hp, cd: kind === 'brute' ? TUNE.speedB : TUNE.speedW, state: 'walk', hit: 0, west };
@@ -1208,6 +1250,30 @@ export class Game {
   }
 
   private pendingLv = 0;
+  /** 宝箱の分（次の3択は進化できる武器があれば進化だけ） */
+  private chestNext = 0;
+
+  /** 主脈を見せる（隠れていた硬い岩が金の鉱石になる） */
+  private revealMother(): void {
+    const s = this.s;
+    s.motherShown = true;
+    const cells: number[] = [];
+    const here = this.idx(s.player.x, s.player.y);
+    for (const c of s.mother) {
+      if (this.mAt.has(c) || c === here) continue;
+      s.tiles[c] = T.ORE;
+      s.hp[c] = 0;
+      s.ore[c] = TUNE.motherOre;
+      s.tier[c] = 2;
+      cells.push(c);
+    }
+    if (!cells.length) return;
+    cells.sort((a, b) => a - b);
+    s.pockets.push({ id: s.pockets.length, tier: 2, cells, total: TUNE.motherOre * cells.length * tierVal(2) });
+    const xs = cells.map((c) => c % s.W);
+    this.ev({ k: 'reveal', x0: Math.min(...xs), x1: Math.max(...xs), y: Math.floor(cells[0] / s.W) });
+    this.ev({ k: 'banner', text: `地鳴り—深い所に主脈が見えた（金 ×${cells.length * TUNE.motherOre}）`, color: '#ffd84a', key: 'mother' });
+  }
 
   private tickWeapons(): void {
     const s = this.s;
@@ -1326,6 +1392,12 @@ export class Game {
           .map(([k, v]) => `${k === 'oil' ? '油壺' : NAMES[k] ?? k} ${v}`)
           .join('・');
         this.ev({ k: 'waveEnd', i: s.active, kills: ws.kills, coreLost: Math.round(ws.coreLost) });
+        if (!w.big && TUNE.mother && !s.motherShown && s.active >= TUNE.motherWave) this.revealMother();
+        if (!w.big && TUNE.chest) {
+          this.chestNext++;
+          this.pendingLv++;
+          this.ev({ k: 'chest', i: s.active });
+        }
         if (w.big) {
           s.over = true;
           s.won = true;
@@ -1356,6 +1428,21 @@ export class Game {
         if (lv >= 3) continue;
         if (lv === 0 && owned >= 3) continue;
         pool.push({ kind: 'passive', id, lv: lv + 1, text: `${NAMES[id]} Lv${lv + 1}` });
+      }
+    }
+    if (this.chestNext > 0) {
+      this.chestNext--;
+      if (evo.length) {
+        s.choices = [{ ...evo[0], text: `宝箱: ${evo[0].text}` }];
+        return;
+      }
+      // 宝箱: 進化に近づく札だけ（持っている武器を上げる・その組の受け身）
+      const near = pool.filter((c) => (c.kind === 'weapon' && c.lv > 1) || (c.kind === 'passive' && p.weapons.some((w) => EVO_PAIR[w.id] === c.id)));
+      if (near.length) {
+        const out: Card[] = [];
+        while (out.length < 3 && near.length) out.push(near.splice(Math.floor(this.crng() * near.length), 1)[0]);
+        s.choices = out.map((c) => ({ ...c, text: `宝箱: ${c.text}` }));
+        return;
       }
     }
     const out: Card[] = [...evo.slice(0, 1)];

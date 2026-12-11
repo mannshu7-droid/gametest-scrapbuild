@@ -82,6 +82,9 @@ export class Renderer {
   private hintTick = -99;
   private deny = { text: '', until: 0 };
   private coreHurt = 0;
+  private wallBroke = 0;
+  private revealAt = -1e9;
+  private revealSpot = { x0: 0, x1: 0, y: 0 };
   private lunge = new Map<number, number>();
   private flash = new Map<number, number>();
   showHint = true;
@@ -206,7 +209,7 @@ export class Renderer {
           break;
         case 'banner':
           // 同じ種類が続く物（強化・油壺・壁が破られた・鉱脈）だけ ×n で合流。予告や波の結果は文ごとに出す
-          this.banners.push(e.text, e.color ?? '#fff', e.key && ['up', 'burn', 'broke', 'pocket'].includes(e.key) ? e.key : e.text, now);
+          this.banners.push(e.text, e.color ?? '#fff', e.key && ['up', 'burn', 'broke', 'pocket'].includes(e.key) ? e.key : e.text, now, s.tick * 100);
           break;
         case 'hit': {
           const cx = this.wx(e.x) + S / 2;
@@ -255,7 +258,10 @@ export class Renderer {
         case 'bash': {
           const cx = this.wx(e.x) + S / 2;
           this.particles.emit(cx, this.wy(0) + S * 0.3, { count: e.broke ? 24 : 3, colors: ['#9c6a35', '#c8a878', '#888'], speed: [40, e.broke ? 240 : 100], life: [0.3, 0.8], size: [2, e.broke ? 6 : 3], gravity: 600 });
-          if (e.broke) this.shake.add(0.35);
+          if (e.broke) {
+            this.shake.add(0.35);
+            this.wallBroke = now;
+          }
           break;
         }
         case 'core':
@@ -269,6 +275,22 @@ export class Renderer {
         case 'wave':
           this.shake.add(0.4);
           break;
+        case 'reveal': {
+          // 主脈が見えた: 地鳴りの揺れと金の粒子
+          this.revealAt = now;
+          this.revealSpot = { x0: e.x0, x1: e.x1, y: e.y };
+          this.shake.add(0.5);
+          for (let x = e.x0; x <= e.x1; x++)
+            this.particles.emit(this.wx(x) + S / 2, this.wy(e.y) + S, { count: 14, colors: ['#ffd23a', '#fff4b0', '#c89a2a'], speed: [40, 200], life: [0.6, 1.4], size: [2, 5], shape: 'spark', gravity: -40 });
+          break;
+        }
+        case 'chest': {
+          const px = this.wx(s.player.x) + S / 2;
+          const py = this.wy(s.player.y);
+          this.particles.emit(px, py, { count: 40, colors: ['#ffd84a', '#ff8af0', '#ffffff'], speed: [80, 300], life: [0.6, 1.2], size: [2, 6], shape: 'spark' });
+          this.floaters.add(px, py - S, '宝箱!', '#ffd84a', 20, 1.4);
+          break;
+        }
       }
     }
   }
@@ -304,6 +326,8 @@ export class Renderer {
     this.drawMap(s, HUD_H, camX);
     this.drawHud(s, now);
     this.drawLegendBar(s);
+    this.drawSurfaceInset(s, now, top);
+    this.gameMs = s.tick * 100;
     this.drawBanner(now, top);
     if (s.choices.length && !s.over) this.drawCards(s, now);
     if (s.over) this.drawResult(s);
@@ -619,6 +643,20 @@ export class Renderer {
         ctx.restore();
       }
     }
+    // v2: 主脈が見えた所を4秒光らせる
+    const rk = (now - this.revealAt) / 4000;
+    if (rk >= 0 && rk < 1) {
+      const { x0, x1, y } = this.revealSpot;
+      ctx.save();
+      ctx.globalAlpha = (1 - rk) * (0.6 + 0.4 * Math.sin(now / 90));
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#ffd84a';
+      ctx.strokeRect(this.wx(x0) - camX - 3, this.wy(y) - camY - 3, (x1 - x0 + 1) * S + 6, 2 * S + 6);
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillStyle = '#ffd84a';
+      ctx.fillText('主脈', this.wx(x0) - camX, this.wy(y) - camY - 8);
+      ctx.restore();
+    }
     this.particles.draw(ctx, camX, camY);
     // 暗がり: 地下の深さ・夕暮れと夜
     const depth = clamp01((pp.y - 1) / 9);
@@ -923,9 +961,89 @@ export class Renderer {
   }
 
   /** 節目の帯（1本ずつ、同じ種類は ×n） */
+  /** v2: 地下にいる間の「地上の小窓」（波の最中・敵がいる時）。拠点の周り21列を小さく描く */
+  private drawSurfaceInset(s: GameState, now: number, top: number): void {
+    if (s.over || s.player.y < 3 || (s.active < 0 && !s.enemies.length)) return;
+    const ctx = this.ctx;
+    const c = 18;
+    const half = 10;
+    const cols = half * 2 + 1;
+    const w = cols * c;
+    const h = c * 5.2;
+    const x0 = this.W - w - 10;
+    const y0 = top + 66;
+    const hurt = Math.max(clamp01(1 - (now - this.coreHurt) / 600), clamp01(1 - (now - this.wallBroke) / 900));
+    ctx.save();
+    ctx.fillStyle = 'rgba(8,10,20,0.88)';
+    ctx.fillRect(x0 - 4, y0 - 4, w + 8, h + 8);
+    ctx.beginPath();
+    ctx.rect(x0, y0, w, h);
+    ctx.clip();
+    const sky = ctx.createLinearGradient(0, y0, 0, y0 + c * 2.6);
+    sky.addColorStop(0, '#141a3a');
+    sky.addColorStop(1, '#3a2a40');
+    ctx.fillStyle = sky;
+    ctx.fillRect(x0, y0, w, h);
+    const gx = (x: number) => x0 + (x - (s.shaftX - half)) * c;
+    const ground = y0 + c * 2.6;
+    ctx.fillStyle = '#5a3d24';
+    ctx.fillRect(x0, ground, w, h - (ground - y0));
+    ctx.fillStyle = '#3a5a2a';
+    ctx.fillRect(x0, ground, w, 3);
+    for (let x = s.shaftX - half; x <= s.shaftX + half; x++) {
+      if (x < 0 || x >= s.W) continue;
+      let f = 0;
+      if (Math.abs(x - s.shaftX) > 1)
+        for (let yy = 1; yy < 7; yy++) {
+          const t = s.tiles[yy * s.W + x];
+          if (t === T.TUN || t === T.AIR) f++;
+          else break;
+        }
+      if (f > 0) {
+        ctx.fillStyle = '#1a1410';
+        ctx.fillRect(gx(x), ground, c, Math.min(f, 2.4) * c);
+      }
+      if (s.wall[x] > 0) drawPalisade(ctx, gx(x), ground - c, c, s.wallLv, s.wall[x] / s.wallMax, x, now);
+    }
+    for (const j of s.jars) if (Math.abs(j.x - s.shaftX) <= half) drawOilPot(ctx, gx(j.x), ground + (Math.min(j.y, 2.4) - 1) * c, c, j.cd > 0 ? 0.15 : 1, now);
+    drawCoreFort(ctx, gx(s.shaftX) + c / 2, ground, c, s.core / s.coreMax, now, clamp01(1 - (now - this.coreHurt) / 250));
+    let offW = 0;
+    let offE = 0;
+    for (const e of s.enemies) {
+      if (e.x < s.shaftX - half) {
+        offW++;
+        continue;
+      }
+      if (e.x > s.shaftX + half) {
+        offE++;
+        continue;
+      }
+      const big = e.kind === 'brute';
+      const size = big ? c * 1.25 : c * 0.95;
+      const foot = ground + Math.min(e.d, 2.4) * c;
+      drawEnemy(ctx, gx(e.x) + c / 2, foot - size * 0.5, size, big ? 'brute' : 'grunt', big ? '#8a5ab0' : '#6aa84f', e.dir, { bob: (now / 500 + e.id * 0.13) % 1, flash: e.hit > 0 ? 0.6 : 0 });
+    }
+    ctx.restore();
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillStyle = '#ffd84a';
+    ctx.textAlign = 'left';
+    const west = s.enemies.filter((e) => e.x < s.shaftX).length;
+    ctx.fillText(`地上 西${west}・東${s.enemies.length - west}体  拠点 ${Math.round((s.core / s.coreMax) * 100)}%`, x0 + 4, y0 + 13);
+    ctx.fillStyle = '#ffb86a';
+    if (offW) ctx.fillText(`◀${offW}`, x0 + 4, y0 + 28);
+    ctx.textAlign = 'right';
+    if (offE) ctx.fillText(`${offE}▶`, x0 + w - 4, y0 + 28);
+    ctx.textAlign = 'left';
+    ctx.lineWidth = 2 + hurt * 3;
+    ctx.strokeStyle = hurt > 0 ? `rgba(255,${Math.round(90 - hurt * 60)},70,${0.6 + hurt * 0.4})` : 'rgba(255,255,255,0.35)';
+    ctx.strokeRect(x0 - 4, y0 - 4, w + 8, h + 8);
+  }
+
+  private gameMs = 0;
+
   private drawBanner(now: number, top: number): void {
     const ctx = this.ctx;
-    const cur = this.banners.get(now);
+    const cur = this.banners.get(now, 2200, 6000, this.gameMs);
     if (!cur) return;
     const { b, k } = cur;
     const pop = k < 0.12 ? easeOutBack(k / 0.12) : 1;

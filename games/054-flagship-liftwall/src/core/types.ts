@@ -188,6 +188,8 @@ export type Ev =
   | { k: 'levelup'; lv: number }
   | { k: 'pick'; card: Card }
   | { k: 'wave'; i: number; name: string }
+  | { k: 'reveal'; x0: number; x1: number; y: number }
+  | { k: 'chest'; i: number }
   | { k: 'waveEnd'; i: number; kills: number; coreLost: number };
 
 export interface WaveStat {
@@ -280,6 +282,9 @@ export interface GameState {
   spawned: number;
   /** 西から来ると見込む割合（今の守りで、0〜1） */
   westShare: number;
+  /** v0.2.0: 主脈のマス（第2波を凌ぐまで硬い岩）と見えたか */
+  mother: number[];
+  motherShown: boolean;
   /** レベルアップの3択（空なら無し。ある間は時間が止まる） */
   choices: Card[];
   over: boolean;
