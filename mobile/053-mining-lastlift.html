@@ -1,0 +1,1620 @@
+<title>Last Lift (053)</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+[hidden] { display: none !important; }
+/* 1画面のアプリ: 上に盤面（横幅いっぱい）、下に観戦／操作の切り替えパネル。ゲーム画面に合わせて暗い1色の世界にする */
+:root {
+  --ground: #0e1116; --panel: #171c24; --line: #2a3340; --ink: #e3e7ee; --muted: #8b96a8;
+  --accent: #5fc4d6; --warn: #e0a84a;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--sans); -webkit-tap-highlight-color: transparent;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 8px;
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bar h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+.ver { color: var(--muted); font: 12px var(--mono); }
+#stage { width: 100%; max-width: 960px; align-self: center; }
+#game { display: block; width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; background: #000; }
+.status { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.status b { color: var(--ink); font-weight: 600; }
+.hud { font: 600 16px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.hud div { min-height: 1.5em; overflow-wrap: anywhere; }
+.acts button.off { opacity: 0.4; filter: grayscale(0.8); }
+.acts button.on { border-color: #6fb6ff; box-shadow: 0 0 0 2px rgba(111,182,255,0.45); }
+.tabs { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
+.tabs button { border: 0; border-radius: 0; background: transparent; }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: #062026; }
+button, select, input { font: 14px var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 40px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+input[type=number] { width: 6.5em; font-family: var(--mono); }
+.panel { display: flex; flex-direction: column; gap: 10px; }
+.pad { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 4px; }
+.dpad button { padding: 0; font-size: 20px; min-height: 0; }
+.dpad .c { visibility: hidden; }
+.stick { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--line); background: radial-gradient(circle, var(--panel) 0 55%, transparent 56%); position: relative; touch-action: none; }
+.stick .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); opacity: .85; transition: transform 60ms ease-out; pointer-events: none; }
+.stick.on .knob { transition: none; }
+/* 052: スティック型は操作パッドを画面の下に固定する（縦画面で盤面とスティックを同時に見る） */
+.pad.float { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); }
+.pad.float .stick { width: 120px; height: 120px; }
+.pad.float .stick .knob { left: 35px; top: 35px; }
+.pad.float .acts button { min-height: 36px; padding: 6px 10px; }
+body.padspace { padding-bottom: 180px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
+.acts button { min-width: 64px; }
+.shop { display: flex; flex-wrap: wrap; gap: 6px; }
+.shop button { padding: 6px 10px; min-height: 36px; font-size: 13px; }
+.down { background: var(--accent) !important; color: #062026 !important; }
+.help { color: var(--muted); font-size: 12px; line-height: 1.6; max-width: 65ch; }
+.note { color: var(--warn); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<div class="bar"><h1>Last Lift (053)</h1><span class="ver">v0.3.0</span></div>
+<div id="stage"><canvas id="game"></canvas></div>
+<div class="hud" id="hud" hidden></div>
+<div class="status" id="status">読み込み中…</div>
+<div class="bar">
+  <div class="tabs" role="group" aria-label="モード">
+    <button id="tabWatch" aria-pressed="true">ボット観戦</button>
+    <button id="tabPlay" aria-pressed="false">自分で操作</button>
+  </div>
+  <label class="ver" for="seed">シード</label><input id="seed" type="number" min="1" value="501">
+  <button id="reset">最初から</button>
+</div>
+<section class="panel" id="watch">
+  <div class="bar">
+    <label class="ver" for="strategy">戦略</label><select id="strategy"></select>
+    <button id="playpause">▶ 再生</button>
+    <span class="ver">速度</span>
+    <span class="bar" id="speeds"></span>
+  </div>
+  <p class="help">検証ボットが遊ぶ様子を見ます。p01＝野望型、p02＝あき型のペルソナを真似たボットです。同じシードと戦略なら毎回同じ展開になります（ヘッドレスの simulate と一致）。</p>
+</section>
+<section class="panel" id="play" hidden>
+  <div class="pad">
+    <div class="dpad" id="dpad">
+      <span class="c"></span><button data-key="ArrowUp" aria-label="上">▲</button><span class="c"></span>
+      <button data-key="ArrowLeft" aria-label="左">◀</button><span class="c"></span><button data-key="ArrowRight" aria-label="右">▶</button>
+      <span class="c"></span><button data-key="ArrowDown" aria-label="下">▼</button><span class="c"></span>
+    </div>
+    <div class="stick" id="stick" hidden aria-label="仮想スティック"><div class="knob" id="knob"></div></div>
+    <div class="acts" id="acts"></div>
+  </div>
+  <div class="shop" id="shop"></div>
+  <p class="help" id="help"></p>
+  <p class="note">タッチ操作は動作確認用の仮のボタンです（キーボードがあればそのままキーでも遊べます）。</p>
+</section>
+<script type="module">
+(function(){const t=document.createElement("link").relList;if(t&&t.supports&&t.supports("modulepreload"))return;for(const s of document.querySelectorAll('link[rel="modulepreload"]'))e(s);new MutationObserver(s=>{for(const r of s)if(r.type==="childList")for(const n of r.addedNodes)n.tagName==="LINK"&&n.rel==="modulepreload"&&e(n)}).observe(document,{childList:!0,subtree:!0});function i(s){const r={};return s.integrity&&(r.integrity=s.integrity),s.referrerPolicy&&(r.referrerPolicy=s.referrerPolicy),s.crossOrigin==="use-credentials"?r.credentials="include":s.crossOrigin==="anonymous"?r.credentials="omit":r.credentials="same-origin",r}function e(s){if(s.ep)return;s.ep=!0;const r=i(s);fetch(s.href,r)}})();function Lt(l){let t=l>>>0;return function(){t|=0,t=t+1831565813|0;let i=Math.imul(t^t>>>15,1|t);return i=i+Math.imul(i^i>>>7,61|i)^i,((i^i>>>14)>>>0)/4294967296}}function K(l,t){return Math.floor(l()*t)}const m={AIR:0,TUN:1,DIRT:2,STONE:3,HARD:4,ORE:5,SHAFT:6},B=[0,1,0,-1],F=[-1,0,1,0],tt=["up","right","down","left"],_t=[{type:"wait",params:{},description:"何もしない（1tick）"},{type:"move",params:{dir:"up|right|down|left"},description:"歩く。土・石に向かうと掘る（数tick押し続ける）、鉱石に向かうと1個ずつ手で掘って背負い袋へ。縦坑に入ると背負い袋を巻き上げ機に入れる"},{type:"place",params:{kind:"drill"},description:"今いるマスにドリルを置く（周り5×5に鉱石が要る）。値段は最初の1台 ¥35、2台目から ¥50＋置いている台数×¥30"},{type:"remove",params:{},description:"今いるマスのドリル・ベルトを片付ける（値段を全額返す）"},{type:"lay",params:{on:"boolean"},description:"ベルトを敷きながら歩く（離れたマスに、歩いた向きのベルトを1マス ¥1 で置く）"},{type:"upgrade",params:{what:"lift|belt|drill（省略で lift）"},description:"巻き上げ機（lift）・全部のベルト（belt、1本の流れの上限が上がる）・全部のドリルの刃（drill、掘る速さ）を強化する（どこからでも）"}],Jt="0.3.0",y={W:30,H:24,shaftX:2,limit:4800,walkTicks:2,oreTicks:5,bagCap:8,digDirt:3,digStone:7,digHard:13,drillTicks:12,drillBuf:10,drillR:2,drillBase:50,drillFirst:35,drillStep:30,drill2:9,drill3:6,bladeCost2:200,bladeCost3:400,beltCost:1,beltTicks:5,belt2:3,belt3:2,beltCost2:200,beltCost3:400,liftCap:20,lift1:6,lift2:4,lift3:3,lift4:2,liftCost2:90,liftCost3:250,liftCost4:400,ore0:6,ore1:13,ore2:20,val0:1,val1:2,val2:3,v1:0,pockets0:3,pockets1:4,pockets2:3};function Kt(l){l==="053v1"&&Object.assign(y,{beltTicks:2,beltCost2:-1,beltCost3:-1,bladeCost2:-1,bladeCost3:-1,ore0:4,ore1:7,ore2:11,val0:1,val1:1,val2:1,drillBase:20,drillStep:10,liftCost2:40,liftCost3:80,liftCost4:140,v1:1,drillFirst:-1}),l==="053v2"&&Object.assign(y,{drillFirst:-1,beltTicks:4,liftCost2:120})}const dt=l=>[y.val0,y.val1,y.val2][l]??1,V=l=>[y.beltTicks,y.belt2,y.belt3][Math.max(0,Math.min(2,l-1))],st=l=>[y.drillTicks,y.drill2,y.drill3][Math.max(0,Math.min(2,l-1))],kt=l=>l>=3||y.bladeCost2<0?-1:[y.bladeCost2,y.bladeCost3][l-1],mt=l=>l>=3||y.beltCost2<0?-1:[y.beltCost2,y.beltCost3][l-1],X=l=>[y.lift1,y.lift2,y.lift3,y.lift4][Math.max(0,Math.min(3,l-1))],vt=l=>l>=4?-1:[y.liftCost2,y.liftCost3,y.liftCost4][l-1],Ot=l=>l===m.DIRT||l===m.STONE||l===m.HARD,Xt=l=>l===m.AIR||l===m.TUN||l===m.SHAFT;class pt{constructor(t){this.mAt=new Map,this.nextId=1,this.inflowLog=[],this.firstPocketDone=!1,this.seed=t,this.rng=Lt(t*2654435761+17),this.s=this.generate()}get over(){return this.s.over}peek(){return this.s}getState(){return JSON.parse(JSON.stringify(this.s))}idx(t,i){return i*this.s.W+t}machineAt(t,i){return this.mAt.get(this.idx(t,i))}generate(){const t=y.W,i=y.H,e=y.shaftX,s=this.rng,r=new Array(t*i).fill(m.DIRT),n=new Array(t*i).fill(0),o=new Array(t*i).fill(0),a=new Array(t*i).fill(0);for(let b=0;b<i;b++)for(let v=0;v<t;v++){const w=b*t+v;let g;b===0?g=m.AIR:b<=6?g=s()<.14?m.STONE:m.DIRT:b<=14?g=s()<.12?m.HARD:s()<.08?m.DIRT:m.STONE:g=s()<.1?m.STONE:m.HARD,v===e&&(g=m.SHAFT),r[w]=g}for(let b=0;b<4;b++){const v=3+K(s,i-5),w=e+3+K(s,t-e-8),g=2+K(s,3);for(let S=w;S<Math.min(t,w+g);S++)r[v*t+S]=m.TUN}const c=[],f=[[0,3,6,y.pockets0],[1,8,13,y.pockets1],[2,15,i-3,y.pockets2]],d=[];for(const[b,v,w,g]of f){let S=0;for(let P=0;S<g&&P<400;P++){const C=e+4+K(s,t-e-8),M=v+K(s,w-v+1);if(d.some(([k,T])=>Math.abs(k-C)<6&&Math.abs(T-M)<4))continue;d.push([C,M]);const $=[];for(let k=0;k<2;k++)for(let T=0;T<4;T++)$.push((M+k)*t+(C+T));const _=5+K(s,3),D=[$[0],$[1]],I=$.slice(2);for(;D.length<_&&I.length;)D.push(I.splice(K(s,I.length),1)[0]);const p=[y.ore0,y.ore1,y.ore2][b];for(const k of D)r[k]=m.ORE,o[k]=p,a[k]=b;D.sort((k,T)=>k-T),c.push({id:c.length,tier:b,cells:D,total:p*D.length*dt(b)}),S++}}for(let b=0;b<t*i;b++)n[b]=r[b]===m.DIRT?y.digDirt:r[b]===m.STONE?y.digStone:r[b]===m.HARD?y.digHard:0;const u=c.reduce((b,v)=>b+v.total,0);return{version:Jt,seed:this.seed,tick:0,W:t,H:i,shaftX:e,tiles:r,hp:n,ore:o,tier:a,pockets:c,machines:[],player:{x:e+2,y:0,face:1,cd:0,bag:0,bagT:[],bagCap:y.bagCap,lay:!1,digCell:-1,digProg:0,swung:!1},lift:{lv:1,queue:0,qT:[],cap:y.liftCap,cd:X(1),delivered:0,items:0,full:!1},money:0,quota:u,limit:y.limit,over:!1,won:!1,drillCost:y.drillFirst>=0?y.drillFirst:y.drillBase,liftCost:vt(1),beltLv:1,beltCost:mt(1),bladeLv:1,bladeCost:kt(1),rates:{drill:0,lift:Math.round(600/X(1)),inflow:0,lane:Math.round(600/V(1)),entries:0},bottleneck:"hand",events:[],metrics:{clearTick:-1,upPerMin:[],firstDrillTick:-1,firstFlowTick:-1,handMined:0,drillMined:0,handIn:0,liftFullTicks:0,beltJamTicks:0,spent:{drill:0,belt:0,lift:0,beltUp:0,blade:0},drillsPlaced:0,beltsPlaced:0,maxDrills:0,bottleneck:[],halfTick:-1,q3Tick:-1,walked:0,maxEntries:0,beltUpTick:[]}}}step(t={type:"wait"}){const i=this.s;i.over||(i.events=[],i.player.swung=!1,this.act(t),this.tickDrills(),this.pickup(),this.tickBelts(),this.tickLift(),this.dumpBag(),i.tick++,this.bookkeep())}ev(t){this.s.events.push(t)}act(t){const i=this.s,e=i.player;switch(e.cd>0&&e.cd--,t.type!=="move"&&(e.digCell=-1,e.digProg=0),t.type){case"move":{const s=tt.indexOf(t.dir);if(s<0)return;e.face=s;const r=e.x+B[s],n=e.y+F[s];if(r<0||n<0||r>=i.W||n>=i.H)return;const o=this.idx(r,n),a=i.tiles[o];if(Xt(a)){if(e.digCell=-1,e.digProg=0,e.cd>0)return;const c=this.idx(e.x,e.y);e.lay&&this.layBelt(c,s),e.x=r,e.y=n,e.cd=y.walkTicks-1,i.metrics.walked++,this.pickup();return}if(e.digCell!==o&&(e.digCell=o,e.digProg=0),e.digProg++,e.swung=!0,a===m.ORE){if(e.bag>=e.bagCap){e.digProg=0,i.tick%10===0&&this.ev({k:"deny",x:r,y:n,why:"背負い袋が満杯—縦坑へ"});return}e.digProg>=y.oreTicks?(e.digProg=0,e.bag++,e.bagT.push(i.tier[o]),i.metrics.handMined++,this.takeOre(o,"hand")):this.ev({k:"chip",x:r,y:n,tile:a})}else Ot(a)&&(e.digProg>=i.hp[o]?(i.tiles[o]=m.TUN,i.hp[o]=0,e.digCell=-1,e.digProg=0,this.ev({k:"dig",x:r,y:n,tile:a})):this.ev({k:"chip",x:r,y:n,tile:a}));return}case"place":{const s=this.canPlaceDrill(e.x,e.y);if(s){this.ev({k:"deny",x:e.x,y:e.y,why:s});return}const r=i.drillCost;i.money-=r,i.metrics.spent.drill+=r,i.metrics.drillsPlaced++;const n={id:this.nextId++,kind:"drill",x:e.x,y:e.y,dir:0,cd:y.drillTicks,buf:0,bufT:[],mined:0,item:null,jam:0,paid:r};this.addMachine(n),this.ev({k:"place",kind:"drill",x:e.x,y:e.y,cost:r}),i.metrics.firstDrillTick<0&&(i.metrics.firstDrillTick=i.tick,this.ev({k:"banner",text:"最初のドリル! もう手で掘らなくていい",color:"#ffd84a"}));return}case"remove":{const s=this.mAt.get(this.idx(e.x,e.y));s&&this.removeMachine(s,!0);return}case"lay":e.lay=t.on;return;case"upgrade":{if(t.what==="drill"){const r=i.bladeCost;if(r<0||i.money<r){this.ev({k:"deny",x:e.x,y:e.y,why:r<0?"刃は最大":`¥${r} 要る`});return}i.money-=r,i.metrics.spent.blade+=r,i.bladeLv++,i.bladeCost=kt(i.bladeLv),this.ev({k:"upgrade",lv:i.bladeLv,cost:r,what:"drill"}),this.ev({k:"banner",text:`ドリルの刃 Lv${i.bladeLv}（1台 毎分 ${Math.round(600/st(i.bladeLv))} 個）`,color:"#ffd84a"});return}if(t.what==="belt"){const r=i.beltCost;if(r<0||i.money<r){this.ev({k:"deny",x:e.x,y:e.y,why:r<0?"ベルトは最大":`¥${r} 要る`});return}i.money-=r,i.metrics.spent.beltUp+=r,i.beltLv++,i.beltCost=mt(i.beltLv),i.metrics.beltUpTick.push(i.tick),this.ev({k:"upgrade",lv:i.beltLv,cost:r,what:"belt"}),this.ev({k:"banner",text:`ベルト Lv${i.beltLv}（1本 毎分 ${Math.round(600/V(i.beltLv))} 個）`,color:"#ffcf6a"});return}const s=i.liftCost;if(s<0||i.money<s){this.ev({k:"deny",x:i.shaftX,y:0,why:s<0?"巻き上げ機は最大":`¥${s} 要る`});return}i.money-=s,i.metrics.spent.lift+=s,i.lift.lv++,i.liftCost=vt(i.lift.lv),i.lift.cd=Math.min(i.lift.cd,X(i.lift.lv)),this.ev({k:"upgrade",lv:i.lift.lv,cost:s,what:"lift"}),this.ev({k:"banner",text:`巻き上げ機 Lv${i.lift.lv}（毎分 ${Math.round(600/X(i.lift.lv))} 個）`,color:"#7fd6ff"});return}default:e.digCell=-1,e.digProg=0}}canPlaceDrill(t,i){const e=this.s,s=this.idx(t,i);if(e.tiles[s]!==m.TUN)return"坑道の中に置く";const r=this.mAt.get(s);return r&&r.kind==="drill"?"もう置いてある":r?"ベルトの上には置けない（片付けてから）":this.oreInRange(t,i)?e.money<e.drillCost?`¥${e.drillCost} 要る`:"":"周り5×5に鉱石が無い"}oreInRange(t,i){return this.nearestOre(t,i)>=0}nearestOre(t,i){const e=this.s,s=y.drillR;let r=-1,n=1e9;for(let o=-s;o<=s;o++)for(let a=-s;a<=s;a++){const c=t+a,f=i+o;if(c<0||f<0||c>=e.W||f>=e.H)continue;const d=f*e.W+c;if(e.tiles[d]!==m.ORE)continue;const u=a*a+o*o;u<n&&(n=u,r=d)}return r}addMachine(t){this.s.machines.push(t),this.mAt.set(this.idx(t.x,t.y),t),this.s.metrics.maxDrills=Math.max(this.s.metrics.maxDrills,this.drillCount()),this.s.drillCost=this.nextDrillCost()}nextDrillCost(){return y.drillFirst>=0&&this.s.metrics.drillsPlaced===0?y.drillFirst:y.drillBase+y.drillStep*this.drillCount()}removeMachine(t,i){const e=this.s;e.machines=e.machines.filter(r=>r!==t),this.mAt.delete(this.idx(t.x,t.y));let s=0;if(i){if(s=t.paid,e.money+=s,t.kind==="drill"){const r=Math.min(t.buf,e.player.bagCap-e.player.bag);e.player.bag+=r,e.player.bagT.push(...t.bufT.splice(0,r))}this.ev({k:"remove",kind:t.kind,x:t.x,y:t.y,refund:s})}e.drillCost=this.nextDrillCost()}drillCount(){let t=0;for(const i of this.s.machines)i.kind==="drill"&&t++;return t}layBelt(t,i){const e=this.s;if(e.tiles[t]!==m.TUN)return;const s=this.mAt.get(t);if(s){s.kind==="belt"&&(s.dir=i);return}if(e.money<y.beltCost){this.ev({k:"deny",x:t%e.W,y:Math.floor(t/e.W),why:"ベルトの ¥1 が無い"});return}e.money-=y.beltCost,e.metrics.spent.belt+=y.beltCost,e.metrics.beltsPlaced++;const r=t%e.W,n=Math.floor(t/e.W);this.addMachine({id:this.nextId++,kind:"belt",x:r,y:n,dir:i,cd:0,buf:0,bufT:[],mined:0,item:null,jam:0,paid:y.beltCost}),this.ev({k:"place",kind:"belt",x:r,y:n,cost:y.beltCost})}pickup(){const i=this.s.player,e=this.mAt.get(this.idx(i.x,i.y));if(e&&e.kind==="drill"&&e.buf>0&&i.bag<i.bagCap){const s=Math.min(e.buf,i.bagCap-i.bag);e.buf-=s,i.bag+=s,i.bagT.push(...e.bufT.splice(0,s)),this.ev({k:"pickup",x:i.x,y:i.y,n:s})}}dumpBag(){const t=this.s,i=t.player;if(i.bag<=0||t.tiles[this.idx(i.x,i.y)]!==m.SHAFT)return;const e=Math.min(i.bag,t.lift.cap-t.lift.queue);e<=0||(i.bag-=e,t.lift.queue+=e,t.lift.qT.push(...i.bagT.splice(0,e)),t.metrics.handIn+=e,this.inflowLog.push(t.tick,e),this.ev({k:"deliver",n:e,by:"hand"}))}takeOre(t,i,e){const s=this.s;s.ore[t]--;const r=t%s.W,n=Math.floor(t/s.W);if(this.ev({k:"ore",x:r,y:n,by:i,mx:e==null?void 0:e.x,my:e==null?void 0:e.y}),s.ore[t]<=0){s.tiles[t]=m.TUN,s.ore[t]=0;const o=s.pockets.find(c=>c.cells.includes(t)),a=!!o&&o.cells.every(c=>s.ore[c]<=0);if(this.ev({k:"deplete",x:r,y:n,pocket:o?o.id:-1,pocketDone:a}),a){const c=s.pockets.filter(f=>f.cells.some(d=>s.ore[d]>0)).length;this.ev({k:"banner",text:c?`鉱脈を1つ掘り切った（残り ${c}）`:"鉱脈は全部掘った—最後の1個まで運べ!",color:"#ffd84a"}),this.firstPocketDone=!0}}}tickDrills(){const t=this.s;for(const i of t.machines){if(i.kind!=="drill"||(i.buf>0&&this.drillOut(i),i.buf>=y.drillBuf)||(i.cd>0&&i.cd--,i.cd>0))continue;const e=this.nearestOre(i.x,i.y);e<0||(i.cd=st(t.bladeLv),i.buf++,i.bufT.push(t.tier[e]),i.mined++,t.metrics.drillMined++,this.takeOre(e,"drill",i))}}drillOut(t){const i=this.s;for(let e=0;e<4;e=e+1){const s=t.x+B[e],r=t.y+F[e];if(s<0||r<0||s>=i.W||r>=i.H)continue;const n=this.idx(s,r);if(i.tiles[n]===m.SHAFT){if(i.lift.queue<i.lift.cap){t.buf--,i.lift.queue++,i.lift.qT.push(t.bufT.shift()??0),this.inflowLog.push(i.tick,1),this.flowed();return}continue}const o=this.mAt.get(n);if(o&&o.kind==="belt"&&!o.item&&(o.dir+2)%4!==e){t.buf--,o.item={id:this.nextId++,t:0,tier:t.bufT.shift()??0};return}}}flowed(){const t=this.s;t.metrics.firstFlowTick<0&&(t.metrics.firstFlowTick=t.tick,this.ev({k:"banner",text:"流れ始めた! 縦坑へ自動で入っていく",color:"#8cff9a"}))}tickBelts(){const t=this.s,i=t.machines.filter(n=>n.kind==="belt"),e=new Set,s=V(t.beltLv);for(const n of i)n.item&&n.item.t++;for(let n=0;n<64;n++){let o=!1;for(const a of i){if(!a.item||e.has(a.id)||a.item.t<s)continue;const c=a.x+B[a.dir],f=a.y+F[a.dir];if(c<0||f<0||c>=t.W||f>=t.H)continue;const d=this.idx(c,f);if(t.tiles[d]===m.SHAFT){t.lift.queue<t.lift.cap&&(t.lift.queue++,t.lift.qT.push(a.item.tier),a.item=null,e.add(a.id),this.inflowLog.push(t.tick,1),this.flowed(),o=!0);continue}const u=this.mAt.get(d);u&&u.kind==="belt"&&!u.item&&!e.has(u.id)&&(u.item={id:a.item.id,t:0,tier:a.item.tier},a.item=null,e.add(a.id),e.add(u.id),o=!0)}if(!o)break}let r=0;for(const n of i)n.item&&n.item.t>=s+1?(n.jam++,r++):n.jam=0;t.metrics.beltJamTicks+=r}tickLift(){const t=this.s,i=t.lift;if(i.full=i.queue>=i.cap,i.full&&t.metrics.liftFullTicks++,i.queue<=0){i.cd=Math.max(i.cd,1);return}if(i.cd--,i.cd>0)return;i.cd=X(i.lv),i.queue--;const e=i.qT.shift()??0,s=dt(e);i.delivered+=s,i.items++,t.money+=s,this.ev({k:"up",n:s,tier:e})}bookkeep(){const t=this.s,i=t.metrics,e=t.lift.delivered,s=Math.floor((t.tick-1)/600);for(const f of t.events)f.k==="up"&&(i.upPerMin[s]=(i.upPerMin[s]??0)+f.n);for(i.upPerMin[s]=i.upPerMin[s]??0;this.inflowLog.length&&this.inflowLog[0]<t.tick-600;)this.inflowLog.splice(0,2);let r=0;for(let f=1;f<this.inflowLog.length;f+=2)r+=this.inflowLog[f];const n=Math.min(600,Math.max(1,t.tick));let o=0;for(const f of t.machines)f.kind==="drill"&&this.oreInRange(f.x,f.y)&&(o+=600/st(t.bladeLv));const a=this.entries();if(i.maxEntries=Math.max(i.maxEntries,a),t.rates={drill:Math.round(o),lift:Math.round(600/X(t.lift.lv)),inflow:Math.round(r*600/n),lane:Math.round(600/V(t.beltLv)),entries:a},t.bottleneck=this.findBottleneck(),t.tick%600===0&&i.bottleneck.push(t.bottleneck),i.halfTick<0&&e*2>=t.quota&&(i.halfTick=t.tick,this.ev({k:"banner",text:`半分運び上げた（${e}/${t.quota}）`,color:"#ffd84a"})),i.q3Tick<0&&e*4>=t.quota*3&&(i.q3Tick=t.tick),e>=t.quota){t.over=!0,t.won=!0,i.clearTick=t.tick;const f=Math.round(t.tick/10),d=t.tick<=2400?"金":t.tick<=3600?"銀":"銅";this.ev({k:"banner",text:`全部運び上げた—帰れる! ${Math.floor(f/60)}:${String(f%60).padStart(2,"0")}（${d}）持ち帰り ¥${t.money}`,color:"#ffd84a"});return}const c=t.limit-t.tick;c===1800&&this.ev({k:"banner",text:"最終便まで あと3分",color:"#ff9a5a"}),c===600&&this.ev({k:"banner",text:"最終便まで あと1分!",color:"#ff6a5a"}),c<=0&&(t.over=!0,t.won=!1,this.ev({k:"banner",text:`最終便が出た—残り ${t.quota-e} 個を置いて帰れない`,color:"#ff6a5a"}))}findBottleneck(){const t=this.s;if(t.lift.queue>=t.lift.cap*.75)return"lift";let i=0,e=0;for(const s of t.machines)s.kind==="drill"?i++:s.jam>=6&&e++;return e>=2?"belt":i===0?"hand":!y.v1&&this.beltStarved()>0?"belt":"drill"}entries(){const t=this.s,i=new Set;for(const e of t.machines){if(e.kind!=="belt")continue;const s=e.x+B[e.dir],r=e.y+F[e.dir];s===t.shaftX&&r>=0&&r<t.H&&i.add(r)}return i.size}beltStarved(){const t=this.s;let i=0;for(const e of t.machines){if(e.kind!=="drill"||e.buf<4)continue;let s=!1,r=!1;for(let n=0;n<4;n++){const o=e.x+B[n],a=e.y+F[n];if(o<0||a<0||o>=t.W||a>=t.H)continue;const c=this.idx(o,a);t.tiles[c]===m.SHAFT&&(r=!0);const f=this.mAt.get(c);f&&f.kind==="belt"&&(f.dir+2)%4!==n&&(s=!0)}s&&!r&&i++}return i}pocketLeft(t){let i=0;for(const e of t.cells)i+=this.s.ore[e];return i}get pocketDoneOnce(){return this.firstPocketDone}}const Vt=[{name:"p01",plan:"深くて多い鉱脈から・巻き上げ機を先に上げる・大きい鉱脈にドリル2台（工場長）。入口が上限なら別の入口へ",useDrills:!0,useBelts:!0,lift:"early",order:"rich",double:!0,spread:!0,beltUp:"bottleneck",blade:"early"},{name:"p02",plan:"「次の1つ」に従う（近い鉱脈から1台ずつ、入口が上限なら別の入口へ、詰まったら巻き上げ機・ベルトを上げる）",useDrills:!0,useBelts:!0,lift:"bottleneck",order:"near",double:!1,spread:!0,beltUp:"bottleneck",blade:"idle"},{name:"merge",plan:"次の1つに従うが、ベルトはいつも今ある1本に合流させ、ベルトも上げない（広げる判断の対照）",useDrills:!0,useBelts:!0,lift:"bottleneck",order:"near",double:!1,spread:!1,beltUp:"never",blade:"idle"},{name:"mergeup",plan:"今ある1本に合流させるが、ベルトが詰まったらベルトを上げる（お金で解く対照）",useDrills:!0,useBelts:!0,lift:"bottleneck",order:"near",double:!1,spread:!1,beltUp:"bottleneck",blade:"idle"},{name:"half",plan:"ドリルは置くがベルトは敷かない（溜まった物を拾って運ぶ半自動）",useDrills:!0,useBelts:!1,lift:"bottleneck",order:"near",double:!1},{name:"nolift",plan:"次の1つに従うが巻き上げ機を上げない（律速の対照）",useDrills:!0,useBelts:!0,lift:"never",order:"near",double:!1,spread:!0,beltUp:"bottleneck"},{name:"hand",plan:"手で掘って背負って運ぶだけ（自動化しない対照）",useDrills:!1,useBelts:!1,lift:"never",order:"near",double:!1},{name:"random",plan:"でたらめに歩き・置き・敷く（対照）",useDrills:!0,useBelts:!0,lift:"bottleneck",order:"near",double:!1,random:!0}],N=1e9;function qt(l,t,i={}){var f;const e=l.W*l.H,s=new Float64Array(e).fill(N),r=new Int32Array(e).fill(-1),n=new Uint8Array(e);s[t]=0;const o=[t],a=d=>{o.push(d);let u=o.length-1;for(;u>0;){const b=u-1>>1;if(s[o[b]]<=s[o[u]])break;[o[b],o[u]]=[o[u],o[b]],u=b}},c=()=>{const d=o[0],u=o.pop();if(o.length){o[0]=u;let b=0;for(;;){const v=b*2+1,w=v+1;let g=b;if(v<o.length&&s[o[v]]<s[o[g]]&&(g=v),w<o.length&&s[o[w]]<s[o[g]]&&(g=w),g===b)break;[o[g],o[b]]=[o[b],o[g]],b=g}}return d};for(;o.length;){const d=c();if(n[d])continue;n[d]=1;const u=d%l.W,b=(d-u)/l.W;if(!(i.belt&&d!==t&&l.tiles[d]===m.SHAFT))for(let v=0;v<4;v++){const w=u+B[v],g=b+F[v];if(w<0||g<0||w>=l.W||g>=l.H)continue;const S=g*l.W+w,P=l.tiles[S];if(P===m.ORE||(f=i.avoid)!=null&&f.has(S)||i.belt&&(P===m.AIR||g===0))continue;const C=y.walkTicks+(Ot(P)?l.hp[S]:0),M=s[d]+C;M<s[S]&&(s[S]=M,r[S]=d,a(S))}}return{dist:s,prev:r}}function Bt(l,t,i){const e=[];for(let s=i;s!==-1&&(e.push(s),s!==t);s=l[s]);return e.reverse(),e[0]===t?e:[]}function at(l,t,i){const e=t%l.W,s=(t-e)/l.W,r=i%l.W,n=(i-r)/l.W;return r>e?1:r<e?3:n>s?2:0}function Qt(l,t){let i=0;for(const e of t.cells)i+=l.ore[e];return i}function ft(l,t,i){const e=t%l.W,s=(t-e)/l.W,r=i%l.W,n=(i-r)/l.W;return Math.max(Math.abs(e-r),Math.abs(s-n))}function ct(l,t){const i=y.drillR;for(let e=-i;e<=i;e++)for(let s=-i;s<=i;s++){const r=t.x+s,n=t.y+e;if(!(r<0||n<0||r>=l.W||n>=l.H)&&l.tiles[n*l.W+r]===m.ORE)return!0}return!1}function wt(l,t,i){let e=i;for(let s=0;s<200;s++){const r=t.get(e);if(!r)return!1;const n=r.x+B[r.dir],o=r.y+F[r.dir];if(n<0||o<0||n>=l.W||o>=l.H)return!1;if(e=o*l.W+n,l.tiles[e]===m.SHAFT)return!0}return!1}function Tt(l,t,i=!1){const e=new Map,s=new Set;for(const d of l.machines)d.kind==="belt"?e.set(d.y*l.W+d.x,d):s.add(d.y*l.W+d.x);s.delete(t);const r=new Set(s);if(i)for(const d of e.keys())r.add(d);const{dist:n,prev:o}=qt(l,t,{belt:!0,avoid:r});let a=-1,c=N;for(let d=0;d<n.length;d++)n[d]>=c||d===t||(l.tiles[d]===m.SHAFT||e.has(d)&&wt(l,e,d))&&(c=n[d],a=d);if(a<0)return[];const f=Bt(o,t,a);for(let d=1;d<f.length;d++)if(e.has(f[d])&&wt(l,e,f[d]))return f.slice(0,d+1);return f}function Ft(l,t,i){let e=i;for(let s=0;s<200;s++){const r=t.get(e);if(!r)return-1;const n=r.x+B[r.dir],o=r.y+F[r.dir];if(n<0||o<0||n>=l.W||o>=l.H)return-1;if(e=o*l.W+n,l.tiles[e]===m.SHAFT)return e}return-1}function Et(l){const t=new Map;for(const e of l.machines)e.kind==="belt"&&t.set(e.y*l.W+e.x,e);const i=new Map;for(const e of l.machines)if(!(e.kind!=="drill"||!ct(l,e)))for(let s=0;s<4;s++){const r=e.x+B[s],n=e.y+F[s];if(r<0||n<0||r>=l.W||n>=l.H)continue;const o=n*l.W+r;if(l.tiles[o]===m.SHAFT)break;const a=t.get(o);if(a&&(a.dir+2)%4!==s){const c=Ft(l,t,o);c>=0&&i.set(c,(i.get(c)??0)+1);break}}return i}const Nt=l=>Math.max(1,Math.floor(st(l.bladeLv)/V(l.beltLv)));class bt{constructor(t,i=1){this.cfg=t,this.route=null,this.placedAt=-1,this.randDir=1,this.lastHint={text:"",x:-1,y:-1},this.rng=Lt(i*7919+5)}decide(t){if(this.cfg.random)return this.randomAct(t);const i=t.player,e=i.y*t.W+i.x;if(this.route&&!t.machines.some(f=>f.kind==="drill"&&f.y*t.W+f.x===this.route[0])&&(this.route=null),this.route){const f=this.route.indexOf(e);if(f<0||f>=this.route.length-1){if(this.route=null,i.lay)return{type:"lay",on:!1}}else return f===0&&i.lay?{type:"lay",on:!1}:f>=1&&!i.lay?{type:"lay",on:!0}:{type:"move",dir:tt[at(t,e,this.route[f+1])]}}if(i.lay)return{type:"lay",on:!1};const{dist:s,prev:r}=qt(t,e),n=f=>{const d=Bt(r,e,f);return d.length<2?{type:"wait"}:{type:"move",dir:tt[at(t,e,d[1])]}},o=t.machines.filter(f=>f.kind==="drill");if(this.cfg.useDrills&&this.cfg.lift!=="never"&&t.liftCost>0&&t.money>=t.liftCost&&(this.cfg.lift==="early"?t.rates.drill>=t.rates.lift*.8:t.bottleneck==="lift"||t.rates.drill>t.rates.lift))return this.lastHint={text:`巻き上げ機を上げる（¥${t.liftCost}）—詰まりは縦坑`,x:t.shaftX,y:0},{type:"upgrade"};if(!y.v1&&this.cfg.useBelts&&this.cfg.beltUp==="bottleneck"&&t.beltCost>0&&t.bottleneck==="belt"&&t.money>=t.beltCost)return this.lastHint={text:`ベルトを上げる（¥${t.beltCost}）—1本 毎分 ${t.rates.lane} が上限`,x:t.shaftX+1,y:0},{type:"upgrade",what:"belt"};if(!y.v1&&this.cfg.blade==="early"&&t.bladeCost>0&&t.money>=t.bladeCost&&o.length>=3)return this.lastHint={text:`ドリルの刃を上げる（¥${t.bladeCost}）—全部のドリルが速くなる`,x:o[0].x,y:o[0].y},{type:"upgrade",what:"drill"};if(this.cfg.useDrills){const f=o.filter(d=>!ct(t,d)&&d.buf===0);if(f.length){let d=f[0];for(const b of f)s[b.y*t.W+b.x]<s[d.y*t.W+d.x]&&(d=b);const u=d.y*t.W+d.x;if(this.lastHint={text:`掘り尽くしたドリルを片付ける（¥${d.paid} 返る）`,x:d.x,y:d.y},u===e)return{type:"remove"};if(s[u]<N)return n(u)}}if(i.bag>=i.bagCap)return this.toShaft(t,e,s,n);if(this.cfg.useDrills&&!this.cfg.useBelts){let f=null,d=-N;for(const u of o){const b=u.buf*30-s[u.y*t.W+u.x];u.buf>=5&&b>d&&(d=b,f=u)}if(f&&(i.bag===0||i.bag+f.buf<=i.bagCap+3)){this.lastHint={text:`ドリルに溜まった ${f.buf} 個を拾う`,x:f.x,y:f.y};const u=f.y*t.W+f.x;if(u!==e)return n(u)}}if(this.cfg.useDrills){const f=this.bestBuild(t,e,s);if(f){const d=f.spot%t.W,u=(f.spot-d)/t.W,b=t.drillCost+(this.cfg.useBelts?Math.max(0,f.route.length-2):0);if(t.money>=b)return this.lastHint={text:`ここにドリル（¥${t.drillCost}）${this.cfg.useBelts&&f.route.length>2?`→${f.fresh?"別の入口へ":"縦坑まで"}ベルト ${f.route.length-2} マス`:""}`,x:d,y:u,route:this.cfg.useBelts&&f.route.length>2?f.route:void 0,fresh:!!f.fresh},f.spot===e?t.tiles[e]!==m.TUN?{type:"wait"}:(this.cfg.useBelts&&f.route.length>2&&(this.route=f.route,this.placedAt=e),{type:"place",kind:"drill"}):n(f.spot);this.lastHint={text:`手で掘って ¥${b} 貯める→鉱脈の横にドリル（あと ¥${b-t.money}）`,x:d,y:u}}}if(!y.v1&&this.cfg.blade==="idle"&&t.bladeCost>0&&t.money>=t.bladeCost&&o.some(f=>ct(t,f))&&!this.bestBuild(t,e,s))return this.lastHint={text:`ドリルの刃を上げる（¥${t.bladeCost}）—置く所が無い時のお金の使い道`,x:o[0].x,y:o[0].y},{type:"upgrade",what:"drill"};const a=this.handTarget(t,s,o);if(a)return(!this.cfg.useDrills||!this.lastHint.text.startsWith("手で掘って"))&&(this.lastHint={text:"手で掘って背負い袋に詰める",x:a.ore%t.W,y:Math.floor(a.ore/t.W)}),a.stand===e?{type:"move",dir:tt[at(t,e,a.ore)]}:n(a.stand);const c=o.filter(f=>f.buf>0&&s[f.y*t.W+f.x]<N);if(c.length&&i.bag<i.bagCap){let f=c[0];for(const u of c)s[u.y*t.W+u.x]<s[f.y*t.W+f.x]&&(f=u);this.lastHint={text:`ドリルに残った ${f.buf} 個を拾う`,x:f.x,y:f.y};const d=f.y*t.W+f.x;if(d!==e)return n(d)}return i.bag>0?this.toShaft(t,e,s,n):(this.lastHint={text:"流れを見守る（最後の1個が上がるまで）",x:t.shaftX,y:0},{type:"wait"})}toShaft(t,i,e,s){let r=-1;for(let n=1;n<t.H;n++){const o=n*t.W+t.shaftX;(r<0||e[o]<e[r])&&(r=o)}return this.lastHint={text:"背負い袋を縦坑へ入れる",x:t.shaftX,y:Math.floor(r/t.W)},r===i?{type:"wait"}:s(r)}handTarget(t,i,e){let s=null,r=N;const n=y.drillR;for(const o of t.pockets)for(const a of o.cells){if(t.ore[a]<=0)continue;const c=e.some(u=>ft(t,u.y*t.W+u.x,a)<=n),f=a%t.W,d=(a-f)/t.W;for(let u=0;u<4;u++){const b=f+B[u],v=d+F[u];if(b<0||v<0||b>=t.W||v>=t.H)continue;const w=v*t.W+b;if(t.tiles[w]===m.ORE||i[w]>=N)continue;const g=i[w]*2+(c?400:0);g<r&&(r=g,s={ore:a,stand:w})}}return s}bestBuild(t,i,e){const s=y.drillR,r=t.machines.filter(a=>a.kind==="drill");let n=null,o=-N;for(const a of t.pockets){const c=Qt(t,a);if(c<=0)continue;const f=a.cells.filter(M=>t.ore[M]>0),d=r.filter(M=>f.some($=>ft(t,M.y*t.W+M.x,$)<=s)).length,u=this.cfg.double&&c>=30?2:1;if(d>=u)continue;const b=new Set;for(const M of f){const $=M%t.W,_=(M-$)/t.W;for(let D=-s;D<=s;D++)for(let I=-s;I<=s;I++){const p=$+I,k=_+D;if(p<0||k<1||p>=t.W||k>=t.H)continue;const T=k*t.W+p,W=t.tiles[T];W===m.ORE||W===m.SHAFT||W===m.AIR||t.machines.some(R=>R.y*t.W+R.x===T)||e[T]>=N||b.add(T)}}let v=null,w=-N;for(const M of b){let $=0;for(const p of f)ft(t,M,p)<=s&&($+=t.ore[p]);const _=M%t.W,D=(M-_)/t.W,I=$*4-Math.abs(_-t.shaftX)*2-D*.6;I>w&&(w=I,v={pocket:a,spot:M,route:[],cost:0,walk:e[M]})}if(!v)continue;const g=v.spot%t.W,S=(v.spot-g)/t.W,P=Math.abs(g-t.shaftX)*6+S*4,C=this.cfg.order==="near"?-P:c*(y.v1?1:dt(a.tier))*10/(P+60);C>o&&(o=C,n=v)}if(n&&this.cfg.useBelts&&(n.route=Tt(t,n.spot),!y.v1&&this.cfg.spread&&n.route.length>1)){const a=new Map;for(const u of t.machines)u.kind==="belt"&&a.set(u.y*t.W+u.x,u);const c=n.route[n.route.length-1],f=t.tiles[c]===m.SHAFT?c:Ft(t,a,c);if((Et(t).get(f)??0)+1>Nt(t)){const u=Tt(t,n.spot,!0);u.length>1&&(n.route=u,n.fresh=!0)}}return n&&this.cfg.useBelts&&n.route.length===0?null:n}randomAct(t){const i=this.rng();return i<.02?{type:"place",kind:"drill"}:i<.03?{type:"lay",on:!t.player.lay}:i<.035?{type:"upgrade"}:(i<.1&&(this.randDir=Math.floor(this.rng()*4)),{type:"move",dir:tt[this.randDir]})}static hintFor(t,i=Vt[1]){const e=new bt(i);return e.decide(t),e.lastHint}get placed(){return this.placedAt}}const O=l=>l<0?0:l>1?1:l,it=(l,t,i)=>l+(t-l)*i,Zt=l=>1-Math.pow(1-O(l),3),xt=l=>-(Math.cos(Math.PI*O(l))-1)/2,Ut=l=>{const e=O(l);return 1+2.70158*Math.pow(e-1,3)+1.70158*Math.pow(e-1,2)};let ht=1234567;function zt(){return ht=ht*1664525+1013904223>>>0,ht/4294967296}const j=(l,t)=>l+(t-l)*zt();class x{constructor(t=100,i=2.5){this.dur=t,this.jump=i,this.m=new Map}get(t,i,e,s){let r=this.m.get(t);if(r||(r={fx:i,fy:e,tx:i,ty:e,t0:s,moving:-1e9,face:1},this.m.set(t,r)),r.tx!==i||r.ty!==e){const a=O((s-r.t0)/this.dur),c=it(r.fx,r.tx,a),f=it(r.fy,r.ty,a),d=Math.abs(i-c)>this.jump||Math.abs(e-f)>this.jump;i!==r.tx&&(r.face=i>r.tx?1:-1),r.fx=d?i:c,r.fy=d?e:f,r.tx=i,r.ty=e,r.t0=s,r.moving=s}const n=xt((s-r.t0)/this.dur),o=s-r.moving<this.dur*1.6;return{x:it(r.fx,r.tx,n),y:it(r.fy,r.ty,n),walk:o?(s-r.moving)/(this.dur*2)%1:0,moving:o,face:r.face}}keep(t){const i=new Set(t);for(const e of this.m.keys())i.has(e)||this.m.delete(e)}}class St{constructor(t=10,i=6){this.rate=t,this.snap=i,this.v=null}update(t,i){return this.v===null||Math.abs(t-this.v)>this.snap?this.v=t:this.v+=(t-this.v)*(1-Math.exp(-this.rate*i)),this.v}}class Mt{constructor(t=900){this.cap=t,this.ps=[]}emit(t,i,e={}){const s=e.count??8,r=e.colors??["#ffffff"];for(let n=0;n<s;n++){this.ps.length>=this.cap&&this.ps.shift();const o=e.angle!==void 0?e.angle+j(-(e.spread??Math.PI),e.spread??Math.PI):j(0,Math.PI*2),a=j(...e.speed??[40,160]),c=j(...e.life??[.3,.7]),f=e.jitter??0;this.ps.push({x:t+j(-f,f),y:i+j(-f,f),vx:Math.cos(o)*a,vy:Math.sin(o)*a,life:c,max:c,size:j(...e.size??[2,4]),color:r[Math.floor(zt()*r.length)],shape:e.shape??"square",g:e.gravity??420,drag:e.drag??1.5,spin:j(-8,8),rot:j(0,Math.PI),floor:e.floor??null})}}update(t){for(const i of this.ps){i.life-=t,i.vy+=i.g*t;const e=Math.exp(-i.drag*t);i.vx*=e,i.vy*=e,i.x+=i.vx*t,i.y+=i.vy*t,i.rot+=i.spin*t,i.floor!==null&&i.y>i.floor&&(i.y=i.floor,i.vy*=-.35,i.vx*=.6,i.spin*=.5)}this.ps=this.ps.filter(i=>i.life>0)}draw(t,i,e=0){t.save();for(const s of this.ps){const r=O(s.life/s.max),n=s.x-i,o=s.y-e;switch(t.globalAlpha=s.shape==="smoke"?r*.45:Math.min(1,r*1.6),t.fillStyle=s.color,t.strokeStyle=s.color,s.shape){case"circle":t.beginPath(),t.arc(n,o,s.size*(.5+.5*r),0,Math.PI*2),t.fill();break;case"smoke":t.beginPath(),t.arc(n,o,s.size*(1.8-r),0,Math.PI*2),t.fill();break;case"ring":t.lineWidth=Math.max(1,s.size*.4*r),t.beginPath(),t.arc(n,o,s.size*(1+(1-r)*4),0,Math.PI*2),t.stroke();break;case"spark":{t.lineWidth=Math.max(1,s.size*.5),t.lineCap="round",t.beginPath(),t.moveTo(n,o),t.lineTo(n-s.vx*.04,o-s.vy*.04),t.stroke();break}case"drop":t.lineWidth=1.2,t.beginPath(),t.moveTo(n,o),t.lineTo(n-s.vx*.025,o-s.vy*.025),t.stroke();break;default:t.translate(n,o),t.rotate(s.rot),t.fillRect(-s.size/2,-s.size/2,s.size,s.size),t.setTransform(1,0,0,1,0,0)}}t.restore()}get count(){return this.ps.length}}class Wt{constructor(){this.fs=[],this.avoid=null}add(t,i,e,s="#fff",r=14,n=.9){const o=this.fs.filter(a=>Math.abs(a.x-t)<20&&a.t<.3).length;this.fs.push({x:t+o*6,y:i-o*10,text:e,color:s,t:0,max:n,size:r}),this.fs.length>60&&this.fs.shift()}addMerge(t,i,e,s="#fff",r=14,n=.9,o=70){const a=this.fs.find(c=>c.base===e&&c.t<c.max*.6&&Math.abs(c.x-t)<o&&Math.abs(c.y-i)<o);if(!a){this.add(t,i,e,s,r,n);const c=this.fs[this.fs.length-1];c.base=e,c.n=1;return}a.n=(a.n??1)+1,a.text=`${e} ×${a.n}`,a.size=Math.min(r*1.8,r+a.n*.6),a.t=Math.min(a.t,a.max*.2)}update(t){for(const i of this.fs)i.t+=t;this.fs=this.fs.filter(i=>i.t<i.max)}draw(t,i,e=0){t.save(),t.textAlign="center";let s=0;const r=[];for(const n of this.fs){const o=n.t/n.max,a=o<.18?Ut(o/.18):1,c=Zt(o)*26;let f=n.y-e-c;const d=this.avoid;d&&f>d.y0-n.size*.4&&f-n.size<d.y1&&(f=d.y1+n.size+2+s,s+=n.size+4),t.font=`bold ${Math.round(n.size*(.6+.4*a))}px sans-serif`;const u=t.measureText(n.text).width/2+2,b=n.x-i;for(let v=0;v<5;v++){const w=r.find(g=>b+u>g.x0&&b-u<g.x1&&f>g.y0&&f-n.size<g.y1);if(!w)break;f=w.y0-1}r.push({x0:b-u,x1:b+u,y0:f-n.size,y1:f+1}),t.globalAlpha=o>.7?1-(o-.7)/.3:1,t.lineWidth=3,t.strokeStyle="rgba(0,0,0,0.8)",t.strokeText(n.text,n.x-i,f),t.fillStyle=n.color,t.fillText(n.text,n.x-i,f)}t.restore()}}class Yt{constructor(){this.trauma=0}add(t){this.trauma=Math.min(1,this.trauma+t)}update(t){this.trauma=Math.max(0,this.trauma-t*1.6)}offset(t,i=10){const e=this.trauma*this.trauma*i;return{x:e*Math.sin(t*.061+1.3)*Math.cos(t*.023),y:e*Math.sin(t*.047+.4)*Math.cos(t*.031+2)}}}class te{constructor(t=.5){this.scale=t,this.cv=null}draw(t,i,e,s,r,n,o,a,c){if(n<=.01)return;const f=this.scale,d=Math.max(1,Math.round(s*f)),u=Math.max(1,Math.round(r*f));(!this.cv||this.cv.width!==d||this.cv.height!==u)&&(this.cv=Object.assign(document.createElement("canvas"),{width:d,height:u}));const b=this.cv.getContext("2d");b.globalCompositeOperation="source-over",b.clearRect(0,0,d,u),b.fillStyle=o,b.globalAlpha=n,b.fillRect(0,0,d,u),b.globalAlpha=1,b.globalCompositeOperation="destination-out";for(const v of a){const w=v.flicker?1+Math.sin(c*.013+v.x)*v.flicker*.5+Math.sin(c*.031+v.y)*v.flicker*.5:1,g=v.r*w*f,S=v.x*f,P=v.y*f;if(!Number.isFinite(S)||!Number.isFinite(P)||!Number.isFinite(g)||g<=0)continue;const C=b.createRadialGradient(S,P,g*.15,S,P,g);C.addColorStop(0,`rgba(0,0,0,${v.power??1})`),C.addColorStop(1,"rgba(0,0,0,0)"),b.fillStyle=C,b.fillRect(S-g,P-g,g*2,g*2)}b.globalCompositeOperation="source-over",t.drawImage(this.cv,i,e,s,r)}}function ee(l,t,i,e,s,r,n,o=!1){l.save(),o?(l.globalAlpha=.75,l.strokeStyle=r,l.setLineDash([3,3]),l.lineWidth=1.5,l.strokeRect(t+.5,i+.5,e-1,s-1)):(l.shadowColor=r,l.shadowBlur=6+8*O(n),l.globalAlpha=.55+.4*O(n),l.strokeStyle=r,l.lineWidth=2,l.strokeRect(t,i,e,s)),l.restore()}function ie(l){let t=performance.now(),i=0;const e=s=>{var n;const r=Math.min(.1,(s-t)/1e3);if(t=s,!((n=l.paused)!=null&&n.call(l))){i+=r*1e3;let o=0;for(;i>=l.tickMs&&o<(l.maxCatchUp??5);)l.step(),i-=l.tickMs,o++;o>=(l.maxCatchUp??5)&&(i=0)}l.draw(r,s),requestAnimationFrame(e)};requestAnimationFrame(e)}function le(l,t,i,e,s,r="#ffd84a"){l.save();const n=l.createRadialGradient(t,i-e*.45,2,t,i-e*.45,e*.9);n.addColorStop(0,"rgba(255,240,200,0.35)"),n.addColorStop(1,"rgba(255,240,200,0)"),l.fillStyle=n,l.fillRect(t-e,i-e*1.4,e*2,e*1.6),l.strokeStyle="rgba(255,230,150,0.85)",l.lineWidth=2,l.beginPath(),l.ellipse(t,i-1,e*.42,e*.13,0,0,Math.PI*2),l.stroke();const o=i-e-14+Math.sin(s/180)*2;l.fillStyle=r,l.strokeStyle="#000",l.lineWidth=1.5,l.beginPath(),l.moveTo(t-6,o-7),l.lineTo(t+6,o-7),l.lineTo(t,o),l.closePath(),l.fill(),l.stroke(),l.restore()}function G(l,t,i=0){let e=l*374761393+t*668265263+i*1442695041|0;return e=Math.imul(e^e>>>13,1274126177),e^=e>>>16,(e>>>0)/4294967296}function Q(l,t){const i=parseInt(l.slice(1),16),e=s=>Math.max(0,Math.min(255,Math.round(t>=0?s+(255-s)*t:s*(1+t))));return`rgb(${e(i>>16&255)},${e(i>>8&255)},${e(i&255)})`}function lt(l,t){return t>0?Q(l,Math.min(1,t)):l}function ne(l,t,i,e,s=.35){l.save(),l.fillStyle=`rgba(0,0,0,${s})`,l.beginPath(),l.ellipse(t,i,e/2,e/7,0,0,Math.PI*2),l.fill(),l.restore()}function Ct(l,t,i,e,s,r){l.fillStyle="#6b4a2f",l.fillRect(t,i,e,e);for(let n=0;n<7;n++){const o=t+G(s,r,n)*(e-3),a=i+G(s,r,n+20)*(e-3);l.fillStyle=n%2?"#553821":"#85603e",l.fillRect(o,a,2+(n%3===0?1:0),2)}l.fillStyle="rgba(255,220,170,0.10)",l.fillRect(t,i,e,2),l.strokeStyle="rgba(0,0,0,0.35)",l.strokeRect(t+.5,i+.5,e-1,e-1)}function et(l,t,i,e,s,r,n="#707070"){l.fillStyle=n,l.fillRect(t,i,e,e),l.strokeStyle=Q(n,-.45),l.lineWidth=1;const o=e/2,a=(r+s)%2?e*.5:e*.25;if(l.beginPath(),l.moveTo(t,i+o+.5),l.lineTo(t+e,i+o+.5),l.moveTo(t+a+.5,i),l.lineTo(t+a+.5,i+o),l.moveTo(t+(a+e*.5)%e+.5,i+o),l.lineTo(t+(a+e*.5)%e+.5,i+e),l.stroke(),l.fillStyle=Q(n,.25),l.fillRect(t,i,e,1.5),l.fillRect(t,i,1.5,e),l.fillStyle=Q(n,-.5),l.fillRect(t,i+e-1.5,e,1.5),l.fillRect(t+e-1.5,i,1.5,e),G(s,r,77)<.4){l.strokeStyle=Q(n,-.55),l.beginPath();const c=t+e*(.3+.4*G(s,r,5));l.moveTo(c,i+3),l.lineTo(c+e*.12,i+e*.3),l.lineTo(c-e*.05,i+e*.42),l.stroke()}}function Rt(l,t,i,e,s,r,n){et(l,t,i,e,s,r,"#5c5c5c");const o=3;for(let a=0;a<o;a++){const c=t+e*(.22+.56*G(s,r,a+30)),f=i+e*(.22+.56*G(s,r,a+40)),d=e*(.13+.06*G(s,r,a+50));l.fillStyle=n,l.beginPath(),l.moveTo(c,f-d),l.lineTo(c+d*.75,f),l.lineTo(c,f+d),l.lineTo(c-d*.75,f),l.closePath(),l.fill(),l.strokeStyle=Q(n,-.5),l.stroke(),l.fillStyle="rgba(255,255,255,0.75)",l.fillRect(c-d*.3,f-d*.5,2,2)}}function Pt(l,t,i,e,s={}){const r=s.face??1,n=e/10,o=s.walk??0,a=o*Math.PI*2,c=o>0?Math.sin(a):0,f=o>0?-Math.abs(Math.sin(a))*n*.9:s.idle!==void 0?Math.sin(s.idle/420)*n*.25:0,d=(s.squash??0)+(s.idle!==void 0&&o===0?Math.sin(s.idle/420)*.02:0),u=s.flash??0;l.save(),s.glow&&(l.fillStyle=s.glow,l.beginPath(),l.arc(t,i,e*.62,0,Math.PI*2),l.fill());const b=i+n*4.6;l.translate(t,b+f),l.scale(1-d*.5,1+d),l.translate(-t,-b),l.lineJoin="round",l.lineCap="round";const v=s.swing??0,w=v>0?v<.35?-(v/.35)*1.1:-1.1+(v-.35)/.65*2.3:o>0?c*.15:0;if(l.save(),l.translate(t+r*n*1.6,i+n*.2),l.rotate(r*w),l.translate(-(t+r*n*1.6),-(i+n*.2)),l.strokeStyle="#8a5a2b",l.lineWidth=Math.max(1.5,n*.8),l.beginPath(),l.moveTo(t+r*n*2,i+n*1.5),l.lineTo(t+r*n*4.2,i-n*2.5),l.stroke(),(s.tool??"pick")==="pick"?(l.strokeStyle=lt("#d8dde3",u),l.lineWidth=Math.max(1.5,n*.9),l.beginPath(),l.moveTo(t+r*n*2.6,i-n*3.6),l.quadraticCurveTo(t+r*n*4.4,i-n*3.4,t+r*n*5.6,i-n*1.6),l.stroke()):(l.strokeStyle="#e8eef5",l.lineWidth=Math.max(1.5,n*.9),l.beginPath(),l.moveTo(t+r*n*4.2,i-n*2.5),l.lineTo(t+r*n*5.4,i-n*5),l.stroke()),v>.35&&v<.9&&(l.strokeStyle="rgba(255,255,255,0.35)",l.lineWidth=n*1.2,l.beginPath(),l.arc(t+r*n*1.6,i+n*.2,n*5.2,r>0?-1.9:Math.PI+1.9-1.4,r>0?-1.9+1.4:Math.PI+1.9),l.stroke()),l.restore(),l.strokeStyle="#2b2f3a",l.lineWidth=Math.max(1.5,n*1.1),l.beginPath(),l.moveTo(t-n*1,i+n*2),l.lineTo(t-n*1.3+c*n*1.4,i+n*4.6-Math.max(0,c)*n*.6),l.moveTo(t+n*1,i+n*2),l.lineTo(t+n*1.3-c*n*1.4,i+n*4.6-Math.max(0,-c)*n*.6),l.stroke(),l.fillStyle=lt(s.body??"#2f7fd8",u),l.strokeStyle="#ffffff",l.lineWidth=Math.max(1,n*.5),l.beginPath(),l.moveTo(t-n*2.2,i+n*2.4),l.lineTo(t-n*1.8,i-n*1.2),l.lineTo(t+n*1.8,i-n*1.2),l.lineTo(t+n*2.2,i+n*2.4),l.closePath(),l.fill(),l.stroke(),l.fillStyle=lt("#f2c9a0",u),l.beginPath(),l.arc(t,i-n*2.8,n*1.9,0,Math.PI*2),l.fill(),l.stroke(),l.fillStyle=lt("#f1c40f",u),l.beginPath(),l.arc(t,i-n*3.1,n*2.05,Math.PI,0),l.closePath(),l.fill(),(s.lamp??!0)&&(l.fillStyle="#fffbe0",l.beginPath(),l.arc(t+r*n*1.2,i-n*4.1,n*.6,0,Math.PI*2),l.fill()),l.fillStyle="#1a1a1a",u>.3){l.strokeStyle="#1a1a1a",l.lineWidth=Math.max(1,n*.4);for(const g of[t+r*n*.4,t+r*n*1.3])l.beginPath(),l.moveTo(g-n*.35,i-n*2.8),l.lineTo(g+n*.35,i-n*2.4),l.moveTo(g-n*.35,i-n*2),l.lineTo(g+n*.35,i-n*2.4),l.stroke()}else{const S=s.idle!==void 0&&s.idle%3100<110?n*.15:n*.8;l.fillRect(t+r*n*.4-n*.35,i-n*2.7+(n*.8-S)/2,n*.7,S),l.fillRect(t+r*n*1.3-n*.35,i-n*2.7+(n*.8-S)/2,n*.7,S)}l.restore()}function se(l,t,i,e,s,r=1/0){l.save(),l.font=`${Math.max(10,Math.round(e*.62))}px sans-serif`,l.textBaseline="middle";let n=t,o=i;for(const a of s){const c=e+4+l.measureText(a.label).width+10;n+c-t>r&&n>t&&(n=t,o+=e+4),a.draw(l,n,o,e),l.fillStyle="#cfd6e0",l.fillText(a.label,n+e+4,o+e/2),n+=c}return l.restore(),o+e-i}function oe(l,t,i,e,s,r,n,o){l.fillStyle=(s+r)%2?"#2a1f18":"#2d2119",l.fillRect(t,i,e,e),l.fillStyle="rgba(0,0,0,0.25)";for(let a=0;a<3;a++){const c=t+e*G(s,r,a+70),f=i+e*G(s,r,a+80);l.fillRect(c,f,3,2)}if(o&&(l.fillStyle="#6b4a2b",l.fillRect(t,i,e,e*.09),l.fillStyle="#4e3520",l.fillRect(t+1,i,e*.08,e)),n){l.strokeStyle="#a77a45",l.lineWidth=Math.max(2,e*.06),l.beginPath(),l.moveTo(t+e*.3,i),l.lineTo(t+e*.3,i+e),l.moveTo(t+e*.7,i),l.lineTo(t+e*.7,i+e);for(let a=0;a<3;a++){const c=i+e*(.18+a*.32);l.moveTo(t+e*.3,c),l.lineTo(t+e*.7,c)}l.stroke(),l.lineWidth=1}}function $t(l,t,i,e,s){l.fillStyle="#17120f",l.fillRect(t,i,e,e),l.fillStyle="#5a4a3a",l.fillRect(t+2,i,e*.1,e),l.fillRect(t+e*.9-2,i,e*.1,e),l.fillStyle="#3c3128",s%2===0&&l.fillRect(t,i+e*.45,e,e*.08),l.strokeStyle="rgba(200,190,170,0.6)",l.beginPath(),l.moveTo(t+e*.5,i),l.lineTo(t+e*.5,i+e),l.stroke()}function ut(l,t,i,e,s){l.fillStyle="#4a4a4a",l.beginPath(),l.moveTo(t-e,i+e*.3),l.lineTo(t-e*.4,i-e*.8),l.lineTo(t+e*.7,i-e*.6),l.lineTo(t+e,i+e*.4),l.lineTo(t+e*.2,i+e*.9),l.closePath(),l.fill(),l.strokeStyle="#1a1a1a",l.stroke(),l.fillStyle=s,l.beginPath(),l.moveTo(t,i-e*.55),l.lineTo(t+e*.45,i),l.lineTo(t,i+e*.5),l.lineTo(t-e*.45,i),l.closePath(),l.fill(),l.fillStyle="rgba(255,255,255,0.8)",l.fillRect(t-e*.2,i-e*.35,Math.max(1,e*.2),Math.max(1,e*.2))}function At(l,t,i,e,s,r=0,n=0){l.save(),l.translate(t+e/2,i+e/2),l.rotate((s-1)*(Math.PI/2));const o=e*.62;l.fillStyle="#3b3b40",l.fillRect(-e/2,-o/2,e,o),l.fillStyle="#8a8f99",l.fillRect(-e/2,-o/2-2,e,3),l.fillRect(-e/2,o/2-1,e,3),l.strokeStyle=n>0?`rgba(255,${120-n*80},90,0.95)`:"#f2c14e",l.lineWidth=2;const a=(r%1+1)%1;for(let c=-1;c<2;c++){const f=(c+a)*(e/2);f<-e/2+2||f>e/2-2||(l.beginPath(),l.moveTo(f-o*.18,-o*.28),l.lineTo(f+o*.1,0),l.lineTo(f-o*.18,o*.28),l.stroke())}n>0&&(l.fillStyle=`rgba(255,60,40,${.25*n})`,l.fillRect(-e/2,-o/2,e,o)),l.restore()}function Dt(l,t,i,e,s,r,n,o=0){const a=t+e/2,c=i+e/2;l.save(),l.save(),l.translate(a,c),l.rotate(s),l.fillStyle="#6d6d6d",l.fillRect(0,-e*.07,e*.42,e*.14);const f=e*.42;if(l.fillStyle=n?"#cfd6de":"#8a8f96",l.beginPath(),l.moveTo(f,-e*.16),l.lineTo(f+e*.3,0),l.lineTo(f,e*.16),l.closePath(),l.fill(),l.strokeStyle="#333",l.stroke(),n){l.strokeStyle="#555";const u=r/60%1;for(let b=0;b<3;b++){const v=f+(b/3+u)%1*e*.28,w=e*.16*(1-(v-f)/(e*.3));l.beginPath(),l.moveTo(v,-w),l.lineTo(v+e*.04,w),l.stroke()}}l.restore();const d=n?Math.sin(r/25)*.8:0;l.fillStyle=n?"#f0b429":"#9c8a5a",l.strokeStyle="#3a2a08",l.lineWidth=2,l.beginPath(),l.roundRect(t+e*.16+d,i+e*.28,e*.68,e*.56,4),l.fill(),l.stroke(),l.fillStyle="#2b2b2b";for(let u=0;u<3;u++)l.fillRect(t+e*(.22+u*.2)+d,i+e*.72,e*.08,e*.1);l.fillStyle="#555",l.fillRect(t+e*.62+d,i+e*.1,e*.12,e*.2),l.fillStyle=n?"#fff2a8":"#555",l.beginPath(),l.arc(a+d,i+e*.5,e*.1,0,Math.PI*2),l.fill(),l.stroke(),o>0&&(l.fillStyle="#111",l.fillRect(t+e*.16,i+e*.9,e*.68,e*.08),l.fillStyle=o>=1?"#ff5a4a":"#7fe07f",l.fillRect(t+e*.16,i+e*.9,e*.68*Math.min(1,o),e*.08)),l.restore(),l.lineWidth=1}function re(l,t,i,e,s,r){l.save();const n=e*2.6;l.strokeStyle="#6f7b88",l.lineWidth=3,l.beginPath(),l.moveTo(t-e*.7,i),l.lineTo(t,i-n),l.lineTo(t+e*.7,i),l.moveTo(t-e*.45,i-n*.35),l.lineTo(t+e*.45,i-n*.35),l.moveTo(t-e*.25,i-n*.65),l.lineTo(t+e*.25,i-n*.65),l.moveTo(t+e*.7,i),l.lineTo(t+e*1.3,i-n*.5),l.lineTo(t,i-n),l.stroke();const o=i-n;l.fillStyle="#2b2f36",l.beginPath(),l.arc(t,o,e*.32,0,Math.PI*2),l.fill(),l.strokeStyle="#c9d2dc",l.lineWidth=2,l.stroke();for(let a=0;a<3;a++){const c=s+a*Math.PI*2/3;l.beginPath(),l.moveTo(t,o),l.lineTo(t+Math.cos(c)*e*.3,o+Math.sin(c)*e*.3),l.stroke()}for(let a=0;a<r;a++)l.fillStyle=["#7fd6ff","#8cff9a","#ffd84a","#ff8a5a"][a]??"#fff",l.fillRect(t+e*.75+a*e*.22,i-n*.45-e*.1,e*.16,e*.28);l.restore(),l.lineWidth=1}function ae(l,t,i,e,s,r="#ffb347"){l.save(),l.fillStyle="#4b5563",l.fillRect(t+e*.12,i+e*.2,e*.76,e*.66),l.strokeStyle="#c0c8d2",l.lineWidth=2,l.strokeRect(t+e*.12,i+e*.2,e*.76,e*.66),l.beginPath(),l.moveTo(t+e*.5,i),l.lineTo(t+e*.5,i+e*.2),l.stroke();const n=Math.round(s*4);for(let o=0;o<n;o++)ut(l,t+e*(.28+o%2*.44),i+e*(.68-Math.floor(o/2)*.22),e*.12,r);l.restore(),l.lineWidth=1}function Ht(l,t,i,e,s){l.save(),l.fillStyle=s>=1?"#d9824b":"#c9a66b",l.strokeStyle="#4a3416",l.lineWidth=1.5,l.beginPath(),l.moveTo(t-e*.18,i-e*.4),l.quadraticCurveTo(t-e*.5,i+e*.1,t-e*.35,i+e*.42),l.lineTo(t+e*.35,i+e*.42),l.quadraticCurveTo(t+e*.5,i+e*.1,t+e*.18,i-e*.4),l.closePath(),l.fill(),l.stroke(),l.fillStyle="#4a3416",l.fillRect(t-e*.2,i-e*.42,e*.4,e*.08),l.restore(),l.lineWidth=1}const h=32,Y=2,J=70,nt=62,q=["#e3874a","#bfe6ff","#ffd23a"],fe=["銅","銀","金"],E={dirt:"#8a5a35",stone:"#7a7a7a",hard:"#4b4e5c"};class he{constructor(t){this.W=960,this.H=720,this.interp=new x(200,2.5),this.itemInterp=new x(y.beltTicks*100,1.5),this.itemLv=1,this.entryTags=[],this.cam=new St(8,400),this.particles=new Mt(700),this.floaters=new Wt,this.shake=new Yt,this.light=new te(.5),this.flyers=[],this.banners=[],this.swingUntil=0,this.lastDigNow=0,this.liftSpin=0,this.cageY=1,this.cageDir=1,this.hint={text:"",x:-1,y:-1},this.hintTick=-99,this.deny={text:"",until:0},this.showHint=!0,t.width=this.W,t.height=this.H,this.ctx=t.getContext("2d")}reset(){this.interp=new x(200,2.5),this.itemInterp=new x(y.beltTicks*100,1.5),this.itemLv=1,this.cam=new St(8,400),this.particles=new Mt(700),this.floaters=new Wt,this.flyers=[],this.banners=[],this.hintTick=-99}wx(t){return t*h}wy(t){return(t+Y)*h}consume(t){const i=performance.now();for(const e of t.events)switch(e.k){case"chip":{const s=e.tile===m.DIRT?E.dirt:e.tile===m.STONE?E.stone:e.tile===m.HARD?E.hard:q[t.tier[e.y*t.W+e.x]];this.particles.emit(this.wx(e.x)+h/2-B[t.player.face]*h*.4,this.wy(e.y)+h/2-F[t.player.face]*h*.4,{count:3,colors:[s,"#2a2a2a"],speed:[40,120],life:[.25,.5],size:[2,4],gravity:500}),this.swingUntil=i+160,this.lastDigNow=i;break}case"dig":{const s=e.tile===m.DIRT?E.dirt:e.tile===m.STONE?E.stone:E.hard,r=this.wx(e.x)+h/2,n=this.wy(e.y)+h/2;this.particles.emit(r,n,{count:14,colors:[s,"#3a2a1a","#9a9a9a"],speed:[80,220],life:[.4,.8],size:[3,6],gravity:700,jitter:10}),this.particles.emit(r,n,{count:6,colors:["rgba(160,140,120,0.6)"],speed:[10,40],life:[.6,1.1],size:[8,14],shape:"smoke",gravity:-20}),this.shake.add(e.tile===m.HARD?.28:e.tile===m.STONE?.16:.08);break}case"ore":{const s=q[t.tier[e.y*t.W+e.x]]??q[0],r=this.wx(e.x)+h/2,n=this.wy(e.y)+h/2;this.particles.emit(r,n,{count:e.by==="hand"?5:2,colors:[s,"#ffffff"],speed:[30,110],life:[.3,.6],size:[2,3],shape:"spark",gravity:80});const o=e.by==="drill"&&e.mx!==void 0?this.wx(e.mx)+h/2:this.wx(t.player.x)+h/2,a=e.by==="drill"&&e.my!==void 0?this.wy(e.my)+h/2:this.wy(t.player.y)+h*.2;this.flyers.length<80&&this.flyers.push({x0:r,y0:n,x1:o,y1:a,t0:i,dur:260,gem:s}),e.by==="hand"&&this.floaters.addMerge(r,n-6,"+1",s,13,.7,40);break}case"deplete":{const s=this.wx(e.x)+h/2,r=this.wy(e.y)+h/2,n=q[t.tier[e.y*t.W+e.x]]??q[0];this.particles.emit(s,r,{count:16,colors:[n,"#fff7c2","#777"],speed:[60,200],life:[.4,.9],size:[2,5],gravity:400,jitter:8}),this.particles.emit(s,r,{count:1,colors:[n],speed:[0,0],life:[.5,.5],size:[h*.9,h*.9],shape:"ring"}),this.shake.add(e.pocketDone?.35:.1),e.pocketDone&&this.floaters.add(s,r-12,"鉱脈を掘り切った!","#ffd84a",18,1.6);break}case"deliver":{const s=this.wx(t.shaftX)+h/2,r=this.wy(t.player.y)+h/2;this.floaters.add(s+14,r-10,`縦坑へ +${e.n}`,"#8cff9a",16,1.1),this.particles.emit(s,r,{count:10,colors:["#ffd84a","#ffb347"],speed:[40,140],life:[.3,.7],size:[2,4],gravity:300});break}case"up":{const s=this.wx(t.shaftX)+h/2,r=this.wy(1),n=q[e.tier]??q[0];this.floaters.addMerge(s+30,r-h*2.2,`+¥${e.n}`,e.tier===2?"#ffd84a":e.tier===1?"#cfeeff":"#f0a070",15+e.tier*2,.9,60),this.particles.emit(s,r-h*.4,{count:1+e.tier,colors:[n,"#fff1a8"],speed:[60,140],angle:-Math.PI/2,spread:.8,life:[.4,.8],size:[3,4],shape:"circle",gravity:500}),this.liftSpin+=.9;break}case"place":{const s=this.wx(e.x)+h/2,r=this.wy(e.y)+h/2;e.kind==="drill"?(this.particles.emit(s,r,{count:12,colors:["#f0b429","#a0a0a0"],speed:[60,160],life:[.3,.7],size:[2,4],gravity:300}),this.particles.emit(s,r,{count:1,colors:["#ffd84a"],speed:[0,0],life:[.4,.4],size:[h,h],shape:"ring"}),this.floaters.add(s,r-16,`ドリル -¥${e.cost}`,"#ffb36b",15,1.1),this.shake.add(.15)):(this.particles.emit(s,r,{count:3,colors:["#f2c14e","#666"],speed:[20,60],life:[.2,.4],size:[2,3]}),this.floaters.addMerge(s,r-12,"ベルト","#f2c14e",12,.8,90));break}case"remove":{const s=this.wx(e.x)+h/2,r=this.wy(e.y)+h/2;this.floaters.add(s,r-14,`片付け +¥${e.refund}`,"#8cff9a",15,1.1),this.particles.emit(s,r,{count:10,colors:["#ccc","#f0b429"],speed:[40,120],life:[.3,.6],size:[2,4],gravity:300});break}case"pickup":{const s=this.wx(e.x)+h/2,r=this.wy(e.y)+h/2;this.floaters.add(s,r-18,`拾った +${e.n}`,"#8cff9a",15,1);break}case"upgrade":{this.shake.add(.3);const s=e.what==="belt"?"#f2c14e":e.what==="drill"?"#ffd84a":"#7fd6ff";if(e.what!=="lift")for(const r of t.machines)e.what==="belt"==(r.kind==="belt")&&this.particles.emit(this.wx(r.x)+h/2,this.wy(r.y)+h/2,{count:3,colors:[s,"#ffffff"],speed:[30,90],life:[.3,.6],size:[2,3],shape:"spark"});this.particles.emit(this.wx(t.shaftX)+h/2,this.wy(0),{count:24,colors:["#7fd6ff","#ffffff","#ffd84a"],speed:[80,260],life:[.5,1],size:[2,5],gravity:300});break}case"deny":this.deny={text:e.why,until:i+1400};break;case"banner":this.banners.push({text:e.text,color:e.color??"#fff",t0:i}),this.banners.length>3&&this.banners.shift();break}}draw(t,i,e){const s=this.ctx;this.particles.update(e),this.floaters.update(e),this.shake.update(e),(t.tick-this.hintTick>=5||t.tick<this.hintTick)&&(this.hint=this.showHint&&!t.over?bt.hintFor(t):{text:"",x:-1,y:-1},this.hintTick=t.tick),s.fillStyle="#0d0b0a",s.fillRect(0,0,this.W,this.H);const r=t.player,n=this.interp.get("p",r.x,r.y,i),o=this.H-J-nt,a=(t.H+Y)*h,c=Math.max(0,Math.min(a-o,this.wy(n.y)+h/2-o*.45)),f=this.cam.update(c,e),d=0,u=this.shake.offset(i,8);s.save(),s.beginPath(),s.rect(0,J,this.W,o),s.clip(),s.translate(u.x,J+u.y),this.drawWorld(t,d,f,o,n,i),s.restore(),this.drawMinuteGraph(t),this.drawHud(t,i),this.drawLegendBar(t),this.drawBanners(i),t.over&&this.drawResult(t)}drawWorld(t,i,e,s,r,n){const o=this.ctx,a=Math.max(-Y,Math.floor(e/h)-Y),c=Math.min(t.H-1,Math.ceil((e+s)/h)-Y),f=this.wy(1)-e;if(f>0){const p=o.createLinearGradient(0,-e,0,f);p.addColorStop(0,"#5aa6e0"),p.addColorStop(1,"#c9e6f5"),o.fillStyle=p,o.fillRect(0,-e,this.W,f+e),o.fillStyle="#7fa38a",o.beginPath(),o.moveTo(0,f);for(let k=0;k<=this.W;k+=40)o.lineTo(k,f-h*.9-Math.sin(k*.013)*h*.5-Math.sin(k*.041)*h*.2);o.lineTo(this.W,f),o.fill()}for(let p=Math.max(0,a);p<=c;p++)for(let k=0;k<t.W;k++){const T=p*t.W+k,W=t.tiles[T],R=this.wx(k)-i,A=this.wy(p)-e;if(W!==m.AIR){if(W===m.DIRT)Ct(o,R,A,h,k,p);else if(W===m.STONE)et(o,R,A,h,k,p,E.stone);else if(W===m.HARD)et(o,R,A,h,k,p,E.hard);else if(W===m.ORE)Rt(o,R,A,h,k,p,q[t.tier[T]]),o.fillStyle="rgba(0,0,0,0.6)",o.fillRect(R+h-14,A+h-11,13,10),o.fillStyle="#fff",o.font="bold 9px sans-serif",o.textAlign="right",o.fillText(String(t.ore[T]),R+h-2,A+h-3),o.textAlign="left";else if(W===m.SHAFT)$t(o,R,A,h,p);else if(W===m.TUN){const H=p>1&&t.tiles[T-t.W]===m.TUN,L=p<t.H-1&&t.tiles[T+t.W]===m.TUN;oe(o,R,A,h,k,p,H||L,!H&&k%3===0)}if(T===t.player.digCell&&t.player.digProg>0&&W!==m.ORE){const H=O(t.player.digProg/Math.max(1,t.hp[T]));o.strokeStyle=`rgba(0,0,0,${.4+H*.5})`,o.lineWidth=2,o.beginPath();for(let L=0;L<1+Math.floor(H*5);L++){const z=L*2.1+.5;o.moveTo(R+h/2,A+h/2),o.lineTo(R+h/2+Math.cos(z)*h*.45*H,A+h/2+Math.sin(z)*h*.45*H)}o.stroke(),o.lineWidth=1}}}const d=this.wy(1)-e;if(d>-h&&d<s+h){for(let p=0;p<t.W;p++)if(!(t.tiles[t.W+p]===m.TUN||t.tiles[t.W+p]===m.SHAFT)){o.fillStyle="#4f8a3a",o.fillRect(this.wx(p)-i,d-3,h,6),o.fillStyle="#6fb04a";for(let k=0;k<4;k++)o.fillRect(this.wx(p)-i+k*8+2,d-6,2,4)}}if(this.hint.x>=0&&!t.over){const p=this.wx(this.hint.x)-i,k=this.wy(this.hint.y)-e;ee(o,p+1,k+1,h-2,h-2,"#7fd6ff",.5+.5*Math.sin(n/260),!0);const T=this.hint.route;if(T&&T.length>1){if(o.save(),o.strokeStyle=this.hint.fresh?"rgba(170,255,120,0.9)":"rgba(127,214,255,0.75)",o.lineWidth=3,o.setLineDash([6,6]),o.lineDashOffset=-n/40,o.beginPath(),T.forEach((W,R)=>{const A=this.wx(W%t.W)-i+h/2,H=this.wy(Math.floor(W/t.W))-e+h/2;R===0?o.moveTo(A,H):o.lineTo(A,H)}),o.stroke(),o.setLineDash([]),this.hint.fresh){const W=p+h/2,R=k+h+18;o.font="bold 12px sans-serif",o.textAlign="center",o.fillStyle="rgba(8,14,22,0.75)",o.fillRect(W-44,R-16,88,16),o.fillStyle="#b4ff8a",o.fillText("→新しい入口へ",W,R-4),o.textAlign="left"}o.restore()}}const u=V(t.beltLv);this.itemLv!==t.beltLv&&(this.itemLv=t.beltLv,this.itemInterp=new x(u*100,1.5));const b=n/(u*100*2),v=[];for(const p of t.machines){if(p.kind!=="belt")continue;const k=this.wx(p.x)-i,T=this.wy(p.y)-e;T<-h||T>s+h||At(o,k,T,h,p.dir,p.jam>0?0:b,p.jam>=6?O(.5+.5*Math.sin(n/120)):0)}for(const p of t.machines){if(p.kind!=="belt"||!p.item)continue;v.push(p.item.id);const k=this.itemInterp.get(p.item.id,p.x,p.y,n),T=this.wx(k.x)-i+h/2,W=this.wy(k.y)-e+h/2;if(W<-h||W>s+h)continue;const R=p.item.tier??0;R===2&&(o.fillStyle=`rgba(255,215,80,${.25+.15*Math.sin(n/150+p.item.id)})`,o.beginPath(),o.arc(T,W,h*.34,0,Math.PI*2),o.fill()),ut(o,T,W,h*(.18+R*.03),q[R])}this.itemInterp.keep(v);for(const p of t.machines){if(p.kind!=="drill")continue;const k=this.wx(p.x)-i,T=this.wy(p.y)-e;if(T<-h*2||T>s+h)continue;let W=Math.PI/2,R=1e9,A=!1;for(let L=-y.drillR;L<=y.drillR;L++)for(let z=-y.drillR;z<=y.drillR;z++){const ot=p.x+z,rt=p.y+L;if(ot<0||rt<0||ot>=t.W||rt>=t.H||t.tiles[rt*t.W+ot]!==m.ORE)continue;const gt=z*z+L*L;gt<R&&(R=gt,W=Math.atan2(L,z),A=!0)}const H=p.buf>=y.drillBuf;Dt(o,k,T,h,W,n,A&&!H,p.buf/y.drillBuf),A&&!H&&Math.random()<.08&&this.particles.emit(k+i+h*.68,T+e+h*.1,{count:1,colors:["rgba(120,120,120,0.5)"],speed:[5,20],angle:-Math.PI/2,spread:.4,life:[.6,1],size:[5,9],shape:"smoke",gravity:-30}),A?H&&(o.fillStyle="#ff6a5a",o.font="bold 10px sans-serif",o.textAlign="center",o.fillText("満杯—出口が無い",k+h/2,T-2),o.textAlign="left"):(o.fillStyle="#ffb36b",o.font="bold 10px sans-serif",o.textAlign="center",o.fillText("掘り尽くした",k+h/2,T-2),o.textAlign="left")}const w=this.wx(t.shaftX)+h/2-i,g=this.wy(1)-e,S=[y.lift1,y.lift2,y.lift3,y.lift4][t.lift.lv-1];if(t.lift.queue>0){const p=h*10/S;this.cageY+=this.cageDir*p*(1/60)/h;let k=3;for(const T of t.machines)Math.abs(T.x-t.shaftX)<=1&&(k=Math.max(k,T.y));k=Math.max(k,t.player.x<=t.shaftX+1?t.player.y:0),this.cageY>k&&(this.cageDir=-1),this.cageY<.2&&(this.cageDir=1)}ae(o,this.wx(t.shaftX)-i,this.wy(this.cageY)-e,h,O(t.lift.queue/8),q[t.lift.qT[0]??0]),(t.tick%5===0||!this.entryTags.length)&&(this.entryTags=[...Et(t).entries()].map(([p,k])=>({y:Math.floor(p/t.W),load:k})));const P=Nt(t);for(const p of this.entryTags){const k=this.wy(p.y)-e;if(k<-h||k>s+h)continue;const T=p.load>=P,W=this.wx(t.shaftX)-i-h*1.9;o.fillStyle=T?"rgba(200,50,40,0.9)":"rgba(20,40,30,0.85)",o.beginPath(),o.roundRect(W,k+h*.2,h*1.8,h*.6,4),o.fill(),o.fillStyle="#fff",o.font="bold 11px sans-serif",o.textAlign="center",o.fillText(`入口 ${p.load}/${P}台`,W+h*.9,k+h*.62),o.textAlign="left"}if(g>-h*3&&g<s+h*3){re(o,w,g,h,this.liftSpin+(t.lift.queue>0?n/300:0),t.lift.lv);const p=t.lift.queue/t.lift.cap;o.fillStyle="rgba(0,0,0,0.6)",o.fillRect(w-40,g-h*3.4,80,12),o.fillStyle=p>=.75?"#ff5a4a":"#7fd6ff",o.fillRect(w-39,g-h*3.4+1,78*p,10),o.fillStyle="#fff",o.font="bold 10px sans-serif",o.textAlign="center",o.fillText(`縦坑 ${t.lift.queue}/${t.lift.cap}`,w,g-h*3.4+10),o.textAlign="left",o.fillStyle="#8b5a2b",o.fillRect(w-h*1.9,g-h*.8,h*.9,h*.8),o.fillStyle="#c0392b",o.beginPath(),o.moveTo(w-h*2.05,g-h*.8),o.lineTo(w-h*1.45,g-h*1.3),o.lineTo(w-h*.85,g-h*.8),o.fill()}this.flyers=this.flyers.filter(p=>n-p.t0<p.dur);for(const p of this.flyers){const k=O((n-p.t0)/p.dur),T=p.x0+(p.x1-p.x0)*k,W=p.y0+(p.y1-p.y0)*k-Math.sin(k*Math.PI)*h*.6;ut(o,T-i,W-e,h*.16,p.gem)}const C=this.wx(r.x)+h/2-i,M=this.wy(r.y)+h-e;ne(o,C,M-1,h*.5);const $=t.player,_=n<this.swingUntil?1-(this.swingUntil-n)/160:0,D=$.face===1?1:$.face===3?-1:r.face;Pt(o,C,M-h*.55,h*1.05,{face:D,tool:"pick",lamp:!0,walk:r.moving?r.walk:0,swing:_,idle:n,squash:n-this.lastDigNow<120?-.05:0}),$.bag>0&&(Ht(o,C-D*h*.42,M-h*.55,h*.5,$.bag/$.bagCap),o.fillStyle="#fff",o.font="bold 10px sans-serif",o.textAlign="center",o.fillText(`${$.bag}`,C-D*h*.42,M-h*.42),o.textAlign="left"),$.lay&&(o.fillStyle="#f2c14e",o.font="bold 11px sans-serif",o.textAlign="center",o.fillText("ベルトを敷く",C,M-h*1.45),o.textAlign="left"),le(o,C,M,h,n),this.particles.draw(o,i,e);const I=O((r.y-1)/9);if(I>0){const p=[{x:C,y:M-h*.7,r:h*4.2,flicker:.04}];for(const k of t.machines)k.kind==="drill"&&p.push({x:this.wx(k.x)+h/2-i,y:this.wy(k.y)+h/2-e,r:h*2,power:.75,flicker:.08});p.push({x:w,y:this.wy(this.cageY)+h/2-e,r:h*1.6,power:.6}),p.push({x:this.W/2,y:g-h*2,r:this.W,power:1}),this.light.draw(o,0,0,this.W,s,.72*I,"#05040a",p,n)}this.floaters.draw(o,i,e),n<this.deny.until&&(o.font="bold 14px sans-serif",o.textAlign="center",o.lineWidth=3,o.strokeStyle="#000",o.strokeText(this.deny.text,C,M-h*1.7),o.fillStyle="#ff8a7a",o.fillText(this.deny.text,C,M-h*1.7),o.textAlign="left")}drawHud(t,i){const e=this.ctx;e.fillStyle="#15120f",e.fillRect(0,0,this.W,J),e.strokeStyle="#3a3027",e.beginPath(),e.moveTo(0,J-.5),e.lineTo(this.W,J-.5),e.stroke();const s=Math.max(0,t.limit-t.tick),r=Math.ceil(s/10),n=s<=600;e.font="bold 20px sans-serif",e.fillStyle=n?Math.floor(i/300)%2?"#ff6a5a":"#ffd0c8":s<=1800?"#ffb36b":"#ffffff",e.fillText(`最終便まで ${Math.floor(r/60)}:${String(r%60).padStart(2,"0")}`,12,26);const o=t.lift.delivered,a=o/t.quota,c=220,f=380;e.fillStyle="#2a241e",e.fillRect(c,8,f,22);const d=e.createLinearGradient(c,0,c+f,0);d.addColorStop(0,"#e3874a"),d.addColorStop(.5,"#bfe6ff"),d.addColorStop(1,"#ffd23a"),e.fillStyle=d,e.fillRect(c,8,f*a,22),e.strokeStyle="#8a7a66",e.strokeRect(c+.5,8.5,f-1,21),e.font="bold 14px sans-serif",e.fillStyle="#000",e.fillText(`運び上げた ${o} / ${t.quota}（${Math.floor(a*100)}%）`,c+9,25),e.fillStyle="#fff",e.fillText(`運び上げた ${o} / ${t.quota}（${Math.floor(a*100)}%）`,c+8,24),e.font="bold 20px sans-serif",e.fillStyle="#ffd84a",e.fillText(`¥${t.money}`,c+f+14,27),Ht(e,770,19,26,t.player.bag/t.player.bagCap),e.font="bold 14px sans-serif",e.fillStyle=t.player.bag>=t.player.bagCap?"#ff8a5a":"#e8dcc8",e.fillText(`${t.player.bag}/${t.player.bagCap}`,786,25),e.fillStyle="#cfc4b4",e.font="12px sans-serif",e.fillText(`次のドリル ¥${t.drillCost}`,836,25);const u=52;e.font="bold 13px sans-serif";const b=[["hand",t.machines.some(g=>g.kind==="drill")?`ドリル ${t.rates.drill}${t.bladeCost>0?` O¥${t.bladeCost}`:""}`:"手掘りだけ",t.bottleneck==="drill"||t.bottleneck==="hand"],["belt",`ベルト ${t.rates.lane}×${t.rates.entries}${t.beltCost>0?` I¥${t.beltCost}`:""}`,t.bottleneck==="belt"],["lift",`巻き上げ ${t.rates.lift}${t.liftCost>0?` U¥${t.liftCost}`:""}`,t.bottleneck==="lift"]],v={hand:"←詰まり",drill:"←詰まり",belt:"←詰まり 別の入口か",lift:"←詰まり"};let w=12;for(let g=0;g<b.length;g++){const[,S,P]=b[g],C=P?`${S} ${v[t.bottleneck]??""}`:S,M=e.measureText(C).width+16;e.fillStyle=P?"rgba(255,80,60,0.85)":"#2c3640",e.beginPath(),e.roundRect(w,u-14,M,20,5),e.fill(),e.fillStyle="#fff",e.fillText(C,w+8,u+1),w+=M+4,g<b.length-1&&(e.fillStyle="#8a7a66",e.fillText("→",w,u+1),w+=18)}if(e.fillStyle="#9fd0ff",e.fillText(`＝流れ ${t.rates.inflow}/分`,w+4,u+1),this.hint.text){const g=this.H-nt-24;e.font="bold 14px sans-serif";const S=`次の1つ: ${this.hint.text}`,P=e.measureText(S).width;e.fillStyle="rgba(8,14,22,0.78)",e.fillRect(this.W/2-P/2-12,g,P+24,22),e.fillStyle="#7fd6ff",e.textAlign="center",e.fillText(S,this.W/2,g+16),e.textAlign="left"}}drawMinuteGraph(t){const i=this.ctx,e=t.metrics.upPerMin.map(d=>d??0);if(!e.length)return;const s=Math.ceil(t.limit/600),r=18*s+16,n=64,o=this.W-r-8,a=J+8;i.fillStyle="rgba(8,10,14,0.72)",i.fillRect(o,a,r,n);const c=Math.max(150,...e),f=Math.floor(Math.max(0,t.tick-1)/600);for(let d=0;d<s;d++){const u=e[d]??0,b=(n-24)*u/c,v=o+8+d*18;i.fillStyle="#2a2f36",i.fillRect(v,a+n-14-(n-24),14,n-24),i.fillStyle=d===f&&!t.over?"#8cff9a":d>=4?"#ffb36b":"#7fd6ff",i.fillRect(v,a+n-14-b,14,b),i.fillStyle="#9aa",i.font="9px sans-serif",i.textAlign="center",i.fillText(`${d+1}`,v+7,a+n-4)}i.textAlign="left",i.fillStyle="#cfe",i.font="bold 10px sans-serif",i.fillText(`分ごとの運び上げ（最高 ${Math.max(...e)}）`,o+6,a+11)}drawLegendBar(t){const i=this.ctx,e=this.H-nt;i.fillStyle="#15120f",i.fillRect(0,e,this.W,nt);const s=[{label:"自分（つるはし）",draw:(r,n,o,a)=>Pt(r,n+a/2,o+a/2,a,{tool:"pick",lamp:!0})},{label:"土",draw:(r,n,o,a)=>Ct(r,n,o,a,1,1)},{label:"石",draw:(r,n,o,a)=>et(r,n,o,a,1,1,E.stone)},{label:"硬い岩",draw:(r,n,o,a)=>et(r,n,o,a,2,1,E.hard)},...q.map((r,n)=>({label:`${fe[n]}の鉱石`,draw:(o,a,c,f)=>Rt(o,a,c,f,n,3,r)})),{label:"ドリル",draw:(r,n,o,a)=>Dt(r,n,o,a,0,0,!0)},{label:"ベルト",draw:(r,n,o,a)=>At(r,n,o,a,1,0)},{label:"縦坑（入れると上がる）",draw:(r,n,o,a)=>$t(r,n,o,a,0)}];se(i,10,e+6,22,s,this.W-20),i.fillStyle="#b8ab98",i.font="12px sans-serif",i.textAlign="right",i.fillText(`運び上げると ノルマも ¥ も 銅1・銀2・金3 進む｜鉱脈 残り ${t.pockets.filter(r=>r.cells.some(n=>t.ore[n]>0)).length}/${t.pockets.length} 本`,this.W-10,this.H-12),i.textAlign="left"}drawBanners(t){const i=this.ctx;this.banners=this.banners.filter(s=>t-s.t0<2600);let e=J+70;for(const s of this.banners){const r=(t-s.t0)/2600,n=r<.12?Ut(r/.12):1,o=r>.8?1-(r-.8)/.2:1;i.save(),i.globalAlpha=o,i.translate(this.W/2,e),i.scale(n,n),i.font="bold 28px sans-serif",i.textAlign="center";const a=i.measureText(s.text).width+40;i.fillStyle="rgba(10,8,6,0.75)",i.fillRect(-a/2,-26,a,40),i.lineWidth=4,i.strokeStyle="#000",i.strokeText(s.text,0,4),i.fillStyle=s.color,i.fillText(s.text,0,4),i.restore(),e+=48}}drawResult(t){const i=this.ctx,e=t.metrics;i.fillStyle="rgba(0,0,0,0.7)",i.fillRect(180,200,600,300),i.strokeStyle=t.won?"#ffd84a":"#ff6a5a",i.lineWidth=3,i.strokeRect(180,200,600,300),i.lineWidth=1,i.textAlign="center",i.font="bold 30px sans-serif",i.fillStyle=t.won?"#ffd84a":"#ff8a7a";const s=Math.round(t.tick/10),r=t.won?t.tick<=2400?"（金: 4:00 以内）":t.tick<=3600?"（銀: 6:00 以内）":"（銅）":"";i.fillText(t.won?`帰れる! ${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}${r}`:`最終便が出た—${t.quota-t.lift.delivered} 個が残った`,480,250),i.font="16px sans-serif",i.fillStyle="#eee";const n=Math.max(1,e.handMined+e.drillMined);[`手で掘った ${e.handMined}（${Math.round(e.handMined/n*100)}%）／ドリルが掘った ${e.drillMined}（${Math.round(e.drillMined/n*100)}%）`,`最初のドリル ${e.firstDrillTick<0?"—":(e.firstDrillTick/10).toFixed(0)+"秒"}／流れ始めた ${e.firstFlowTick<0?"—":(e.firstFlowTick/10).toFixed(0)+"秒"}／半分 ${e.halfTick<0?"—":(e.halfTick/10).toFixed(0)+"秒"}`,`ドリル最大 ${e.maxDrills} 台（刃 Lv${t.bladeLv}）・ベルト ${e.beltsPlaced} マス（Lv${t.beltLv}・入口 ${e.maxEntries}）・巻き上げ機 Lv${t.lift.lv}`,`分ごとの運び上げ: ${e.upPerMin.map(a=>a??0).join(" / ")}`,`分ごとの詰まり: ${e.bottleneck.map(a=>({hand:"手",drill:"ドリル",belt:"ベルト",lift:"巻き上げ"})[a]??a).join(" / ")}`,t.won?`持ち帰り ¥${t.money}（使わずに残したお金がこの鉱山の稼ぎ）`:`残ったお金 ¥${t.money}`,"R でもう一度（別の鉱山）"].forEach((a,c)=>i.fillText(a,480,284+c*28)),i.textAlign="left"}}class de{constructor(){this.pressed=new Set,this.tapped=new Set,this.queued=[],this.layOn=!1,window.addEventListener("keydown",t=>{const i=t.key.toLowerCase();t.repeat||(i===" "&&this.queued.push({type:"place",kind:"drill"}),i==="b"&&this.queued.push({type:"lay",on:!this.layOn}),i==="x"&&this.queued.push({type:"remove"}),i==="u"&&this.queued.push({type:"upgrade",what:"lift"}),i==="i"&&this.queued.push({type:"upgrade",what:"belt"}),i==="o"&&this.queued.push({type:"upgrade",what:"drill"})),this.pressed.add(i),this.tapped.add(i),["arrowup","arrowdown","arrowleft","arrowright"," "].includes(i)&&t.preventDefault()}),window.addEventListener("keyup",t=>this.pressed.delete(t.key.toLowerCase())),window.addEventListener("blur",()=>this.pressed.clear())}poll(){const t=this.queued.shift();if(t)return t.type==="lay"&&(this.layOn=t.on),t;const i=s=>s.some(r=>this.pressed.has(r)||this.tapped.has(r));let e=null;return i(["w","arrowup"])?e="up":i(["s","arrowdown"])?e="down":i(["a","arrowleft"])?e="left":i(["d","arrowright"])&&(e="right"),this.tapped.clear(),e?{type:"move",dir:e}:{type:"wait"}}}function ce(l){return{version:1,takeControl:()=>l.setAiControlled(!0),release:()=>l.setAiControlled(!1),reset(t){return l.setGame(new pt(t)),l.getGame().getState()},getState:()=>l.getGame().getState(),step(t){return l.getGame().step(t??{type:"wait"}),l.afterStep(),l.getGame().getState()},run(t){const i=l.getGame();for(const e of t)if(i.step(e),l.afterStep(),i.over)break;return i.getState()},getActionSpec:()=>_t}}const ue=100,yt=new URLSearchParams(location.search);Kt(yt.get("preset"));for(const l of(yt.get("tune")??"").split(",").filter(Boolean)){const[t,i]=l.split("=");t in y&&(y[t]=Number(i))}const pe=document.getElementById("game"),Z=new he(pe),It=new de;let U=new pt(Number(yt.get("seed")??1)),jt=!1;const Gt=()=>Z.consume(U.peek());window.__AIP__=ce({getGame:()=>U,setGame:l=>{U=l,Z.reset()},afterStep:Gt,setAiControlled:l=>jt=l});window.addEventListener("keydown",l=>{l.key.toLowerCase()==="r"&&U.over&&(U=new pt(U.seed+1),Z.reset()),l.key.toLowerCase()==="h"&&(Z.showHint=!Z.showHint)});ie({tickMs:ue,paused:()=>jt||U.over,step:()=>{It.layOn=U.peek().player.lay,U.step(It.poll()),Gt()},draw:(l,t)=>Z.draw(U.peek(),t,l)});
+
+</script>
+<script>
+"use strict";
+var __BOTLIB__ = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // headless/simulate.ts
+  var simulate_exports = {};
+  __export(simulate_exports, {
+    Bot: () => Planner,
+    PERSONAS: () => PERSONAS,
+    runOne: () => runOne,
+    summarize: () => summarize
+  });
+
+  // src/core/rng.ts
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = a + 1831565813 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function randInt(rng, n) {
+    return Math.floor(rng() * n);
+  }
+
+  // src/core/types.ts
+  var T = {
+    AIR: 0,
+    // 地上の空（歩ける）
+    TUN: 1,
+    // 掘った坑道（歩ける・梯子）
+    DIRT: 2,
+    // 土（すぐ掘れる）
+    STONE: 3,
+    // 石
+    HARD: 4,
+    // 硬い岩（深い所）
+    ORE: 5,
+    // 鉱石（1マスに何個も入っている）
+    SHAFT: 6
+    // 巻き上げ機の縦坑（入れた鉱石が地上へ上がる）
+  };
+  var DX = [0, 1, 0, -1];
+  var DY = [-1, 0, 1, 0];
+  var DIR_NAMES = ["up", "right", "down", "left"];
+
+  // src/core/game.ts
+  var VERSION = "0.3.0";
+  var TUNE = {
+    W: 30,
+    H: 24,
+    shaftX: 2,
+    /** 締め切り（tick、10tps）。8:00 */
+    limit: 4800,
+    /** 1マス歩くのにかかる tick */
+    walkTicks: 2,
+    /** 手で鉱石を1個掘る tick */
+    oreTicks: 5,
+    bagCap: 8,
+    digDirt: 3,
+    digStone: 7,
+    digHard: 13,
+    /** ドリルが1個掘る tick（毎分 600/drillTicks 個） */
+    drillTicks: 12,
+    drillBuf: 10,
+    /** ドリルの届く範囲（チェビシェフ距離） */
+    drillR: 2,
+    drillBase: 50,
+    /** 最初の1台だけの値段（v3。-1 で drillBase と同じ＝v2） */
+    drillFirst: 35,
+    drillStep: 30,
+    /** 刃の強化（全部のドリル）: Lv2・Lv3 の1個の tick と値段（-1 で強化なし＝v1） */
+    drill2: 9,
+    drill3: 6,
+    bladeCost2: 200,
+    bladeCost3: 400,
+    beltCost: 1,
+    /** ベルトが1マス運ぶ tick（Lv1〜3）。1本の流れの上限は毎分 600/tick 個（v3: 120/200/300、v2 は Lv1 が 4tick＝150） */
+    beltTicks: 5,
+    belt2: 3,
+    belt3: 2,
+    /** ベルトの強化の値段（-1 で強化なし＝v1） */
+    beltCost2: 200,
+    beltCost3: 400,
+    liftCap: 20,
+    /** 巻き上げ機 Lv1〜4 が1個上げる tick（毎分 100/150/200/300 個） */
+    lift1: 6,
+    lift2: 4,
+    lift3: 3,
+    lift4: 2,
+    /** v3: 90（v2 は 120） */
+    liftCost2: 90,
+    liftCost3: 250,
+    liftCost4: 400,
+    /** 段ごとの1マスの鉱石の数 */
+    ore0: 6,
+    ore1: 13,
+    ore2: 20,
+    /** 段ごとの1個の値打ち（＝ノルマ・¥）。v1 は 1/1/1 */
+    val0: 1,
+    val1: 2,
+    val2: 3,
+    /** 1 で v0.1.0 の規則（律速の判定・計画役の広げ方） */
+    v1: 0,
+    /** 段ごとの鉱脈の数 */
+    pockets0: 3,
+    pockets1: 4,
+    pockets2: 3
+  };
+  function applyPreset(name) {
+    if (name === "053v1") {
+      Object.assign(TUNE, {
+        beltTicks: 2,
+        beltCost2: -1,
+        beltCost3: -1,
+        bladeCost2: -1,
+        bladeCost3: -1,
+        ore0: 4,
+        ore1: 7,
+        ore2: 11,
+        val0: 1,
+        val1: 1,
+        val2: 1,
+        drillBase: 20,
+        drillStep: 10,
+        liftCost2: 40,
+        liftCost3: 80,
+        liftCost4: 140,
+        v1: 1,
+        drillFirst: -1
+      });
+    }
+    if (name === "053v2") Object.assign(TUNE, { drillFirst: -1, beltTicks: 4, liftCost2: 120 });
+  }
+  var tierVal = (t) => [TUNE.val0, TUNE.val1, TUNE.val2][t] ?? 1;
+  var beltTicksOf = (lv) => [TUNE.beltTicks, TUNE.belt2, TUNE.belt3][Math.max(0, Math.min(2, lv - 1))];
+  var drillTicksOf = (lv) => [TUNE.drillTicks, TUNE.drill2, TUNE.drill3][Math.max(0, Math.min(2, lv - 1))];
+  var bladeCostOf = (lv) => lv >= 3 || TUNE.bladeCost2 < 0 ? -1 : [TUNE.bladeCost2, TUNE.bladeCost3][lv - 1];
+  var beltCostOf = (lv) => lv >= 3 || TUNE.beltCost2 < 0 ? -1 : [TUNE.beltCost2, TUNE.beltCost3][lv - 1];
+  var liftTicks = (lv) => [TUNE.lift1, TUNE.lift2, TUNE.lift3, TUNE.lift4][Math.max(0, Math.min(3, lv - 1))];
+  var liftCostOf = (lv) => lv >= 4 ? -1 : [TUNE.liftCost2, TUNE.liftCost3, TUNE.liftCost4][lv - 1];
+  var isSolid = (t) => t === T.DIRT || t === T.STONE || t === T.HARD;
+  var isWalk = (t) => t === T.AIR || t === T.TUN || t === T.SHAFT;
+  var Game = class {
+    constructor(seed) {
+      this.mAt = /* @__PURE__ */ new Map();
+      this.nextId = 1;
+      /** 直近の1分に縦坑へ入った数（流入の速さ） */
+      this.inflowLog = [];
+      this.firstPocketDone = false;
+      this.seed = seed;
+      this.rng = mulberry32(seed * 2654435761 + 17);
+      this.s = this.generate();
+    }
+    get over() {
+      return this.s.over;
+    }
+    /** 内部の state をそのまま返す（描画・ボット用、書き換えないこと） */
+    peek() {
+      return this.s;
+    }
+    getState() {
+      return JSON.parse(JSON.stringify(this.s));
+    }
+    idx(x, y) {
+      return y * this.s.W + x;
+    }
+    machineAt(x, y) {
+      return this.mAt.get(this.idx(x, y));
+    }
+    // ─────────────── 生成 ───────────────
+    generate() {
+      const W = TUNE.W;
+      const H = TUNE.H;
+      const sx = TUNE.shaftX;
+      const r = this.rng;
+      const tiles = new Array(W * H).fill(T.DIRT);
+      const hp = new Array(W * H).fill(0);
+      const ore = new Array(W * H).fill(0);
+      const tier = new Array(W * H).fill(0);
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const i = y * W + x;
+          let k;
+          if (y === 0) k = T.AIR;
+          else if (y <= 6) k = r() < 0.14 ? T.STONE : T.DIRT;
+          else if (y <= 14) k = r() < 0.12 ? T.HARD : r() < 0.08 ? T.DIRT : T.STONE;
+          else k = r() < 0.1 ? T.STONE : T.HARD;
+          if (x === sx) k = T.SHAFT;
+          tiles[i] = k;
+        }
+      for (let c = 0; c < 4; c++) {
+        const y = 3 + randInt(r, H - 5);
+        const x0 = sx + 3 + randInt(r, W - sx - 8);
+        const len = 2 + randInt(r, 3);
+        for (let x = x0; x < Math.min(W, x0 + len); x++) tiles[y * W + x] = T.TUN;
+      }
+      const pockets = [];
+      const bands = [
+        [0, 3, 6, TUNE.pockets0],
+        [1, 8, 13, TUNE.pockets1],
+        [2, 15, H - 3, TUNE.pockets2]
+      ];
+      const centers = [];
+      for (const [tr, y0, y1, n] of bands) {
+        let made = 0;
+        for (let tries = 0; made < n && tries < 400; tries++) {
+          const x = sx + 4 + randInt(r, W - sx - 8);
+          const y = y0 + randInt(r, y1 - y0 + 1);
+          if (centers.some(([cx, cy]) => Math.abs(cx - x) < 6 && Math.abs(cy - y) < 4)) continue;
+          centers.push([x, y]);
+          const cand = [];
+          for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 4; dx++) cand.push((y + dy) * W + (x + dx));
+          const want = 5 + randInt(r, 3);
+          const cells = [cand[0], cand[1]];
+          const rest = cand.slice(2);
+          while (cells.length < want && rest.length) cells.push(rest.splice(randInt(r, rest.length), 1)[0]);
+          const per = [TUNE.ore0, TUNE.ore1, TUNE.ore2][tr];
+          for (const c of cells) {
+            tiles[c] = T.ORE;
+            ore[c] = per;
+            tier[c] = tr;
+          }
+          cells.sort((a, b) => a - b);
+          pockets.push({ id: pockets.length, tier: tr, cells, total: per * cells.length * tierVal(tr) });
+          made++;
+        }
+      }
+      for (let i = 0; i < W * H; i++) hp[i] = tiles[i] === T.DIRT ? TUNE.digDirt : tiles[i] === T.STONE ? TUNE.digStone : tiles[i] === T.HARD ? TUNE.digHard : 0;
+      const quota = pockets.reduce((a, p) => a + p.total, 0);
+      return {
+        version: VERSION,
+        seed: this.seed,
+        tick: 0,
+        W,
+        H,
+        shaftX: sx,
+        tiles,
+        hp,
+        ore,
+        tier,
+        pockets,
+        machines: [],
+        player: { x: sx + 2, y: 0, face: 1, cd: 0, bag: 0, bagT: [], bagCap: TUNE.bagCap, lay: false, digCell: -1, digProg: 0, swung: false },
+        lift: { lv: 1, queue: 0, qT: [], cap: TUNE.liftCap, cd: liftTicks(1), delivered: 0, items: 0, full: false },
+        money: 0,
+        quota,
+        limit: TUNE.limit,
+        over: false,
+        won: false,
+        drillCost: TUNE.drillFirst >= 0 ? TUNE.drillFirst : TUNE.drillBase,
+        liftCost: liftCostOf(1),
+        beltLv: 1,
+        beltCost: beltCostOf(1),
+        bladeLv: 1,
+        bladeCost: bladeCostOf(1),
+        rates: { drill: 0, lift: Math.round(600 / liftTicks(1)), inflow: 0, lane: Math.round(600 / beltTicksOf(1)), entries: 0 },
+        bottleneck: "hand",
+        events: [],
+        metrics: {
+          clearTick: -1,
+          upPerMin: [],
+          firstDrillTick: -1,
+          firstFlowTick: -1,
+          handMined: 0,
+          drillMined: 0,
+          handIn: 0,
+          liftFullTicks: 0,
+          beltJamTicks: 0,
+          spent: { drill: 0, belt: 0, lift: 0, beltUp: 0, blade: 0 },
+          drillsPlaced: 0,
+          beltsPlaced: 0,
+          maxDrills: 0,
+          bottleneck: [],
+          halfTick: -1,
+          q3Tick: -1,
+          walked: 0,
+          maxEntries: 0,
+          beltUpTick: []
+        }
+      };
+    }
+    // ─────────────── 1 tick ───────────────
+    step(a = { type: "wait" }) {
+      const s = this.s;
+      if (s.over) return;
+      s.events = [];
+      s.player.swung = false;
+      this.act(a);
+      this.tickDrills();
+      this.pickup();
+      this.tickBelts();
+      this.tickLift();
+      this.dumpBag();
+      s.tick++;
+      this.bookkeep();
+    }
+    ev(e) {
+      this.s.events.push(e);
+    }
+    act(a) {
+      const s = this.s;
+      const p = s.player;
+      if (p.cd > 0) p.cd--;
+      if (a.type !== "move") {
+        p.digCell = -1;
+        p.digProg = 0;
+      }
+      switch (a.type) {
+        case "move": {
+          const d = DIR_NAMES.indexOf(a.dir);
+          if (d < 0) return;
+          p.face = d;
+          const nx = p.x + DX[d];
+          const ny = p.y + DY[d];
+          if (nx < 0 || ny < 0 || nx >= s.W || ny >= s.H) return;
+          const ni = this.idx(nx, ny);
+          const t = s.tiles[ni];
+          if (isWalk(t)) {
+            p.digCell = -1;
+            p.digProg = 0;
+            if (p.cd > 0) return;
+            const from = this.idx(p.x, p.y);
+            if (p.lay) this.layBelt(from, d);
+            p.x = nx;
+            p.y = ny;
+            p.cd = TUNE.walkTicks - 1;
+            s.metrics.walked++;
+            this.pickup();
+            return;
+          }
+          if (p.digCell !== ni) {
+            p.digCell = ni;
+            p.digProg = 0;
+          }
+          p.digProg++;
+          p.swung = true;
+          if (t === T.ORE) {
+            if (p.bag >= p.bagCap) {
+              p.digProg = 0;
+              if (s.tick % 10 === 0) this.ev({ k: "deny", x: nx, y: ny, why: "\u80CC\u8CA0\u3044\u888B\u304C\u6E80\u676F\u2014\u7E26\u5751\u3078" });
+              return;
+            }
+            if (p.digProg >= TUNE.oreTicks) {
+              p.digProg = 0;
+              p.bag++;
+              p.bagT.push(s.tier[ni]);
+              s.metrics.handMined++;
+              this.takeOre(ni, "hand");
+            } else this.ev({ k: "chip", x: nx, y: ny, tile: t });
+          } else if (isSolid(t)) {
+            if (p.digProg >= s.hp[ni]) {
+              s.tiles[ni] = T.TUN;
+              s.hp[ni] = 0;
+              p.digCell = -1;
+              p.digProg = 0;
+              this.ev({ k: "dig", x: nx, y: ny, tile: t });
+            } else this.ev({ k: "chip", x: nx, y: ny, tile: t });
+          }
+          return;
+        }
+        case "place": {
+          const why = this.canPlaceDrill(p.x, p.y);
+          if (why) {
+            this.ev({ k: "deny", x: p.x, y: p.y, why });
+            return;
+          }
+          const cost = s.drillCost;
+          s.money -= cost;
+          s.metrics.spent.drill += cost;
+          s.metrics.drillsPlaced++;
+          const m = { id: this.nextId++, kind: "drill", x: p.x, y: p.y, dir: 0, cd: TUNE.drillTicks, buf: 0, bufT: [], mined: 0, item: null, jam: 0, paid: cost };
+          this.addMachine(m);
+          this.ev({ k: "place", kind: "drill", x: p.x, y: p.y, cost });
+          if (s.metrics.firstDrillTick < 0) {
+            s.metrics.firstDrillTick = s.tick;
+            this.ev({ k: "banner", text: "\u6700\u521D\u306E\u30C9\u30EA\u30EB! \u3082\u3046\u624B\u3067\u6398\u3089\u306A\u304F\u3066\u3044\u3044", color: "#ffd84a" });
+          }
+          return;
+        }
+        case "remove": {
+          const m = this.mAt.get(this.idx(p.x, p.y));
+          if (m) this.removeMachine(m, true);
+          return;
+        }
+        case "lay":
+          p.lay = a.on;
+          return;
+        case "upgrade": {
+          if (a.what === "drill") {
+            const c2 = s.bladeCost;
+            if (c2 < 0 || s.money < c2) {
+              this.ev({ k: "deny", x: p.x, y: p.y, why: c2 < 0 ? "\u5203\u306F\u6700\u5927" : `\xA5${c2} \u8981\u308B` });
+              return;
+            }
+            s.money -= c2;
+            s.metrics.spent.blade += c2;
+            s.bladeLv++;
+            s.bladeCost = bladeCostOf(s.bladeLv);
+            this.ev({ k: "upgrade", lv: s.bladeLv, cost: c2, what: "drill" });
+            this.ev({ k: "banner", text: `\u30C9\u30EA\u30EB\u306E\u5203 Lv${s.bladeLv}\uFF081\u53F0 \u6BCE\u5206 ${Math.round(600 / drillTicksOf(s.bladeLv))} \u500B\uFF09`, color: "#ffd84a" });
+            return;
+          }
+          if (a.what === "belt") {
+            const c2 = s.beltCost;
+            if (c2 < 0 || s.money < c2) {
+              this.ev({ k: "deny", x: p.x, y: p.y, why: c2 < 0 ? "\u30D9\u30EB\u30C8\u306F\u6700\u5927" : `\xA5${c2} \u8981\u308B` });
+              return;
+            }
+            s.money -= c2;
+            s.metrics.spent.beltUp += c2;
+            s.beltLv++;
+            s.beltCost = beltCostOf(s.beltLv);
+            s.metrics.beltUpTick.push(s.tick);
+            this.ev({ k: "upgrade", lv: s.beltLv, cost: c2, what: "belt" });
+            this.ev({ k: "banner", text: `\u30D9\u30EB\u30C8 Lv${s.beltLv}\uFF081\u672C \u6BCE\u5206 ${Math.round(600 / beltTicksOf(s.beltLv))} \u500B\uFF09`, color: "#ffcf6a" });
+            return;
+          }
+          const c = s.liftCost;
+          if (c < 0 || s.money < c) {
+            this.ev({ k: "deny", x: s.shaftX, y: 0, why: c < 0 ? "\u5DFB\u304D\u4E0A\u3052\u6A5F\u306F\u6700\u5927" : `\xA5${c} \u8981\u308B` });
+            return;
+          }
+          s.money -= c;
+          s.metrics.spent.lift += c;
+          s.lift.lv++;
+          s.liftCost = liftCostOf(s.lift.lv);
+          s.lift.cd = Math.min(s.lift.cd, liftTicks(s.lift.lv));
+          this.ev({ k: "upgrade", lv: s.lift.lv, cost: c, what: "lift" });
+          this.ev({ k: "banner", text: `\u5DFB\u304D\u4E0A\u3052\u6A5F Lv${s.lift.lv}\uFF08\u6BCE\u5206 ${Math.round(600 / liftTicks(s.lift.lv))} \u500B\uFF09`, color: "#7fd6ff" });
+          return;
+        }
+        default:
+          p.digCell = -1;
+          p.digProg = 0;
+      }
+    }
+    /** ドリルを置けない理由（置けるなら空文字） */
+    canPlaceDrill(x, y) {
+      const s = this.s;
+      const i = this.idx(x, y);
+      if (s.tiles[i] !== T.TUN) return "\u5751\u9053\u306E\u4E2D\u306B\u7F6E\u304F";
+      const m = this.mAt.get(i);
+      if (m && m.kind === "drill") return "\u3082\u3046\u7F6E\u3044\u3066\u3042\u308B";
+      if (m) return "\u30D9\u30EB\u30C8\u306E\u4E0A\u306B\u306F\u7F6E\u3051\u306A\u3044\uFF08\u7247\u4ED8\u3051\u3066\u304B\u3089\uFF09";
+      if (!this.oreInRange(x, y)) return "\u5468\u308A5\xD75\u306B\u9271\u77F3\u304C\u7121\u3044";
+      if (s.money < s.drillCost) return `\xA5${s.drillCost} \u8981\u308B`;
+      return "";
+    }
+    oreInRange(x, y) {
+      return this.nearestOre(x, y) >= 0;
+    }
+    /** ドリルの届く範囲で一番近い鉱石のマス（無ければ -1） */
+    nearestOre(x, y) {
+      const s = this.s;
+      const R = TUNE.drillR;
+      let best = -1;
+      let bd = 1e9;
+      for (let dy = -R; dy <= R; dy++)
+        for (let dx = -R; dx <= R; dx++) {
+          const xx = x + dx;
+          const yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= s.W || yy >= s.H) continue;
+          const i = yy * s.W + xx;
+          if (s.tiles[i] !== T.ORE) continue;
+          const d = dx * dx + dy * dy;
+          if (d < bd) {
+            bd = d;
+            best = i;
+          }
+        }
+      return best;
+    }
+    addMachine(m) {
+      this.s.machines.push(m);
+      this.mAt.set(this.idx(m.x, m.y), m);
+      this.s.metrics.maxDrills = Math.max(this.s.metrics.maxDrills, this.drillCount());
+      this.s.drillCost = this.nextDrillCost();
+    }
+    /** 次のドリルの値段（最初の1台だけ drillFirst） */
+    nextDrillCost() {
+      if (TUNE.drillFirst >= 0 && this.s.metrics.drillsPlaced === 0) return TUNE.drillFirst;
+      return TUNE.drillBase + TUNE.drillStep * this.drillCount();
+    }
+    removeMachine(m, refund) {
+      const s = this.s;
+      s.machines = s.machines.filter((x) => x !== m);
+      this.mAt.delete(this.idx(m.x, m.y));
+      let back = 0;
+      if (refund) {
+        back = m.paid;
+        s.money += back;
+        if (m.kind === "drill") {
+          const take = Math.min(m.buf, s.player.bagCap - s.player.bag);
+          s.player.bag += take;
+          s.player.bagT.push(...m.bufT.splice(0, take));
+        }
+        this.ev({ k: "remove", kind: m.kind, x: m.x, y: m.y, refund: back });
+      }
+      s.drillCost = this.nextDrillCost();
+    }
+    drillCount() {
+      let n = 0;
+      for (const m of this.s.machines) if (m.kind === "drill") n++;
+      return n;
+    }
+    layBelt(from, d) {
+      const s = this.s;
+      if (s.tiles[from] !== T.TUN) return;
+      const m = this.mAt.get(from);
+      if (m) {
+        if (m.kind === "belt") m.dir = d;
+        return;
+      }
+      if (s.money < TUNE.beltCost) {
+        this.ev({ k: "deny", x: from % s.W, y: Math.floor(from / s.W), why: "\u30D9\u30EB\u30C8\u306E \xA51 \u304C\u7121\u3044" });
+        return;
+      }
+      s.money -= TUNE.beltCost;
+      s.metrics.spent.belt += TUNE.beltCost;
+      s.metrics.beltsPlaced++;
+      const x = from % s.W;
+      const y = Math.floor(from / s.W);
+      this.addMachine({ id: this.nextId++, kind: "belt", x, y, dir: d, cd: 0, buf: 0, bufT: [], mined: 0, item: null, jam: 0, paid: TUNE.beltCost });
+      this.ev({ k: "place", kind: "belt", x, y, cost: TUNE.beltCost });
+    }
+    pickup() {
+      const s = this.s;
+      const p = s.player;
+      const m = this.mAt.get(this.idx(p.x, p.y));
+      if (m && m.kind === "drill" && m.buf > 0 && p.bag < p.bagCap) {
+        const n = Math.min(m.buf, p.bagCap - p.bag);
+        m.buf -= n;
+        p.bag += n;
+        p.bagT.push(...m.bufT.splice(0, n));
+        this.ev({ k: "pickup", x: p.x, y: p.y, n });
+      }
+    }
+    /** 縦坑の中にいたら背負い袋を巻き上げ機へ */
+    dumpBag() {
+      const s = this.s;
+      const p = s.player;
+      if (p.bag <= 0 || s.tiles[this.idx(p.x, p.y)] !== T.SHAFT) return;
+      const n = Math.min(p.bag, s.lift.cap - s.lift.queue);
+      if (n <= 0) return;
+      p.bag -= n;
+      s.lift.queue += n;
+      s.lift.qT.push(...p.bagT.splice(0, n));
+      s.metrics.handIn += n;
+      this.inflowLog.push(s.tick, n);
+      this.ev({ k: "deliver", n, by: "hand" });
+    }
+    takeOre(i, by, m) {
+      const s = this.s;
+      s.ore[i]--;
+      const x = i % s.W;
+      const y = Math.floor(i / s.W);
+      this.ev({ k: "ore", x, y, by, mx: m?.x, my: m?.y });
+      if (s.ore[i] <= 0) {
+        s.tiles[i] = T.TUN;
+        s.ore[i] = 0;
+        const pk = s.pockets.find((p) => p.cells.includes(i));
+        const done = !!pk && pk.cells.every((c) => s.ore[c] <= 0);
+        this.ev({ k: "deplete", x, y, pocket: pk ? pk.id : -1, pocketDone: done });
+        if (done) {
+          const left = s.pockets.filter((p) => p.cells.some((c) => s.ore[c] > 0)).length;
+          this.ev({ k: "banner", text: left ? `\u9271\u8108\u30921\u3064\u6398\u308A\u5207\u3063\u305F\uFF08\u6B8B\u308A ${left}\uFF09` : "\u9271\u8108\u306F\u5168\u90E8\u6398\u3063\u305F\u2014\u6700\u5F8C\u306E1\u500B\u307E\u3067\u904B\u3079!", color: "#ffd84a" });
+          this.firstPocketDone = true;
+        }
+      }
+    }
+    // ─────────────── 機械 ───────────────
+    tickDrills() {
+      const s = this.s;
+      for (const m of s.machines) {
+        if (m.kind !== "drill") continue;
+        if (m.buf > 0) this.drillOut(m);
+        if (m.buf >= TUNE.drillBuf) continue;
+        if (m.cd > 0) m.cd--;
+        if (m.cd > 0) continue;
+        const t = this.nearestOre(m.x, m.y);
+        if (t < 0) continue;
+        m.cd = drillTicksOf(s.bladeLv);
+        m.buf++;
+        m.bufT.push(s.tier[t]);
+        m.mined++;
+        s.metrics.drillMined++;
+        this.takeOre(t, "drill", m);
+      }
+    }
+    drillOut(m) {
+      const s = this.s;
+      for (let d = 0; d < 4; d = d + 1) {
+        const x = m.x + DX[d];
+        const y = m.y + DY[d];
+        if (x < 0 || y < 0 || x >= s.W || y >= s.H) continue;
+        const i = this.idx(x, y);
+        if (s.tiles[i] === T.SHAFT) {
+          if (s.lift.queue < s.lift.cap) {
+            m.buf--;
+            s.lift.queue++;
+            s.lift.qT.push(m.bufT.shift() ?? 0);
+            this.inflowLog.push(s.tick, 1);
+            this.flowed();
+            return;
+          }
+          continue;
+        }
+        const b = this.mAt.get(i);
+        if (b && b.kind === "belt" && !b.item && (b.dir + 2) % 4 !== d) {
+          m.buf--;
+          b.item = { id: this.nextId++, t: 0, tier: m.bufT.shift() ?? 0 };
+          return;
+        }
+      }
+    }
+    flowed() {
+      const s = this.s;
+      if (s.metrics.firstFlowTick < 0) {
+        s.metrics.firstFlowTick = s.tick;
+        this.ev({ k: "banner", text: "\u6D41\u308C\u59CB\u3081\u305F! \u7E26\u5751\u3078\u81EA\u52D5\u3067\u5165\u3063\u3066\u3044\u304F", color: "#8cff9a" });
+      }
+    }
+    tickBelts() {
+      const s = this.s;
+      const belts = s.machines.filter((m) => m.kind === "belt");
+      const moved = /* @__PURE__ */ new Set();
+      const bt = beltTicksOf(s.beltLv);
+      for (const b of belts) if (b.item) b.item.t++;
+      for (let pass = 0; pass < 64; pass++) {
+        let any = false;
+        for (const b of belts) {
+          if (!b.item || moved.has(b.id) || b.item.t < bt) continue;
+          const x = b.x + DX[b.dir];
+          const y = b.y + DY[b.dir];
+          if (x < 0 || y < 0 || x >= s.W || y >= s.H) continue;
+          const i = this.idx(x, y);
+          if (s.tiles[i] === T.SHAFT) {
+            if (s.lift.queue < s.lift.cap) {
+              s.lift.queue++;
+              s.lift.qT.push(b.item.tier);
+              b.item = null;
+              moved.add(b.id);
+              this.inflowLog.push(s.tick, 1);
+              this.flowed();
+              any = true;
+            }
+            continue;
+          }
+          const n = this.mAt.get(i);
+          if (n && n.kind === "belt" && !n.item && !moved.has(n.id)) {
+            n.item = { id: b.item.id, t: 0, tier: b.item.tier };
+            b.item = null;
+            moved.add(b.id);
+            moved.add(n.id);
+            any = true;
+          }
+        }
+        if (!any) break;
+      }
+      let jams = 0;
+      for (const b of belts) {
+        if (b.item && b.item.t >= bt + 1) {
+          b.jam++;
+          jams++;
+        } else b.jam = 0;
+      }
+      s.metrics.beltJamTicks += jams;
+    }
+    tickLift() {
+      const s = this.s;
+      const L = s.lift;
+      L.full = L.queue >= L.cap;
+      if (L.full) s.metrics.liftFullTicks++;
+      if (L.queue <= 0) {
+        L.cd = Math.max(L.cd, 1);
+        return;
+      }
+      L.cd--;
+      if (L.cd > 0) return;
+      L.cd = liftTicks(L.lv);
+      L.queue--;
+      const tr = L.qT.shift() ?? 0;
+      const v = tierVal(tr);
+      L.delivered += v;
+      L.items++;
+      s.money += v;
+      this.ev({ k: "up", n: v, tier: tr });
+    }
+    bookkeep() {
+      const s = this.s;
+      const m = s.metrics;
+      const d = s.lift.delivered;
+      const min = Math.floor((s.tick - 1) / 600);
+      for (const e of s.events) if (e.k === "up") m.upPerMin[min] = (m.upPerMin[min] ?? 0) + e.n;
+      m.upPerMin[min] = m.upPerMin[min] ?? 0;
+      while (this.inflowLog.length && this.inflowLog[0] < s.tick - 600) this.inflowLog.splice(0, 2);
+      let inflow = 0;
+      for (let i = 1; i < this.inflowLog.length; i += 2) inflow += this.inflowLog[i];
+      const span = Math.min(600, Math.max(1, s.tick));
+      let drillRate = 0;
+      for (const mm of s.machines) if (mm.kind === "drill" && this.oreInRange(mm.x, mm.y)) drillRate += 600 / drillTicksOf(s.bladeLv);
+      const entries = this.entries();
+      m.maxEntries = Math.max(m.maxEntries, entries);
+      s.rates = { drill: Math.round(drillRate), lift: Math.round(600 / liftTicks(s.lift.lv)), inflow: Math.round(inflow * 600 / span), lane: Math.round(600 / beltTicksOf(s.beltLv)), entries };
+      s.bottleneck = this.findBottleneck();
+      if (s.tick % 600 === 0) m.bottleneck.push(s.bottleneck);
+      if (m.halfTick < 0 && d * 2 >= s.quota) {
+        m.halfTick = s.tick;
+        this.ev({ k: "banner", text: `\u534A\u5206\u904B\u3073\u4E0A\u3052\u305F\uFF08${d}/${s.quota}\uFF09`, color: "#ffd84a" });
+      }
+      if (m.q3Tick < 0 && d * 4 >= s.quota * 3) m.q3Tick = s.tick;
+      if (d >= s.quota) {
+        s.over = true;
+        s.won = true;
+        m.clearTick = s.tick;
+        const sec = Math.round(s.tick / 10);
+        const medal = s.tick <= 2400 ? "\u91D1" : s.tick <= 3600 ? "\u9280" : "\u9285";
+        this.ev({ k: "banner", text: `\u5168\u90E8\u904B\u3073\u4E0A\u3052\u305F\u2014\u5E30\u308C\u308B! ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}\uFF08${medal}\uFF09\u6301\u3061\u5E30\u308A \xA5${s.money}`, color: "#ffd84a" });
+        return;
+      }
+      const left = s.limit - s.tick;
+      if (left === 1800) this.ev({ k: "banner", text: "\u6700\u7D42\u4FBF\u307E\u3067 \u3042\u30683\u5206", color: "#ff9a5a" });
+      if (left === 600) this.ev({ k: "banner", text: "\u6700\u7D42\u4FBF\u307E\u3067 \u3042\u30681\u5206!", color: "#ff6a5a" });
+      if (left <= 0) {
+        s.over = true;
+        s.won = false;
+        this.ev({ k: "banner", text: `\u6700\u7D42\u4FBF\u304C\u51FA\u305F\u2014\u6B8B\u308A ${s.quota - d} \u500B\u3092\u7F6E\u3044\u3066\u5E30\u308C\u306A\u3044`, color: "#ff6a5a" });
+      }
+    }
+    /** 今の律速: 巻き上げ機が満杯／ベルトが詰まる／ドリルが足りない／手だけ */
+    findBottleneck() {
+      const s = this.s;
+      if (s.lift.queue >= s.lift.cap * 0.75) return "lift";
+      let drills = 0;
+      let jam = 0;
+      for (const m of s.machines) {
+        if (m.kind === "drill") drills++;
+        else if (m.jam >= 6) jam++;
+      }
+      if (jam >= 2) return "belt";
+      if (drills === 0) return "hand";
+      if (!TUNE.v1 && this.beltStarved() > 0) return "belt";
+      return "drill";
+    }
+    /** 縦坑への入口（ベルトが縦坑へ入るマス）の数 */
+    entries() {
+      const s = this.s;
+      const set = /* @__PURE__ */ new Set();
+      for (const b of s.machines) {
+        if (b.kind !== "belt") continue;
+        const x = b.x + DX[b.dir];
+        const y = b.y + DY[b.dir];
+        if (x === s.shaftX && y >= 0 && y < s.H) set.add(y);
+      }
+      return set.size;
+    }
+    /** ベルトに出す口があるのに溜まって（4個以上）掘る手が止まりかけのドリルの数 */
+    beltStarved() {
+      const s = this.s;
+      let n = 0;
+      for (const m of s.machines) {
+        if (m.kind !== "drill" || m.buf < 4) continue;
+        let belt = false;
+        let shaft = false;
+        for (let d = 0; d < 4; d++) {
+          const x = m.x + DX[d];
+          const y = m.y + DY[d];
+          if (x < 0 || y < 0 || x >= s.W || y >= s.H) continue;
+          const i = this.idx(x, y);
+          if (s.tiles[i] === T.SHAFT) shaft = true;
+          const b = this.mAt.get(i);
+          if (b && b.kind === "belt" && (b.dir + 2) % 4 !== d) belt = true;
+        }
+        if (belt && !shaft) n++;
+      }
+      return n;
+    }
+    /** 1個も運べない時間を数えるための補助: 鉱脈ごとの残り */
+    pocketLeft(p) {
+      let n = 0;
+      for (const c of p.cells) n += this.s.ore[c];
+      return n;
+    }
+    get pocketDoneOnce() {
+      return this.firstPocketDone;
+    }
+  };
+
+  // src/core/plan.ts
+  var STRATEGIES = [
+    { name: "p01", plan: "\u6DF1\u304F\u3066\u591A\u3044\u9271\u8108\u304B\u3089\u30FB\u5DFB\u304D\u4E0A\u3052\u6A5F\u3092\u5148\u306B\u4E0A\u3052\u308B\u30FB\u5927\u304D\u3044\u9271\u8108\u306B\u30C9\u30EA\u30EB2\u53F0\uFF08\u5DE5\u5834\u9577\uFF09\u3002\u5165\u53E3\u304C\u4E0A\u9650\u306A\u3089\u5225\u306E\u5165\u53E3\u3078", useDrills: true, useBelts: true, lift: "early", order: "rich", double: true, spread: true, beltUp: "bottleneck", blade: "early" },
+    { name: "p02", plan: "\u300C\u6B21\u306E1\u3064\u300D\u306B\u5F93\u3046\uFF08\u8FD1\u3044\u9271\u8108\u304B\u30891\u53F0\u305A\u3064\u3001\u5165\u53E3\u304C\u4E0A\u9650\u306A\u3089\u5225\u306E\u5165\u53E3\u3078\u3001\u8A70\u307E\u3063\u305F\u3089\u5DFB\u304D\u4E0A\u3052\u6A5F\u30FB\u30D9\u30EB\u30C8\u3092\u4E0A\u3052\u308B\uFF09", useDrills: true, useBelts: true, lift: "bottleneck", order: "near", double: false, spread: true, beltUp: "bottleneck", blade: "idle" },
+    { name: "merge", plan: "\u6B21\u306E1\u3064\u306B\u5F93\u3046\u304C\u3001\u30D9\u30EB\u30C8\u306F\u3044\u3064\u3082\u4ECA\u3042\u308B1\u672C\u306B\u5408\u6D41\u3055\u305B\u3001\u30D9\u30EB\u30C8\u3082\u4E0A\u3052\u306A\u3044\uFF08\u5E83\u3052\u308B\u5224\u65AD\u306E\u5BFE\u7167\uFF09", useDrills: true, useBelts: true, lift: "bottleneck", order: "near", double: false, spread: false, beltUp: "never", blade: "idle" },
+    { name: "mergeup", plan: "\u4ECA\u3042\u308B1\u672C\u306B\u5408\u6D41\u3055\u305B\u308B\u304C\u3001\u30D9\u30EB\u30C8\u304C\u8A70\u307E\u3063\u305F\u3089\u30D9\u30EB\u30C8\u3092\u4E0A\u3052\u308B\uFF08\u304A\u91D1\u3067\u89E3\u304F\u5BFE\u7167\uFF09", useDrills: true, useBelts: true, lift: "bottleneck", order: "near", double: false, spread: false, beltUp: "bottleneck", blade: "idle" },
+    { name: "half", plan: "\u30C9\u30EA\u30EB\u306F\u7F6E\u304F\u304C\u30D9\u30EB\u30C8\u306F\u6577\u304B\u306A\u3044\uFF08\u6E9C\u307E\u3063\u305F\u7269\u3092\u62FE\u3063\u3066\u904B\u3076\u534A\u81EA\u52D5\uFF09", useDrills: true, useBelts: false, lift: "bottleneck", order: "near", double: false },
+    { name: "nolift", plan: "\u6B21\u306E1\u3064\u306B\u5F93\u3046\u304C\u5DFB\u304D\u4E0A\u3052\u6A5F\u3092\u4E0A\u3052\u306A\u3044\uFF08\u5F8B\u901F\u306E\u5BFE\u7167\uFF09", useDrills: true, useBelts: true, lift: "never", order: "near", double: false, spread: true, beltUp: "bottleneck" },
+    { name: "hand", plan: "\u624B\u3067\u6398\u3063\u3066\u80CC\u8CA0\u3063\u3066\u904B\u3076\u3060\u3051\uFF08\u81EA\u52D5\u5316\u3057\u306A\u3044\u5BFE\u7167\uFF09", useDrills: false, useBelts: false, lift: "never", order: "near", double: false },
+    { name: "random", plan: "\u3067\u305F\u3089\u3081\u306B\u6B69\u304D\u30FB\u7F6E\u304D\u30FB\u6577\u304F\uFF08\u5BFE\u7167\uFF09", useDrills: true, useBelts: true, lift: "bottleneck", order: "near", double: false, random: true }
+  ];
+  var INF = 1e9;
+  function dijkstra(s, from, opts = {}) {
+    const n = s.W * s.H;
+    const dist = new Float64Array(n).fill(INF);
+    const prev = new Int32Array(n).fill(-1);
+    const done = new Uint8Array(n);
+    dist[from] = 0;
+    const heap = [from];
+    const push = (i) => {
+      heap.push(i);
+      let k = heap.length - 1;
+      while (k > 0) {
+        const p = k - 1 >> 1;
+        if (dist[heap[p]] <= dist[heap[k]]) break;
+        [heap[p], heap[k]] = [heap[k], heap[p]];
+        k = p;
+      }
+    };
+    const pop = () => {
+      const top = heap[0];
+      const last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        let k = 0;
+        for (; ; ) {
+          const l = k * 2 + 1;
+          const r = l + 1;
+          let m = k;
+          if (l < heap.length && dist[heap[l]] < dist[heap[m]]) m = l;
+          if (r < heap.length && dist[heap[r]] < dist[heap[m]]) m = r;
+          if (m === k) break;
+          [heap[m], heap[k]] = [heap[k], heap[m]];
+          k = m;
+        }
+      }
+      return top;
+    };
+    while (heap.length) {
+      const c = pop();
+      if (done[c]) continue;
+      done[c] = 1;
+      const cx = c % s.W;
+      const cy = (c - cx) / s.W;
+      if (opts.belt && c !== from && s.tiles[c] === T.SHAFT) continue;
+      for (let d = 0; d < 4; d++) {
+        const x = cx + DX[d];
+        const y = cy + DY[d];
+        if (x < 0 || y < 0 || x >= s.W || y >= s.H) continue;
+        const i = y * s.W + x;
+        const t = s.tiles[i];
+        if (t === T.ORE) continue;
+        if (opts.avoid?.has(i)) continue;
+        if (opts.belt && (t === T.AIR || y === 0)) continue;
+        const step = TUNE.walkTicks + (isSolid(t) ? s.hp[i] : 0);
+        const nd = dist[c] + step;
+        if (nd < dist[i]) {
+          dist[i] = nd;
+          prev[i] = c;
+          push(i);
+        }
+      }
+    }
+    return { dist, prev };
+  }
+  function pathTo(prev, from, to) {
+    const out = [];
+    for (let c = to; c !== -1; c = prev[c]) {
+      out.push(c);
+      if (c === from) break;
+    }
+    out.reverse();
+    return out[0] === from ? out : [];
+  }
+  function dirBetween(s, a, b) {
+    const ax = a % s.W;
+    const ay = (a - ax) / s.W;
+    const bx = b % s.W;
+    const by = (b - bx) / s.W;
+    if (bx > ax) return 1;
+    if (bx < ax) return 3;
+    if (by > ay) return 2;
+    return 0;
+  }
+  function pocketLeft(s, p) {
+    let n = 0;
+    for (const c of p.cells) n += s.ore[c];
+    return n;
+  }
+  function cheb(s, a, b) {
+    const ax = a % s.W;
+    const ay = (a - ax) / s.W;
+    const bx = b % s.W;
+    const by = (b - bx) / s.W;
+    return Math.max(Math.abs(ax - bx), Math.abs(ay - by));
+  }
+  function drillAlive(s, m) {
+    const R = TUNE.drillR;
+    for (let dy = -R; dy <= R; dy++)
+      for (let dx = -R; dx <= R; dx++) {
+        const x = m.x + dx;
+        const y = m.y + dy;
+        if (x < 0 || y < 0 || x >= s.W || y >= s.H) continue;
+        if (s.tiles[y * s.W + x] === T.ORE) return true;
+      }
+    return false;
+  }
+  function beltReachesShaft(s, belt, start) {
+    let c = start;
+    for (let k = 0; k < 200; k++) {
+      const b = belt.get(c);
+      if (!b) return false;
+      const x = b.x + DX[b.dir];
+      const y = b.y + DY[b.dir];
+      if (x < 0 || y < 0 || x >= s.W || y >= s.H) return false;
+      c = y * s.W + x;
+      if (s.tiles[c] === T.SHAFT) return true;
+    }
+    return false;
+  }
+  function beltRoute(s, spot, avoidBelts = false) {
+    const belts = /* @__PURE__ */ new Map();
+    const drills = /* @__PURE__ */ new Set();
+    for (const m of s.machines) {
+      if (m.kind === "belt") belts.set(m.y * s.W + m.x, m);
+      else drills.add(m.y * s.W + m.x);
+    }
+    drills.delete(spot);
+    const avoid = new Set(drills);
+    if (avoidBelts) for (const k of belts.keys()) avoid.add(k);
+    const { dist, prev } = dijkstra(s, spot, { belt: true, avoid });
+    let best = -1;
+    let bd = INF;
+    for (let i = 0; i < dist.length; i++) {
+      if (dist[i] >= bd || i === spot) continue;
+      if (s.tiles[i] === T.SHAFT || belts.has(i) && beltReachesShaft(s, belts, i)) {
+        bd = dist[i];
+        best = i;
+      }
+    }
+    if (best < 0) return [];
+    const path = pathTo(prev, spot, best);
+    for (let k = 1; k < path.length; k++) if (belts.has(path[k]) && beltReachesShaft(s, belts, path[k])) return path.slice(0, k + 1);
+    return path;
+  }
+  function beltEntry(s, belt, start) {
+    let c = start;
+    for (let k = 0; k < 200; k++) {
+      const b = belt.get(c);
+      if (!b) return -1;
+      const x = b.x + DX[b.dir];
+      const y = b.y + DY[b.dir];
+      if (x < 0 || y < 0 || x >= s.W || y >= s.H) return -1;
+      c = y * s.W + x;
+      if (s.tiles[c] === T.SHAFT) return c;
+    }
+    return -1;
+  }
+  function entryLoad(s) {
+    const belts = /* @__PURE__ */ new Map();
+    for (const m of s.machines) if (m.kind === "belt") belts.set(m.y * s.W + m.x, m);
+    const out = /* @__PURE__ */ new Map();
+    for (const m of s.machines) {
+      if (m.kind !== "drill" || !drillAlive(s, m)) continue;
+      for (let d = 0; d < 4; d++) {
+        const x = m.x + DX[d];
+        const y = m.y + DY[d];
+        if (x < 0 || y < 0 || x >= s.W || y >= s.H) continue;
+        const i = y * s.W + x;
+        if (s.tiles[i] === T.SHAFT) break;
+        const b = belts.get(i);
+        if (b && (b.dir + 2) % 4 !== d) {
+          const e = beltEntry(s, belts, i);
+          if (e >= 0) out.set(e, (out.get(e) ?? 0) + 1);
+          break;
+        }
+      }
+    }
+    return out;
+  }
+  var laneDrills = (s) => Math.max(1, Math.floor(drillTicksOf(s.bladeLv) / beltTicksOf(s.beltLv)));
+  var Planner = class _Planner {
+    constructor(cfg, seed = 1) {
+      this.cfg = cfg;
+      this.route = null;
+      this.placedAt = -1;
+      this.randDir = 1;
+      this.lastHint = { text: "", x: -1, y: -1 };
+      this.rng = mulberry32(seed * 7919 + 5);
+    }
+    decide(s) {
+      if (this.cfg.random) return this.randomAct(s);
+      const p = s.player;
+      const here = p.y * s.W + p.x;
+      if (this.route && !s.machines.some((m2) => m2.kind === "drill" && m2.y * s.W + m2.x === this.route[0])) this.route = null;
+      if (this.route) {
+        const k = this.route.indexOf(here);
+        if (k < 0 || k >= this.route.length - 1) {
+          this.route = null;
+          if (p.lay) return { type: "lay", on: false };
+        } else {
+          if (k === 0 && p.lay) return { type: "lay", on: false };
+          if (k >= 1 && !p.lay) return { type: "lay", on: true };
+          return { type: "move", dir: DIR_NAMES[dirBetween(s, here, this.route[k + 1])] };
+        }
+      }
+      if (p.lay) return { type: "lay", on: false };
+      const { dist, prev } = dijkstra(s, here);
+      const go = (to) => {
+        const path = pathTo(prev, here, to);
+        if (path.length < 2) return { type: "wait" };
+        return { type: "move", dir: DIR_NAMES[dirBetween(s, here, path[1])] };
+      };
+      const drills = s.machines.filter((m2) => m2.kind === "drill");
+      if (this.cfg.useDrills && this.cfg.lift !== "never" && s.liftCost > 0 && s.money >= s.liftCost) {
+        const want = this.cfg.lift === "early" ? s.rates.drill >= s.rates.lift * 0.8 : s.bottleneck === "lift" || s.rates.drill > s.rates.lift;
+        if (want) {
+          this.lastHint = { text: `\u5DFB\u304D\u4E0A\u3052\u6A5F\u3092\u4E0A\u3052\u308B\uFF08\xA5${s.liftCost}\uFF09\u2014\u8A70\u307E\u308A\u306F\u7E26\u5751`, x: s.shaftX, y: 0 };
+          return { type: "upgrade" };
+        }
+      }
+      if (!TUNE.v1 && this.cfg.useBelts && this.cfg.beltUp === "bottleneck" && s.beltCost > 0 && s.bottleneck === "belt") {
+        if (s.money >= s.beltCost) {
+          this.lastHint = { text: `\u30D9\u30EB\u30C8\u3092\u4E0A\u3052\u308B\uFF08\xA5${s.beltCost}\uFF09\u20141\u672C \u6BCE\u5206 ${s.rates.lane} \u304C\u4E0A\u9650`, x: s.shaftX + 1, y: 0 };
+          return { type: "upgrade", what: "belt" };
+        }
+      }
+      if (!TUNE.v1 && this.cfg.blade === "early" && s.bladeCost > 0 && s.money >= s.bladeCost && drills.length >= 3) {
+        this.lastHint = { text: `\u30C9\u30EA\u30EB\u306E\u5203\u3092\u4E0A\u3052\u308B\uFF08\xA5${s.bladeCost}\uFF09\u2014\u5168\u90E8\u306E\u30C9\u30EA\u30EB\u304C\u901F\u304F\u306A\u308B`, x: drills[0].x, y: drills[0].y };
+        return { type: "upgrade", what: "drill" };
+      }
+      if (this.cfg.useDrills) {
+        const dead = drills.filter((m2) => !drillAlive(s, m2) && m2.buf === 0);
+        if (dead.length) {
+          let bestD = dead[0];
+          for (const m2 of dead) if (dist[m2.y * s.W + m2.x] < dist[bestD.y * s.W + bestD.x]) bestD = m2;
+          const at = bestD.y * s.W + bestD.x;
+          this.lastHint = { text: `\u6398\u308A\u5C3D\u304F\u3057\u305F\u30C9\u30EA\u30EB\u3092\u7247\u4ED8\u3051\u308B\uFF08\xA5${bestD.paid} \u8FD4\u308B\uFF09`, x: bestD.x, y: bestD.y };
+          if (at === here) return { type: "remove" };
+          if (dist[at] < INF) return go(at);
+        }
+      }
+      if (p.bag >= p.bagCap) return this.toShaft(s, here, dist, go);
+      if (this.cfg.useDrills && !this.cfg.useBelts) {
+        let tgt = null;
+        let tv = -INF;
+        for (const m2 of drills) {
+          const v = m2.buf * 30 - dist[m2.y * s.W + m2.x];
+          if (m2.buf >= 5 && v > tv) {
+            tv = v;
+            tgt = m2;
+          }
+        }
+        if (tgt && (p.bag === 0 || p.bag + tgt.buf <= p.bagCap + 3)) {
+          this.lastHint = { text: `\u30C9\u30EA\u30EB\u306B\u6E9C\u307E\u3063\u305F ${tgt.buf} \u500B\u3092\u62FE\u3046`, x: tgt.x, y: tgt.y };
+          const at = tgt.y * s.W + tgt.x;
+          if (at !== here) return go(at);
+        }
+      }
+      if (this.cfg.useDrills) {
+        const b = this.bestBuild(s, here, dist);
+        if (b) {
+          const sx = b.spot % s.W;
+          const sy = (b.spot - sx) / s.W;
+          const need = s.drillCost + (this.cfg.useBelts ? Math.max(0, b.route.length - 2) : 0);
+          if (s.money >= need) {
+            this.lastHint = { text: `\u3053\u3053\u306B\u30C9\u30EA\u30EB\uFF08\xA5${s.drillCost}\uFF09${this.cfg.useBelts && b.route.length > 2 ? `\u2192${b.fresh ? "\u5225\u306E\u5165\u53E3\u3078" : "\u7E26\u5751\u307E\u3067"}\u30D9\u30EB\u30C8 ${b.route.length - 2} \u30DE\u30B9` : ""}`, x: sx, y: sy, route: this.cfg.useBelts && b.route.length > 2 ? b.route : void 0, fresh: !!b.fresh };
+            if (b.spot === here) {
+              if (s.tiles[here] !== T.TUN) return { type: "wait" };
+              if (this.cfg.useBelts && b.route.length > 2) {
+                this.route = b.route;
+                this.placedAt = here;
+              }
+              return { type: "place", kind: "drill" };
+            }
+            return go(b.spot);
+          }
+          this.lastHint = { text: `\u624B\u3067\u6398\u3063\u3066 \xA5${need} \u8CAF\u3081\u308B\u2192\u9271\u8108\u306E\u6A2A\u306B\u30C9\u30EA\u30EB\uFF08\u3042\u3068 \xA5${need - s.money}\uFF09`, x: sx, y: sy };
+        }
+      }
+      if (!TUNE.v1 && this.cfg.blade === "idle" && s.bladeCost > 0 && s.money >= s.bladeCost && drills.some((d) => drillAlive(s, d)) && !this.bestBuild(s, here, dist)) {
+        this.lastHint = { text: `\u30C9\u30EA\u30EB\u306E\u5203\u3092\u4E0A\u3052\u308B\uFF08\xA5${s.bladeCost}\uFF09\u2014\u7F6E\u304F\u6240\u304C\u7121\u3044\u6642\u306E\u304A\u91D1\u306E\u4F7F\u3044\u9053`, x: drills[0].x, y: drills[0].y };
+        return { type: "upgrade", what: "drill" };
+      }
+      const m = this.handTarget(s, dist, drills);
+      if (m) {
+        if (!this.cfg.useDrills || !this.lastHint.text.startsWith("\u624B\u3067\u6398\u3063\u3066")) this.lastHint = { text: "\u624B\u3067\u6398\u3063\u3066\u80CC\u8CA0\u3044\u888B\u306B\u8A70\u3081\u308B", x: m.ore % s.W, y: Math.floor(m.ore / s.W) };
+        if (m.stand === here) return { type: "move", dir: DIR_NAMES[dirBetween(s, here, m.ore)] };
+        return go(m.stand);
+      }
+      const left = drills.filter((d) => d.buf > 0 && dist[d.y * s.W + d.x] < INF);
+      if (left.length && p.bag < p.bagCap) {
+        let t = left[0];
+        for (const d of left) if (dist[d.y * s.W + d.x] < dist[t.y * s.W + t.x]) t = d;
+        this.lastHint = { text: `\u30C9\u30EA\u30EB\u306B\u6B8B\u3063\u305F ${t.buf} \u500B\u3092\u62FE\u3046`, x: t.x, y: t.y };
+        const at = t.y * s.W + t.x;
+        if (at !== here) return go(at);
+      }
+      if (p.bag > 0) return this.toShaft(s, here, dist, go);
+      this.lastHint = { text: "\u6D41\u308C\u3092\u898B\u5B88\u308B\uFF08\u6700\u5F8C\u306E1\u500B\u304C\u4E0A\u304C\u308B\u307E\u3067\uFF09", x: s.shaftX, y: 0 };
+      return { type: "wait" };
+    }
+    toShaft(s, here, dist, go) {
+      let best = -1;
+      for (let y = 1; y < s.H; y++) {
+        const i = y * s.W + s.shaftX;
+        if (best < 0 || dist[i] < dist[best]) best = i;
+      }
+      this.lastHint = { text: "\u80CC\u8CA0\u3044\u888B\u3092\u7E26\u5751\u3078\u5165\u308C\u308B", x: s.shaftX, y: Math.floor(best / s.W) };
+      if (best === here) return { type: "wait" };
+      return go(best);
+    }
+    /** 手で掘る鉱石と立つ場所（ドリルの届かない鉱石を優先） */
+    handTarget(s, dist, drills) {
+      let best = null;
+      let bv = INF;
+      const R = TUNE.drillR;
+      for (const pk of s.pockets)
+        for (const c of pk.cells) {
+          if (s.ore[c] <= 0) continue;
+          const served = drills.some((m) => cheb(s, m.y * s.W + m.x, c) <= R);
+          const cx = c % s.W;
+          const cy = (c - cx) / s.W;
+          for (let d = 0; d < 4; d++) {
+            const x = cx + DX[d];
+            const y = cy + DY[d];
+            if (x < 0 || y < 0 || x >= s.W || y >= s.H) continue;
+            const i = y * s.W + x;
+            if (s.tiles[i] === T.ORE || dist[i] >= INF) continue;
+            const v = dist[i] * 2 + (served ? 400 : 0);
+            if (v < bv) {
+              bv = v;
+              best = { ore: c, stand: i };
+            }
+          }
+        }
+      return best;
+    }
+    bestBuild(s, _here, dist) {
+      const R = TUNE.drillR;
+      const drills = s.machines.filter((m) => m.kind === "drill");
+      let best = null;
+      let bv = -INF;
+      for (const pk of s.pockets) {
+        const left = pocketLeft(s, pk);
+        if (left <= 0) continue;
+        const live = pk.cells.filter((c) => s.ore[c] > 0);
+        const cover = drills.filter((m) => live.some((c) => cheb(s, m.y * s.W + m.x, c) <= R)).length;
+        const want = this.cfg.double && left >= 30 ? 2 : 1;
+        if (cover >= want) continue;
+        const cand = /* @__PURE__ */ new Set();
+        for (const c of live) {
+          const cx = c % s.W;
+          const cy = (c - cx) / s.W;
+          for (let dy = -R; dy <= R; dy++)
+            for (let dx = -R; dx <= R; dx++) {
+              const x = cx + dx;
+              const y = cy + dy;
+              if (x < 0 || y < 1 || x >= s.W || y >= s.H) continue;
+              const i = y * s.W + x;
+              const t = s.tiles[i];
+              if (t === T.ORE || t === T.SHAFT || t === T.AIR) continue;
+              if (s.machines.some((m) => m.y * s.W + m.x === i)) continue;
+              if (dist[i] >= INF) continue;
+              cand.add(i);
+            }
+        }
+        let pb = null;
+        let pv = -INF;
+        for (const i of cand) {
+          let covered = 0;
+          for (const c of live) if (cheb(s, i, c) <= R) covered += s.ore[c];
+          const ix = i % s.W;
+          const iy = (i - ix) / s.W;
+          const v2 = covered * 4 - Math.abs(ix - s.shaftX) * 2 - iy * 0.6;
+          if (v2 > pv) {
+            pv = v2;
+            pb = { pocket: pk, spot: i, route: [], cost: 0, walk: dist[i] };
+          }
+        }
+        if (!pb) continue;
+        const pbx = pb.spot % s.W;
+        const pby = (pb.spot - pbx) / s.W;
+        const reach = Math.abs(pbx - s.shaftX) * 6 + pby * 4;
+        const v = this.cfg.order === "near" ? -reach : left * (TUNE.v1 ? 1 : tierVal(pk.tier)) * 10 / (reach + 60);
+        if (v > bv) {
+          bv = v;
+          best = pb;
+        }
+      }
+      if (best && this.cfg.useBelts) {
+        best.route = beltRoute(s, best.spot);
+        if (!TUNE.v1 && this.cfg.spread && best.route.length > 1) {
+          const belts = /* @__PURE__ */ new Map();
+          for (const m of s.machines) if (m.kind === "belt") belts.set(m.y * s.W + m.x, m);
+          const last = best.route[best.route.length - 1];
+          const e = s.tiles[last] === T.SHAFT ? last : beltEntry(s, belts, last);
+          const load = entryLoad(s).get(e) ?? 0;
+          if (load + 1 > laneDrills(s)) {
+            const alt = beltRoute(s, best.spot, true);
+            if (alt.length > 1) {
+              best.route = alt;
+              best.fresh = true;
+            }
+          }
+        }
+      }
+      if (best && this.cfg.useBelts && best.route.length === 0) return null;
+      return best;
+    }
+    randomAct(s) {
+      const r = this.rng();
+      if (r < 0.02) return { type: "place", kind: "drill" };
+      if (r < 0.03) return { type: "lay", on: !s.player.lay };
+      if (r < 0.035) return { type: "upgrade" };
+      if (r < 0.1) this.randDir = Math.floor(this.rng() * 4);
+      return { type: "move", dir: DIR_NAMES[this.randDir] };
+    }
+    /** 画面の「次の1つ」用: 今の state から計画役の判断を1回だけ回して文を返す（route は持たない） */
+    static hintFor(s, cfg = STRATEGIES[1]) {
+      const pl = new _Planner(cfg);
+      pl.decide(s);
+      return pl.lastHint;
+    }
+    get placed() {
+      return this.placedAt;
+    }
+  };
+
+  // headless/simulate.ts
+  var PERSONAS = STRATEGIES;
+  function runOne(seed, cfg) {
+    const g = new Game(seed);
+    const bot = new Planner(cfg, seed);
+    let s = g.peek();
+    while (!s.over) {
+      g.step(bot.decide(s));
+      s = g.peek();
+    }
+    const m = s.metrics;
+    return {
+      strategy: cfg.name,
+      seed,
+      won: s.won,
+      clearSec: m.clearTick < 0 ? -1 : m.clearTick / 10,
+      delivered: s.lift.delivered,
+      quota: s.quota,
+      firstDrillSec: m.firstDrillTick < 0 ? -1 : m.firstDrillTick / 10,
+      firstFlowSec: m.firstFlowTick < 0 ? -1 : m.firstFlowTick / 10,
+      halfSec: m.halfTick < 0 ? -1 : m.halfTick / 10,
+      handMined: m.handMined,
+      drillMined: m.drillMined,
+      handIn: m.handIn,
+      upPerMin: m.upPerMin.map((x) => x ?? 0),
+      liftLv: s.lift.lv,
+      liftFullSec: m.liftFullTicks / 10,
+      beltJamTicks: m.beltJamTicks,
+      drillsPlaced: m.drillsPlaced,
+      beltsPlaced: m.beltsPlaced,
+      maxDrills: m.maxDrills,
+      spent: m.spent,
+      bottleneck: m.bottleneck,
+      walked: m.walked,
+      beltLv: s.beltLv,
+      bladeLv: s.bladeLv,
+      maxEntries: m.maxEntries,
+      moneyLeft: s.money,
+      items: s.lift.items
+    };
+  }
+  function parseSeeds(t) {
+    const out = [];
+    for (const part of t.split(",")) {
+      const [a, b] = part.split("-").map(Number);
+      for (let i = a; i <= (b ?? a); i++) out.push(i);
+    }
+    return out;
+  }
+  function summarize(rs) {
+    const n = rs.length;
+    const avg = (f) => +(rs.reduce((a, r) => a + f(r), 0) / Math.max(1, n)).toFixed(2);
+    const lim = TUNE.limit / 10;
+    const bn = {};
+    for (const r of rs) for (const b of r.bottleneck) bn[b] = (bn[b] ?? 0) + 1;
+    return {
+      n,
+      clearRate: avg((r) => r.won ? 1 : 0),
+      /** 帰れた時刻（帰れなかったランは締め切りで数える） */
+      clearSec: avg((r) => r.won ? r.clearSec : lim),
+      gold: avg((r) => r.won && r.clearSec <= 240 ? 1 : 0),
+      silver: avg((r) => r.won && r.clearSec <= 360 ? 1 : 0),
+      deliveredPct: avg((r) => r.delivered / r.quota),
+      halfSec: avg((r) => r.halfSec < 0 ? lim : r.halfSec),
+      firstDrillSec: avg((r) => r.firstDrillSec < 0 ? lim : r.firstDrillSec),
+      firstFlowSec: avg((r) => r.firstFlowSec < 0 ? lim : r.firstFlowSec),
+      drillIn5min: avg((r) => r.firstDrillSec >= 0 && r.firstDrillSec <= 300 ? 1 : 0),
+      handShare: avg((r) => r.handMined / Math.max(1, r.handMined + r.drillMined)),
+      liftLv: avg((r) => r.liftLv),
+      liftFullSec: avg((r) => r.liftFullSec),
+      maxDrills: avg((r) => r.maxDrills),
+      beltsPlaced: avg((r) => r.beltsPlaced),
+      upPerMin: Array.from({ length: 12 }, (_, i) => avg((r) => r.upPerMin[i] ?? 0)),
+      bottleneck: bn,
+      quota: avg((r) => r.quota)
+    };
+  }
+  function main(argv) {
+    const arg = (k) => {
+      const i = argv.indexOf("--" + k);
+      return i >= 0 ? argv[i + 1] : void 0;
+    };
+    applyPreset(arg("preset"));
+    for (const kv of (arg("tune") ?? "").split(",").filter(Boolean)) {
+      const [k, v] = kv.split("=");
+      if (k in TUNE) TUNE[k] = Number(v);
+      else throw new Error("unknown tune " + k);
+    }
+    const seeds = parseSeeds(arg("seeds") ?? "1-10");
+    const names = (arg("strategies") ?? PERSONAS.map((p) => p.name).join(",")).split(",");
+    const out = {};
+    const all = [];
+    for (const nm of names) {
+      const cfg = PERSONAS.find((p) => p.name === nm);
+      if (!cfg) throw new Error("unknown strategy " + nm);
+      const rs = seeds.map((sd) => runOne(sd, cfg));
+      all.push(...rs);
+      out[nm] = summarize(rs);
+    }
+    if (argv.includes("--runs")) console.log(JSON.stringify(all));
+    else console.log(JSON.stringify({ version: VERSION, seeds: `${seeds[0]}-${seeds[seeds.length - 1]}`, tune: TUNE, summary: out }, null, 1));
+  }
+  if (typeof process !== "undefined" && process.argv?.[1]?.includes("simulate")) main(process.argv.slice(2));
+  return __toCommonJS(simulate_exports);
+})();
+
+</script>
+<script>
+(() => {
+  const CFG = {"name":"053-mining-lastlift","title":"Last Lift (053)","version":"0.3.0","strategies":["p02","p01","merge","mergeup","nolift","half","hand","random"],"maxTicks":5000,"actions":[{"label":"ドリル","key":" ","when":"s.money >= s.drillCost","text":"'ドリル ¥' + s.drillCost"},{"label":"ベルト","key":"b","text":"s.player.lay ? 'ベルト 敷いてる' : 'ベルト（入れて歩く）'"},{"label":"片付け","key":"x"},{"label":"巻き上げ","key":"u","when":"s.liftCost >= 0 && s.money >= s.liftCost","text":"s.liftCost < 0 ? '巻き上げ 最大' : '巻き上げ ¥' + s.liftCost"},{"label":"ベルト強化","key":"i","when":"s.beltCost >= 0 && s.money >= s.beltCost","text":"s.beltCost < 0 ? 'ベルト 最大' : 'ベルト強化 ¥' + s.beltCost"},{"label":"刃","key":"o","when":"s.bladeCost >= 0 && s.money >= s.bladeCost","text":"s.bladeCost < 0 ? '刃 最大' : '刃 ¥' + s.bladeCost"}],"shop":[],"help":"横から見た地下の鉱山。最終便（8:00）までに鉱脈を全部（ノルマ）地上へ運び上げたら帰れます。左下の仮想スティックで歩き、土・石に向けて押し続けると掘る、鉱石に向けると手で掘って背負い袋へ、縦坑に入ると巻き上げ機に入れます。運び上げた値打ち（銅1・銀2・金3）がそのままノルマの進みと ¥ になります。「ドリル」を鉱脈の近くで押すと置け（最初の1台 ¥35）、勝手に掘り続けます。「ベルト（入れて歩く）」を入れたまま歩くと、なぞった道にベルトが敷かれ、ドリルの鉱石を縦坑へ流します。詰まりは上の帯の赤い札（ドリル／ベルト1本／巻き上げ）で分かります: 巻き上げが赤なら「巻き上げ」、入口の札が 3/3 で赤なら別の高さに新しい入口を掘るか「ベルト強化」、置く所が無くお金が余れば「刃」。金 4:00・銀 6:00。観戦の p02 は「次の1つ」に従う型、p01 は深い金から入口を広げる工場長、merge は1本に合流させるだけ（詰まる対照）、mergeup はお金で解く、nolift は巻き上げを上げない、half はベルト無し、hand は手だけ（8:00 で半分しか運べない）。【手触り】段の色で流れる鉱石（金は光る）・入口の札・右上の分ごとのグラフ・強化で機械が光る。","hud":["(s.over ? (s.won ? '帰れた!　' : '最終便に間に合わず　') : '') + Math.floor(s.tick / 600) + ':' + String(Math.floor(s.tick / 10) % 60).padStart(2, '0') + ' / 8:00　¥' + s.money","'運び上げ ' + s.lift.delivered + ' / ' + s.quota + '（' + Math.floor(100 * s.lift.delivered / s.quota) + '%）　袋 ' + s.player.bag + '/' + s.player.bagCap","'律速: ' + ({ lift: '巻き上げ', belt: 'ベルト', hand: '手', drill: 'ドリル' })[s.bottleneck] + '　ドリル ' + s.rates.drill + '/分・ベルト1本 ' + s.rates.lane + '/分・巻き上げ ' + s.rates.lift + '/分　入口 ' + s.rates.entries"],"stick":true,"hasBot":true};
+  const $ = (id) => document.getElementById(id);
+  const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true }));
+  let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null, realRate = 0;
+
+  function aip() { return window.__AIP__; }
+  const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
+  const actFns = CFG.actions.map((a) => {
+    const mk = (e) => { if (!e) return null; try { return new Function('s', 'return (' + e + ');'); } catch { return null; } };
+    return { when: mk(a.when), text: mk(a.text) };
+  });
+  const actBtns = [];
+  function acts(s) {
+    actBtns.forEach((b, i) => {
+      const f = actFns[i];
+      if (!f) return;
+      if (f.when) { let on = false; try { on = !!f.when(s); } catch { on = false; } b.classList.toggle('off', !on); b.classList.toggle('on', on); }
+      if (f.text) { let t = CFG.actions[i].label; try { t = String(f.text(s) ?? t); } catch { /* 字はそのまま */ } if (b.textContent !== t) b.textContent = t; }
+    });
+  }
+  function hud(s) {
+    if (!hudFns.length) return;
+    const box = $('hud');
+    box.hidden = false;
+    while (box.children.length < hudFns.length) box.appendChild(document.createElement('div'));
+    hudFns.forEach((f, i) => { let t = ''; try { t = String(f(s) ?? ''); } catch { t = ''; } if (box.children[i].textContent !== t) box.children[i].textContent = t; });
+  }
+  function status(s) {
+    if (!s) return;
+    hud(s);
+    acts(s);
+    const m = s.metrics || {}, p = s.player || {};
+    const parts = ['tick <b>' + s.tick + '</b>'];
+    if (m.score !== undefined) parts.push('score <b>' + Math.round(m.score) + '</b>');
+    if (p.hp !== undefined) parts.push('HP <b>' + Math.round(p.hp) + '</b>');
+    if (m.moneyEarned !== undefined) parts.push('稼ぎ <b>' + Math.round(m.moneyEarned) + '</b>');
+    if (m.rescues !== undefined) parts.push('救助 <b>' + m.rescues + '</b>');
+    if (mode === 'watch' && running) parts.push('実速 ×' + realRate.toFixed(1));
+    if (s.over) parts.push('<b>終了</b>');
+    else if (mode === 'watch' && s.tick >= CFG.maxTicks) parts.push('<b>' + CFG.maxTicks + 'tickで終了</b>');
+    $('status').innerHTML = parts.join('　');
+  }
+  function seed() { return Math.max(1, Number($('seed').value) || 1); }
+  function reset() {
+    state = aip().reset(seed());
+    // Bot の作り方はゲームで違う: 名前を渡す型（036など）と、PERSONAS／STRATEGIES の要素を渡す型（027〜037の戦闘・046 の採掘など）
+    // 046: PERSONAS に無い戦略（banker・prep など）は STRATEGIES の設定（BotConfig）から探す
+    // 050: STRATEGIES が名前→設定のオブジェクト（配列でない）のゲームもある。その時は名前の文字列で Bot を作る
+    const asList = (v) => (Array.isArray(v) ? v : []);
+    const pool = CFG.hasBot ? [...asList(__BOTLIB__.PERSONAS), ...asList(__BOTLIB__.STRATEGIES)] : [];
+    const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
+    bot = CFG.hasBot ? new __BOTLIB__.Bot(per ?? $('strategy').value) : null;
+    status(state);
+  }
+  function setRunning(on) { running = on && !!bot; $('playpause').textContent = running ? '⏸ 一時停止' : '▶ 再生'; last = performance.now(); acc = 0; }
+  function frame(now) {
+    if (mode === 'watch' && running && state) {
+      acc += Math.min(250, now - last) / 100 * speed;
+      const t0 = performance.now();
+      // 049: 1フレームの step は 7ms まで（×16 でも描画の 60fps を保つ。追いつけない分は捨て、実際の速さを出す）
+      let n = 0;
+      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide(state)); acc -= 1; n++; }
+      realRate = realRate * 0.95 + (n / Math.max(1, now - last) * 100) * 0.05;
+      if (acc > 2 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
+      if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
+      status(state);
+    } else if (mode === 'play') {
+      status(aip().getState());
+    }
+    last = now;
+    requestAnimationFrame(frame);
+  }
+  function setMode(m) {
+    mode = m;
+    $('tabWatch').setAttribute('aria-pressed', String(m === 'watch'));
+    $('tabPlay').setAttribute('aria-pressed', String(m === 'play'));
+    $('watch').hidden = m !== 'watch';
+    $('play').hidden = m !== 'play';
+    document.body.classList.toggle('padspace', m === 'play' && CFG.stick);
+    if (m === 'watch') { aip().takeControl(); } else { setRunning(false); aip().release(); }
+  }
+  function holdButton(btn, k) {
+    const down = (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; btn.classList.add('down'); key('keydown', k); };
+    const up = (e) => { e.preventDefault(); if (!btn.classList.contains('down')) return; btn.classList.remove('down'); key('keyup', k); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  }
+  function tapButton(btn, k) {
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; key('keydown', k); setTimeout(() => key('keyup', k), 120); });
+  }
+  function toggleButton(btn, k) {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const on = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', String(on));
+      key(on ? 'keydown' : 'keyup', k);
+    });
+  }
+  // 仮想スティック: 中心から 14px 以上離れたら 8方向に量子化し、必要な矢印キーだけ押し続ける（離すと全部離す）
+  function setupStick() {
+    $('dpad').hidden = true;
+    $('dpad').parentElement.classList.add('float');
+    const el = $('stick'), knob = $('knob');
+    el.hidden = false;
+    const held = new Set();
+    const R = 40;
+    const set = (want) => {
+      for (const k of [...held]) if (!want.has(k)) { held.delete(k); key('keyup', k); }
+      for (const k of want) if (!held.has(k)) { held.add(k); key('keydown', k); }
+    };
+    const move = (e) => {
+      const r = el.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
+      knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      const want = new Set();
+      if (d >= 14) {
+        const oct = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+        const ux = Math.round(Math.cos(oct * Math.PI / 4)), uy = Math.round(Math.sin(oct * Math.PI / 4));
+        if (ux > 0) want.add('ArrowRight'); if (ux < 0) want.add('ArrowLeft');
+        if (uy > 0) want.add('ArrowDown'); if (uy < 0) want.add('ArrowUp');
+      }
+      set(want);
+    };
+    const end = (e) => { e.preventDefault(); el.classList.remove('on'); knob.style.transform = ''; set(new Set()); };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); move(e); });
+    el.addEventListener('pointermove', (e) => { if (el.classList.contains('on')) { e.preventDefault(); move(e); } });
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+  function build() {
+    for (const s of CFG.strategies) { const o = document.createElement('option'); o.value = o.textContent = s; $('strategy').appendChild(o); }
+    for (const v of [1, 4, 16]) {
+      const b = document.createElement('button'); b.textContent = '×' + v; b.setAttribute('aria-pressed', String(v === speed));
+      b.onclick = () => { speed = v; for (const x of $('speeds').children) x.setAttribute('aria-pressed', String(x === b)); };
+      $('speeds').appendChild(b);
+    }
+    for (const b of $('dpad').querySelectorAll('button')) holdButton(b, b.dataset.key);
+    if (CFG.stick) setupStick();
+    for (const a of CFG.actions) {
+      const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
+      (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
+    }
+    for (const a of CFG.shop) { const b = document.createElement('button'); b.textContent = a.label; $('shop').appendChild(b); tapButton(b, a.key); }
+    $('help').textContent = CFG.help;
+    if (!CFG.hasBot) { $('tabWatch').disabled = true; }
+    $('playpause').onclick = () => setRunning(!running);
+    $('reset').onclick = () => { reset(); if (mode === 'watch') setRunning(false); };
+    $('strategy').onchange = () => { reset(); setRunning(false); };
+    $('tabWatch').onclick = () => setMode('watch');
+    $('tabPlay').onclick = () => { setMode('play'); reset(); };
+  }
+  function start() {
+    if (!window.__AIP__) return setTimeout(start, 30);
+    build();
+    setMode(CFG.hasBot ? 'watch' : 'play');
+    reset();
+    requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
+  }
+  start();
+})();
+</script>

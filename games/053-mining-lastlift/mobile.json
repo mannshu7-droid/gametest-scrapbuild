@@ -1,0 +1,56 @@
+{
+  "strategies": [
+    "p02",
+    "p01",
+    "merge",
+    "mergeup",
+    "nolift",
+    "half",
+    "hand",
+    "random"
+  ],
+  "maxTicks": 5000,
+  "stick": true,
+  "actions": [
+    {
+      "label": "ドリル",
+      "key": " ",
+      "when": "s.money >= s.drillCost",
+      "text": "'ドリル ¥' + s.drillCost"
+    },
+    {
+      "label": "ベルト",
+      "key": "b",
+      "text": "s.player.lay ? 'ベルト 敷いてる' : 'ベルト（入れて歩く）'"
+    },
+    {
+      "label": "片付け",
+      "key": "x"
+    },
+    {
+      "label": "巻き上げ",
+      "key": "u",
+      "when": "s.liftCost >= 0 && s.money >= s.liftCost",
+      "text": "s.liftCost < 0 ? '巻き上げ 最大' : '巻き上げ ¥' + s.liftCost"
+    },
+    {
+      "label": "ベルト強化",
+      "key": "i",
+      "when": "s.beltCost >= 0 && s.money >= s.beltCost",
+      "text": "s.beltCost < 0 ? 'ベルト 最大' : 'ベルト強化 ¥' + s.beltCost"
+    },
+    {
+      "label": "刃",
+      "key": "o",
+      "when": "s.bladeCost >= 0 && s.money >= s.bladeCost",
+      "text": "s.bladeCost < 0 ? '刃 最大' : '刃 ¥' + s.bladeCost"
+    }
+  ],
+  "shop": [],
+  "help": "横から見た地下の鉱山。最終便（8:00）までに鉱脈を全部（ノルマ）地上へ運び上げたら帰れます。左下の仮想スティックで歩き、土・石に向けて押し続けると掘る、鉱石に向けると手で掘って背負い袋へ、縦坑に入ると巻き上げ機に入れます。運び上げた値打ち（銅1・銀2・金3）がそのままノルマの進みと ¥ になります。「ドリル」を鉱脈の近くで押すと置け（最初の1台 ¥35）、勝手に掘り続けます。「ベルト（入れて歩く）」を入れたまま歩くと、なぞった道にベルトが敷かれ、ドリルの鉱石を縦坑へ流します。詰まりは上の帯の赤い札（ドリル／ベルト1本／巻き上げ）で分かります: 巻き上げが赤なら「巻き上げ」、入口の札が 3/3 で赤なら別の高さに新しい入口を掘るか「ベルト強化」、置く所が無くお金が余れば「刃」。金 4:00・銀 6:00。観戦の p02 は「次の1つ」に従う型、p01 は深い金から入口を広げる工場長、merge は1本に合流させるだけ（詰まる対照）、mergeup はお金で解く、nolift は巻き上げを上げない、half はベルト無し、hand は手だけ（8:00 で半分しか運べない）。【手触り】段の色で流れる鉱石（金は光る）・入口の札・右上の分ごとのグラフ・強化で機械が光る。",
+  "hud": [
+    "(s.over ? (s.won ? '帰れた!　' : '最終便に間に合わず　') : '') + Math.floor(s.tick / 600) + ':' + String(Math.floor(s.tick / 10) % 60).padStart(2, '0') + ' / 8:00　¥' + s.money",
+    "'運び上げ ' + s.lift.delivered + ' / ' + s.quota + '（' + Math.floor(100 * s.lift.delivered / s.quota) + '%）　袋 ' + s.player.bag + '/' + s.player.bagCap",
+    "'律速: ' + ({ lift: '巻き上げ', belt: 'ベルト', hand: '手', drill: 'ドリル' })[s.bottleneck] + '　ドリル ' + s.rates.drill + '/分・ベルト1本 ' + s.rates.lane + '/分・巻き上げ ' + s.rates.lift + '/分　入口 ' + s.rates.entries"
+  ]
+}
