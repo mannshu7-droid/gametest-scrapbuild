@@ -274,7 +274,7 @@ interface Build {
   fresh?: boolean;
 }
 
-export type DefItem = { k: 'moat'; x: number; depth: number } | { k: 'jar'; x: number } | { k: 'wall'; x: number } | { k: 'up'; what: 'wall' | 'oil'; lv: number };
+export type DefItem = { k: 'moat'; x: number; depth: number } | { k: 'jar'; x: number } | { k: 'wall'; x: number } | { k: 'up'; what: 'wall' | 'oil'; lv: number; opt?: boolean };
 
 export function nextWaveIn(s: GameState): number {
   if (s.waveIdx >= s.waves.length) return -1;
@@ -533,6 +533,8 @@ export class Planner {
         if (sideCostS(s, false, east) >= sideCostS(s, true, inner, cols) * 1.3) for (const x of inner) out.push({ k: 'wall', x });
       }
       if (wi >= 3) out.push({ k: 'up', what: 'wall', lv: 3 });
+      // v0.3.0: 後半のお金の使い道（取り置きはしない＝余った分だけ）
+      if (wi >= 3) out.push({ k: 'up', what: 'oil', lv: 4, opt: true }, { k: 'up', what: 'wall', lv: 4, opt: true });
     } else if (d === 'walls') {
       const n = [2, 4, 5, 7][wi];
       for (let k = 0; k < n; k++) {
@@ -540,7 +542,7 @@ export class Planner {
         out.push({ k: 'wall', x: cx + 3 + k });
       }
       if (wi >= 1) out.push({ k: 'up', what: 'wall', lv: 2 });
-      if (wi >= 3) out.push({ k: 'up', what: 'wall', lv: 3 });
+      if (wi >= 3) out.push({ k: 'up', what: 'wall', lv: 3 }, { k: 'up', what: 'wall', lv: 4, opt: true });
     } else if (d === 'moat') {
       const wc = [cx - 7, cx - 6, cx - 8];
       const ec = [cx + 7, cx + 6, cx + 8];
@@ -554,7 +556,7 @@ export class Planner {
         out.push({ k: 'jar', x: ec[j] });
       }
       if (wi >= 1) out.push({ k: 'up', what: 'oil', lv: 2 });
-      if (wi >= 3) out.push({ k: 'up', what: 'oil', lv: 3 });
+      if (wi >= 3) out.push({ k: 'up', what: 'oil', lv: 3 }, { k: 'up', what: 'oil', lv: 4, opt: true });
     }
     return out;
   }
@@ -572,7 +574,7 @@ export class Planner {
       if (this.itemDone(s, it)) continue;
       if (it.k === 'wall') n += TUNE.wallCost;
       if (it.k === 'jar') n += TUNE.jarCost;
-      if (it.k === 'up') n += Math.max(0, it.what === 'wall' ? s.wallUpCost : s.oilUpCost);
+      if (it.k === 'up' && !it.opt) n += Math.max(0, it.what === 'wall' ? s.wallUpCost : s.oilUpCost);
     }
     return n;
   }

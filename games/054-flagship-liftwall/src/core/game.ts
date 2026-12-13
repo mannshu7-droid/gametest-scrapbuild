@@ -32,7 +32,7 @@ import {
   type WeaponId,
 } from './types';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 /** 調整できる数値（?tune=k=v や --tune k=v で変える） */
 export const TUNE = {
@@ -125,8 +125,8 @@ export const TUNE = {
   /** 波ごとの敵の HP の倍率 */
   wh1: 1,
   wh2: 2.2,
-  wh3: 5,
-  wh4: 10,
+  wh3: 4,
+  wh4: 9,
   /** 第3波の数（v0.2.0 で表に出した） */
   w3W: 60,
   w3B: 8,
@@ -153,13 +153,26 @@ export const TUNE = {
   flank4: 0.15,
   /** 波を凌ぐと宝箱（1段上がる。進化できる武器があれば必ず進化の札） */
   chest: 1,
+  // ── v0.3.0 ──
+  /** 壁・油の強化 Lv4（後半のお金の使い道。値段 -1 で無し） */
+  wallHp4: 450,
+  wallUp4: 500,
+  oil4: 3.6,
+  oilUp4: 500,
+  /** 宝箱（進化できない時）: 一番強い武器（Lv5 未満）をこの段だけ上げる札だけにする（0 で v0.2.0 の3択） */
+  chestUp: 1,
+  /** 第2波の別働隊の割合・第3波の重い者が別働隊に回る割合 */
+  flank2: 0,
+  flankB3: 0.5,
 };
 
-const V1: Partial<typeof TUNE> = { mother: 0, chest: 0, flank3: 0, flank4: 0, wh2: 1.8, wh3: 3, wh4: 4.5 };
+const V2: Partial<typeof TUNE> = { wallUp4: -1, oilUp4: -1, chestUp: 0, flank2: 0, flankB3: 0, wh3: 5, wh4: 10 };
+const V1: Partial<typeof TUNE> = { ...V2, mother: 0, chest: 0, flank3: 0, flank4: 0, wh2: 1.8, wh3: 3, wh4: 4.5 };
 
 /** 前の版の規則に戻す（--preset 054v1 ＝ v0.1.0） */
 export function applyPreset(name: string | null | undefined): void {
   if (name === '054v1') Object.assign(TUNE, V1);
+  if (name === '054v2') Object.assign(TUNE, V2);
 }
 
 export const tierVal = (t: number) => [TUNE.val0, TUNE.val1, TUNE.val2][t] ?? 1;
@@ -169,10 +182,10 @@ const bladeCostOf = (lv: number) => (lv >= 3 || TUNE.bladeCost2 < 0 ? -1 : [TUNE
 const beltCostOf = (lv: number) => (lv >= 3 || TUNE.beltCost2 < 0 ? -1 : [TUNE.beltCost2, TUNE.beltCost3][lv - 1]);
 export const liftTicks = (lv: number) => [TUNE.lift1, TUNE.lift2, TUNE.lift3, TUNE.lift4][Math.max(0, Math.min(3, lv - 1))];
 const liftCostOf = (lv: number) => (lv >= 4 ? -1 : [TUNE.liftCost2, TUNE.liftCost3, TUNE.liftCost4][lv - 1]);
-export const wallHpOf = (lv: number) => [TUNE.wallHp, TUNE.wallHp2, TUNE.wallHp3][Math.max(0, Math.min(2, lv - 1))];
-const wallUpOf = (lv: number) => (lv >= 3 ? -1 : [TUNE.wallUp2, TUNE.wallUp3][lv - 1]);
-export const oilMulOf = (lv: number) => [1, TUNE.oil2, TUNE.oil3][Math.max(0, Math.min(2, lv - 1))];
-const oilUpOf = (lv: number) => (lv >= 3 ? -1 : [TUNE.oilUp2, TUNE.oilUp3][lv - 1]);
+export const wallHpOf = (lv: number) => [TUNE.wallHp, TUNE.wallHp2, TUNE.wallHp3, TUNE.wallHp4][Math.max(0, Math.min(3, lv - 1))];
+const wallUpOf = (lv: number) => (lv >= 4 || (lv === 3 && TUNE.wallUp4 < 0) ? -1 : [TUNE.wallUp2, TUNE.wallUp3, TUNE.wallUp4][lv - 1]);
+export const oilMulOf = (lv: number) => [1, TUNE.oil2, TUNE.oil3, TUNE.oil4][Math.max(0, Math.min(3, lv - 1))];
+const oilUpOf = (lv: number) => (lv >= 4 || (lv === 3 && TUNE.oilUp4 < 0) ? -1 : [TUNE.oilUp2, TUNE.oilUp3, TUNE.oilUp4][lv - 1]);
 
 export const isSolid = (t: number) => t === T.DIRT || t === T.STONE || t === T.HARD;
 export const isWalk = (t: number) => t === T.AIR || t === T.TUN || t === T.SHAFT;
@@ -1085,8 +1098,12 @@ export class Game {
     let west = cw < ce || (cw === ce && this.crng() < 0.5);
     // v0.2.0: 第3波と大波は別働隊（決まった割合が高い方の道から来る＝挟み撃ち）
     const wi = s.active;
-    const fl = wi === 2 ? TUNE.flank3 : wi === 3 ? TUNE.flank4 : 0;
-    if (fl > 0) {
+    const fl = wi === 1 ? TUNE.flank2 : wi === 2 ? TUNE.flank3 : wi === 3 ? TUNE.flank4 : 0;
+    if (kind === 'brute' && wi === 2 && TUNE.flankB3 > 0) {
+      // v0.3.0: 第3波の重い者は決まった割合が別働隊（壁を破って拠点まで来る）
+      const b = this.brutesOut++;
+      if (Math.floor((b + 1) * TUNE.flankB3) > Math.floor(b * TUNE.flankB3)) west = !west;
+    } else if (fl > 0) {
       const i = s.spawned;
       if (Math.floor((i + 1) * fl) > Math.floor(i * fl)) west = !west;
     }
@@ -1252,6 +1269,8 @@ export class Game {
   private pendingLv = 0;
   /** 宝箱の分（次の3択は進化できる武器があれば進化だけ） */
   private chestNext = 0;
+  /** 第3波で出した重い者の数（別働隊の割合） */
+  private brutesOut = 0;
 
   /** 主脈を見せる（隠れていた硬い岩が金の鉱石になる） */
   private revealMother(): void {
@@ -1436,6 +1455,21 @@ export class Game {
         s.choices = [{ ...evo[0], text: `宝箱: ${evo[0].text}` }];
         return;
       }
+      // v0.3.0: 宝箱は一番強い武器（Lv5 未満）を chestUp 段上げる札だけ（進化の Lv5 に届かせる）
+      if (TUNE.chestUp > 0) {
+        let top: (typeof p.weapons)[number] | null = null;
+        for (const w of p.weapons) if (!w.evo && (!top || w.lv > top.lv)) top = w;
+        const pair = top ? EVO_PAIR[top.id] : null;
+        if (top && top.lv >= 5 && pair && (p.passives[pair] ?? 0) === 0) {
+          s.choices = [{ kind: 'passive', id: pair, lv: 1, text: `宝箱: ${NAMES[pair]} Lv1→${NAMES[top.id + 'E']}`, chest: true }];
+          return;
+        }
+        if (top && top.lv < 5) {
+          const lv = Math.min(5, top.lv + TUNE.chestUp);
+          s.choices = [{ kind: 'weapon', id: top.id, lv, text: `宝箱: ${NAMES[top.id]} Lv${lv}`, chest: true }];
+          return;
+        }
+      }
       // 宝箱: 進化に近づく札だけ（持っている武器を上げる・その組の受け身）
       const near = pool.filter((c) => (c.kind === 'weapon' && c.lv > 1) || (c.kind === 'passive' && p.weapons.some((w) => EVO_PAIR[w.id] === c.id)));
       if (near.length) {
@@ -1472,6 +1506,17 @@ export class Game {
       this.ev({ k: 'banner', text: `進化! ${NAMES[c.id + 'E']}`, color: '#ff8af0', key: 'evo' });
     } else {
       s.core = Math.min(s.coreMax, s.core + s.coreMax * 0.25);
+    }
+    // v0.3.0: 宝箱の札で組がそろったら、その場で進化する（次の段を待たない）
+    if (c.chest && TUNE.evo) {
+      for (const w of p.weapons) {
+        if (w.evo || w.lv < 5 || (p.passives[EVO_PAIR[w.id]] ?? 0) === 0) continue;
+        w.evo = true;
+        s.metrics.evoTick[w.id] = s.tick;
+        s.metrics.picks.push(w.id + 'E');
+        this.ev({ k: 'banner', text: `宝箱で進化! ${NAMES[w.id + 'E']}`, color: '#ff8af0', key: 'evo' });
+        break;
+      }
     }
     this.ev({ k: 'pick', card: c });
     if (this.pendingLv > 0) {

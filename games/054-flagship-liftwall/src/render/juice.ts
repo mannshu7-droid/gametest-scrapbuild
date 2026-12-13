@@ -247,6 +247,9 @@ interface Floater {
   /** addMerge で使う元の字と数 */
   base?: string;
   n?: number;
+  /** addSum で足した値と字の形 */
+  sum?: number;
+  fmt?: (v: number) => string;
 }
 export class Floaters {
   private fs: Floater[] = [];
@@ -272,6 +275,28 @@ export class Floaters {
     f.n = (f.n ?? 1) + 1;
     f.text = `${text} ×${f.n}`;
     f.size = Math.min(size * 1.8, size + f.n * 0.6);
+    f.t = Math.min(f.t, f.max * 0.2);
+  }
+  /**
+   * 2026-12-13（054 v0.3.0）: 近く（r px 以内）に出た同じ種類（key）の数を「足して」1つの字にする（大波の 12・13・12… を「-340」1つに）。
+   * 足すたびに少し大きくし、寿命を延ばす。fmt で字の形を決める（既定は数だけ）
+   */
+  addSum(x: number, y: number, key: string, v: number, color = '#fff', size = 12, life = 0.7, r = 60, fmt: (v: number) => string = (q) => `${Math.round(q)}`): void {
+    const k = 'sum:' + key;
+    const f = this.fs.find((q) => q.base === k && q.t < q.max * 0.6 && Math.abs(q.x - x) < r && Math.abs(q.y - y) < r);
+    if (!f) {
+      this.add(x, y, fmt(v), color, size, life);
+      const g = this.fs[this.fs.length - 1];
+      g.base = k;
+      g.sum = v;
+      g.n = 1;
+      g.fmt = fmt;
+      return;
+    }
+    f.sum = (f.sum ?? 0) + v;
+    f.n = (f.n ?? 1) + 1;
+    f.text = (f.fmt ?? fmt)(f.sum);
+    f.size = Math.min(size * 1.9, size + Math.sqrt(f.n) * 1.2);
     f.t = Math.min(f.t, f.max * 0.2);
   }
   update(dt: number): void {
@@ -304,6 +329,11 @@ export class Floaters {
         const hit = placed.find((r) => fx + hw > r.x0 && fx - hw < r.x1 && sy > r.y0 && sy - f.size < r.y1);
         if (!hit) break;
         sy = hit.y0 - 1;
+      }
+      // 2026-12-13（054 v0.3.0）: 上へ積んだ結果が帯に入ったら、帯の下へ並べ直す（大波で帯の上に数字が積もらない）
+      if (av && sy > av.y0 - f.size * 0.4 && sy - f.size < av.y1) {
+        sy = av.y1 + f.size + 2 + below;
+        below += f.size + 4;
       }
       placed.push({ x0: fx - hw, x1: fx + hw, y0: sy - f.size, y1: sy + 1 });
       ctx.globalAlpha = k > 0.7 ? 1 - (k - 0.7) / 0.3 : 1;

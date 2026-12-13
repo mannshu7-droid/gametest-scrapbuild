@@ -40,6 +40,14 @@ window.addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'h') renderer.showHint = !renderer.showHint;
 });
 
+// v0.3.0: 地上の小窓を押す（クリック・タッチ）と地上へ自動で戻る
+canvas.addEventListener('pointerdown', (e) => {
+  const r = canvas.getBoundingClientRect();
+  const x = ((e.clientX - r.left) / r.width) * canvas.width;
+  const y = ((e.clientY - r.top) / r.height) * canvas.height;
+  if (renderer.hitInset(x, y)) input.homing = true;
+});
+
 startLoop({
   tickMs: TICK_MS,
   paused: () => aiControlled || game.over,
