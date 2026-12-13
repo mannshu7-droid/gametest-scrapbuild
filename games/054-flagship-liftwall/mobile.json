@@ -1,0 +1,55 @@
+{
+  "strategies": ["p02", "p02win", "near", "p01", "walls", "moat", "hand", "nodef", "random"],
+  "maxTicks": 7000,
+  "stick": true,
+  "actions": [
+    {
+      "label": "置く",
+      "key": " ",
+      "text": "s.player.y === 0 ? '壁を置く ¥10' : (s.player.y <= 2 && Math.abs(s.player.x - s.shaftX) > 1) ? '油壺 ¥40' : 'ドリル ¥' + s.drillCost"
+    },
+    {
+      "label": "敷く",
+      "key": "b",
+      "text": "s.player.lay ? (s.player.y === 0 ? '壁を敷いてる' : 'ベルト敷いてる') : (s.player.y === 0 ? '壁を敷く（歩く）' : 'ベルトを敷く（歩く）')"
+    },
+    {
+      "label": "札1",
+      "key": "1",
+      "when": "s.choices.length > 0",
+      "text": "s.choices.length ? '1: ' + s.choices[0].text : '札1'"
+    },
+    {
+      "label": "札2",
+      "key": "2",
+      "when": "s.choices.length > 1",
+      "text": "s.choices.length > 1 ? '2: ' + s.choices[1].text : '札2'"
+    },
+    {
+      "label": "札3",
+      "key": "3",
+      "when": "s.choices.length > 2",
+      "text": "s.choices.length > 2 ? '3: ' + s.choices[2].text : '札3'"
+    },
+    {
+      "label": "地上へ",
+      "key": "g",
+      "when": "s.player.y > 0"
+    }
+  ],
+  "shop": [
+    { "label": "片付け", "key": "x" },
+    { "label": "油壺", "key": "j" },
+    { "label": "巻き上げ", "key": "u" },
+    { "label": "ベルト強化", "key": "i" },
+    { "label": "刃", "key": "o" },
+    { "label": "壁の強化", "key": "k" },
+    { "label": "油の強化", "key": "l" }
+  ],
+  "help": "横から見た地下と地上。真ん中の拠点（巻き上げ機の櫓）を、予告された4つの波（2:00・4:30・7:00・9:30 の大波）から守ります。地下では左下の仮想スティックで掘り、「置く」でドリル、「敷く」を入れて歩くとベルトが敷かれ、鉱石が縦坑から上がって ¥ になります（銅1・銀2・金3）。地上では「置く」で壁（¥10）、地上から下へ掘ると堀、堀の底で「油壺」（¥40）＝堀に3体沈むと燃えます。敵は壁の硬さと堀を見て安い方の道を選ぶので、東を壁で塞いで西の堀で焼くのが基本。第2波を凌ぐと深い所に主脈（金）が見え、波を凌ぐたびに宝箱。レベルアップの3択は「札1〜3」。地下にいる間は右上の地上の小窓を押すか「地上へ」で自動で戻ります。観戦の p02 は「次の1つ」に従う型（大波の勝率 約0.8）、p02win は守りの取り置きを波の60秒前からにした型、near は近い鉱脈から、p01 は工場長、walls は壁だけ、moat は堀だけ、hand は手だけ、nodef は守らない。【手触り】大波の数字の合流・地上の小窓・主脈の前触れ（硬い岩のひびが金色に脈打つ）・宝箱の粒子。",
+  "hud": [
+    "(s.over ? (s.won ? '大波を凌いだ!　' : '拠点が落ちた　') : '') + Math.floor(s.tick / 600) + ':' + String(Math.floor(s.tick / 10) % 60).padStart(2, '0') + '　¥' + s.money + '　拠点 ' + Math.max(0, Math.round(100 * s.core / s.coreMax)) + '%'",
+    "(s.waveIdx < s.waves.length ? '次: ' + s.waves[s.waveIdx].name + ' ' + Math.floor(s.waves[s.waveIdx].at / 600) + ':' + String(Math.floor(s.waves[s.waveIdx].at / 10) % 60).padStart(2, '0') : '全部の波が来た') + '　敵 ' + s.enemies.length + '　西 ' + Math.round(100 * s.westShare) + '%'",
+    "'Lv' + s.player.lv + '　' + s.player.weapons.map(w => w.id + w.lv + (w.evo ? '★' : '')).join(' ') + '　運び上げ ' + s.lift.delivered + '　律速 ' + ({ lift: '巻き上げ', belt: 'ベルト', hand: '手', drill: 'ドリル' })[s.bottleneck]"
+  ]
+}
