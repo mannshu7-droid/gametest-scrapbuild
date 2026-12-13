@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Callfall (055)</title>
+    <style>
+      body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #444; max-width: 100%; touch-action: none; }
+      .help { max-width: 960px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>コールフォール（055-combat-callfall）</b>: 降りる前に<b>支援を4つ持ち込み</b>、虫の巣を3つ壊して、北の発着場から脱出する（7:00 まで）。
+      巣は装甲が厚く銃では割れない——砲撃・空爆・焼夷で壊す。<b>呼んだ支援は遅れて落ちる</b>（砲撃3秒・空爆1.5秒…）。追ってくる群れが「その時に居る所」へ投げる。
+      自分の爆撃の輪に入ると転ぶ（ダメージは無いが動けない）。<br />
+      WASD/矢印: 歩く（銃は自動で一番近い敵を撃つ） ｜ 1〜4: 支援を前へ投げる（Shift で足元） ｜ 枠をクリック→地面をクリック: そこへ投げる ｜ R: もう一度（終わった後）<br />
+      持ち込みの画面: 1〜6 / クリックで選ぶ、Enter で降下（4つ選んでいなければおすすめ）。?seed=N、?tune=delayMul=0,…
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
