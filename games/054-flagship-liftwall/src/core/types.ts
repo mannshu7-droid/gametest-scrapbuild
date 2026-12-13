@@ -86,6 +86,8 @@ export interface Card {
   /** 取った後の段 */
   lv: number;
   text: string;
+  /** v0.3.0: 宝箱の札（組がそろえばその場で進化） */
+  chest?: boolean;
 }
 
 export interface Player {

@@ -216,7 +216,8 @@ export class Renderer {
           const cy = this.wy(e.d) + S * 0.4;
           this.flash.set(e.id, now);
           // 数字は同じ所で合流（大波で字が重ならない）
-          this.floaters.addMerge(cx, cy - 14, `${e.dmg}`, e.by === 'oil' ? '#ffb347' : '#ffffff', 12, 0.55, 40);
+          // v0.3.0: 近くの同じ出どころのダメージは足して1つの数に（大波で 12・13・12… が重ならない）
+          this.floaters.addSum(cx, cy - 14, e.by, e.dmg, e.by === 'oil' ? '#ffb347' : '#ffffff', 12, 0.6, 60);
           break;
         }
         case 'kill': {
@@ -384,8 +385,11 @@ export class Renderer {
         if (t === T.AIR) continue;
         if (t === T.DIRT) tileDirt(ctx, sx, sy, S, x, y);
         else if (t === T.STONE) tileRock(ctx, sx, sy, S, x, y, ROCK.stone);
-        else if (t === T.HARD) tileRock(ctx, sx, sy, S, x, y, ROCK.hard);
-        else if (t === T.ORE) {
+        else if (t === T.HARD) {
+          tileRock(ctx, sx, sy, S, x, y, ROCK.hard);
+          // v0.3.0: 主脈の前触れ—見える前から硬い岩のひびが金色に脈打つ（波を凌ぐほど強く）
+          if (!s.motherShown && this.motherSet(s).has(i)) this.drawMotherCrack(sx, sy, x, y, s, now);
+        } else if (t === T.ORE) {
           tileOre(ctx, sx, sy, S, x, y, GEM[s.tier[i]]);
           ctx.fillStyle = 'rgba(0,0,0,0.6)';
           ctx.fillRect(sx + S - 14, sy + S - 11, 13, 10);
@@ -670,6 +674,8 @@ export class Renderer {
       if (depth > 0 && dusk < 0.3) spots.push({ x: this.W / 2, y: ground - S * 3, r: this.W, power: 1 });
       this.light.draw(ctx, 0, 0, this.W, viewH, dark, '#05040a', spots, now);
     }
+    // v0.3.0: 節目の帯が出ている間は、帯の高さの数字を帯の下へ逃がす（world の座標＝画面の top からの高さ）
+    this.floaters.avoid = now < this.bannerUntil ? { y0: 44 - 30, y1: 44 + 16 } : null;
     this.floaters.draw(ctx, camX, camY);
     if (now < this.deny.until) {
       ctx.font = 'bold 14px sans-serif';
@@ -972,6 +978,7 @@ export class Renderer {
     const h = c * 5.2;
     const x0 = this.W - w - 10;
     const y0 = top + 66;
+    this.insetRect = { x: x0 - 4, y: y0 - 4, w: w + 8, h: h + 8, until: now + 200 };
     const hurt = Math.max(clamp01(1 - (now - this.coreHurt) / 600), clamp01(1 - (now - this.wallBroke) / 900));
     ctx.save();
     ctx.fillStyle = 'rgba(8,10,20,0.88)';
@@ -1029,6 +1036,14 @@ export class Renderer {
     ctx.textAlign = 'left';
     const west = s.enemies.filter((e) => e.x < s.shaftX).length;
     ctx.fillText(`地上 西${west}・東${s.enemies.length - west}体  拠点 ${Math.round((s.core / s.coreMax) * 100)}%`, x0 + 4, y0 + 13);
+    // v0.3.0: 押すと地上へ戻る（G）
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.textAlign = 'right';
+    ctx.fillText('押す/G で地上へ ▲', x0 + w - 4, y0 + h - 5);
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillStyle = '#ffb86a';
     ctx.fillStyle = '#ffb86a';
     if (offW) ctx.fillText(`◀${offW}`, x0 + 4, y0 + 28);
     ctx.textAlign = 'right';
@@ -1040,11 +1055,49 @@ export class Renderer {
   }
 
   private gameMs = 0;
+  /** v0.3.0: 地上の小窓の場所（押すと地上へ戻る）。描いた直後だけ有効 */
+  insetRect = { x: 0, y: 0, w: 0, h: 0, until: 0 };
+  /** キャンバスの座標が小窓の中か */
+  hitInset(cx: number, cy: number): boolean {
+    const r = this.insetRect;
+    return performance.now() < r.until && cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h;
+  }
+  private motherCache: { ref: number[] | null; set: Set<number> } = { ref: null, set: new Set() };
+  private motherSet(s: GameState): Set<number> {
+    if (this.motherCache.ref !== s.mother) this.motherCache = { ref: s.mother, set: new Set(s.mother) };
+    return this.motherCache.set;
+  }
+  /** 主脈の前触れ: 硬い岩のひびから金の光が漏れる。第1波の後・第2波の最中ほど強い */
+  private drawMotherCrack(sx: number, sy: number, x: number, y: number, s: GameState, now: number): void {
+    const ctx = this.ctx;
+    const stage = s.waveIdx >= 2 ? 1 : s.waveIdx >= 1 ? 0.6 : 0.3;
+    const pulse = 0.5 + 0.5 * Math.sin(now / 420 + x * 0.7);
+    const a = stage * (0.35 + 0.45 * pulse);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255,216,74,${a.toFixed(3)})`;
+    ctx.lineWidth = 1.6;
+    ctx.shadowColor = '#ffd84a';
+    ctx.shadowBlur = 6 * stage;
+    ctx.beginPath();
+    const h = ((x * 73856093) ^ (y * 19349663)) >>> 0;
+    const j = (k: number) => ((h >> k) & 7) / 7;
+    ctx.moveTo(sx + S * 0.15, sy + S * (0.3 + 0.4 * j(0)));
+    ctx.lineTo(sx + S * (0.35 + 0.2 * j(3)), sy + S * (0.35 + 0.3 * j(6)));
+    ctx.lineTo(sx + S * 0.55, sy + S * (0.55 + 0.3 * j(9)));
+    ctx.lineTo(sx + S * 0.85, sy + S * (0.4 + 0.4 * j(12)));
+    ctx.moveTo(sx + S * (0.35 + 0.2 * j(3)), sy + S * (0.35 + 0.3 * j(6)));
+    ctx.lineTo(sx + S * (0.3 + 0.3 * j(15)), sy + S * 0.1);
+    ctx.stroke();
+    ctx.restore();
+  }
+  /** 帯が出ている（前のフレームで描いた）間 */
+  private bannerUntil = 0;
 
   private drawBanner(now: number, top: number): void {
     const ctx = this.ctx;
     const cur = this.banners.get(now, 2200, 6000, this.gameMs);
     if (!cur) return;
+    this.bannerUntil = now + 120;
     const { b, k } = cur;
     const pop = k < 0.12 ? easeOutBack(k / 0.12) : 1;
     const a = k > 0.8 ? 1 - (k - 0.8) / 0.2 : 1;
