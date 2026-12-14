@@ -2390,3 +2390,343 @@ export function drawNestCrack(ctx: CanvasRenderingContext2D, cx: number, cy: num
   }
   ctx.restore();
 }
+
+// ─────────────── 2026-12-14（056 v0.1.0）: 嵐の森と避難小屋 ───────────────
+
+/**
+ * 見下ろしの木: 幹と、重なった丸い葉の塊。sway（−1〜1）で葉が風下へ傾く、hit（0〜1）で切られて揺れる
+ */
+export function drawTree(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, sway = 0, hit = 0, cut = 0): void {
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  ctx.save();
+  drawShadow(ctx, cx + s * 0.08, cy + s * 0.36, s * 0.8, 0.3);
+  ctx.fillStyle = '#5a3a1e';
+  ctx.fillRect(cx - s * 0.08, cy, s * 0.16, s * 0.38);
+  const jig = hit > 0 ? Math.sin(hit * 40) * s * 0.06 * hit : 0;
+  const ox = sway * s * 0.16 + jig;
+  const oy = Math.abs(sway) * s * 0.03;
+  const v = hash01(tx, ty, 3);
+  const leaf = v < 0.33 ? '#2f6b2a' : v < 0.66 ? '#357a2f' : '#2a6332';
+  const blobs: [number, number, number][] = [
+    [-0.18, -0.05, 0.28],
+    [0.18, -0.02, 0.27],
+    [0, -0.24, 0.3],
+    [0.02, 0.06, 0.26],
+  ];
+  for (const [bx, by, br] of blobs) {
+    ctx.fillStyle = shade(leaf, -0.18);
+    ctx.beginPath();
+    ctx.arc(cx + bx * s + ox * 1.1, cy + by * s + oy + s * 0.03, br * s, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (const [bx, by, br] of blobs) {
+    ctx.fillStyle = leaf;
+    ctx.beginPath();
+    ctx.arc(cx + bx * s + ox, cy + by * s + oy, br * s * 0.92, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(190,240,140,0.35)';
+  ctx.beginPath();
+  ctx.arc(cx - s * 0.08 + ox, cy - s * 0.3 + oy, s * 0.11, 0, Math.PI * 2);
+  ctx.fill();
+  if (cut > 0) {
+    // 切られた所（幹の白い切り口）
+    ctx.fillStyle = '#e8d2a0';
+    ctx.fillRect(cx - s * 0.08, cy + s * 0.26 - cut * s * 0.2, s * 0.16, s * 0.05);
+  }
+  ctx.restore();
+}
+
+/** 見下ろしの小さな岩（割ると石になる）: 灰の塊に割れ目。work（0〜1）でひびが増える */
+export function drawSmallRock(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, work = 0): void {
+  const cx = x + s / 2;
+  const cy = y + s * 0.58;
+  ctx.save();
+  drawShadow(ctx, cx, cy + s * 0.22, s * 0.75, 0.3);
+  ctx.fillStyle = '#8b8d90';
+  ctx.strokeStyle = '#3b3d40';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.36, cy + s * 0.18);
+  ctx.lineTo(cx - s * 0.3, cy - s * 0.12);
+  ctx.lineTo(cx - s * 0.06, cy - s * 0.28);
+  ctx.lineTo(cx + s * 0.24, cy - s * 0.2);
+  ctx.lineTo(cx + s * 0.36, cy + s * 0.12);
+  ctx.lineTo(cx + s * 0.12, cy + s * 0.24);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#b4b6b8';
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.22, cy - s * 0.1);
+  ctx.lineTo(cx - s * 0.04, cy - s * 0.22);
+  ctx.lineTo(cx + s * 0.1, cy - s * 0.14);
+  ctx.lineTo(cx - s * 0.1, cy - s * 0.04);
+  ctx.closePath();
+  ctx.fill();
+  const n = 1 + Math.floor(work * 4) + Math.floor(hash01(tx, ty, 9) * 2);
+  ctx.strokeStyle = '#2a2c2e';
+  ctx.lineWidth = 1.2;
+  for (let k = 0; k < n; k++) {
+    const a = hash01(tx + k, ty, 11) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * s * 0.22, cy + Math.sin(a) * s * 0.16);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** 大岩（壊せない・風を止める）: 苔の生えた大きな石。隣の大岩とつなげて塊に見せる（open: 上右下左が大岩か） */
+export function drawBoulder(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, link: [boolean, boolean, boolean, boolean]): void {
+  ctx.save();
+  const pad = s * 0.06;
+  const l = x + (link[3] ? 0 : pad);
+  const r = x + s - (link[1] ? 0 : pad);
+  const t = y + (link[0] ? 0 : pad);
+  const b = y + s - (link[2] ? 0 : pad);
+  ctx.fillStyle = '#5d6168';
+  ctx.fillRect(l, t, r - l, b - t);
+  ctx.fillStyle = '#767b83';
+  ctx.fillRect(l + s * 0.08, t + s * 0.06, (r - l) * 0.7, (b - t) * 0.45);
+  ctx.fillStyle = '#41444a';
+  ctx.fillRect(l, b - s * 0.14, r - l, s * 0.14);
+  if (hash01(tx, ty, 5) < 0.6) {
+    ctx.fillStyle = 'rgba(110,160,70,0.75)';
+    ctx.beginPath();
+    ctx.ellipse(x + s * (0.3 + hash01(tx, ty, 6) * 0.4), t + s * 0.18, s * 0.16, s * 0.08, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = '#2b2d31';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  if (!link[0]) (ctx.moveTo(l, t), ctx.lineTo(r, t));
+  if (!link[1]) (ctx.moveTo(r, t), ctx.lineTo(r, b));
+  if (!link[2]) (ctx.moveTo(l, b), ctx.lineTo(r, b));
+  if (!link[3]) (ctx.moveTo(l, t), ctx.lineTo(l, b));
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 地面から生えた結晶（持ち帰る宝）: 紫の柱が3本、脈打つ光。work（0〜1）で根元が欠ける */
+export function drawCrystal(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, t = 0, work = 0): void {
+  const cx = x + s / 2;
+  const by = y + s * 0.82;
+  ctx.save();
+  const pulse = 0.5 + 0.5 * Math.sin(t / 300 + x * 0.05);
+  const g = ctx.createRadialGradient(cx, by - s * 0.3, 2, cx, by - s * 0.3, s * 0.7);
+  g.addColorStop(0, `rgba(210,140,255,${0.35 + 0.25 * pulse})`);
+  g.addColorStop(1, 'rgba(210,140,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(x - s * 0.2, y - s * 0.2, s * 1.4, s * 1.4);
+  ctx.fillStyle = '#4a3a2a';
+  ctx.beginPath();
+  ctx.ellipse(cx, by, s * 0.32, s * 0.1, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const spikes: [number, number, number][] = [
+    [-0.16, 0.42, -0.25],
+    [0.15, 0.36, 0.3],
+    [0, 0.6 - work * 0.2, 0],
+  ];
+  for (const [dx, h, lean] of spikes) {
+    const bx = cx + dx * s;
+    ctx.fillStyle = '#9b59d0';
+    ctx.strokeStyle = '#3a1e57';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(bx - s * 0.08, by);
+    ctx.lineTo(bx - s * 0.08 + lean * s * 0.2, by - h * s * 0.8);
+    ctx.lineTo(bx + lean * s * 0.24, by - h * s);
+    ctx.lineTo(bx + s * 0.08 + lean * s * 0.2, by - h * s * 0.8);
+    ctx.lineTo(bx + s * 0.08, by);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(240,210,255,0.7)';
+    ctx.beginPath();
+    ctx.moveTo(bx - s * 0.04, by - s * 0.05);
+    ctx.lineTo(bx - s * 0.04 + lean * s * 0.2, by - h * s * 0.75);
+    ctx.lineTo(bx + lean * s * 0.18, by - h * s * 0.85);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * 避難小屋の壁（見下ろし）: mat 1＝木の板（横板と釘）、2＝石積み。hp（0〜1）で割れ目が増え、flash（0〜1）で白く光る。
+ * face（0〜3、−1 なし）は今風を受けている面: その辺を赤く縁取る
+ */
+export function drawHutWall(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, mat: number, hp: number, tx: number, ty: number, flash = 0, face = -1, shake = 0): void {
+  ctx.save();
+  const jx = shake ? (hash01(tx, ty, Math.floor(shake * 50)) - 0.5) * 3 * shake : 0;
+  x += jx;
+  if (mat === 2) {
+    ctx.fillStyle = '#7d8088';
+    ctx.fillRect(x, y, s, s);
+    ctx.strokeStyle = '#4a4c52';
+    ctx.lineWidth = 1.5;
+    const rows = 3;
+    for (let r = 0; r < rows; r++) {
+      const yy = y + (r * s) / rows;
+      ctx.beginPath();
+      ctx.moveTo(x, yy);
+      ctx.lineTo(x + s, yy);
+      ctx.stroke();
+      const off = r % 2 ? s * 0.5 : s * 0.25;
+      for (let c = off; c < s; c += s * 0.5) {
+        ctx.beginPath();
+        ctx.moveTo(x + c, yy);
+        ctx.lineTo(x + c, yy + s / rows);
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(x + 2, y + 2, s - 4, s * 0.12);
+  } else {
+    ctx.fillStyle = '#9a6a3a';
+    ctx.fillRect(x, y, s, s);
+    ctx.strokeStyle = '#5b3b1c';
+    ctx.lineWidth = 1.5;
+    for (let r = 1; r < 4; r++) {
+      ctx.beginPath();
+      ctx.moveTo(x, y + (r * s) / 4);
+      ctx.lineTo(x + s, y + (r * s) / 4);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#d8d0c0';
+    for (let r = 0; r < 4; r++) {
+      ctx.fillRect(x + s * 0.12, y + (r * s) / 4 + s * 0.1, 2, 2);
+      ctx.fillRect(x + s * 0.84, y + (r * s) / 4 + s * 0.1, 2, 2);
+    }
+  }
+  ctx.strokeStyle = '#1e1e22';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x + 1, y + 1, s - 2, s - 2);
+  // 割れ目（HP が減るほど増える）
+  const cracks = hp > 0.75 ? 0 : hp > 0.5 ? 1 : hp > 0.25 ? 3 : 5;
+  ctx.strokeStyle = 'rgba(20,10,5,0.85)';
+  ctx.lineWidth = 1.6;
+  for (let k = 0; k < cracks; k++) {
+    let px = x + s * (0.2 + hash01(tx, ty, k) * 0.6);
+    let py = y + s * (0.2 + hash01(tx, ty, k + 7) * 0.6);
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    for (let j = 0; j < 3; j++) {
+      px += (hash01(tx + j, ty + k, 3) - 0.5) * s * 0.4;
+      py += (hash01(tx + k, ty + j, 4) - 0.5) * s * 0.4;
+      ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+  if (face >= 0) {
+    ctx.strokeStyle = 'rgba(255,80,60,0.9)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    if (face === 0) (ctx.moveTo(x, y + 1.5), ctx.lineTo(x + s, y + 1.5));
+    if (face === 1) (ctx.moveTo(x + s - 1.5, y), ctx.lineTo(x + s - 1.5, y + s));
+    if (face === 2) (ctx.moveTo(x, y + s - 1.5), ctx.lineTo(x + s, y + s - 1.5));
+    if (face === 3) (ctx.moveTo(x + 1.5, y), ctx.lineTo(x + 1.5, y + s));
+    ctx.stroke();
+  }
+  if (flash > 0) {
+    ctx.fillStyle = `rgba(255,255,255,${0.6 * flash})`;
+    ctx.fillRect(x, y, s, s);
+  }
+  // HP の帯（減っている時だけ）
+  if (hp < 0.999) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(x + 3, y + s - 6, s - 6, 4);
+    ctx.fillStyle = hp > 0.5 ? '#6fdc6f' : hp > 0.25 ? '#ffc94a' : '#ff5a4a';
+    ctx.fillRect(x + 3, y + s - 6, (s - 6) * Math.max(0, hp), 4);
+  }
+  ctx.restore();
+}
+
+/** 閉じた部屋の屋根（見下ろし）: 茅葺きの斜線を半透明で。k（0〜1）で出てくる */
+export function drawRoof(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, k = 1): void {
+  ctx.save();
+  ctx.globalAlpha = 0.55 * k;
+  ctx.fillStyle = '#c9a25a';
+  ctx.fillRect(x + 2, y + 2, s - 4, s - 4);
+  ctx.strokeStyle = '#8a6a2a';
+  ctx.lineWidth = 1.2;
+  for (let d = -s; d < s; d += 6) {
+    ctx.beginPath();
+    ctx.moveTo(x + 2 + Math.max(0, d), y + 2 + Math.max(0, -d));
+    ctx.lineTo(x + s - 2 + Math.min(0, d), y + s - 2 + Math.min(0, -d));
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * 嵐の予告の矢印（風の来る縁に並べる）: dir は風が来る向き（0 北〜3 西）。矢印は風下へ向く。k（0〜1）の点滅、active なら太く赤い
+ */
+const DXW = [0, 1, 0, -1];
+const DYW = [-1, 0, 1, 0];
+export function drawWindArrow(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, dir: number, k: number, active: boolean): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  // 風下（風が向かう向き）へ矢印を向ける
+  ctx.rotate(Math.atan2(-DYW[dir], -DXW[dir]) - Math.PI / 2);
+  ctx.globalAlpha = 0.35 + 0.65 * k;
+  ctx.fillStyle = active ? '#ff6a4a' : '#ffd84a';
+  ctx.strokeStyle = '#1a1a1a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, s * 0.5);
+  ctx.lineTo(-s * 0.32, -s * 0.05);
+  ctx.lineTo(-s * 0.12, -s * 0.05);
+  ctx.lineTo(-s * 0.12, -s * 0.5);
+  ctx.lineTo(s * 0.12, -s * 0.5);
+  ctx.lineTo(s * 0.12, -s * 0.05);
+  ctx.lineTo(s * 0.32, -s * 0.05);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 材料のアイコン（HUD・凡例）: 'wood' 丸太 / 'stone' 石 / 'crystal' 結晶 */
+export function drawMatIcon(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, id: 'wood' | 'stone' | 'crystal'): void {
+  ctx.save();
+  if (id === 'wood') {
+    ctx.fillStyle = '#8a5a2a';
+    ctx.fillRect(x + s * 0.1, y + s * 0.3, s * 0.8, s * 0.4);
+    ctx.fillStyle = '#e0c08a';
+    ctx.beginPath();
+    ctx.ellipse(x + s * 0.88, y + s * 0.5, s * 0.1, s * 0.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#4a2a10';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + s * 0.1, y + s * 0.3, s * 0.8, s * 0.4);
+  } else if (id === 'stone') {
+    ctx.fillStyle = '#9a9ca0';
+    ctx.strokeStyle = '#3a3c40';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.1, y + s * 0.8);
+    ctx.lineTo(x + s * 0.2, y + s * 0.3);
+    ctx.lineTo(x + s * 0.6, y + s * 0.15);
+    ctx.lineTo(x + s * 0.9, y + s * 0.5);
+    ctx.lineTo(x + s * 0.75, y + s * 0.85);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = '#b070e0';
+    ctx.strokeStyle = '#3a1e57';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.5, y + s * 0.05);
+    ctx.lineTo(x + s * 0.8, y + s * 0.45);
+    ctx.lineTo(x + s * 0.5, y + s * 0.95);
+    ctx.lineTo(x + s * 0.2, y + s * 0.45);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}

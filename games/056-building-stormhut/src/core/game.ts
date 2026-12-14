@@ -1,0 +1,726 @@
+/**
+ * 056-building-stormhut のゲームロジック（純TS、描画なし）。
+ *
+ * 見下ろしの小さな森（30×22）に降りて、木と岩で壁を建て、予告された嵐の前に「閉じた部屋」へ入る。
+ * 嵐は予告の向きから吹き、風上に面した壁の面だけを削る（その面の隣が空いている壁）。壁の外に壁を重ねれば内側は削られない。
+ * 部屋が割れる（外とつながる）と自分が削られる。嵐が止むと迎えの船が発着場に降り、乗れたら結晶を持ち帰れる。
+ * 降下は5回。降下の間の野営で、持ち帰った結晶で強化を1つ買う（参考: geme-list Icarus §1 P2・P3、§3.3、§9.5、§9.6）。
+ */
+import { mulberry32, randInt, type Rng } from './rng';
+import {
+  T,
+  MAT,
+  DX,
+  DY,
+  UPGRADE_IDS,
+  type Action,
+  type Dir,
+  type ExpResult,
+  type GameEvent,
+  type GameState,
+  type UpgradeDef,
+  type UpgradeId,
+} from './types';
+
+export const VERSION = '0.1.0';
+
+/** 調整値（simulate の --tune k=v、ブラウザの ?tune=k=v で上書き） */
+export const TUNE = {
+  W: 30,
+  H: 22,
+  /** 降下の数 */
+  exps: 5,
+  /** 嵐の強さ（降下ごと）に掛ける */
+  strMul: 1,
+  /** 風上に晒された壁の面が1tickに受ける削り（×強さ） */
+  wind: 0.5,
+  /** 風上の隣が木なら削りをこれだけに */
+  treeShield: 0.5,
+  /** 突風: 間隔（tick、この幅で揺れる）と1発の削り（×強さ） */
+  gustMin: 25,
+  gustJit: 30,
+  gust: 20,
+  /** 部屋の外に居る時の1tickの削り（×強さ） */
+  expose: 0.35,
+  /** 屋根が届く部屋の広さ（これより広いと閉じていても晒される） */
+  roomMax: 30,
+  woodHp: 40,
+  stoneHp: 120,
+  /** 予告が出る時刻（tick）。noForecast=1 で予告なし（嵐が来て初めて向きが分かる） */
+  forecastAt: 300,
+  noForecast: 0,
+  /** 嵐の強さの揺れ（目安 ×(1±strJit)、気象計で分かる） */
+  strJit: 0.25,
+  /** 予告の時刻の窓の幅（tick）と、本当の時刻が分かる前触れ（tick） */
+  window: 300,
+  warn: 150,
+  /** 嵐の始まり（tick）とずれ、長さ */
+  stormAt: 900,
+  stormJit: 300,
+  stormLen: 500,
+  /** 風向きが途中で90度回る確率 */
+  veerP: 0.5,
+  /** 嵐が止んでから迎えの船が飛び立つまで（tick） */
+  depart: 250,
+  /** 対照: 全方位から吹く（各向き omniK 倍） */
+  omni: 0,
+  omniK: 0.35,
+  /** 地図 */
+  trees: 70,
+  rocks: 10,
+  boulders: 8,
+  crystals: 16,
+  /** 作業の手間（tick） */
+  workTree: 10,
+  workRock: 18,
+  workCrystal: 30,
+  /** 材料が取れる数 */
+  yieldTree: 2,
+  yieldRock: 2,
+  wallCost: 2,
+  buildTicks: 4,
+  repairTicks: 5,
+  repairHp: 30,
+  /** 1回の降下で持ち帰りに付く基本の結晶（生還したら） */
+  baseReward: 1,
+  /** 対照: 強化を買えない */
+  noUpgrades: 0,
+};
+
+/** 降下ごとの嵐の強さ */
+export const STR = [1.0, 1.4, 1.8, 2.3, 2.8];
+
+export const UPGRADES: Record<UpgradeId, UpgradeDef> = {
+  axe: { id: 'axe', name: '斧の刃', cost: 3, desc: '木・岩・結晶の作業が ×1.6 速い' },
+  frame: { id: 'frame', name: '石の型枠', cost: 4, desc: '石の壁の HP ×1.6（120→192）' },
+  pack: { id: 'pack', name: '背負い籠', cost: 3, desc: '降下の時に木6・石6を持って降りる' },
+  baro: { id: 'baro', name: '気象計', cost: 2, desc: '嵐の予告が降りてすぐ出る（本当の時刻と強さも）' },
+  cloak: { id: 'cloak', name: '嵐の外套', cost: 3, desc: '晒された時の削り ×0.5・HP +30' },
+  lens: { id: 'lens', name: '結晶の勘', cost: 3, desc: '結晶1つから2つ取れる' },
+  kit: { id: 'kit', name: '補修の手', cost: 2, desc: '直す量 ×2（+60）・建てる手間 4→2' },
+};
+
+export function applyPreset(_name: string | null): void {
+  // v0.1.0 は前の版が無い
+}
+
+const isOpen = (k: number) => k === T.GRASS || k === T.PAD;
+const isSolid = (k: number) => k === T.WALL || k === T.BOULDER;
+
+export class Game {
+  readonly seed: number;
+  private s: GameState;
+  private mapRng: Rng = mulberry32(1);
+  private gustRng: Rng = mulberry32(2);
+  private gustNext = 0;
+  private sealedBefore = -1;
+  private wasExposed = true;
+  private cur!: ExpResult;
+
+  constructor(seed: number) {
+    this.seed = seed;
+    this.s = {
+      version: VERSION,
+      seed,
+      tick: 0,
+      phase: 'expedition',
+      exp: 0,
+      et: 0,
+      W: TUNE.W,
+      H: TUNE.H,
+      kind: [],
+      hp: [],
+      mat: [],
+      pad: { x: 0, y: 0 },
+      pod: { landed: false, departAt: 0 },
+      player: { x: 0, y: 0, face: 2, hp: 100, maxHp: 100, wood: 0, stone: 0, crystals: 0, busy: 0, moveCd: 0, workAt: -1, work: 0, exposed: true, room: 0 },
+      storm: { forecastAt: 0, known: false, startMin: -1, startMax: -1, start: -1, end: -1, veer: false, veerAt: -1, dir1: -1, dir2: -1, str: 1, strKnown: false, active: false, cur: -1, omni: false },
+      bank: 0,
+      upgrades: [],
+      offers: [],
+      results: [],
+      events: [],
+      over: false,
+      metrics: { survived: 0, survivedFlags: [], bankTotal: 0, upgrades: 0, wallsBuilt: 0, wallsBroken: 0 },
+    };
+    this.startExpedition();
+  }
+
+  get over(): boolean {
+    return this.s.over;
+  }
+
+  /** 描画用（コピーしない） */
+  peek(): GameState {
+    return this.s;
+  }
+
+  getState(): GameState {
+    return JSON.parse(JSON.stringify(this.s));
+  }
+
+  has(id: UpgradeId): boolean {
+    return this.s.upgrades.includes(id);
+  }
+
+  /** 壁の最大 HP */
+  wallMax(mat: number): number {
+    return mat === MAT.STONE ? TUNE.stoneHp * (this.has('frame') ? 1.6 : 1) : TUNE.woodHp;
+  }
+
+  // ─────────────── 降下の始まり（地図と嵐） ───────────────
+
+  private startExpedition(): void {
+    const s = this.s;
+    const W = TUNE.W;
+    const H = TUNE.H;
+    s.W = W;
+    s.H = H;
+    s.et = 0;
+    s.phase = 'expedition';
+    this.mapRng = mulberry32((this.seed * 7919 + s.exp * 104729 + 13) >>> 0);
+    this.gustRng = mulberry32((this.seed * 31337 + s.exp * 7 + 5) >>> 0);
+    const r = this.mapRng;
+    const kind = new Array(W * H).fill(T.GRASS);
+    const hp = new Array(W * H).fill(0);
+    const mat = new Array(W * H).fill(0);
+    const pad = { x: Math.floor(W / 2), y: Math.floor(H / 2) };
+    const nearPad = (x: number, y: number, d: number) => Math.abs(x - pad.x) <= d && Math.abs(y - pad.y) <= d;
+    const put = (x: number, y: number, k: number, h: number) => {
+      if (x < 0 || y < 0 || x >= W || y >= H) return false;
+      const i = y * W + x;
+      if (kind[i] !== T.GRASS || nearPad(x, y, 1)) return false;
+      kind[i] = k;
+      hp[i] = h;
+      return true;
+    };
+    // 大岩の塊（壊せない・風を止める＝自然の壁）
+    for (let b = 0; b < TUNE.boulders; b++) {
+      let x = 2 + randInt(r, W - 4);
+      let y = 2 + randInt(r, H - 4);
+      const n = 2 + randInt(r, 4);
+      for (let k = 0; k < n; k++) {
+        put(x, y, T.BOULDER, 0);
+        const d = randInt(r, 4);
+        x = Math.max(1, Math.min(W - 2, x + DX[d]));
+        y = Math.max(1, Math.min(H - 2, y + DY[d]));
+      }
+    }
+    // 木立（塊になって生える）
+    let placed = 0;
+    for (let guard = 0; placed < TUNE.trees && guard < 4000; guard++) {
+      const cx = randInt(r, W);
+      const cy = randInt(r, H);
+      const n = 3 + randInt(r, 5);
+      for (let k = 0; k < n && placed < TUNE.trees; k++) {
+        if (put(cx + randInt(r, 5) - 2, cy + randInt(r, 5) - 2, T.TREE, TUNE.workTree)) placed++;
+      }
+    }
+    // 岩（石の元、少ない）
+    placed = 0;
+    for (let guard = 0; placed < TUNE.rocks && guard < 4000; guard++) {
+      if (put(randInt(r, W), randInt(r, H), T.ROCK, TUNE.workRock)) placed++;
+    }
+    // 結晶（発着場から遠いほど出やすい）
+    placed = 0;
+    for (let guard = 0; placed < TUNE.crystals && guard < 4000; guard++) {
+      const x = randInt(r, W);
+      const y = randInt(r, H);
+      const d = Math.abs(x - pad.x) + Math.abs(y - pad.y);
+      if (d < 7) continue;
+      if (put(x, y, T.CRYSTAL, TUNE.workCrystal)) placed++;
+    }
+    kind[pad.y * W + pad.x] = T.PAD;
+    s.kind = kind;
+    s.hp = hp;
+    s.mat = mat;
+    s.pad = pad;
+    // 嵐（地図と同じ乱数から＝自分の動きで変わらない）
+    const base = (STR[s.exp] ?? STR[STR.length - 1]) * TUNE.strMul;
+    const str = base * (1 - TUNE.strJit + 2 * TUNE.strJit * r());
+    const start = TUNE.stormAt + randInt(r, TUNE.stormJit + 1);
+    const dir1 = randInt(r, 4) as Dir;
+    const veer = r() < TUNE.veerP;
+    const dir2 = (veer ? (dir1 + (r() < 0.5 ? 1 : 3)) % 4 : dir1) as Dir;
+    const winLo = start - randInt(r, TUNE.window + 1);
+    const baro = this.has('baro');
+    s.storm = {
+      forecastAt: TUNE.noForecast ? start : baro ? 1 : TUNE.forecastAt,
+      known: false,
+      startMin: -1,
+      startMax: -1,
+      start: -1,
+      end: -1,
+      veer: false,
+      veerAt: -1,
+      dir1: -1,
+      dir2: -1,
+      str: base,
+      strKnown: false,
+      active: false,
+      cur: -1,
+      omni: !!TUNE.omni,
+    };
+    this.hiddenStorm = { start, dir1, dir2, veer, veerAt: veer ? start + Math.floor(TUNE.stormLen / 2) : -1, str, winLo: baro ? start : winLo, winHi: baro ? start : winLo + TUNE.window };
+    s.pod = { landed: false, departAt: start + TUNE.stormLen + TUNE.depart };
+    const p = s.player;
+    p.x = pad.x;
+    p.y = pad.y + 1;
+    p.face = 2;
+    p.maxHp = 100 + (this.has('cloak') ? 30 : 0);
+    p.hp = p.maxHp;
+    p.wood = this.has('pack') ? 6 : 0;
+    p.stone = this.has('pack') ? 6 : 0;
+    p.crystals = 0;
+    p.busy = 0;
+    p.moveCd = 0;
+    p.workAt = -1;
+    p.work = 0;
+    p.exposed = true;
+    p.room = 0;
+    this.gustNext = 0;
+    this.sealedBefore = -1;
+    this.wasExposed = true;
+    this.cur = {
+      exp: s.exp,
+      survived: false,
+      cause: 'ok',
+      crystals: 0,
+      wallsBuilt: 0,
+      wallsBroken: 0,
+      repairs: 0,
+      minHp: p.hp,
+      margin: 0,
+      exposedTicks: 0,
+      t: { gather: 0, crystal: 0, build: 0, walk: 0, idle: 0 },
+      str,
+      veer,
+    };
+    this.ev('expstart', pad.x, pad.y, s.exp + 1);
+  }
+
+  /** 予告が出るまで state から隠す嵐の中身 */
+  private hiddenStorm = { start: 0, dir1: 0 as Dir, dir2: 0 as Dir, veer: false, veerAt: -1, str: 1, winLo: 0, winHi: 0 };
+
+  private ev(kind: GameEvent['kind'], x: number, y: number, v?: number, text?: string): void {
+    this.s.events.push({ kind, x, y, v, text });
+  }
+
+  private idx(x: number, y: number): number {
+    return y * this.s.W + x;
+  }
+
+  private inB(x: number, y: number): boolean {
+    return x >= 0 && y >= 0 && x < this.s.W && y < this.s.H;
+  }
+
+  // ─────────────── 1tick ───────────────
+
+  step(a: Action): void {
+    const s = this.s;
+    if (s.over) return;
+    s.events = [];
+    s.tick++;
+    if (s.phase === 'camp') {
+      this.stepCamp(a);
+      return;
+    }
+    s.et++;
+    this.stepStormClock();
+    this.stepPlayer(a);
+    this.stepWeather();
+    this.stepEnd();
+  }
+
+  private stepCamp(a: Action): void {
+    const s = this.s;
+    if (a.type === 'upgrade' && s.offers.includes(a.id) && !TUNE.noUpgrades) {
+      const def = UPGRADES[a.id];
+      if (s.bank >= def.cost && !s.upgrades.includes(a.id)) {
+        s.bank -= def.cost;
+        s.upgrades.push(a.id);
+        s.metrics.upgrades++;
+        this.ev('upgrade', 0, 0, def.cost, def.name);
+      } else return;
+    } else if (a.type !== 'skip') return;
+    s.exp++;
+    this.startExpedition();
+  }
+
+  private stepStormClock(): void {
+    const s = this.s;
+    const st = s.storm;
+    const h = this.hiddenStorm;
+    if (!st.known && s.et >= st.forecastAt) {
+      st.known = true;
+      st.startMin = h.winLo;
+      st.startMax = h.winHi;
+      st.dir1 = h.dir1;
+      st.dir2 = h.dir2;
+      st.veer = h.veer;
+      if (this.has('baro')) {
+        st.str = h.str;
+        st.strKnown = true;
+      }
+      this.ev('forecast', s.pad.x, s.pad.y, h.dir1);
+    }
+    // 前触れ: 始まりの warn tick 前に空が暗くなり、本当の時刻が分かる
+    if (st.start < 0 && (s.et >= h.start - TUNE.warn || (st.known && this.has('baro')))) {
+      st.start = h.start;
+      st.end = h.start + TUNE.stormLen;
+      st.veerAt = h.veerAt;
+      if (s.et >= h.start - TUNE.warn) this.ev('warn', s.pad.x, s.pad.y);
+    }
+    if (s.et === h.start) {
+      st.active = true;
+      st.cur = st.omni ? -1 : h.dir1;
+      st.dir1 = h.dir1;
+      st.dir2 = h.dir2;
+      st.veer = h.veer;
+      st.str = h.str;
+      st.strKnown = true;
+      this.cur.margin = this.sealedBefore >= 0 ? h.start - this.sealedBefore : -1;
+      this.ev('storm', s.pad.x, s.pad.y, h.dir1);
+    }
+    if (st.active && h.veerAt >= 0 && s.et === h.veerAt && !st.omni) {
+      st.cur = h.dir2;
+      this.ev('veer', s.pad.x, s.pad.y, h.dir2);
+    }
+    if (st.active && s.et >= h.start + TUNE.stormLen) {
+      st.active = false;
+      st.cur = -1;
+      s.pod.landed = true;
+      this.ev('calm', s.pad.x, s.pad.y);
+      this.ev('podland', s.pad.x, s.pad.y);
+    }
+  }
+
+  private stepPlayer(a: Action): void {
+    const s = this.s;
+    const p = s.player;
+    const tt = this.cur.t;
+    if (p.moveCd > 0) p.moveCd--;
+    if (p.busy > 0) {
+      p.busy--;
+      tt.build++;
+      return;
+    }
+    const tgt = (dir: Dir) => {
+      const x = p.x + DX[dir];
+      const y = p.y + DY[dir];
+      return this.inB(x, y) ? this.idx(x, y) : -1;
+    };
+    switch (a.type) {
+      case 'move': {
+        p.face = a.dir;
+        p.workAt = -1;
+        if (p.moveCd > 0) {
+          tt.walk++;
+          return;
+        }
+        const i = tgt(a.dir);
+        if (i >= 0 && isOpen(s.kind[i])) {
+          p.x += DX[a.dir];
+          p.y += DY[a.dir];
+          p.moveCd = 2;
+        }
+        tt.walk++;
+        return;
+      }
+      case 'work': {
+        p.face = a.dir;
+        const i = tgt(a.dir);
+        if (i < 0) return;
+        const k = s.kind[i];
+        if (k !== T.TREE && k !== T.ROCK && k !== T.CRYSTAL) {
+          tt.idle++;
+          return;
+        }
+        if (k === T.CRYSTAL) tt.crystal++;
+        else tt.gather++;
+        if (p.workAt !== i) {
+          p.workAt = i;
+          p.work = 0;
+        }
+        p.work += this.has('axe') ? 1.6 : 1;
+        const x = i % s.W;
+        const y = Math.floor(i / s.W);
+        this.ev('work', x, y, k);
+        if (p.work >= s.hp[i]) {
+          s.kind[i] = T.GRASS;
+          s.hp[i] = 0;
+          p.workAt = -1;
+          p.work = 0;
+          if (k === T.TREE) {
+            p.wood += TUNE.yieldTree;
+            this.ev('chop', x, y, TUNE.yieldTree);
+          } else if (k === T.ROCK) {
+            p.stone += TUNE.yieldRock;
+            this.ev('mine', x, y, TUNE.yieldRock);
+          } else {
+            const n = this.has('lens') ? 2 : 1;
+            p.crystals += n;
+            this.ev('crystal', x, y, n);
+          }
+        }
+        return;
+      }
+      case 'build': {
+        p.face = a.dir;
+        const i = tgt(a.dir);
+        if (i < 0 || s.kind[i] !== T.GRASS) return;
+        const x = i % s.W;
+        const y = Math.floor(i / s.W);
+        if (a.mat === MAT.WOOD) {
+          if (p.wood < TUNE.wallCost) return;
+          p.wood -= TUNE.wallCost;
+        } else {
+          if (p.stone < TUNE.wallCost) return;
+          p.stone -= TUNE.wallCost;
+        }
+        s.kind[i] = T.WALL;
+        s.mat[i] = a.mat;
+        s.hp[i] = this.wallMax(a.mat);
+        p.busy = this.has('kit') ? 2 : TUNE.buildTicks;
+        p.workAt = -1;
+        tt.build++;
+        this.cur.wallsBuilt++;
+        s.metrics.wallsBuilt++;
+        this.ev('build', x, y, a.mat);
+        return;
+      }
+      case 'repair': {
+        p.face = a.dir;
+        const i = tgt(a.dir);
+        if (i < 0 || s.kind[i] !== T.WALL) return;
+        const m = s.mat[i];
+        const max = this.wallMax(m);
+        if (s.hp[i] >= max) return;
+        if (m === MAT.WOOD) {
+          if (p.wood < 1) return;
+          p.wood--;
+        } else {
+          if (p.stone < 1) return;
+          p.stone--;
+        }
+        const add = TUNE.repairHp * (this.has('kit') ? 2 : 1);
+        s.hp[i] = Math.min(max, s.hp[i] + add);
+        p.busy = TUNE.repairTicks;
+        tt.build++;
+        this.cur.repairs++;
+        this.ev('repair', i % s.W, Math.floor(i / s.W), add);
+        return;
+      }
+      case 'dismantle': {
+        p.face = a.dir;
+        const i = tgt(a.dir);
+        if (i < 0 || s.kind[i] !== T.WALL) return;
+        if (s.mat[i] === MAT.WOOD) p.wood++;
+        else p.stone++;
+        s.kind[i] = T.GRASS;
+        s.mat[i] = 0;
+        s.hp[i] = 0;
+        p.busy = TUNE.buildTicks;
+        tt.build++;
+        this.ev('dismantle', i % s.W, Math.floor(i / s.W));
+        return;
+      }
+      default:
+        p.workAt = -1;
+        tt.idle++;
+    }
+  }
+
+  /** 自分の居るマスから、壁と大岩で囲まれた所の広さ（外とつながれば -1） */
+  roomSize(x: number, y: number): number {
+    const s = this.s;
+    const W = s.W;
+    const seen = new Uint8Array(W * s.H);
+    const q = [this.idx(x, y)];
+    seen[q[0]] = 1;
+    let n = 0;
+    while (q.length) {
+      const i = q.pop()!;
+      n++;
+      if (n > TUNE.roomMax) return -1;
+      const cx = i % W;
+      const cy = (i - cx) / W;
+      for (let d = 0; d < 4; d++) {
+        const nx = cx + DX[d];
+        const ny = cy + DY[d];
+        if (!this.inB(nx, ny)) return -1;
+        const j = ny * W + nx;
+        if (seen[j] || isSolid(s.kind[j])) continue;
+        seen[j] = 1;
+        q.push(j);
+      }
+    }
+    return n;
+  }
+
+  /** 風向き d から見て、壁 i の風上の面がどれだけ晒されているか（0〜1） */
+  exposure(i: number, d: number): number {
+    const s = this.s;
+    const x = (i % s.W) + DX[d];
+    const y = Math.floor(i / s.W) + DY[d];
+    if (!this.inB(x, y)) return 1;
+    const j = y * s.W + x;
+    const k = s.kind[j];
+    if (isSolid(k)) return 0;
+    // 閉じた部屋の中の空気には風が無い
+    if (this.outside && !this.outside[j]) return 0;
+    if (k === T.TREE) return TUNE.treeShield;
+    return 1;
+  }
+
+  private stepWeather(): void {
+    const s = this.s;
+    const p = s.player;
+    const st = s.storm;
+    const room = this.roomSize(p.x, p.y);
+    p.room = room > 0 ? room : 0;
+    p.exposed = room <= 0;
+    if (!p.exposed && this.wasExposed && !st.active && s.et < this.hiddenStorm.start) {
+      this.sealedBefore = s.et;
+      this.ev('sealed', p.x, p.y, room);
+    }
+    if (p.exposed && !this.wasExposed && st.active) this.ev('breach', p.x, p.y);
+    if (p.exposed && this.sealedBefore >= 0 && s.et < this.hiddenStorm.start) this.sealedBefore = -1;
+    this.wasExposed = p.exposed;
+    if (!st.active) return;
+    this.outside = this.outsideAir();
+    const dirs: { d: number; k: number }[] = st.omni ? [0, 1, 2, 3].map((d) => ({ d, k: TUNE.omniK })) : [{ d: st.cur as number, k: 1 }];
+    // 壁の風上の面が削られる
+    const dmg = TUNE.wind * this.hiddenStorm.str;
+    const exposedWalls: number[] = [];
+    for (let i = 0; i < s.kind.length; i++) {
+      if (s.kind[i] !== T.WALL) continue;
+      let e = 0;
+      for (const w of dirs) e += this.exposure(i, w.d) * w.k;
+      if (e <= 0) continue;
+      exposedWalls.push(i);
+      s.hp[i] -= dmg * e;
+      if (s.hp[i] <= 0) this.breakWall(i);
+    }
+    // 突風: 晒された壁を1枚強く叩く／外に居れば自分も
+    if (s.et >= this.gustNext) {
+      this.gustNext = s.et + TUNE.gustMin + randInt(this.gustRng, TUNE.gustJit + 1);
+      const live = exposedWalls.filter((i) => s.kind[i] === T.WALL);
+      if (live.length) {
+        const i = live[randInt(this.gustRng, live.length)];
+        const g = TUNE.gust * this.hiddenStorm.str;
+        s.hp[i] -= g;
+        this.ev('gust', i % s.W, Math.floor(i / s.W), g);
+        if (s.hp[i] <= 0) this.breakWall(i);
+      } else this.ev('gust', p.x, p.y, 0);
+    }
+    // 外に居る（部屋が無い・割れた）と削られる
+    const room2 = this.roomSize(p.x, p.y);
+    p.exposed = room2 <= 0;
+    p.room = room2 > 0 ? room2 : 0;
+    if (p.exposed) {
+      const d = TUNE.expose * this.hiddenStorm.str * (this.has('cloak') ? 0.5 : 1);
+      p.hp -= d;
+      this.cur.exposedTicks++;
+      if (s.et % 5 === 0) this.ev('hurt', p.x, p.y, d * 5);
+    }
+    this.cur.minHp = Math.min(this.cur.minHp, p.hp);
+  }
+
+  /** 外の空気: 地図の縁から、壁と大岩を通らずにつながるマス */
+  private outside: Uint8Array | null = null;
+  outsideAir(): Uint8Array {
+    const s = this.s;
+    const W = s.W;
+    const H = s.H;
+    const o = new Uint8Array(W * H);
+    const q: number[] = [];
+    for (let x = 0; x < W; x++)
+      for (const y of [0, H - 1]) {
+        const i = y * W + x;
+        if (!o[i] && !isSolid(s.kind[i])) {
+          o[i] = 1;
+          q.push(i);
+        }
+      }
+    for (let y = 0; y < H; y++)
+      for (const x of [0, W - 1]) {
+        const i = y * W + x;
+        if (!o[i] && !isSolid(s.kind[i])) {
+          o[i] = 1;
+          q.push(i);
+        }
+      }
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h];
+      const x = i % W;
+      const y = (i - x) / W;
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DX[d];
+        const ny = y + DY[d];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const j = ny * W + nx;
+        if (o[j] || isSolid(s.kind[j])) continue;
+        o[j] = 1;
+        q.push(j);
+      }
+    }
+    return o;
+  }
+
+  private breakWall(i: number): void {
+    const s = this.s;
+    s.kind[i] = T.GRASS;
+    s.mat[i] = 0;
+    s.hp[i] = 0;
+    this.cur.wallsBroken++;
+    s.metrics.wallsBroken++;
+    this.ev('break', i % s.W, Math.floor(i / s.W));
+  }
+
+  private stepEnd(): void {
+    const s = this.s;
+    const p = s.player;
+    if (p.hp <= 0) {
+      p.hp = 0;
+      this.finish(false, 'hp');
+      return;
+    }
+    if (s.pod.landed && p.x === s.pad.x && p.y === s.pad.y) {
+      this.finish(true, 'ok');
+      return;
+    }
+    if (s.et >= s.pod.departAt) this.finish(false, 'strand');
+  }
+
+  private finish(ok: boolean, cause: ExpResult['cause']): void {
+    const s = this.s;
+    const p = s.player;
+    const r = this.cur;
+    r.survived = ok;
+    r.cause = cause;
+    r.crystals = ok ? p.crystals + TUNE.baseReward : 0;
+    s.results.push(r);
+    s.metrics.survivedFlags.push(ok);
+    if (ok) {
+      s.metrics.survived++;
+      s.bank += r.crystals;
+      s.metrics.bankTotal += r.crystals;
+      this.ev('board', p.x, p.y, r.crystals);
+    } else this.ev(cause === 'hp' ? 'die' : 'strand', p.x, p.y);
+    s.storm.active = false;
+    if (s.exp + 1 >= TUNE.exps) {
+      s.phase = 'over';
+      s.over = true;
+      this.ev('over', 0, 0, s.metrics.survived);
+      return;
+    }
+    s.phase = 'camp';
+    // 野営の3択（まだ持っていない物から、シードで決まる）
+    const rr = mulberry32((this.seed * 977 + s.exp * 61 + 3) >>> 0);
+    const pool = UPGRADE_IDS.filter((u) => !s.upgrades.includes(u));
+    const offers: UpgradeId[] = [];
+    while (offers.length < 3 && pool.length) offers.push(pool.splice(randInt(rr, pool.length), 1)[0]);
+    s.offers = offers;
+  }
+}

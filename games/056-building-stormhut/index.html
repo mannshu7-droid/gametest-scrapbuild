@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Stormhut (056)</title>
+    <style>
+      body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #444; max-width: 100%; touch-action: none; }
+      .help { max-width: 960px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>ストームハット（056-building-stormhut）</b>: 森に降りて木と岩を集め、<b>予告された嵐の前に壁で閉じた部屋に入る</b>。
+      嵐は予告の向きから吹き、<b>風上に面した壁の面だけ</b>が削られる——外側に壁を重ねれば内側は削られない。大岩は壊れない風よけ。
+      部屋が割れると自分が削られる。嵐が止んだら発着場の迎えの船へ。結晶を持ち帰ると、野営で次の降下を1つ強くできる（5回）。<br />
+      WASD/矢印: 歩く（木・岩・結晶に向かって歩くと作業） ｜ Space/E: 前のマスで作業 ｜ B: 木の壁を前に ｜ V: 石の壁を前に ｜ R: 前の壁を直す ｜ X: 前の壁を壊す<br />
+      野営: 1〜3 / クリックで強化を買う、Enter で買わずに次へ ｜ 終わった後 R でもう一度。?seed=N、?tune=noForecast=1,…
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
