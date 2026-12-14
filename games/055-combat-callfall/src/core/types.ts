@@ -65,6 +65,8 @@ export interface Nest {
   screamed: boolean;
   /** 殻を閉じているか（悲鳴の群れが生きている間、描画用） */
   shell: boolean;
+  /** v0.3.0: 殻が割れた直後の残り tick（この間は受けるダメージ ×crackMul） */
+  crack: number;
 }
 
 export interface Slot {
@@ -172,6 +174,7 @@ export type GameEvent =
   | { k: 'breachOpen'; x: number; y: number }
   | { k: 'scream'; id: number; x: number; y: number; nx: number; ny: number; n: number }
   | { k: 'swarmMelted'; id: number; x: number; y: number }
+  | { k: 'refund'; slot: number; strat: StratId; x: number; y: number; sec: number }
   | { k: 'down'; x: number; y: number; lives: number }
   | { k: 'respawn'; x: number; y: number }
   | { k: 'pickup'; x: number; y: number }

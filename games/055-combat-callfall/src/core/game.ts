@@ -17,14 +17,14 @@ import {
   type StratInfo,
 } from './types';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 /** 調整用の値（simulate の --tune k=v、ページの ?tune=k=v で変えられる） */
 export const TUNE = {
   /** 着弾までの遅れの倍率（対照: 0＝呼んだ瞬間に落ちる） */
   delayMul: 1,
-  /** 締め切り（秒） */
-  deadlineSec: 330,
+  /** 締め切り（秒）。v0.3.0 で 330→240（ボットの詰まりを除くと時間切れがほぼ無かった） */
+  deadlineSec: 240,
   /** 脱出艇が来るまで（秒） */
   extractSec: 60,
   playerHp: 100,
@@ -44,8 +44,8 @@ export const TUNE = {
   /** 見回りの間隔（秒） */
   patrolEvery: 28,
   enemyCap: 150,
-  /** 敵の強さの倍率（HP） */
-  hpMul: 1,
+  /** 敵の強さの倍率（HP）。v0.3.0 で 1→1.3 */
+  hpMul: 1.3,
   /** 1分ごとの HP の伸び */
   hpPerMin: 0.06,
   /** 自分の爆撃に巻き込まれて転ぶ長さ（tick、対照 0） */
@@ -70,13 +70,24 @@ export const TUNE = {
   extractWaveAdd: 10,
   /** 空爆の列の向き: 1＝投げた向きに直角（横切る列。群れの通り道を読んで置く）/ 0＝投げた向き（v0.1.0） */
   eagleCross: 1,
+  /** v0.3.0: 焼夷の炎の中の虫の足の倍率（1＝v0.2.0 まで、遅くならない） */
+  fireSlow: 0.5,
+  /** v0.3.0: 殻が割れた直後（悲鳴の群れを溶かした褒美）の長さ（秒）と、その間のダメージ倍率 */
+  crackSec: 10,
+  crackMul: 2,
+  /** v0.3.0: 砲撃1発で10体以上を倒すと、冷却をこれだけ縮める（秒、読みの褒美） */
+  orbitalRefund: 8,
 };
 
 export function applyPreset(name: string | null | undefined): void {
   if (!name) return;
+  if (name === 'v2') {
+    // v0.2.0 の再現（ボットも v0.2.0 に戻すには simulate の --bot path=0,swarmLine=0）
+    Object.assign(TUNE, { fireSlow: 1, crackSec: 0, crackMul: 1, orbitalRefund: 0, deadlineSec: 330, hpMul: 1 });
+  }
   if (name === 'v1') {
     // v0.1.0 の再現（悲鳴なし・砲撃 2.6/22秒・機銃座 25秒/6.5・脱出の群れ 13秒ごと+4）
-    Object.assign(TUNE, { deadlineSec: 420, screamBase: 0, screamPerMin: 0, screamShell: 1, orbitalR: 2.6, orbitalCd: 22, sentryLife: 25, sentryR: 6.5, extractWaveEvery: 130, extractWaveAdd: 4, eagleCross: 0 });
+    Object.assign(TUNE, { fireSlow: 1, crackSec: 0, crackMul: 1, orbitalRefund: 0, hpMul: 1, deadlineSec: 420, screamBase: 0, screamPerMin: 0, screamShell: 1, orbitalR: 2.6, orbitalCd: 22, sentryLife: 25, sentryR: 6.5, extractWaveEvery: 130, extractWaveAdd: 4, eagleCross: 0 });
   }
 }
 
@@ -238,7 +249,7 @@ export class Game {
       deadline: TUNE.deadlineSec * TPS,
       player: { x: start.x, y: start.y, hp: TUNE.playerHp, maxHp: TUNE.playerHp, fx: 0, fy: -1, fireCd: 0, invuln: 30, down: 0, lives: TUNE.lives, aim: -1, stun: 0 },
       enemies: [],
-      nests: nestPos.map((p) => ({ id: this.nextId++, x: p.x, y: p.y, hp: TUNE.nestHp, maxHp: TUNE.nestHp, alive: true, spawnCd: 0, screamed: false, shell: false })),
+      nests: nestPos.map((p) => ({ id: this.nextId++, x: p.x, y: p.y, hp: TUNE.nestHp, maxHp: TUNE.nestHp, alive: true, spawnCd: 0, screamed: false, shell: false, crack: 0 })),
       slots: [],
       calls: [],
       turrets: [],
@@ -442,9 +453,16 @@ export class Game {
       sl.cd = c.strat === 'eagle' && sl.charges > 0 ? 20 : Math.round((c.strat === 'orbital' ? TUNE.orbitalCd : info.cdSec) * TPS);
     }
     switch (c.strat) {
-      case 'orbital':
+      case 'orbital': {
         this.blast(c.x, c.y, TUNE.orbitalR, info.dmg, info.ap, 'orbital', c.id);
+        // 読みの褒美（v0.3.0）: 1発で10体以上なら冷却を縮める
+        const ck = this.callKills.get(c.id);
+        if (sl && ck && ck.n >= 10 && TUNE.orbitalRefund > 0) {
+          sl.cd = Math.max(1, sl.cd - Math.round(TUNE.orbitalRefund * TPS));
+          s.events.push({ k: 'refund', slot: c.slot, strat: 'orbital', x: c.x, y: c.y, sec: TUNE.orbitalRefund });
+        }
         break;
+      }
       case 'eagle':
         for (let k = -2; k <= 2; k++) this.blast(c.x + c.dx * k, c.y + c.dy * k, info.r, info.dmg, info.ap, 'eagle', c.id);
         break;
@@ -521,6 +539,7 @@ export class Game {
     if (!n || !n.alive || dmg <= 0) return;
     // 悲鳴の群れが生きている間は殻を閉じる（群れを溶かすと、また割れる）
     if (this.swarmAlive(n.id)) dmg *= TUNE.screamShell;
+    else if (n.crack > 0) dmg *= TUNE.crackMul;
     n.hp -= dmg;
     if (!n.screamed && TUNE.screamBase > 0) {
       n.screamed = true;
@@ -773,7 +792,7 @@ export class Game {
       let dx = tx + (dp < 1.6 ? 0 : jx) - e.x;
       let dy = ty + (dp < 1.6 ? 0 : jy) - e.y;
       const d = Math.hypot(dx, dy);
-      const sp = e.mode === 'idle' ? k.speed * 0.5 : k.speed;
+      const sp = (e.mode === 'idle' ? k.speed * 0.5 : k.speed) * (e.burn > 0 ? TUNE.fireSlow : 1);
       let vx = 0;
       let vy = 0;
       if (d > 0.05 && !(e.mode === 'hunt' && alive && dp < 0.55)) {
@@ -854,8 +873,9 @@ export class Game {
       if (n.shell && !sh) {
         s.metrics.swarmsMelted++;
         s.events.push({ k: 'swarmMelted', id: n.id, x: n.x, y: n.y });
-        s.note = '殻が開いた！今だ';
-      }
+        s.note = TUNE.crackSec > 0 ? `殻が割れた！${TUNE.crackSec}秒だけダメージ×${TUNE.crackMul}` : '殻が開いた！今だ';
+        n.crack = Math.round(TUNE.crackSec * TPS);
+      } else if (n.crack > 0) n.crack--;
       n.shell = sh;
       if (n.spawnCd > 0) {
         n.spawnCd--;

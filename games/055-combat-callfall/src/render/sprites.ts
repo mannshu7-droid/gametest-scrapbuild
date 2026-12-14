@@ -2188,3 +2188,205 @@ export function drawAimRing(
   }
   ctx.restore();
 }
+
+/** 虫の種類（v0.3.0、055）: 小虫＝丸い甲虫、跳ね虫＝長い後ろ脚のバッタ型、甲殻＝板の甲羅と角の大きな甲虫 */
+export type BugKind = 'mite' | 'leaper' | 'charger';
+
+/**
+ * 虫（v0.3.0、055）: 見下ろしで歩く虫を種類ごとに描き分ける。脚は歩きの位相で交互に動く。
+ * swarm＝悲鳴の群れの印（背中の赤い紋と足元の赤い輪）。face は左右の向き（1 右・-1 左）
+ */
+export function drawBug(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  kind: BugKind,
+  face = 1,
+  anim: EnemyAnim & { swarm?: boolean; t?: number } = {},
+): void {
+  const u = size / 10;
+  const ph = (anim.bob ?? 0) * Math.PI * 2;
+  ctx.save();
+  ctx.translate(cx + face * (anim.lunge ?? 0) * u * 2, cy);
+  ctx.scale(face, 1);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  const base = kind === 'mite' ? '#a07a3c' : kind === 'leaper' ? '#c8603a' : '#4f5f8c';
+  const body = anim.flash ? whiten(base, anim.flash) : base;
+  const dark = shade(base, -0.6);
+  if (anim.swarm) {
+    // 悲鳴の群れ: 足元の赤い輪（脈打つ）
+    const pl = 0.5 + 0.5 * Math.sin((anim.t ?? 0) / 140);
+    ctx.strokeStyle = `rgba(255,80,120,${0.35 + pl * 0.4})`;
+    ctx.lineWidth = Math.max(1.5, u * 0.5);
+    ctx.beginPath();
+    ctx.ellipse(0, u * 3.2, u * 4.4, u * 1.6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = dark;
+  ctx.lineWidth = Math.max(1, u * (kind === 'charger' ? 0.7 : 0.55));
+  // 脚: 3対（交互に前後へ）
+  for (let i = -1; i <= 1; i++) {
+    const sw = Math.sin(ph + i * 2.1) * u * 0.9;
+    const x0 = i * u * 1.4;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(x0, side * u * 0.8);
+      ctx.lineTo(x0 + sw * side + i * u * 0.8, side * u * 2.6);
+      ctx.lineTo(x0 + sw * side + i * u * 1.4, side * u * 3.4);
+      ctx.stroke();
+    }
+  }
+  if (kind === 'leaper') {
+    // 長い後ろ脚（折れた膝が背より上に出る）
+    const k = Math.sin(ph) * u * 0.6;
+    ctx.lineWidth = Math.max(1.5, u * 0.75);
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(-u * 1.5, side * u * 0.9);
+      ctx.lineTo(-u * 1.0 + k, side * u * 3.2 - u * 1.2);
+      ctx.lineTo(-u * 4.6 + k, side * u * 3.0);
+      ctx.stroke();
+    }
+  }
+  // 体: 腹・胸・頭
+  ctx.fillStyle = body;
+  ctx.strokeStyle = dark;
+  ctx.lineWidth = Math.max(1, u * 0.5);
+  if (kind === 'mite') {
+    ctx.beginPath();
+    ctx.ellipse(-u * 0.8, 0, u * 2.6, u * 2.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // 背の筋
+    ctx.beginPath();
+    ctx.moveTo(-u * 3.2, 0);
+    ctx.lineTo(u * 1.6, 0);
+    ctx.stroke();
+  } else if (kind === 'leaper') {
+    ctx.beginPath();
+    ctx.ellipse(-u * 1.2, 0, u * 3.2, u * 1.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // 縞
+    ctx.strokeStyle = shade(base, -0.35);
+    for (let k = 0; k < 3; k++) {
+      ctx.beginPath();
+      ctx.moveTo(-u * (3 - k * 1.1), -u * 1.1);
+      ctx.lineTo(-u * (3 - k * 1.1), u * 1.1);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = dark;
+  } else {
+    // 甲殻: 板を重ねた甲羅
+    ctx.beginPath();
+    ctx.ellipse(-u * 0.8, 0, u * 3.6, u * 2.9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = anim.flash ? whiten('#7f94b0', anim.flash) : '#7f94b0';
+    for (let k = 0; k < 3; k++) {
+      ctx.beginPath();
+      ctx.ellipse(-u * (2.6 - k * 1.3), 0, u * 1.1, u * 2.4 - k * u * 0.3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  // 頭
+  const hx = kind === 'charger' ? u * 3.2 : kind === 'leaper' ? u * 2.4 : u * 2.0;
+  const hr = kind === 'charger' ? u * 1.6 : u * 1.15;
+  ctx.fillStyle = anim.flash ? whiten(shade(base, -0.25), anim.flash) : shade(base, -0.25);
+  ctx.beginPath();
+  ctx.arc(hx, 0, hr, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // 顎（噛む時に開く）／甲殻は角
+  const open = 0.35 + (anim.lunge ?? 0) * 0.5;
+  ctx.strokeStyle = kind === 'charger' ? '#e8e0c8' : '#2a1a0a';
+  ctx.lineWidth = Math.max(1.2, u * 0.55);
+  if (kind === 'charger') {
+    ctx.beginPath();
+    ctx.moveTo(hx + hr * 0.6, -hr * 0.4);
+    ctx.quadraticCurveTo(hx + hr * 2.2, -hr * 1.2, hx + hr * 2.4, -hr * 0.1);
+    ctx.moveTo(hx + hr * 0.6, hr * 0.4);
+    ctx.quadraticCurveTo(hx + hr * 2.2, hr * 1.2, hx + hr * 2.4, hr * 0.1);
+    ctx.stroke();
+  } else {
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(hx + hr * 0.7, side * hr * 0.3);
+      ctx.lineTo(hx + hr * 1.6, side * hr * (0.3 + open));
+      ctx.lineTo(hx + hr * 1.9, side * hr * 0.1);
+      ctx.stroke();
+    }
+    // 触角
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = Math.max(1, u * 0.35);
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(hx, side * hr * 0.6);
+      ctx.quadraticCurveTo(hx + hr * 1.2, side * hr * 2.2, hx + hr * 2.4, side * hr * (2.0 + Math.sin(ph * 2) * 0.3));
+      ctx.stroke();
+    }
+  }
+  // 目（赤く光る）
+  ctx.fillStyle = anim.swarm ? '#ff4060' : '#ffd040';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(hx + hr * 0.45, side * hr * 0.45, Math.max(1, hr * 0.25), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (anim.swarm) {
+    // 背中の赤い紋（悲鳴の群れの印）
+    ctx.fillStyle = '#ff3d6a';
+    ctx.strokeStyle = '#3a0010';
+    ctx.lineWidth = 1;
+    const mx = kind === 'charger' ? -u * 1.2 : -u * 0.9;
+    ctx.beginPath();
+    ctx.moveTo(mx, -u * 1.0);
+    ctx.lineTo(mx + u * 0.9, 0);
+    ctx.lineTo(mx, u * 1.0);
+    ctx.lineTo(mx - u * 0.9, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * 殻が割れた直後の巣（v0.3.0、055）: 金色のひびが光り、残り秒とダメージの倍率を出す。k は残りの割合（1→0）
+ */
+export function drawNestCrack(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, k: number, label: string, t = 0): void {
+  const pulse = 0.5 + 0.5 * Math.sin(t / 90);
+  ctx.save();
+  ctx.strokeStyle = `rgba(255,216,74,${0.55 + pulse * 0.45})`;
+  ctx.shadowColor = '#ffd84a';
+  ctx.shadowBlur = 8 + pulse * 8;
+  ctx.lineWidth = 2.5;
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + 0.4;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * s * 0.15, cy + Math.sin(a) * s * 0.1);
+    ctx.lineTo(cx + Math.cos(a + 0.25) * s * 0.45, cy + Math.sin(a + 0.25) * s * 0.32);
+    ctx.lineTo(cx + Math.cos(a - 0.1) * s * 0.8, cy + Math.sin(a - 0.1) * s * 0.56);
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+  // 残りの弧
+  ctx.strokeStyle = '#ffd84a';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, s * 1.0, s * 0.72, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0, Math.min(1, k)));
+  ctx.stroke();
+  if (label) {
+    ctx.font = `bold ${Math.round(s * 0.3)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#000';
+    ctx.strokeText(label, cx, cy - s * 0.82);
+    ctx.fillStyle = '#ffd84a';
+    ctx.fillText(label, cx, cy - s * 0.82);
+  }
+  ctx.restore();
+}
