@@ -17,14 +17,14 @@ import {
   type StratInfo,
 } from './types';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 /** 調整用の値（simulate の --tune k=v、ページの ?tune=k=v で変えられる） */
 export const TUNE = {
   /** 着弾までの遅れの倍率（対照: 0＝呼んだ瞬間に落ちる） */
   delayMul: 1,
   /** 締め切り（秒） */
-  deadlineSec: 420,
+  deadlineSec: 330,
   /** 脱出艇が来るまで（秒） */
   extractSec: 60,
   playerHp: 100,
@@ -52,11 +52,32 @@ export const TUNE = {
   stunTicks: 15,
   /** 自然回復（HP/tick、5秒被弾しなければ） */
   regen: 0.1,
+  /** v0.2.0: 巣の悲鳴＝巣に初めて当てると、大きな群れが自分に向かって湧く（0 で無し） */
+  screamBase: 16,
+  screamPerMin: 2,
+  /** 悲鳴の群れが湧く距離（自分から） */
+  screamDist: 8,
+  /** 悲鳴の群れが生きている間、巣は殻を閉じる（受けるダメージの倍率） */
+  screamShell: 0.25,
+  /** 砲撃の半径・冷却（秒） */
+  orbitalR: 3.0,
+  orbitalCd: 12,
+  /** 機銃座の寿命（秒）・射程 */
+  sentryLife: 15,
+  sentryR: 5,
+  /** 脱出を待つ間の群れ（間隔 tick・上乗せの数） */
+  extractWaveEvery: 150,
+  extractWaveAdd: 10,
+  /** 空爆の列の向き: 1＝投げた向きに直角（横切る列。群れの通り道を読んで置く）/ 0＝投げた向き（v0.1.0） */
+  eagleCross: 1,
 };
 
 export function applyPreset(name: string | null | undefined): void {
   if (!name) return;
-  // v0.1.0 は初版。後の版で過去版を再現する時にここへ足す
+  if (name === 'v1') {
+    // v0.1.0 の再現（悲鳴なし・砲撃 2.6/22秒・機銃座 25秒/6.5・脱出の群れ 13秒ごと+4）
+    Object.assign(TUNE, { deadlineSec: 420, screamBase: 0, screamPerMin: 0, screamShell: 1, orbitalR: 2.6, orbitalCd: 22, sentryLife: 25, sentryR: 6.5, extractWaveEvery: 130, extractWaveAdd: 4, eagleCross: 0 });
+  }
 }
 
 const W = 40;
@@ -64,9 +85,9 @@ const H = 30;
 const TPS = 10;
 
 export const STRATS: Record<StratId, StratInfo & { r: number; dmg: number }> = {
-  orbital: { id: 'orbital', name: '砲撃', desc: '3秒後、半径2.6を一撃（巣は2発）', delaySec: 3, cdSec: 22, ap: 5, r: 2.6, dmg: 500 },
-  eagle: { id: 'eagle', name: '空爆', desc: '1.5秒後、投げた向きに5発の列（2回まで、再装填40秒）', delaySec: 1.5, cdSec: 40, ap: 4, r: 1.3, dmg: 180 },
-  sentry: { id: 'sentry', name: '機銃座', desc: '2秒後に落ちて25秒撃ち続ける（甲殻に半分）', delaySec: 2, cdSec: 40, ap: 2, r: 6.5, dmg: 10 },
+  orbital: { id: 'orbital', name: '砲撃', desc: '3秒後、半径3を一撃（群れを読んで溶かす。巣は2発）', delaySec: 3, cdSec: 12, ap: 5, r: 3.0, dmg: 500 },
+  eagle: { id: 'eagle', name: '空爆', desc: '1.5秒後、投げた向きに直角な5発の列（2回まで、再装填40秒）', delaySec: 1.5, cdSec: 40, ap: 4, r: 1.3, dmg: 180 },
+  sentry: { id: 'sentry', name: '機銃座', desc: '2秒後に落ちて15秒撃ち続ける（射程5・甲殻に半分）', delaySec: 2, cdSec: 40, ap: 2, r: 5, dmg: 10 },
   mines: { id: 'mines', name: '地雷原', desc: '2秒後、10個の地雷を撒く（踏むと爆発）', delaySec: 2, cdSec: 35, ap: 3, r: 1.3, dmg: 160 },
   napalm: { id: 'napalm', name: '焼夷', desc: '1.5秒後、半径2.2を10秒焼く（巣にも効く）', delaySec: 1.5, cdSec: 30, ap: 4, r: 2.2, dmg: 4 },
   resupply: { id: 'resupply', name: '補給', desc: '2.5秒後に箱。拾うと HP+60・ほかの冷却−10秒', delaySec: 2.5, cdSec: 50, ap: 5, r: 0.9, dmg: 200 },
@@ -197,6 +218,8 @@ export class Game {
       hpLost: 0,
       nestTicks: [],
       extractCalled: -1,
+      screams: 0,
+      swarmsMelted: 0,
       endTick: -1,
       won: false,
       reason: '',
@@ -215,7 +238,7 @@ export class Game {
       deadline: TUNE.deadlineSec * TPS,
       player: { x: start.x, y: start.y, hp: TUNE.playerHp, maxHp: TUNE.playerHp, fx: 0, fy: -1, fireCd: 0, invuln: 30, down: 0, lives: TUNE.lives, aim: -1, stun: 0 },
       enemies: [],
-      nests: nestPos.map((p) => ({ id: this.nextId++, x: p.x, y: p.y, hp: TUNE.nestHp, maxHp: TUNE.nestHp, alive: true, spawnCd: 0 })),
+      nests: nestPos.map((p) => ({ id: this.nextId++, x: p.x, y: p.y, hp: TUNE.nestHp, maxHp: TUNE.nestHp, alive: true, spawnCd: 0, screamed: false, shell: false })),
       slots: [],
       calls: [],
       turrets: [],
@@ -366,7 +389,11 @@ export class Game {
     }
     const info = STRATS[sl.id];
     const delay = Math.round(info.delaySec * TPS * s.delayMul);
-    const c: Call = { id: this.nextId++, strat: sl.id, slot, x: tx, y: ty, t: delay, delay, dx: dx / d, dy: dy / d };
+    let ux = dx / d;
+    let uy = dy / d;
+    // 空爆は投げた向きに直角の列（v0.2.0）: 群れが通る所を横切るように置く
+    if (sl.id === 'eagle' && TUNE.eagleCross) [ux, uy] = [-uy, ux];
+    const c: Call = { id: this.nextId++, strat: sl.id, slot, x: tx, y: ty, t: delay, delay, dx: ux, dy: uy };
     sl.pending = true;
     s.calls.push(c);
     s.metrics.calls++;
@@ -412,18 +439,18 @@ export class Game {
       sl.pending = false;
       sl.charges--;
       // 冷却は着弾してから（Helldivers_2 §3.1）
-      sl.cd = c.strat === 'eagle' && sl.charges > 0 ? 20 : Math.round(info.cdSec * TPS);
+      sl.cd = c.strat === 'eagle' && sl.charges > 0 ? 20 : Math.round((c.strat === 'orbital' ? TUNE.orbitalCd : info.cdSec) * TPS);
     }
     switch (c.strat) {
       case 'orbital':
-        this.blast(c.x, c.y, info.r, info.dmg, info.ap, 'orbital', c.id);
+        this.blast(c.x, c.y, TUNE.orbitalR, info.dmg, info.ap, 'orbital', c.id);
         break;
       case 'eagle':
         for (let k = -2; k <= 2; k++) this.blast(c.x + c.dx * k, c.y + c.dy * k, info.r, info.dmg, info.ap, 'eagle', c.id);
         break;
       case 'sentry':
         this.blast(c.x, c.y, 0.9, 200, 5, 'sentry', c.id);
-        s.turrets.push({ id: this.nextId++, callId: c.id, x: c.x, y: c.y, life: 250, cd: 5, aim: -Math.PI / 2, shotAt: -99 });
+        s.turrets.push({ id: this.nextId++, callId: c.id, x: c.x, y: c.y, life: Math.round(TUNE.sentryLife * TPS), cd: 5, aim: -Math.PI / 2, shotAt: -99 });
         break;
       case 'mines':
         s.events.push({ k: 'boom', x: c.x, y: c.y, r: 0.6, strat: 'mines', callId: c.id });
@@ -492,7 +519,13 @@ export class Game {
     const s = this.s;
     const n = s.nests.find((q) => q.id === id);
     if (!n || !n.alive || dmg <= 0) return;
+    // 悲鳴の群れが生きている間は殻を閉じる（群れを溶かすと、また割れる）
+    if (this.swarmAlive(n.id)) dmg *= TUNE.screamShell;
     n.hp -= dmg;
+    if (!n.screamed && TUNE.screamBase > 0) {
+      n.screamed = true;
+      this.scream(n.id, n.x, n.y);
+    }
     const ck = this.callKills.get(callId);
     if (ck) ck.nest = true;
     s.events.push({ k: 'nestHit', id, x: n.x, y: n.y, dmg });
@@ -504,6 +537,40 @@ export class Game {
       s.events.push({ k: 'nest', id, x: n.x, y: n.y, left });
       s.note = left > 0 ? `巣 残り${left}` : '巣を全部壊した！北の脱出地点へ';
     }
+  }
+
+  /** 巣 id の悲鳴の群れがまだ生きているか */
+  private swarmAlive(nestId: number): boolean {
+    const s = this.s;
+    return s.enemies.some((e) => e.hp > 0 && e.swarm === nestId) || s.breaches.some((b) => b.swarm === nestId);
+  }
+
+  /** 巣の悲鳴: 自分から screamDist 離れた所（巣の側）に大きな巣穴が開き、群れがまっすぐ向かってくる */
+  private scream(nestId: number, nx: number, ny: number): void {
+    const s = this.s;
+    const p = s.player;
+    const min = s.tick / 600;
+    const n = TUNE.screamBase + Math.round(TUNE.screamPerMin * min);
+    // 巣の向き（自分から見て）の ±60度に開く＝来る方向が読める
+    const base = Math.atan2(ny - p.y, nx - p.x);
+    let spot: { x: number; y: number } | null = null;
+    for (let t = 0; t < 40 && !spot; t++) {
+      const a = base + (this.rng() - 0.5) * (t < 20 ? 2.1 : 6.2);
+      const r = TUNE.screamDist + (this.rng() - 0.5) * 2;
+      const x = Math.floor(p.x + Math.cos(a) * r) + 0.5;
+      const y = Math.floor(p.y + Math.sin(a) * r) + 0.5;
+      if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1) continue;
+      if (s.map[Math.floor(y) * W + Math.floor(x)] !== 0 || this.field[Math.floor(y) * W + Math.floor(x)] < 0) continue;
+      spot = { x, y };
+    }
+    if (!spot) spot = { x: nx, y: ny };
+    const mix: EnemyKind[] = [];
+    for (let i = 0; i < n; i++) mix.push(i % 4 === 3 ? 'leaper' : 'mite');
+    if (min >= 2) mix.push('charger');
+    s.breaches.push({ id: this.nextId++, x: spot.x, y: spot.y, warn: 20, left: mix.length, mix, swarm: nestId });
+    s.metrics.screams++;
+    s.events.push({ k: 'scream', id: nestId, x: spot.x, y: spot.y, nx, ny, n: mix.length });
+    s.note = '巣の悲鳴！群れを溶かせ';
   }
 
   /** 呼び出しごとの撃破を記録して「×n」の出来事にする（続く攻撃＝機銃座・地雷・炎は消えた時に締める） */
@@ -536,7 +603,7 @@ export class Game {
         continue;
       }
       let best: Enemy | null = null;
-      let bd = info.r;
+      let bd = TUNE.sentryR;
       for (const e of s.enemies) {
         if (e.hp <= 0) continue;
         const d = dist(e.x, e.y, t.x, t.y);
@@ -642,7 +709,7 @@ export class Game {
       const k = ENEMIES[e.kind];
       if (e.atkCd > 0) e.atkCd--;
       const dp = dist(e.x, e.y, p.x, p.y);
-      if (e.mode === 'idle' && alive && dp < 7) e.mode = 'hunt';
+      if (e.mode === 'idle' && alive && (dp < 7 || e.swarm)) e.mode = 'hunt';
       let tx: number;
       let ty: number;
       if (e.mode === 'hunt' && alive) {
@@ -783,6 +850,13 @@ export class Game {
     const p = s.player;
     for (const n of s.nests) {
       if (!n.alive) continue;
+      const sh = this.swarmAlive(n.id);
+      if (n.shell && !sh) {
+        s.metrics.swarmsMelted++;
+        s.events.push({ k: 'swarmMelted', id: n.id, x: n.x, y: n.y });
+        s.note = '殻が開いた！今だ';
+      }
+      n.shell = sh;
       if (n.spawnCd > 0) {
         n.spawnCd--;
         continue;
@@ -815,14 +889,14 @@ export class Game {
     // 巣穴
     const ex = s.extract;
     const waiting = ex.called && !ex.landed;
-    const be = waiting ? 130 : Math.max(250, Math.round(TUNE.breachEvery * TPS - 30 * min));
+    const be = waiting ? TUNE.extractWaveEvery : Math.max(250, Math.round(TUNE.breachEvery * TPS - 30 * min));
     const first = TUNE.breachFirst * TPS;
     if (s.tick >= first && (s.tick - first) % be === 0 && p.down === 0) {
       const cx = waiting ? ex.x : p.x;
       const cy = waiting ? ex.y : p.y;
       const spot = this.findSpot(cx, cy, 6, 9);
       if (spot) {
-        const n = TUNE.breachBase + Math.round(TUNE.breachPerMin * min) + (waiting ? 4 : 0);
+        const n = TUNE.breachBase + Math.round(TUNE.breachPerMin * min) + (waiting ? TUNE.extractWaveAdd : 0);
         const mix: EnemyKind[] = [];
         for (let i = 0; i < n; i++) mix.push(min >= 2 && i % 5 === 4 ? 'leaper' : 'mite');
         if (min >= 2.5) mix.push('charger');
@@ -837,10 +911,11 @@ export class Game {
         if (b.warn === 0) s.events.push({ k: 'breachOpen', x: b.x, y: b.y });
         continue;
       }
-      for (let i = 0; i < 2 && b.left > 0; i++) {
+      for (let i = 0; i < (b.swarm ? 3 : 2) && b.left > 0; i++) {
         const kind = b.mix[b.mix.length - b.left];
         b.left--;
-        this.spawnInto(s, kind, b.x + (this.rng() - 0.5) * 0.8, b.y + (this.rng() - 0.5) * 0.8, 'hunt');
+        const e = this.spawnInto(s, kind, b.x + (this.rng() - 0.5) * 0.8, b.y + (this.rng() - 0.5) * 0.8, 'hunt');
+        if (e && b.swarm) e.swarm = b.swarm;
       }
     }
     s.breaches = s.breaches.filter((b) => b.left > 0);
