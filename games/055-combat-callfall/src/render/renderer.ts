@@ -2,7 +2,7 @@
  * 055-combat-callfall の描画。core の state を読むだけ（書き換えない）。
  * ロジックは 10tps、描画は requestAnimationFrame（main.ts の startLoop）。出来事は state.events を tick ごとに拾う。
  */
-import { STRATS, ENEMIES } from '../core/game';
+import { STRATS, ENEMIES, TUNE } from '../core/game';
 import { STRAT_IDS, type GameState, type StratId, type EnemyKind } from '../core/types';
 import {
   drawPlayer,
@@ -21,6 +21,8 @@ import {
   drawPad,
   drawDropship,
   drawBreach,
+  drawNestShell,
+  drawAimRing,
   STRAT_COLOR,
   type EnemyShape,
 } from './sprites';
@@ -29,6 +31,7 @@ import { Interp, SmoothValue, Particles, Floaters, Shake, Flash, Light, BannerQu
 export const TILE = 32;
 const VIEW_W = 960;
 const VIEW_H = 640;
+const HUD_TOP = 56;
 
 const LOOK: Record<EnemyKind, { shape: EnemyShape; color: string; size: number }> = {
   mite: { shape: 'grunt', color: '#a07a3c', size: 26 },
@@ -62,6 +65,9 @@ export class Renderer {
   private tracers: { x: number; y: number; tx: number; ty: number; t0: number; color: string }[] = [];
   private rings: { x: number; y: number; r: number; t0: number; color: string; big: boolean }[] = [];
   private blasts: { x: number; y: number; r: number; t0: number }[] = [];
+  private screams: { x: number; y: number; nx: number; ny: number; t0: number }[] = [];
+  /** マウスの所（画面の座標、投げる先の輪の予告） */
+  hover: { x: number; y: number } | null = null;
   private hurtT = -1e9;
   private whiteT = -1e9;
   private shotT = -1e9;
@@ -90,6 +96,7 @@ export class Renderer {
     this.tracers = [];
     this.rings = [];
     this.blasts = [];
+    this.screams = [];
     this.lastTick = -1;
   }
 
@@ -175,6 +182,19 @@ export class Renderer {
           this.fl.add(px(e.x), px(e.y) - 20, `巣穴！ ${e.n}体`, '#ffb070', 15, 1.4);
           this.banners.push('地面が割れる——巣穴から群れが来る', '#ffb070', 'breach', now, s.tick * 100);
           break;
+        case 'scream':
+          // 巣の悲鳴: 巣から湧く所へ赤い筋、大きく揺れて帯
+          this.shake.add(0.35);
+          this.screams.push({ x: px(e.x), y: px(e.y), nx: px(e.nx), ny: px(e.ny), t0: now });
+          this.fl.add(px(e.x), px(e.y) - 24, `群れ ${e.n}体！`, '#ff6a8a', 18, 1.6);
+          this.banners.push('巣の悲鳴！ 群れを溶かすまで巣は殻を閉じる', '#ff6a8a', 'scream', now, s.tick * 100);
+          break;
+        case 'swarmMelted':
+          this.ps.emit(px(e.x), px(e.y) - 10, { count: 40, colors: ['#ffd84a', '#ff9ab0', '#fff3c0'], speed: [60, 220], life: [0.5, 1.1], size: [2, 5], gravity: 120, shape: 'spark' });
+          this.fl.add(px(e.x), px(e.y) - 48, '殻が割れた！', '#ffd84a', 18, 1.4);
+          this.banners.push('群れを溶かした！ 巣の殻が開いた——今だ', '#ffd84a', 'melt', now, s.tick * 100);
+          this.shake.add(0.2);
+          break;
         case 'breachOpen':
           this.ps.emit(px(e.x), px(e.y), { count: 30, colors: ['#6a5238', '#4a3a28', '#8a7050'], speed: [60, 180], life: [0.4, 0.9], size: [3, 6], gravity: 400, shape: 'square' });
           this.shake.add(0.12);
@@ -244,7 +264,8 @@ export class Renderer {
     const mapW = s.W * TILE;
     const mapH = s.H * TILE;
     const camX = this.camX.update(Math.max(0, Math.min(mapW - VIEW_W, pp.x - VIEW_W / 2)), dt);
-    const camY = this.camY.update(Math.max(0, Math.min(mapH - VIEW_H + 70, pp.y - VIEW_H / 2 + 30)), dt);
+    // 上の HUD（40px）と枠の帯の分だけ地図の外まで寄せる＝北の発着場が HUD に隠れない（v0.2.0）
+    const camY = this.camY.update(Math.max(-HUD_TOP, Math.min(mapH - VIEW_H + 70, pp.y - VIEW_H / 2 + 30)), dt);
     const sh = this.shake.offset(now, 12);
     const cx = Math.round(camX - sh.x);
     const cy = Math.round(camY - sh.y);
@@ -254,7 +275,7 @@ export class Renderer {
 
     ctx.fillStyle = '#1a1410';
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-    ctx.drawImage(this.terrain!, cx, cy, VIEW_W, VIEW_H, 0, 0, VIEW_W, VIEW_H);
+    ctx.drawImage(this.terrain!, -cx, -cy);
 
     // 脱出地点
     const ex = s.extract;
@@ -263,7 +284,10 @@ export class Renderer {
 
     // 巣
     for (const n of s.nests) {
-      if (n.alive) drawNest(ctx, sx(n.x), sy(n.y), TILE * 1.3, n.hp / n.maxHp, now, this.flash.level('nest' + n.id, now, 150));
+      if (n.alive) {
+        drawNest(ctx, sx(n.x), sy(n.y), TILE * 1.3, n.hp / n.maxHp, now, this.flash.level('nest' + n.id, now, 150));
+        if (n.shell) drawNestShell(ctx, sx(n.x), sy(n.y), TILE * 1.3, now);
+      }
       else drawNestRuin(ctx, sx(n.x), sy(n.y), TILE * 1.3);
     }
     // 巣穴
@@ -289,6 +313,50 @@ export class Renderer {
     }
     for (const m of s.mines) drawMine(ctx, sx(m.x), sy(m.y), TILE, now);
     for (const c of s.crates) drawSupplyCrate(ctx, sx(c.x), sy(c.y), TILE, now);
+
+    // 巣の悲鳴: 巣 → 湧く所へ赤い筋が走る
+    this.screams = this.screams.filter((q) => now - q.t0 < 1400);
+    for (const q of this.screams) {
+      const k = (now - q.t0) / 1400;
+      ctx.save();
+      ctx.globalAlpha = 1 - k;
+      ctx.strokeStyle = '#ff3a5a';
+      ctx.lineWidth = 6 * (1 - k) + 1;
+      ctx.setLineDash([14, 10]);
+      ctx.lineDashOffset = -now / 20;
+      ctx.beginPath();
+      ctx.moveTo(q.nx - cx, q.ny - cy);
+      ctx.lineTo(q.x - cx, q.y - cy);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 投げる先の予告（v0.2.0）: 枠を選んでいる時はマウスの所、そうでなければ 1〜4 キーで落ちる前方 4.5 マスに薄い輪
+    if (s.phase === 'mission' && p.down === 0) {
+      const ready = s.slots.findIndex((sl) => sl.cd === 0 && !sl.pending && sl.charges > 0);
+      const slotI = this.armed >= 0 ? this.armed : ready;
+      const sl = s.slots[slotI];
+      if (sl) {
+        let tx = p.x + p.fx * 4.5;
+        let ty = p.y + p.fy * 4.5;
+        if (this.armed >= 0 && this.hover) {
+          const w = this.toWorld(this.hover.x, this.hover.y);
+          const d = Math.hypot(w.x - p.x, w.y - p.y);
+          const k = d > TUNE.throwRange ? TUNE.throwRange / d : 1;
+          tx = p.x + (w.x - p.x) * k;
+          ty = p.y + (w.y - p.y) * k;
+        }
+        const r = sl.id === 'orbital' ? TUNE.orbitalR : sl.id === 'napalm' ? STRATS.napalm.r : sl.id === 'mines' ? 2.4 : sl.id === 'eagle' ? STRATS.eagle.r : 0.9;
+        let line: { dx: number; dy: number } | null = null;
+        if (sl.id === 'eagle') {
+          const d = Math.hypot(tx - p.x, ty - p.y) || 1;
+          const ux = (tx - p.x) / d;
+          const uy = (ty - p.y) / d;
+          line = TUNE.eagleCross ? { dx: -uy, dy: ux } : { dx: ux, dy: uy };
+        }
+        drawAimRing(ctx, sx(tx), sy(ty), r * TILE, STRAT_COLOR[sl.id], this.armed >= 0 ? 0.9 : 0.4, now, line ? { dx: line.dx * TILE, dy: line.dy * TILE, n: 2 } : null, `${this.armed >= 0 ? '' : slotI + 1 + ' '}${STRATS[sl.id].name}`);
+      }
+    }
 
     // 落ちてくる支援の輪（巻き込まれると転ぶ）
     for (const c of s.calls) {
@@ -316,7 +384,7 @@ export class Renderer {
           ctx.restore();
         }
       } else {
-        const r = c.strat === 'orbital' ? STRATS.orbital.r : c.strat === 'napalm' ? STRATS.napalm.r : c.strat === 'mines' ? 2.4 : 0.9;
+        const r = c.strat === 'orbital' ? TUNE.orbitalR : c.strat === 'napalm' ? STRATS.napalm.r : c.strat === 'mines' ? 2.4 : 0.9;
         drawBeacon(ctx, sx(c.x), sy(c.y), r * TILE, k, col, now);
         // 砲撃は上から光の筋が太る
         if (c.strat === 'orbital' && k < 0.35) {
@@ -395,7 +463,7 @@ export class Renderer {
           ctx.fillStyle = 'rgba(0,0,0,0.5)';
           ctx.fillRect(x - w / 2, y + 12, w, 4);
           ctx.fillStyle = '#4aa3e0';
-          ctx.fillRect(x - w / 2, y + 12, w * (t.life / 250), 4);
+          ctx.fillRect(x - w / 2, y + 12, w * (t.life / (TUNE.sentryLife * 10)), 4);
         },
       });
     }
@@ -537,17 +605,19 @@ export class Renderer {
       ctx.save();
       ctx.globalAlpha = a;
       ctx.fillStyle = 'rgba(0,0,0,0.55)';
-      ctx.fillRect(0, 150, VIEW_W, 56);
-      this.fl.avoid = { y0: 150, y1: 206 };
+      // 北の発着場が画面の上に来ている時は、帯を下へ逃がす（発着場を隠さない、v0.2.0）
+      const by = this.cam.y < 60 ? 400 : 150;
+      ctx.fillRect(0, by, VIEW_W, 56);
+      this.fl.avoid = { y0: by, y1: by + 56 };
       ctx.font = `bold ${Math.round(26 * pop)}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 4;
       ctx.strokeStyle = '#000';
       const txt = bn.b.n > 1 ? `${bn.b.text} ×${bn.b.n}` : bn.b.text;
-      ctx.strokeText(txt, VIEW_W / 2, 178);
+      ctx.strokeText(txt, VIEW_W / 2, by + 28);
       ctx.fillStyle = bn.b.color;
-      ctx.fillText(txt, VIEW_W / 2, 178);
+      ctx.fillText(txt, VIEW_W / 2, by + 28);
       ctx.restore();
     } else this.fl.avoid = null;
 

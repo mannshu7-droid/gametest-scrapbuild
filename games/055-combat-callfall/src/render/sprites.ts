@@ -2104,3 +2104,87 @@ export function drawBreach(ctx: CanvasRenderingContext2D, cx: number, cy: number
   }
   ctx.restore();
 }
+
+/**
+ * 殻を閉じた巣（v0.2.0、055）: 悲鳴の群れが生きている間、巣の上に青白い甲羅の板が重なり、ダメージをほとんど通さない。
+ * s は drawNest と同じ大きさ、t は時刻 ms
+ */
+export function drawNestShell(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, t = 0): void {
+  const pulse = 0.5 + 0.5 * Math.sin(t / 180);
+  ctx.save();
+  for (let k = 0; k < 6; k++) {
+    const a0 = (k / 6) * Math.PI * 2 + 0.1;
+    const a1 = a0 + Math.PI / 3 - 0.12;
+    ctx.fillStyle = k % 2 ? '#6c7f9a' : '#7f94b0';
+    ctx.strokeStyle = '#1f2836';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - s * 0.15);
+    ctx.ellipse(cx, cy, s * 0.95, s * 0.68, 0, a0, a1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  // 板の継ぎ目が脈打って光る
+  ctx.strokeStyle = `rgba(160,210,255,${0.25 + pulse * 0.5})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, s * 0.98, s * 0.7, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.font = `bold ${Math.round(s * 0.34)}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#000';
+  ctx.strokeText('殻', cx, cy - s * 0.05);
+  ctx.fillStyle = '#cfe6ff';
+  ctx.fillText('殻', cx, cy - s * 0.05);
+  ctx.restore();
+}
+
+/**
+ * 投げる先の予告の輪（v0.2.0、055）: 投げる前に「ここに落ちる・この範囲」を薄く見せる。
+ * r は効く範囲（px）、a は濃さ、line は空爆の列（1マスの向きのベクトルと片側の数）、label は輪の上の字
+ */
+export function drawAimRing(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  color: string,
+  a: number,
+  t = 0,
+  line: { dx: number; dy: number; n: number } | null = null,
+  label = '',
+): void {
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([3, 6]);
+  ctx.lineDashOffset = t / 60;
+  const pts = line ? Array.from({ length: line.n * 2 + 1 }, (_, i) => i - line.n).map((q) => ({ x: cx + line.dx * q, y: cy + line.dy * q })) : [{ x: cx, y: cy }];
+  for (const p of pts) {
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, r, r * 0.72, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  // 十字
+  ctx.beginPath();
+  ctx.moveTo(cx - 6, cy);
+  ctx.lineTo(cx + 6, cy);
+  ctx.moveTo(cx, cy - 5);
+  ctx.lineTo(cx, cy + 5);
+  ctx.stroke();
+  if (label) {
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#000';
+    ctx.strokeText(label, cx, cy - r * 0.72 - 6);
+    ctx.fillStyle = color;
+    ctx.fillText(label, cx, cy - r * 0.72 - 6);
+  }
+  ctx.restore();
+}

@@ -28,6 +28,7 @@ export const PERSONAS: BotCfg[] = [
   { name: 'hint', plan: 'おすすめの4つ（砲撃・空爆・機銃座・補給）、読んで投げる', loadout: 'hint', aim: 'lead' },
   { name: 'naive', plan: 'おすすめの4つ、今いる所へ投げる（読みの対照）', loadout: 'hint', aim: 'naive' },
   { name: 'only-orbital', plan: '砲撃だけで脱出する説（ほかは呼ばない）', loadout: 'hint', aim: 'lead', only: 'orbital' },
+  { name: 'only-eagle', plan: '空爆だけで脱出する説（v2 で追加）', loadout: 'hint', aim: 'lead', only: 'eagle' },
   { name: 'only-napalm', plan: '焼夷だけで脱出する説', loadout: ['napalm', 'orbital', 'eagle', 'sentry'], aim: 'lead', only: 'napalm' },
   { name: 'defense', plan: '置く物だけ（機銃座・地雷原・焼夷・補給）、砲撃と空爆なし', loadout: ['sentry', 'mines', 'napalm', 'resupply'], aim: 'lead' },
   { name: 'random', plan: 'でたらめな4つ、読んで投げる', loadout: 'random', aim: 'lead' },
@@ -112,7 +113,8 @@ export class Bot {
     if (this.cfg.aim === 'none') return null;
     const p = s.player;
     const aliveNests = s.nests.filter((n) => n.alive);
-    const nestNear = aliveNests.find((n) => dist(n.x, n.y, p.x, p.y) <= 6.8);
+    // 殻を閉じた巣（悲鳴の群れが生きている）には投げない＝先に群れを溶かす
+    const nestNear = aliveNests.find((n) => !n.shell && dist(n.x, n.y, p.x, p.y) <= 6.8);
     const hunters = s.enemies.filter((e) => e.mode === 'hunt' && dist(e.x, e.y, p.x, p.y) < 7);
     const hasKiller = s.slots.some((sl) => NEST_KILLERS.includes(sl.id));
     for (let i = 0; i < s.slots.length; i++) {
@@ -128,7 +130,7 @@ export class Bot {
           if (nestNear && !nestPending(nestNear)) return { type: 'call', slot: i, x: nestNear.x, y: nestNear.y };
           // 巣の近くでは砲撃を巣に取っておく
           const saving = aliveNests.some((n) => dist(n.x, n.y, p.x, p.y) < 13);
-          const cl = this.bestCluster(s, info.r * 0.9, delay);
+          const cl = this.bestCluster(s, TUNE.orbitalR * 0.9, delay);
           if (cl && (cl.n >= (saving ? 16 : 9) || (cl.charger && cl.n >= 6))) return { type: 'call', slot: i, x: cl.x, y: cl.y };
           break;
         }
@@ -208,7 +210,7 @@ export class Bot {
     const zones: { x: number; y: number; r: number }[] = [];
     for (const c of s.calls) {
       if (c.strat === 'mines' || c.strat === 'napalm') continue;
-      const r = c.strat === 'orbital' ? STRATS.orbital.r : c.strat === 'eagle' ? STRATS.eagle.r : 0.9;
+      const r = c.strat === 'orbital' ? TUNE.orbitalR : c.strat === 'eagle' ? STRATS.eagle.r : 0.9;
       if (c.strat === 'eagle') for (let k = -2; k <= 2; k++) zones.push({ x: c.x + c.dx * k, y: c.y + c.dy * k, r: r + 0.7 });
       else zones.push({ x: c.x, y: c.y, r: r + 0.7 });
     }
@@ -279,6 +281,8 @@ export interface RunResult {
   nests: number;
   firstNestSec: number;
   extractSec: number;
+  screams: number;
+  swarmsMelted: number;
 }
 
 export function runOne(cfg: BotCfg, seed: number, maxTicks = 7000): RunResult {
@@ -310,6 +314,8 @@ export function runOne(cfg: BotCfg, seed: number, maxTicks = 7000): RunResult {
     nests: m.nestTicks.length,
     firstNestSec: m.nestTicks.length ? m.nestTicks[0] / 10 : -1,
     extractSec: m.extractCalled < 0 ? -1 : m.extractCalled / 10,
+    screams: m.screams,
+    swarmsMelted: m.swarmsMelted,
   };
 }
 

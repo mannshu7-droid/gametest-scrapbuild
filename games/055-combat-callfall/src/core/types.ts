@@ -49,6 +49,8 @@ export interface Enemy {
   hy: number;
   /** 炎に焼かれている残り tick（描画用） */
   burn: number;
+  /** 悲鳴の群れなら、その巣の id（生きている間は巣が殻を閉じる） */
+  swarm?: number;
 }
 
 export interface Nest {
@@ -59,6 +61,10 @@ export interface Nest {
   maxHp: number;
   alive: boolean;
   spawnCd: number;
+  /** 悲鳴を上げたか（初めて当てた時に1回） */
+  screamed: boolean;
+  /** 殻を閉じているか（悲鳴の群れが生きている間、描画用） */
+  shell: boolean;
 }
 
 export interface Slot {
@@ -134,6 +140,8 @@ export interface Breach {
   left: number;
   /** 吐き出す中身 */
   mix: EnemyKind[];
+  /** 悲鳴の群れなら巣の id */
+  swarm?: number;
 }
 
 export interface Extract {
@@ -162,6 +170,8 @@ export type GameEvent =
   | { k: 'nestHit'; id: number; x: number; y: number; dmg: number }
   | { k: 'breach'; x: number; y: number; n: number }
   | { k: 'breachOpen'; x: number; y: number }
+  | { k: 'scream'; id: number; x: number; y: number; nx: number; ny: number; n: number }
+  | { k: 'swarmMelted'; id: number; x: number; y: number }
   | { k: 'down'; x: number; y: number; lives: number }
   | { k: 'respawn'; x: number; y: number }
   | { k: 'pickup'; x: number; y: number }
@@ -207,6 +217,9 @@ export interface Metrics {
   hpLost: number;
   nestTicks: number[];
   extractCalled: number;
+  /** 巣の悲鳴の回数と、その群れを溶かして殻を開けた回数 */
+  screams: number;
+  swarmsMelted: number;
   endTick: number;
   won: boolean;
   reason: string;

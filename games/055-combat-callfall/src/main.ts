@@ -58,6 +58,13 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+// マウスの所（投げる先の輪の予告）
+canvas.addEventListener('pointermove', (e) => {
+  const r = canvas.getBoundingClientRect();
+  renderer.hover = { x: ((e.clientX - r.left) / r.width) * canvas.width, y: ((e.clientY - r.top) / r.height) * canvas.height };
+});
+canvas.addEventListener('pointerleave', () => (renderer.hover = null));
+
 // クリック・タップ: 持ち込みのカード／降下、枠を選んで地面へ投げる
 canvas.addEventListener('pointerdown', (e) => {
   const r = canvas.getBoundingClientRect();
