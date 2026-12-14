@@ -1,7 +1,7 @@
 # 仕様書: 055-combat-callfall（コールフォール）
 
 - 作成日: 2026-12-13（サイクル61・1回目、クラウドのルーチン）
-- ステータス: **PLAYABLE（v0.2.0、[v1レビュー](../../reviews/055-combat-callfall-v1.md) 判定 FIX → 2回目で修正、[v2レビュー](../../reviews/055-combat-callfall-v2.md) 判定 FIX）**
+- ステータス: **FINAL（v0.3.0、サイクル61完了。[v1](../../reviews/055-combat-callfall-v1.md)・[v2](../../reviews/055-combat-callfall-v2.md) 判定 FIX → 3回目 FIX only → [finalレビュー](../../reviews/055-combat-callfall-final.md) 判定 FIX＝本命に「遅れて落ちる支援を読む」芯として採用・題材は完了）**。スマホ確認: https://claude.ai/artifact/7HA8uxpxEmokwJxMqhNKHg
 - 元になったレビュー: [054-flagship-liftwall-final](../../reviews/054-flagship-liftwall-final.md)「次に作るべきゲーム」（戦闘単体「持ち込み枠と遅れて落ちる支援で群れを捌き、時間内に脱出する」）
 - **参考タイトル（geme-list、版 `65cdeb7`）**: `Helldivers_2/詳細設計.md`（§1 P2 遅延着弾の混沌・P3 ロードアウトで戦術を決める、§3.1 ストラタジェム＝呼び出し時間と「冷却は着弾してから」、§3.2 増援は新しいポッドで降りる、§3.4 ミッション＝目標→脱出地点で救出船の到着を待って守る→成功、§3.6 AP/AV を3段（上回れば全部・同じなら半分・下なら1割）に縮める＝§9.1 の簡略採用）。
   借りるのは仕組みだけ（名前・絵・陣営・惑星・音は借りない）。入力の方向キー列（コマンド入力）は §9.5-6 のアクセシビリティを優先して入れない（枠のボタン1つで投げる）
