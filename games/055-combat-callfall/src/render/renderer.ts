@@ -6,7 +6,8 @@ import { STRATS, ENEMIES, TUNE } from '../core/game';
 import { STRAT_IDS, type GameState, type StratId, type EnemyKind } from '../core/types';
 import {
   drawPlayer,
-  drawEnemy,
+  drawBug,
+  drawNestCrack,
   drawShadow,
   drawTurret,
   drawLegend,
@@ -24,7 +25,6 @@ import {
   drawNestShell,
   drawAimRing,
   STRAT_COLOR,
-  type EnemyShape,
 } from './sprites';
 import { Interp, SmoothValue, Particles, Floaters, Shake, Flash, Light, BannerQueue, easeOutBack, clamp01, hereMarker, type LightSpot } from './juice';
 
@@ -33,10 +33,11 @@ const VIEW_W = 960;
 const VIEW_H = 640;
 const HUD_TOP = 56;
 
-const LOOK: Record<EnemyKind, { shape: EnemyShape; color: string; size: number }> = {
-  mite: { shape: 'grunt', color: '#a07a3c', size: 26 },
-  leaper: { shape: 'runner', color: '#d0603a', size: 28 },
-  charger: { shape: 'brute', color: '#5a6a9a', size: 46 },
+// v0.3.0: 虫3種は専用の絵（drawBug）。size は画面の px
+const LOOK: Record<EnemyKind, { size: number }> = {
+  mite: { size: 32 },
+  leaper: { size: 34 },
+  charger: { size: 50 },
 };
 
 const STRAT_NAME = (id: string) => (id === 'pod' ? '降下' : id === 'gun' ? '銃' : (STRATS[id as StratId]?.name ?? id));
@@ -191,8 +192,8 @@ export class Renderer {
           break;
         case 'swarmMelted':
           this.ps.emit(px(e.x), px(e.y) - 10, { count: 40, colors: ['#ffd84a', '#ff9ab0', '#fff3c0'], speed: [60, 220], life: [0.5, 1.1], size: [2, 5], gravity: 120, shape: 'spark' });
-          this.fl.add(px(e.x), px(e.y) - 48, '殻が割れた！', '#ffd84a', 18, 1.4);
-          this.banners.push('群れを溶かした！ 巣の殻が開いた——今だ', '#ffd84a', 'melt', now, s.tick * 100);
+          this.fl.add(px(e.x), px(e.y) - 48, TUNE.crackSec > 0 ? `殻が割れた！ ×${TUNE.crackMul}` : '殻が割れた！', '#ffd84a', 18, 1.4);
+          this.banners.push(TUNE.crackSec > 0 ? `群れを溶かした！ ${TUNE.crackSec}秒だけ巣のダメージ×${TUNE.crackMul}——今だ` : '群れを溶かした！ 巣の殻が開いた——今だ', '#ffd84a', 'melt', now, s.tick * 100);
           this.shake.add(0.2);
           break;
         case 'breachOpen':
@@ -217,6 +218,11 @@ export class Renderer {
         case 'shuttle':
           this.banners.push('脱出艇 着陸！ 乗り込め', '#6cff9a', 'shuttle', now, s.tick * 100);
           this.shake.add(0.3);
+          break;
+        case 'refund':
+          // 読みの褒美: 砲撃1発で10体以上 → 冷却が縮む
+          this.fl.add(px(e.x), px(e.y) - 56, `読み！ 冷却 −${e.sec}秒`, STRAT_COLOR.orbital, 15, 1.3);
+          this.ps.emit(px(e.x), px(e.y) - 20, { count: 18, colors: [STRAT_COLOR.orbital, '#ffffff'], speed: [80, 200], life: [0.4, 0.8], size: [2, 4], gravity: 60, shape: 'spark' });
           break;
         case 'ready':
           this.fl.add(px(s.player.x) + 20, px(s.player.y) - 50, `${STRATS[e.strat].name} OK`, STRAT_COLOR[e.strat], 11, 0.8);
@@ -287,6 +293,7 @@ export class Renderer {
       if (n.alive) {
         drawNest(ctx, sx(n.x), sy(n.y), TILE * 1.3, n.hp / n.maxHp, now, this.flash.level('nest' + n.id, now, 150));
         if (n.shell) drawNestShell(ctx, sx(n.x), sy(n.y), TILE * 1.3, now);
+        else if (n.crack > 0) drawNestCrack(ctx, sx(n.x), sy(n.y), TILE * 1.3, n.crack / Math.max(1, TUNE.crackSec * 10), `×${TUNE.crackMul} ${Math.ceil(n.crack / 10)}秒`, now);
       }
       else drawNestRuin(ctx, sx(n.x), sy(n.y), TILE * 1.3);
     }
@@ -426,7 +433,7 @@ export class Renderer {
           const face = e.vx !== 0 ? (e.vx > 0 ? 1 : -1) : p.x > e.x ? 1 : -1;
           const flash = this.flash.level(e.id, now, 110);
           const lunge = close && e.atkCd > ENEMIES[e.kind].atkEvery - 3 ? 1 : 0;
-          drawEnemy(ctx, x, y - lk.size * 0.15, lk.size, lk.shape, e.mode === 'idle' ? lk.color : lk.color, face, { bob: ip.moving ? ip.walk : (now / 900 + e.id * 0.17) % 1, flash, lunge });
+          drawBug(ctx, x, y - lk.size * 0.15, lk.size, e.kind, face, { bob: ip.moving ? ip.walk : (now / 900 + e.id * 0.17) % 1, flash, lunge, swarm: e.swarm !== undefined, t: now + e.id * 37 });
           if (e.burn > 0) {
             ctx.fillStyle = 'rgba(255,120,30,0.35)';
             ctx.beginPath();
@@ -596,8 +603,8 @@ export class Renderer {
       ctx.fillRect(0, 0, VIEW_W, VIEW_H);
     }
 
-    // 節目の帯
-    const bn = this.banners.get(now, 2200, 4000, s.tick * 100);
+    // 節目の帯（終わった後は終わりの画面が同じことを言うので出さない、v0.3.0）
+    const bn = s.over ? null : this.banners.get(now, 2200, 4000, s.tick * 100);
     if (bn) {
       const k = bn.k;
       const pop = k < 0.15 ? easeOutBack(k / 0.15) : 1;
@@ -767,7 +774,8 @@ export class Renderer {
     // 凡例（右下）
     const items = [
       { label: '自分', draw: (c: CanvasRenderingContext2D, lx: number, ly: number, ls: number) => drawPlayer(c, lx + ls / 2, ly + ls / 2, ls * 0.9, { body: '#c9a23a', tool: 'gun' }) },
-      ...(['mite', 'leaper', 'charger'] as EnemyKind[]).map((k) => ({ label: ENEMIES[k].name, draw: (c: CanvasRenderingContext2D, lx: number, ly: number, ls: number) => drawEnemy(c, lx + ls / 2, ly + ls / 2, ls * (k === 'charger' ? 1 : 0.85), LOOK[k].shape, LOOK[k].color, 1) })),
+      ...(['mite', 'leaper', 'charger'] as EnemyKind[]).map((k) => ({ label: ENEMIES[k].name, draw: (c: CanvasRenderingContext2D, lx: number, ly: number, ls: number) => drawBug(c, lx + ls / 2, ly + ls / 2, ls * (k === 'charger' ? 0.95 : 0.8), k, 1) })),
+      { label: '悲鳴の群れ', draw: (c: CanvasRenderingContext2D, lx: number, ly: number, ls: number) => drawBug(c, lx + ls / 2, ly + ls / 2, ls * 0.8, 'mite', 1, { swarm: true }) },
       { label: '巣', draw: (c: CanvasRenderingContext2D, lx: number, ly: number, ls: number) => drawNest(c, lx + ls / 2, ly + ls / 2 + 2, ls * 0.55, 1, 0) },
       { label: '岩', draw: (c: CanvasRenderingContext2D, lx: number, ly: number, ls: number) => tileRock(c, lx, ly, ls, 1, 1, '#6a6258') },
       { label: '土', draw: (c: CanvasRenderingContext2D, lx: number, ly: number, ls: number) => tileDirt(c, lx, ly, ls, 1, 1) },
@@ -871,10 +879,10 @@ export class Renderer {
     const m = s.metrics;
     ctx.save();
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(VIEW_W / 2 - 260, 230, 520, 210);
+    ctx.fillRect(VIEW_W / 2 - 280, 230, 560, 250);
     ctx.strokeStyle = s.won ? '#6cff9a' : '#ff6a6a';
     ctx.lineWidth = 2;
-    ctx.strokeRect(VIEW_W / 2 - 260, 230, 520, 210);
+    ctx.strokeRect(VIEW_W / 2 - 280, 230, 560, 250);
     ctx.textAlign = 'center';
     ctx.font = 'bold 26px sans-serif';
     ctx.fillStyle = s.won ? '#6cff9a' : '#ff6a6a';
@@ -891,9 +899,33 @@ export class Renderer {
       `最多の一撃 ${STRAT_NAME(m.maxCallStrat)} ×${m.maxCall}　10体以上の一撃 ${m.bigCalls} 回`,
       `内訳: ${by}`,
       `呼んだ ${m.calls} 回（空振り ${m.misses}）　自分の爆撃で転んだ ${m.stuns} 回　倒れた ${m.deaths} 回`,
-      'R でもう一度（次のシード）',
     ];
     lines.forEach((l, i) => ctx.fillText(l, VIEW_W / 2, 300 + i * 26));
+    ctx.font = 'bold 15px sans-serif';
+    ctx.fillStyle = '#ffd84a';
+    ctx.fillText('次はこれを替えてみる: ' + nextTry(s), VIEW_W / 2, 300 + lines.length * 26 + 4);
+    ctx.font = '14px sans-serif';
+    ctx.fillStyle = '#cfd6e0';
+    ctx.fillText('R でもう一度（次のシード）', VIEW_W / 2, 300 + lines.length * 26 + 32);
     ctx.restore();
   }
+}
+
+/**
+ * 終わりの画面の一言（v0.3.0）: その回の負け方・数字から「次はこれを替えてみる」を1つだけ選ぶ（持ち込み・投げ方・歩き方）
+ */
+export function nextTry(s: GameState): string {
+  const m = s.metrics;
+  const ids = s.slots.map((sl) => sl.id);
+  const has = (id: StratId) => ids.includes(id);
+  const nests = m.nestTicks.length;
+  if (!has('orbital') && !has('eagle')) return '巣を割る砲撃か空爆を持ち込む（焼夷と置く物だけでは巣が硬い）';
+  if (m.reason === 'dead' && !has('resupply') && !has('sentry')) return '補給か機銃座を1枠入れて、倒れにくくする';
+  if (m.reason === 'dead' && m.misses > m.calls * 0.4) return '群れの「今いる所」でなく、着弾の時に居る所（少し手前）へ投げる';
+  if (m.reason === 'dead') return '悲鳴の穴が開く前に、穴の出口へ砲撃・焼夷を置いておく';
+  if (m.reason === 'time' && nests >= 3) return '最後の巣の前に発着場への道を確かめて、着いたらすぐ呼ぶ';
+  if (m.reason === 'time') return '殻が割れた10秒の間に巣へ撃ち込む（×2）';
+  if (m.stuns >= 3) return '自分の爆撃の輪から1歩外へ（転ぶと噛まれる）';
+  if (m.maxCall < 15) return '群れを引きつけてから砲撃（1発で10体以上なら冷却が縮む）';
+  return has('napalm') || has('mines') ? '持ち込みを1つ替えて、別の勝ち筋を試す（砲撃だけでも勝てる）' : '焼夷か地雷原を悲鳴の穴の出口に撒いてみる';
 }

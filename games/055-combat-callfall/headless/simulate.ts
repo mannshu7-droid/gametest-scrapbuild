@@ -36,11 +36,16 @@ export const PERSONAS: BotCfg[] = [
 ];
 
 const NEST_KILLERS: StratId[] = ['orbital', 'eagle', 'napalm'];
+
+/** ボットの設定（--bot k=v）。path=1 で歩きに経路探索（流れ場）を使う（v0.3.0）、0 で v0.2.0 までの貪欲な歩き */
+export const BOTOPT = { path: 1, swarmLine: 1 };
 const dist = (ax: number, ay: number, bx: number, by: number) => Math.hypot(ax - bx, ay - by);
 
 export class Bot {
   private rng: () => number;
   cfg: BotCfg;
+  /** 目標のマスからの歩数（岩をよける）。目標のマスが変わった時だけ作り直す */
+  private pf: { key: number; f: Float32Array } | null = null;
   constructor(cfg: BotCfg | string, seed = 1) {
     this.cfg = typeof cfg === 'string' ? (PERSONAS.find((p) => p.name === cfg) ?? PERSONAS[2]) : cfg;
     this.rng = mulberry32(seed * 7919 + 3);
@@ -117,10 +122,30 @@ export class Bot {
     const nestNear = aliveNests.find((n) => !n.shell && dist(n.x, n.y, p.x, p.y) <= 6.8);
     const hunters = s.enemies.filter((e) => e.mode === 'hunt' && dist(e.x, e.y, p.x, p.y) < 7);
     const hasKiller = s.slots.some((sl) => NEST_KILLERS.includes(sl.id));
+    // 悲鳴の穴（予告中か吐き出し中）。群れはここから自分へまっすぐ来る＝通り道が読める（v0.3.0）
+    const sb = BOTOPT.swarmLine && this.cfg.aim === 'lead' ? s.breaches.find((b) => b.swarm && dist(b.x, b.y, p.x, p.y) < TUNE.throwRange + 2.5) : undefined;
     for (let i = 0; i < s.slots.length; i++) {
       const sl = s.slots[i];
       if (sl.cd > 0 || sl.pending || sl.charges <= 0) continue;
       if (this.cfg.only && sl.id !== this.cfg.only) continue;
+      if (sb && !s.calls.some((c) => c.strat === sl.id)) {
+        const d = dist(sb.x, sb.y, p.x, p.y) || 1;
+        const along = (k: number) => ({ x: sb.x + ((p.x - sb.x) / d) * k, y: sb.y + ((p.y - sb.y) / d) * k });
+        if (sl.id === 'napalm' && !s.fires.some((f) => dist(f.x, f.y, sb.x, sb.y) < 2.5)) {
+          // 穴の出口に炎の帯（足が遅くなって焼かれ続ける）
+          const t = along(Math.min(1.5, d * 0.3));
+          return { type: 'call', slot: i, x: t.x, y: t.y };
+        }
+        if (sl.id === 'mines' && !s.mines.some((m) => dist(m.x, m.y, sb.x, sb.y) < d)) {
+          const t = along(Math.min(3, d * 0.4));
+          return { type: 'call', slot: i, x: t.x, y: t.y };
+        }
+        if (sl.id === 'orbital' && sb.warn > 0) {
+          // 砲撃は3秒かかる: 穴が開いて群れが1〜2マス出てきた所に落ちる
+          const t = along(Math.min(1.2, d * 0.2));
+          return { type: 'call', slot: i, x: t.x, y: t.y };
+        }
+      }
       const info = STRATS[sl.id];
       const delay = Math.round(info.delaySec * 10 * s.delayMul);
       // 巣に落ちる途中の支援があれば重ねない
@@ -196,9 +221,106 @@ export class Bot {
     return { x: s.extract.x, y: s.extract.y, stand: 0 };
   }
 
+  /** 目標のマス (gx,gy) からの歩数（8方向、斜めは両側が通れる時だけ・√2） */
+  private pathField(s: GameState, gx: number, gy: number): Float32Array {
+    const W = s.W;
+    const H = s.H;
+    const key = Math.floor(gy) * W + Math.floor(gx);
+    if (this.pf && this.pf.key === key) return this.pf.f;
+    const f = new Float32Array(W * H).fill(Infinity);
+    const open = (i: number) => s.map[i] === 0;
+    if (open(key)) {
+      f[key] = 0;
+      // 小さい盤面なので素朴なダイクストラ（未確定の最小を線形に探す代わりにバケツ代わりの配列）
+      const q: number[] = [key];
+      const inq = new Uint8Array(W * H);
+      inq[key] = 1;
+      while (q.length) {
+        const c = q.shift()!;
+        inq[c] = 0;
+        const cx = c % W;
+        const cy = (c / W) | 0;
+        for (const [dx, dy] of [
+          [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1],
+        ]) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const n = ny * W + nx;
+          if (!open(n)) continue;
+          if (dx && dy && (!open(cy * W + nx) || !open(ny * W + cx))) continue;
+          const v = f[c] + (dx && dy ? 1.414 : 1);
+          if (v < f[n] - 1e-6) {
+            f[n] = v;
+            if (!inq[n]) ((inq[n] = 1), q.push(n));
+          }
+        }
+      }
+    }
+    this.pf = { key, f };
+    return f;
+  }
+
+  /** (ax,ay)→(bx,by) の直線が岩にかからないか（体の幅 0.3 を見る） */
+  private clearLine(s: GameState, ax: number, ay: number, bx: number, by: number): boolean {
+    const d = dist(ax, ay, bx, by);
+    const n = Math.ceil(d / 0.2);
+    for (let i = 1; i <= n; i++) {
+      const x = ax + ((bx - ax) * i) / n;
+      const y = ay + ((by - ay) * i) / n;
+      for (const [ox, oy] of [[0.3, 0.3], [-0.3, 0.3], [0.3, -0.3], [-0.3, -0.3]]) {
+        const tx = Math.floor(x + ox);
+        const ty = Math.floor(y + oy);
+        if (tx < 0 || ty < 0 || tx >= s.W || ty >= s.H || s.map[ty * s.W + tx] !== 0) return false;
+      }
+    }
+    return true;
+  }
+
+  /** 経路探索: 目標が岩の向こうなら、流れ場を下って見通せる一番先のマスを仮の目標にする */
+  private routed(s: GameState, g: { x: number; y: number; stand: number }): { x: number; y: number; stand: number } {
+    if (!BOTOPT.path) return g;
+    const p = s.player;
+    const f = this.pathField(s, g.x, g.y);
+    const W = s.W;
+    let c = Math.floor(p.y) * W + Math.floor(p.x);
+    const pd = f[c];
+    if (!Number.isFinite(pd)) return g;
+    // 目標の近く（立つ距離の内）で見通せるなら、そのまま
+    if (pd <= g.stand + 1.5 && this.clearLine(s, p.x, p.y, g.x, g.y)) return g;
+    if (g.stand === 0 && this.clearLine(s, p.x, p.y, g.x, g.y)) return g;
+    let wx = p.x;
+    let wy = p.y;
+    for (let step = 0; step < 8; step++) {
+      const cx = c % W;
+      const cy = (c / W) | 0;
+      let bn = -1;
+      let bv = f[c];
+      for (const [dx, dy] of [
+        [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1],
+      ]) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= s.H) continue;
+        const v = f[ny * W + nx];
+        if (v < bv - 1e-6) ((bv = v), (bn = ny * W + nx));
+      }
+      if (bn < 0) break;
+      c = bn;
+      const tx = (c % W) + 0.5;
+      const ty = ((c / W) | 0) + 0.5;
+      if (step > 0 && !this.clearLine(s, p.x, p.y, tx, ty)) break;
+      wx = tx;
+      wy = ty;
+      if (f[c] <= g.stand) break;
+    }
+    if (wx === p.x && wy === p.y) return g;
+    return { x: wx, y: wy, stand: 0 };
+  }
+
   private move(s: GameState): Action {
     const p = s.player;
-    const g = this.goal(s);
+    const g = this.routed(s, this.goal(s));
     const W = s.W;
     const pass = (x: number, y: number) => {
       const tx = Math.floor(x);
@@ -384,6 +506,11 @@ if (typeof process !== 'undefined' && process.argv && /simulate/.test(process.ar
     return i >= 0 ? args[i + 1] : undefined;
   };
   applyPreset(get('--preset'));
+  for (const kv of (get('--bot') ?? '').split(',').filter(Boolean)) {
+    const [k, v] = kv.split('=');
+    if (!(k in BOTOPT)) throw new Error('unknown bot opt ' + k);
+    (BOTOPT as Record<string, number>)[k] = Number(v);
+  }
   for (const kv of (get('--tune') ?? '').split(',').filter(Boolean)) {
     const [k, v] = kv.split('=');
     if (!(k in TUNE)) throw new Error('unknown tune ' + k);
