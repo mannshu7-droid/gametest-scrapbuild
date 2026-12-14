@@ -1,0 +1,69 @@
+{
+  "strategies": [
+    "hint",
+    "p01",
+    "p02",
+    "naive",
+    "only-orbital",
+    "random",
+    "defense",
+    "only-eagle",
+    "only-napalm",
+    "gun"
+  ],
+  "maxTicks": 2600,
+  "stick": true,
+  "botSeed": true,
+  "actions": [
+    {
+      "label": "1",
+      "key": "1",
+      "when": "s.phase === 'loadout' || (!!s.slots[0] && s.slots[0].cd <= 0 && !s.slots[0].pending && s.player.down <= 0 && s.player.stun <= 0)",
+      "text": "s.phase === 'loadout' ? '1: 砲撃' : (s.slots[0] ? '1 ' + ({orbital:'砲撃',eagle:'空爆',sentry:'機銃座',mines:'地雷原',napalm:'焼夷',resupply:'補給'})[s.slots[0].id] + (s.slots[0].pending ? ' 落下中' : s.slots[0].cd > 0 ? ' ' + Math.ceil(s.slots[0].cd / 10) + '秒' : ' 投げる') : '1')"
+    },
+    {
+      "label": "2",
+      "key": "2",
+      "when": "s.phase === 'loadout' || (!!s.slots[1] && s.slots[1].cd <= 0 && !s.slots[1].pending && s.player.down <= 0 && s.player.stun <= 0)",
+      "text": "s.phase === 'loadout' ? '2: 空爆' : (s.slots[1] ? '2 ' + ({orbital:'砲撃',eagle:'空爆',sentry:'機銃座',mines:'地雷原',napalm:'焼夷',resupply:'補給'})[s.slots[1].id] + (s.slots[1].pending ? ' 落下中' : s.slots[1].cd > 0 ? ' ' + Math.ceil(s.slots[1].cd / 10) + '秒' : ' 投げる') : '2')"
+    },
+    {
+      "label": "3",
+      "key": "3",
+      "when": "s.phase === 'loadout' || (!!s.slots[2] && s.slots[2].cd <= 0 && !s.slots[2].pending && s.player.down <= 0 && s.player.stun <= 0)",
+      "text": "s.phase === 'loadout' ? '3: 機銃座' : (s.slots[2] ? '3 ' + ({orbital:'砲撃',eagle:'空爆',sentry:'機銃座',mines:'地雷原',napalm:'焼夷',resupply:'補給'})[s.slots[2].id] + (s.slots[2].pending ? ' 落下中' : s.slots[2].cd > 0 ? ' ' + Math.ceil(s.slots[2].cd / 10) + '秒' : ' 投げる') : '3')"
+    },
+    {
+      "label": "4",
+      "key": "4",
+      "when": "s.phase === 'loadout' || (!!s.slots[3] && s.slots[3].cd <= 0 && !s.slots[3].pending && s.player.down <= 0 && s.player.stun <= 0)",
+      "text": "s.phase === 'loadout' ? '4: 地雷原' : (s.slots[3] ? '4 ' + ({orbital:'砲撃',eagle:'空爆',sentry:'機銃座',mines:'地雷原',napalm:'焼夷',resupply:'補給'})[s.slots[3].id] + (s.slots[3].pending ? ' 落下中' : s.slots[3].cd > 0 ? ' ' + Math.ceil(s.slots[3].cd / 10) + '秒' : ' 投げる') : '4')"
+    },
+    {
+      "label": "降下",
+      "key": "Enter",
+      "when": "s.phase === 'loadout'",
+      "text": "s.phase === 'loadout' ? '降下（選んだ4つ／無ければおすすめ）' : '降下済み'"
+    }
+  ],
+  "shop": [
+    {
+      "label": "5: 焼夷",
+      "key": "5"
+    },
+    {
+      "label": "6: 補給",
+      "key": "6"
+    },
+    {
+      "label": "もう1回（R）",
+      "key": "r"
+    }
+  ],
+  "help": "見下ろしの小さな地図で、虫の巣を3つ壊し、北の発着場（H）で脱出艇を呼んで60秒守って乗れば勝ち（締め切り 4:00）。最初に持ち込みの4つを選びます: 下のボタン 1〜4（と小さい 5・6）で砲撃・空爆・機銃座・地雷原・焼夷・補給を選んで外し、「降下」で出発（4つ選ばずに降下するとおすすめの4つ）。降りたら左下の仮想スティックで歩き、銃は自動。ボタン 1〜4 で、その枠の支援を向いている方の4.5マス先へ投げます。盤面の下の枠をタップしてから地面をタップすると、そこへ投げます（落ちる所に薄い輪が出る）。支援はビーコンが落ちてから 1.5〜3秒後に着弾するので、群れが「その時に居る所」を読んで投げます。巣に初めて当てると巣が悲鳴を上げ、巣の側から群れ（赤い印）が来て、群れを溶かすまで巣は殻を閉じます（ダメージ ×0.25）。溶かすと10秒だけ殻の割れ目（×2）。砲撃の1発で10体以上溶かすと冷却 −8秒。自分の爆撃の輪に入ると転びます。観戦の hint はおすすめの4つで読んで投げる型、p01 は範囲の4つ、p02 は機銃座と補給、naive は今いる所へ投げる（読まない対照）、only-orbital は砲撃だけ説、random はでたらめな持ち込み、defense は置く物だけ、gun は呼ばない。【手触り】投げる先の予告の輪・着弾の揺れと「×n」・巣の悲鳴の赤い筋・殻と割れ目の絵・虫3種の絵。",
+  "hud": [
+    "(s.over ? (s.won ? '脱出した！　' : '任務失敗　') : '') + (s.phase === 'loadout' ? '持ち込みを4つ選ぶ' : Math.floor(s.tick / 600) + ':' + String(Math.floor(s.tick / 10) % 60).padStart(2, '0') + ' / ' + Math.floor(s.deadline / 600) + ':' + String(Math.floor(s.deadline / 10) % 60).padStart(2, '0')) + '　HP ' + Math.ceil(s.player.hp) + '　増援 ' + s.player.lives",
+    "'巣 ' + s.nests.filter((n) => !n.alive).length + '/3' + (s.nests.some((n) => n.alive && n.shell) ? '（殻）' : s.nests.some((n) => n.alive && n.crack > 0) ? '（割れ目！）' : '') + '　虫 ' + s.enemies.length + '　撃破 ' + s.metrics.kills + '　最多 ×' + s.metrics.maxCall + (s.extract.called ? '　脱出艇 ' + (s.extract.landed ? '着陸' : Math.ceil(s.extract.eta / 10) + '秒') : '')",
+    "s.note || ''"
+  ]
+}

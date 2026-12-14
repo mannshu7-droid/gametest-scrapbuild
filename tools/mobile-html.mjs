@@ -50,6 +50,8 @@ const config = {
   // 052: true なら十字の代わりに仮想スティック（指を置いてドラッグ、8方向に量子化して矢印キーの組を押す）
   stick: cfg.stick === true,
   hasBot: botCode.length > 0,
+  // 055: true なら Bot をシードつきで作る（new Bot(cfg, seed)）。ヘッドレスの runOne と同じ作り方のゲームだけ
+  botSeed: cfg.botSeed === true,
 };
 // </script> がコードの中に出ると壊れるので逃がす
 const safe = (s) => s.replace(/<\/script/gi, '<\\/script');
@@ -157,7 +159,8 @@ ${safe(botCode)}
 (() => {
   const CFG = ${JSON.stringify(config)};
   const $ = (id) => document.getElementById(id);
-  const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true }));
+  // 055: 数字キーは code（Digit1 など）も付ける（e.code で数字を読むゲームがある）
+  const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, code: /^[0-9]$/.test(k) ? 'Digit' + k : k === ' ' ? 'Space' : k === 'Enter' ? 'Enter' : '', bubbles: true }));
   let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null, realRate = 0;
 
   function aip() { return window.__AIP__; }
@@ -206,7 +209,8 @@ ${safe(botCode)}
     const asList = (v) => (Array.isArray(v) ? v : []);
     const pool = CFG.hasBot ? [...asList(__BOTLIB__.PERSONAS), ...asList(__BOTLIB__.STRATEGIES)] : [];
     const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
-    bot = CFG.hasBot ? new __BOTLIB__.Bot(per ?? $('strategy').value) : null;
+    // 055: botSeed=true のゲームは Bot の第2引数にシードを渡す（random の型がヘッドレスと同じ持ち込みを引く。054 final の残り#8）
+    bot = CFG.hasBot ? (CFG.botSeed ? new __BOTLIB__.Bot(per ?? $('strategy').value, seed()) : new __BOTLIB__.Bot(per ?? $('strategy').value)) : null;
     status(state);
   }
   function setRunning(on) { running = on && !!bot; $('playpause').textContent = running ? '⏸ 一時停止' : '▶ 再生'; last = performance.now(); acc = 0; }
