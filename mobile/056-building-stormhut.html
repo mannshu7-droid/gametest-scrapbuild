@@ -1,0 +1,1830 @@
+<title>Stormhut (056)</title>
+<meta name="claude:search" content="嵐の前に森で木と石を集め、予告された風上の壁だけ厚くした小屋に閉じこもってやり過ごし、迎えの船で帰る見下ろしの建築ゲームのプロトタイプ。5回の降下を、検証ボットの観戦（×1〜×16）かスティックとボタンのタッチ操作で遊べる。ドット絵の森・壁・嵐の矢印と大きな字の HUD。">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+[hidden] { display: none !important; }
+/* 1画面のアプリ: 上に盤面（横幅いっぱい）、下に観戦／操作の切り替えパネル。ゲーム画面に合わせて暗い1色の世界にする */
+:root {
+  --ground: #0e1116; --panel: #171c24; --line: #2a3340; --ink: #e3e7ee; --muted: #8b96a8;
+  --accent: #5fc4d6; --warn: #e0a84a;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--sans); -webkit-tap-highlight-color: transparent;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 8px;
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bar h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+.ver { color: var(--muted); font: 12px var(--mono); }
+#stage { width: 100%; max-width: 960px; align-self: center; }
+#game { display: block; width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; background: #000; }
+.status { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.status b { color: var(--ink); font-weight: 600; }
+.hud { font: 600 16px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.hud div { min-height: 1.5em; overflow-wrap: anywhere; }
+.acts button.off { opacity: 0.4; filter: grayscale(0.8); }
+.acts button.on { border-color: #6fb6ff; box-shadow: 0 0 0 2px rgba(111,182,255,0.45); }
+.tabs { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
+.tabs button { border: 0; border-radius: 0; background: transparent; }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: #062026; }
+button, select, input { font: 14px var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 40px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+input[type=number] { width: 6.5em; font-family: var(--mono); }
+.panel { display: flex; flex-direction: column; gap: 10px; }
+.pad { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 4px; }
+.dpad button { padding: 0; font-size: 20px; min-height: 0; }
+.dpad .c { visibility: hidden; }
+.stick { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--line); background: radial-gradient(circle, var(--panel) 0 55%, transparent 56%); position: relative; touch-action: none; }
+.stick .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); opacity: .85; transition: transform 60ms ease-out; pointer-events: none; }
+.stick.on .knob { transition: none; }
+/* 052: スティック型は操作パッドを画面の下に固定する（縦画面で盤面とスティックを同時に見る） */
+.pad.float { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); }
+.pad.float .stick { width: 120px; height: 120px; }
+.pad.float .stick .knob { left: 35px; top: 35px; }
+.pad.float .acts button { min-height: 36px; padding: 6px 10px; }
+body.padspace { padding-bottom: 180px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
+.acts button { min-width: 64px; }
+.shop { display: flex; flex-wrap: wrap; gap: 6px; }
+.shop button { padding: 6px 10px; min-height: 36px; font-size: 13px; }
+.down { background: var(--accent) !important; color: #062026 !important; }
+.help { color: var(--muted); font-size: 12px; line-height: 1.6; max-width: 65ch; }
+.note { color: var(--warn); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<div class="bar"><h1>Stormhut (056)</h1><span class="ver">v0.3.0</span></div>
+<div id="stage"><canvas id="game"></canvas></div>
+<div class="hud" id="hud" hidden></div>
+<div class="status" id="status">読み込み中…</div>
+<div class="bar">
+  <div class="tabs" role="group" aria-label="モード">
+    <button id="tabWatch" aria-pressed="true">ボット観戦</button>
+    <button id="tabPlay" aria-pressed="false">自分で操作</button>
+  </div>
+  <label class="ver" for="seed">シード</label><input id="seed" type="number" min="1" value="501">
+  <button id="reset">最初から</button>
+</div>
+<section class="panel" id="watch">
+  <div class="bar">
+    <label class="ver" for="strategy">戦略</label><select id="strategy"></select>
+    <button id="playpause">▶ 再生</button>
+    <span class="ver">速度</span>
+    <span class="bar" id="speeds"></span>
+  </div>
+  <p class="help">検証ボットが遊ぶ様子を見ます。p01＝野望型、p02＝あき型のペルソナを真似たボットです。同じシードと戦略なら毎回同じ展開になります（ヘッドレスの simulate と一致）。</p>
+</section>
+<section class="panel" id="play" hidden>
+  <div class="pad">
+    <div class="dpad" id="dpad">
+      <span class="c"></span><button data-key="ArrowUp" aria-label="上">▲</button><span class="c"></span>
+      <button data-key="ArrowLeft" aria-label="左">◀</button><span class="c"></span><button data-key="ArrowRight" aria-label="右">▶</button>
+      <span class="c"></span><button data-key="ArrowDown" aria-label="下">▼</button><span class="c"></span>
+    </div>
+    <div class="stick" id="stick" hidden aria-label="仮想スティック"><div class="knob" id="knob"></div></div>
+    <div class="acts" id="acts"></div>
+  </div>
+  <div class="shop" id="shop"></div>
+  <p class="help" id="help"></p>
+  <p class="note">タッチ操作は動作確認用の仮のボタンです（キーボードがあればそのままキーでも遊べます）。</p>
+</section>
+<script type="module">
+(function(){const t=document.createElement("link").relList;if(t&&t.supports&&t.supports("modulepreload"))return;for(const o of document.querySelectorAll('link[rel="modulepreload"]'))e(o);new MutationObserver(o=>{for(const r of o)if(r.type==="childList")for(const a of r.addedNodes)a.tagName==="LINK"&&a.rel==="modulepreload"&&e(a)}).observe(document,{childList:!0,subtree:!0});function s(o){const r={};return o.integrity&&(r.integrity=o.integrity),o.referrerPolicy&&(r.referrerPolicy=o.referrerPolicy),o.crossOrigin==="use-credentials"?r.credentials="include":o.crossOrigin==="anonymous"?r.credentials="omit":r.credentials="same-origin",r}function e(o){if(o.ep)return;o.ep=!0;const r=s(o);fetch(o.href,r)}})();function K(i){let t=i>>>0;return function(){t|=0,t=t+1831565813|0;let s=Math.imul(t^t>>>15,1|t);return s=s+Math.imul(s^s>>>7,61|s)^s,((s^s>>>14)>>>0)/4294967296}}function H(i,t){return Math.floor(i()*t)}const g={GRASS:0,TREE:1,ROCK:2,BOULDER:3,CRYSTAL:4,WALL:5,PAD:6},_={WOOD:1,STONE:2},B=[0,1,0,-1],I=[-1,0,1,0],z=["北","東","南","西"],ye=["axe","frame","pack","baro","cloak","lens","kit"],Me=[{type:"wait",params:{},desc:"何もしない（1tick）"},{type:"move",params:{dir:"0北 1東 2南 3西"},desc:"1マス歩く（2tickに1歩）。向きも変わる"},{type:"work",params:{dir:"0〜3"},desc:"隣の木（10）・岩（18）・結晶（30 tick）を続けて作業すると取れる"},{type:"build",params:{dir:"0〜3",mat:"1 木 / 2 石"},desc:"隣の草地に壁を建てる（材料2、4tick）"},{type:"repair",params:{dir:"0〜3"},desc:"隣の壁を +30 直す（その材料1、5tick）"},{type:"dismantle",params:{dir:"0〜3"},desc:"隣の壁を壊す（材料1が戻る、4tick）"},{type:"upgrade",params:{id:ye.join("|")},desc:"野営: 結晶で強化を1つ買って次の降下へ"},{type:"skip",params:{},desc:"野営: 買わずに次の降下へ"}],Se="0.3.0",u={W:30,H:22,exps:5,strMul:1,wind:.5,treeShield:.5,gustMin:25,gustJit:30,gust:20,expose:.35,roomMax:30,woodHp:40,stoneHp:120,forecastAt:300,noForecast:0,strJit:.25,window:200,warn:150,stormAt:900,stormJit:300,stormLen:500,veerP:.5,depart:80,veerHide:1,veerWarn:80,noreadK:.6,lineRepair:1,s1:1.5,s2:2,s3:2.2,s4:2.5,s5:2.8,omni:0,omniK:.35,trees:70,rocks:10,boulders:8,crystals:16,workTree:10,workRock:18,workCrystal:30,yieldTree:2,yieldRock:2,wallCost:2,buildTicks:4,repairTicks:5,repairHp:30,baseReward:1,noUpgrades:0,veer1:-1,fc1:750,bould1:-1,overMax:1,pickup:1,reopen:0,reopenPad:30},le=(i,t)=>K(i*4099+t*271+11>>>0),be=i=>[u.s1,u.s2,u.s3,u.s4,u.s5][Math.min(4,i)],Z={axe:{id:"axe",name:"斧の刃",cost:3,desc:"木・岩・結晶の作業が ×1.6 速い"},frame:{id:"frame",name:"石の型枠",cost:4,desc:"石の壁の HP ×1.6（120→192）"},pack:{id:"pack",name:"背負い籠",cost:3,desc:"降下の時に木6・石6を持って降りる"},baro:{id:"baro",name:"気象計",cost:2,desc:"嵐の予告が降りてすぐ出る（本当の時刻と強さも）"},cloak:{id:"cloak",name:"嵐の外套",cost:3,desc:"晒された時の削り ×0.5・HP +30"},lens:{id:"lens",name:"結晶の勘",cost:3,desc:"結晶1つから2つ取れる"},kit:{id:"kit",name:"補修の手",cost:2,desc:"直す量 ×2（+60）・建てる手間 4→2"}},Te={...u};function We(i){Object.assign(u,Te),(i==="v1"||i==="v2")&&Object.assign(u,{veer1:-1,fc1:-1,bould1:-1,overMax:1,pickup:0,window:300,depart:150,reopen:0,s1:1.8}),i==="v1"&&(Object.assign(u,{s1:1,s2:1.4,s3:1.8,s4:2.3,s5:2.8}),u.veerHide=0,u.lineRepair=1,u.depart=250)}function Re(i,t,s){const e=i.player;let o=-1,r=u.overMax,a=e.x,n=e.y;for(let l=0;l<Math.max(1,u.lineRepair)&&(a+=B[t],n+=I[t],!(a<0||n<0||a>=i.W||n>=i.H));l++){const h=n*i.W+a;if(i.kind[h]!==g.WALL)break;const f=i.mat[h]===_.STONE?u.stoneHp*(s?1.6:1):u.woodHp,p=i.hp[h]/f;p<r&&(r=p,o=h)}return o}const Ae=i=>i===g.GRASS||i===g.PAD,J=i=>i===g.WALL||i===g.BOULDER;class oe{constructor(t){this.mapRng=K(1),this.gustRng=K(2),this.gustNext=0,this.sealedBefore=-1,this.wasExposed=!0,this.pickCands=[],this.pickAt={x:0,y:0},this.hiddenStorm={start:0,dir1:0,dir2:0,veer:!1,veerAt:-1,str:1,winLo:0,winHi:0},this.outside=null,this.seed=t,this.s={version:Se,seed:t,tick:0,phase:"expedition",exp:0,et:0,W:u.W,H:u.H,kind:[],hp:[],mat:[],pad:{x:0,y:0},pod:{landed:!1,departAt:0,x:0,y:0,cands:[]},player:{x:0,y:0,face:2,hp:100,maxHp:100,wood:0,stone:0,crystals:0,busy:0,moveCd:0,workAt:-1,work:0,exposed:!0,room:0},storm:{forecastAt:0,known:!1,startMin:-1,startMax:-1,start:-1,end:-1,veer:!1,veerAt:-1,dir1:-1,dir2:-1,str:1,strKnown:!1,active:!1,cur:-1,omni:!1},bank:0,upgrades:[],offers:[],results:[],events:[],over:!1,metrics:{survived:0,survivedFlags:[],bankTotal:0,upgrades:0,wallsBuilt:0,wallsBroken:0}},this.startExpedition()}get over(){return this.s.over}peek(){return this.s}getState(){return JSON.parse(JSON.stringify(this.s))}has(t){return this.s.upgrades.includes(t)}wallMax(t){return t===_.STONE?u.stoneHp*(this.has("frame")?1.6:1):u.woodHp}startExpedition(){const t=this.s,s=u.W,e=u.H;t.W=s,t.H=e,t.et=0,t.phase="expedition",this.mapRng=K(this.seed*7919+t.exp*104729+13>>>0),this.gustRng=K(this.seed*31337+t.exp*7+5>>>0);const o=this.mapRng,r=new Array(s*e).fill(g.GRASS),a=new Array(s*e).fill(0),n=new Array(s*e).fill(0),l={x:Math.floor(s/2),y:Math.floor(e/2)},h=(A,S,R)=>Math.abs(A-l.x)<=R&&Math.abs(S-l.y)<=R,f=(A,S,R,L)=>{if(A<0||S<0||A>=s||S>=e)return!1;const $=S*s+A;return r[$]!==g.GRASS||h(A,S,1)?!1:(r[$]=R,a[$]=L,!0)},p=t.exp===0&&u.bould1>=0?u.bould1:u.boulders;for(let A=0;A<p;A++){let S=2+H(o,s-4),R=2+H(o,e-4);const L=2+H(o,4);for(let $=0;$<L;$++){f(S,R,g.BOULDER,0);const C=H(o,4);S=Math.max(1,Math.min(s-2,S+B[C])),R=Math.max(1,Math.min(e-2,R+I[C]))}}let k=0;for(let A=0;k<u.trees&&A<4e3;A++){const S=H(o,s),R=H(o,e),L=3+H(o,5);for(let $=0;$<L&&k<u.trees;$++)f(S+H(o,5)-2,R+H(o,5)-2,g.TREE,u.workTree)&&k++}k=0;for(let A=0;k<u.rocks&&A<4e3;A++)f(H(o,s),H(o,e),g.ROCK,u.workRock)&&k++;k=0;for(let A=0;k<u.crystals&&A<4e3;A++){const S=H(o,s),R=H(o,e);Math.abs(S-l.x)+Math.abs(R-l.y)<7||f(S,R,g.CRYSTAL,u.workCrystal)&&k++}r[l.y*s+l.x]=g.PAD,t.kind=r,t.hp=a,t.mat=n,t.pad=l;const y=be(t.exp)*u.strMul,b=y*(1-u.strJit+2*u.strJit*o()),W=u.stormAt+H(o,u.stormJit+1),d=H(o,4),m=o()<(t.exp===0&&u.veer1>=0?u.veer1:u.veerP),v=m?(d+(o()<.5?1:3))%4:d,M=W-H(o,u.window+1),P=this.has("baro");t.storm={forecastAt:u.noForecast?W:P?1:t.exp===0&&u.fc1>=0?u.fc1:u.forecastAt,known:!1,startMin:-1,startMax:-1,start:-1,end:-1,veer:!1,veerAt:-1,dir1:-1,dir2:-1,str:y,strKnown:!1,active:!1,cur:-1,omni:!!u.omni},this.hiddenStorm={start:W,dir1:d,dir2:v,veer:m,veerAt:m?W+Math.floor(u.stormLen/2):-1,str:b,winLo:P?W:M,winHi:P?W:M+u.window},t.pod={landed:!1,departAt:W+u.stormLen+u.depart,x:l.x,y:l.y,cands:[]},this.pickAt={x:l.x,y:l.y},this.pickCands=u.pickup?this.makePickups(le(this.seed,t.exp)):[],this.pickCands.length&&(this.pickAt=this.pickCands[le(this.seed,t.exp+77)()*this.pickCands.length|0]);const w=t.player;w.x=l.x,w.y=l.y+1,w.face=2,w.maxHp=100+(this.has("cloak")?30:0),w.hp=w.maxHp,w.wood=this.has("pack")?6:0,w.stone=this.has("pack")?6:0,w.crystals=0,w.busy=0,w.moveCd=0,w.workAt=-1,w.work=0,w.exposed=!0,w.room=0,this.gustNext=0,this.sealedBefore=-1,this.wasExposed=!0,this.cur={exp:t.exp,survived:!1,cause:"ok",crystals:0,wallsBuilt:0,wallsBroken:0,repairs:0,minHp:w.hp,margin:0,exposedTicks:0,t:{gather:0,crystal:0,build:0,walk:0,idle:0},stormBusy:0,stormRepairs:0,stormRebuilds:0,str:b,veer:m},this.ev("expstart",l.x,l.y,t.exp+1)}makePickups(t){const s=this.s,e=s.W,o=s.H,r=new Uint8Array(e*o),a=[s.pad.y*e+s.pad.x];r[a[0]]=1;for(let f=0;f<a.length;f++){const p=a[f],k=p%e,y=(p-k)/e;for(let b=0;b<4;b++){const W=k+B[b],d=y+I[b];if(!this.inB(W,d))continue;const m=d*e+W;r[m]||s.kind[m]===g.BOULDER||(r[m]=1,a.push(m))}}const n=[0,1,2,3],l=H(t,4);n.splice(l,1);const h=[];for(const f of n)for(let p=0;p<40;p++){const k=f===0||f===2?3+H(t,e-6):3+H(t,o-6),y=f===1?e-1:f===3?0:k,b=f===0?0:f===2?o-1:k,W=b*e+y;if(!r[W])continue;const d=y-(f===1?1:f===3?-1:0),m=b-(f===2?1:f===0?-1:0);s.kind[W]=g.PAD,s.hp[W]=0;const v=m*e+d;s.kind[v]!==g.BOULDER&&(s.kind[v]=g.GRASS,s.hp[v]=0),h.push({x:y,y:b});break}return h}ev(t,s,e,o,r){this.s.events.push({kind:t,x:s,y:e,v:o,text:r})}idx(t,s){return s*this.s.W+t}inB(t,s){return t>=0&&s>=0&&t<this.s.W&&s<this.s.H}step(t){const s=this.s;if(!s.over){if(s.events=[],s.tick++,s.phase==="camp"){this.stepCamp(t);return}s.et++,this.stepStormClock(),this.stepPlayer(t),this.stepWeather(),this.stepEnd()}}stepCamp(t){const s=this.s;if(t.type==="upgrade"&&s.offers.includes(t.id)&&!u.noUpgrades){const e=Z[t.id];if(s.bank>=e.cost&&!s.upgrades.includes(t.id))s.bank-=e.cost,s.upgrades.push(t.id),s.metrics.upgrades++,this.ev("upgrade",0,0,e.cost,e.name);else return}else if(t.type!=="skip")return;s.exp++,this.startExpedition()}stepStormClock(){const t=this.s,s=t.storm,e=this.hiddenStorm;!s.known&&t.et>=s.forecastAt&&(s.known=!0,s.startMin=e.winLo,s.startMax=e.winHi,s.dir1=e.dir1,s.dir2=e.veer&&u.veerHide?-1:e.dir2,s.veer=e.veer&&!s.omni,this.has("baro")&&(s.str=e.str,s.strKnown=!0),t.pod.cands=this.pickCands.map(o=>({...o})),this.ev("forecast",t.pad.x,t.pad.y,e.dir1)),s.start<0&&(t.et>=e.start-u.warn||s.known&&this.has("baro"))&&(s.start=e.start,s.end=e.start+u.stormLen,s.veerAt=e.veerAt,t.et>=e.start-u.warn&&this.ev("warn",t.pad.x,t.pad.y)),t.et===e.start&&(s.active=!0,s.cur=s.omni?-1:e.dir1,s.dir1=e.dir1,s.dir2=e.veer&&u.veerHide?-1:e.dir2,s.veer=e.veer&&!s.omni,s.str=e.str,s.strKnown=!0,this.cur.margin=this.sealedBefore>=0?e.start-this.sealedBefore:-1,this.ev("storm",t.pad.x,t.pad.y,e.dir1)),s.active&&e.veerAt>=0&&s.dir2<0&&t.et>=e.veerAt-u.veerWarn&&!s.omni&&(s.dir2=e.dir2,this.ev("veerwarn",t.pad.x,t.pad.y,e.dir2)),s.active&&e.veerAt>=0&&t.et===e.veerAt&&!s.omni&&(s.dir2=e.dir2,s.cur=e.dir2,this.ev("veer",t.pad.x,t.pad.y,e.dir2)),s.active&&t.et>=e.start+u.stormLen&&(s.active=!1,s.cur=-1,t.pod.landed=!0,t.pod.x=this.pickAt.x,t.pod.y=this.pickAt.y,t.pod.cands=this.pickCands.map(o=>({...o})),this.ev("calm",t.pad.x,t.pad.y),this.ev("podland",t.pod.x,t.pod.y))}stepPlayer(t){const s=this.s,e=s.player,o=this.cur.t;if(e.moveCd>0&&e.moveCd--,e.busy>0){e.busy--,o.build++,s.storm.active&&this.cur.stormBusy++;return}const r=a=>{const n=e.x+B[a],l=e.y+I[a];return this.inB(n,l)?this.idx(n,l):-1};switch(t.type){case"move":{if(e.face=t.dir,e.workAt=-1,e.moveCd>0){o.walk++;return}const a=r(t.dir);a>=0&&Ae(s.kind[a])&&(e.x+=B[t.dir],e.y+=I[t.dir],e.moveCd=2),o.walk++;return}case"work":{e.face=t.dir;const a=r(t.dir);if(a<0)return;const n=s.kind[a];if(n!==g.TREE&&n!==g.ROCK&&n!==g.CRYSTAL){o.idle++;return}n===g.CRYSTAL?o.crystal++:o.gather++,e.workAt!==a&&(e.workAt=a,e.work=0),e.work+=this.has("axe")?1.6:1;const l=a%s.W,h=Math.floor(a/s.W);if(this.ev("work",l,h,n),e.work>=s.hp[a])if(s.kind[a]=g.GRASS,s.hp[a]=0,e.workAt=-1,e.work=0,n===g.TREE)e.wood+=u.yieldTree,this.ev("chop",l,h,u.yieldTree);else if(n===g.ROCK)e.stone+=u.yieldRock,this.ev("mine",l,h,u.yieldRock);else{const f=this.has("lens")?2:1;e.crystals+=f,this.ev("crystal",l,h,f)}return}case"build":{e.face=t.dir;const a=r(t.dir);if(a<0||s.kind[a]!==g.GRASS)return;const n=a%s.W,l=Math.floor(a/s.W);if(t.mat===_.WOOD){if(e.wood<u.wallCost)return;e.wood-=u.wallCost}else{if(e.stone<u.wallCost)return;e.stone-=u.wallCost}s.kind[a]=g.WALL,s.mat[a]=t.mat,s.hp[a]=this.wallMax(t.mat),e.busy=this.has("kit")?2:u.buildTicks,e.workAt=-1,o.build++,s.storm.active&&(this.cur.stormBusy++,this.cur.stormRebuilds++),this.cur.wallsBuilt++,s.metrics.wallsBuilt++,this.ev("build",n,l,t.mat);return}case"repair":{e.face=t.dir;const a=Re(s,t.dir,this.has("frame"));if(a<0||s.kind[a]!==g.WALL)return;const n=s.mat[a],l=this.wallMax(n)*u.overMax;if(s.hp[a]>=l)return;if(n===_.WOOD){if(e.wood<1)return;e.wood--}else{if(e.stone<1)return;e.stone--}const h=u.repairHp*(this.has("kit")?2:1);s.hp[a]=Math.min(l,s.hp[a]+h),e.busy=u.repairTicks,o.build++,this.cur.repairs++,s.storm.active&&(this.cur.stormBusy++,this.cur.stormRepairs++),this.ev("repair",a%s.W,Math.floor(a/s.W),h);return}case"dismantle":{e.face=t.dir;const a=r(t.dir);if(a<0||s.kind[a]!==g.WALL)return;s.mat[a]===_.WOOD?e.wood++:e.stone++,s.kind[a]=g.GRASS,s.mat[a]=0,s.hp[a]=0,e.busy=u.buildTicks,o.build++,this.ev("dismantle",a%s.W,Math.floor(a/s.W));return}default:e.workAt=-1,o.idle++}}roomSize(t,s){const e=this.s,o=e.W,r=new Uint8Array(o*e.H),a=[this.idx(t,s)];r[a[0]]=1;let n=0;for(;a.length;){const l=a.pop();if(n++,n>u.roomMax)return-1;const h=l%o,f=(l-h)/o;for(let p=0;p<4;p++){const k=h+B[p],y=f+I[p];if(!this.inB(k,y))return-1;const b=y*o+k;r[b]||J(e.kind[b])||(r[b]=1,a.push(b))}}return n}exposure(t,s){const e=this.s,o=t%e.W+B[s],r=Math.floor(t/e.W)+I[s];if(!this.inB(o,r))return 1;const a=r*e.W+o,n=e.kind[a];return J(n)||this.outside&&!this.outside[a]?0:n===g.TREE?u.treeShield:1}stepWeather(){const t=this.s,s=t.player,e=t.storm,o=this.roomSize(s.x,s.y);if(s.room=o>0?o:0,s.exposed=o<=0,!s.exposed&&this.wasExposed&&!e.active&&t.et<this.hiddenStorm.start&&(this.sealedBefore=t.et,this.ev("sealed",s.x,s.y,o)),s.exposed&&!this.wasExposed&&e.active&&this.ev("breach",s.x,s.y),s.exposed&&this.sealedBefore>=0&&t.et<this.hiddenStorm.start&&(this.sealedBefore=-1),this.wasExposed=s.exposed,!e.active)return;this.outside=this.outsideAir();const r=e.omni?[0,1,2,3].map(h=>({d:h,k:u.omniK})):[{d:e.cur,k:1}],a=u.wind*this.hiddenStorm.str,n=[];for(let h=0;h<t.kind.length;h++){if(t.kind[h]!==g.WALL)continue;let f=0;for(const p of r)f+=this.exposure(h,p.d)*p.k;f<=0||(n.push(h),t.hp[h]-=a*f,t.hp[h]<=0&&this.breakWall(h))}if(t.et>=this.gustNext){this.gustNext=t.et+u.gustMin+H(this.gustRng,u.gustJit+1);const h=n.filter(f=>t.kind[f]===g.WALL);if(h.length){const f=h[H(this.gustRng,h.length)],p=u.gust*this.hiddenStorm.str;t.hp[f]-=p,this.ev("gust",f%t.W,Math.floor(f/t.W),p),t.hp[f]<=0&&this.breakWall(f)}else this.ev("gust",s.x,s.y,0)}const l=this.roomSize(s.x,s.y);if(s.exposed=l<=0,s.room=l>0?l:0,s.exposed){const h=u.expose*this.hiddenStorm.str*(this.has("cloak")?.5:1);s.hp-=h,this.cur.exposedTicks++,t.et%5===0&&this.ev("hurt",s.x,s.y,h*5)}this.cur.minHp=Math.min(this.cur.minHp,s.hp)}outsideAir(){const t=this.s,s=t.W,e=t.H,o=new Uint8Array(s*e),r=[];for(let a=0;a<s;a++)for(const n of[0,e-1]){const l=n*s+a;!o[l]&&!J(t.kind[l])&&(o[l]=1,r.push(l))}for(let a=0;a<e;a++)for(const n of[0,s-1]){const l=a*s+n;!o[l]&&!J(t.kind[l])&&(o[l]=1,r.push(l))}for(let a=0;a<r.length;a++){const n=r[a],l=n%s,h=(n-l)/s;for(let f=0;f<4;f++){const p=l+B[f],k=h+I[f];if(p<0||k<0||p>=s||k>=e)continue;const y=k*s+p;o[y]||J(t.kind[y])||(o[y]=1,r.push(y))}}return o}breakWall(t){const s=this.s;s.kind[t]=g.GRASS,s.mat[t]=0,s.hp[t]=0,this.cur.wallsBroken++,s.metrics.wallsBroken++,this.ev("break",t%s.W,Math.floor(t/s.W))}stepEnd(){const t=this.s,s=t.player;if(s.hp<=0){s.hp=0,this.finish(!1,"hp");return}if(t.pod.landed&&s.x===t.pod.x&&s.y===t.pod.y){this.finish(!0,"ok");return}t.et>=t.pod.departAt&&this.finish(!1,"strand")}finish(t,s){const e=this.s,o=e.player,r=this.cur;if(r.survived=t,r.cause=s,r.crystals=t?o.crystals+u.baseReward:0,e.results.push(r),e.metrics.survivedFlags.push(t),t?(e.metrics.survived++,e.bank+=r.crystals,e.metrics.bankTotal+=r.crystals,this.ev("board",o.x,o.y,r.crystals)):this.ev(s==="hp"?"die":"strand",o.x,o.y),e.storm.active=!1,e.exp+1>=u.exps){e.phase="over",e.over=!0,this.ev("over",0,0,e.metrics.survived);return}e.phase="camp";const a=K(this.seed*977+e.exp*61+3>>>0),n=ye.filter(h=>!e.upgrades.includes(h)),l=[];for(;l.length<3&&n.length;)l.push(n.splice(H(a,n.length),1)[0]);e.offers=l}}function U(i,t,s=0){let e=i*374761393+t*668265263+s*1442695041|0;return e=Math.imul(e^e>>>13,1274126177),e^=e>>>16,(e>>>0)/4294967296}function ge(i,t){const s=parseInt(i.slice(1),16),e=o=>Math.max(0,Math.min(255,Math.round(t>=0?o+(255-o)*t:o*(1+t))));return`rgb(${e(s>>16&255)},${e(s>>8&255)},${e(s&255)})`}function V(i,t){return t>0?ge(i,Math.min(1,t)):i}function x(i,t,s,e,o=.35){i.save(),i.fillStyle=`rgba(0,0,0,${o})`,i.beginPath(),i.ellipse(t,s,e/2,e/7,0,0,Math.PI*2),i.fill(),i.restore()}function fe(i,t,s,e,o={}){const r=o.face??1,a=e/10,n=o.walk??0,l=n*Math.PI*2,h=n>0?Math.sin(l):0,f=n>0?-Math.abs(Math.sin(l))*a*.9:o.idle!==void 0?Math.sin(o.idle/420)*a*.25:0,p=(o.squash??0)+(o.idle!==void 0&&n===0?Math.sin(o.idle/420)*.02:0),k=o.flash??0;i.save(),o.glow&&(i.fillStyle=o.glow,i.beginPath(),i.arc(t,s,e*.62,0,Math.PI*2),i.fill());const y=s+a*4.6;i.translate(t,y+f),i.scale(1-p*.5,1+p),i.translate(-t,-y),i.lineJoin="round",i.lineCap="round";const b=o.swing??0,W=b>0?b<.35?-(b/.35)*1.1:-1.1+(b-.35)/.65*2.3:n>0?h*.15:0;if(i.save(),i.translate(t+r*a*1.6,s+a*.2),i.rotate(r*W),i.translate(-(t+r*a*1.6),-(s+a*.2)),i.strokeStyle="#8a5a2b",i.lineWidth=Math.max(1.5,a*.8),i.beginPath(),i.moveTo(t+r*a*2,s+a*1.5),i.lineTo(t+r*a*4.2,s-a*2.5),i.stroke(),(o.tool??"pick")==="pick")i.strokeStyle=V("#d8dde3",k),i.lineWidth=Math.max(1.5,a*.9),i.beginPath(),i.moveTo(t+r*a*2.6,s-a*3.6),i.quadraticCurveTo(t+r*a*4.4,s-a*3.4,t+r*a*5.6,s-a*1.6),i.stroke();else if(o.tool==="gun"){const d=b>0?(1-b)*a*.8:0;i.fillStyle="#2a2f36",i.strokeStyle="#c9d2dc",i.lineWidth=1,i.beginPath(),i.rect(Math.min(t+r*a*2.4,t+r*(a*7-d)),s-a*3.2-d*.4,Math.abs(a*4.6-d),a*1.3),i.fill(),i.stroke(),i.fillStyle="#5a4630",i.fillRect(Math.min(t+r*a*1.2,t+r*a*2.6),s-a*2.6,a*1.4,a*1.6)}else i.strokeStyle="#e8eef5",i.lineWidth=Math.max(1.5,a*.9),i.beginPath(),i.moveTo(t+r*a*4.2,s-a*2.5),i.lineTo(t+r*a*5.4,s-a*5),i.stroke();if(b>.35&&b<.9&&(i.strokeStyle="rgba(255,255,255,0.35)",i.lineWidth=a*1.2,i.beginPath(),i.arc(t+r*a*1.6,s+a*.2,a*5.2,r>0?-1.9:Math.PI+1.9-1.4,r>0?-1.9+1.4:Math.PI+1.9),i.stroke()),i.restore(),i.strokeStyle="#2b2f3a",i.lineWidth=Math.max(1.5,a*1.1),i.beginPath(),i.moveTo(t-a*1,s+a*2),i.lineTo(t-a*1.3+h*a*1.4,s+a*4.6-Math.max(0,h)*a*.6),i.moveTo(t+a*1,s+a*2),i.lineTo(t+a*1.3-h*a*1.4,s+a*4.6-Math.max(0,-h)*a*.6),i.stroke(),i.fillStyle=V(o.body??"#2f7fd8",k),i.strokeStyle="#ffffff",i.lineWidth=Math.max(1,a*.5),i.beginPath(),i.moveTo(t-a*2.2,s+a*2.4),i.lineTo(t-a*1.8,s-a*1.2),i.lineTo(t+a*1.8,s-a*1.2),i.lineTo(t+a*2.2,s+a*2.4),i.closePath(),i.fill(),i.stroke(),i.fillStyle=V("#f2c9a0",k),i.beginPath(),i.arc(t,s-a*2.8,a*1.9,0,Math.PI*2),i.fill(),i.stroke(),i.fillStyle=V("#f1c40f",k),i.beginPath(),i.arc(t,s-a*3.1,a*2.05,Math.PI,0),i.closePath(),i.fill(),(o.lamp??!0)&&(i.fillStyle="#fffbe0",i.beginPath(),i.arc(t+r*a*1.2,s-a*4.1,a*.6,0,Math.PI*2),i.fill()),i.fillStyle="#1a1a1a",k>.3){i.strokeStyle="#1a1a1a",i.lineWidth=Math.max(1,a*.4);for(const d of[t+r*a*.4,t+r*a*1.3])i.beginPath(),i.moveTo(d-a*.35,s-a*2.8),i.lineTo(d+a*.35,s-a*2.4),i.moveTo(d-a*.35,s-a*2),i.lineTo(d+a*.35,s-a*2.4),i.stroke()}else{const m=o.idle!==void 0&&o.idle%3100<110?a*.15:a*.8;i.fillRect(t+r*a*.4-a*.35,s-a*2.7+(a*.8-m)/2,a*.7,m),i.fillRect(t+r*a*1.3-a*.35,s-a*2.7+(a*.8-m)/2,a*.7,m)}i.restore()}function Pe(i,t,s,e,o,r=1/0){i.save(),i.font=`${Math.max(10,Math.round(e*.62))}px sans-serif`,i.textBaseline="middle";let a=t,n=s;for(const l of o){const h=e+4+i.measureText(l.label).width+10;a+h-t>r&&a>t&&(a=t,n+=e+4),l.draw(i,a,n,e),i.fillStyle="#cfd6e0",i.fillText(l.label,a+e+4,n+e/2),a+=h}return i.restore(),n+e-s}function $e(i,t,s,e,o,r){i.fillStyle=(o+r)%2?"#4f7a3a":"#4a7436",i.fillRect(t,s,e,e);for(let a=0;a<5;a++){const n=t+2+U(o,r,a)*(e-6),l=s+4+U(o,r,a+11)*(e-7);i.strokeStyle=a%2?"#6c9a4a":"#3a5f2a",i.lineWidth=1.2,i.beginPath(),i.moveTo(n,l+3),i.lineTo(n-1.5,l-1),i.moveTo(n+1,l+3),i.lineTo(n+2.5,l-1.5),i.stroke()}i.lineWidth=1}function he(i,t,s,e,o,r=0){i.save(),i.fillStyle="#3a3f46",i.strokeStyle=o?"#6cff9a":"#8a929c",i.lineWidth=3,i.beginPath(),i.ellipse(t,s,e*1.4,e*1,0,0,Math.PI*2),i.fill(),i.stroke(),i.fillStyle=o?"#c8ffd8":"#aab2bc",i.font=`bold ${Math.round(e*.9)}px sans-serif`,i.textAlign="center",i.textBaseline="middle",i.fillText("H",t,s+1);for(let a=0;a<8;a++){const n=a/8*Math.PI*2,l=o&&Math.floor(r/150)%8===a;i.fillStyle=l?"#ffffff":o?"#3cd070":"#555c66",i.beginPath(),i.arc(t+Math.cos(n)*e*1.25,s+Math.sin(n)*e*.88,3,0,Math.PI*2),i.fill()}i.restore()}function Le(i,t,s,e,o=0,r=0){i.save(),x(i,t,s+e*.5,e*2.4*(1-o*.5),.45*(1-o*.6));const a=s-o*e*5-e*.3;i.fillStyle="#56606c",i.strokeStyle="#1d2228",i.lineWidth=2,i.beginPath(),i.roundRect(t-e*.9,a-e*1.1,e*1.8,e*2,e*.3),i.fill(),i.stroke(),i.fillStyle="#8fd0ff",i.beginPath(),i.roundRect(t-e*.5,a-e*1,e*1,e*.45,4),i.fill();for(const n of[-1,1]){i.fillStyle="#3c444e",i.beginPath(),i.roundRect(t+n*e*1.25-e*.35,a-e*.5,e*.7,e*1.1,5),i.fill(),i.stroke();const l=.6+.4*Math.sin(r/50+n);i.fillStyle=`rgba(255,${150+Math.round(l*80)},60,${.5+o*.4})`,i.beginPath(),i.ellipse(t+n*e*1.25,a+e*.7,e*.25,e*(.3+l*.3),0,0,Math.PI*2),i.fill()}i.fillStyle="#ffd84a",i.fillRect(t-e*.9,a+e*.6,e*1.8,e*.12),i.restore()}function de(i,t,s,e,o,r,a=0,n=0,l=0){const h=t+e/2,f=s+e/2;i.save(),x(i,h+e*.08,f+e*.36,e*.8,.3),i.fillStyle="#5a3a1e",i.fillRect(h-e*.08,f,e*.16,e*.38);const p=n>0?Math.sin(n*40)*e*.06*n:0,k=a*e*.16+p,y=Math.abs(a)*e*.03,b=U(o,r,3),W=b<.33?"#2f6b2a":b<.66?"#357a2f":"#2a6332",d=[[-.18,-.05,.28],[.18,-.02,.27],[0,-.24,.3],[.02,.06,.26]];for(const[m,v,M]of d)i.fillStyle=ge(W,-.18),i.beginPath(),i.arc(h+m*e+k*1.1,f+v*e+y+e*.03,M*e,0,Math.PI*2),i.fill();for(const[m,v,M]of d)i.fillStyle=W,i.beginPath(),i.arc(h+m*e+k,f+v*e+y,M*e*.92,0,Math.PI*2),i.fill();i.fillStyle="rgba(190,240,140,0.35)",i.beginPath(),i.arc(h-e*.08+k,f-e*.3+y,e*.11,0,Math.PI*2),i.fill(),l>0&&(i.fillStyle="#e8d2a0",i.fillRect(h-e*.08,f+e*.26-l*e*.2,e*.16,e*.05)),i.restore()}function pe(i,t,s,e,o,r,a=0){const n=t+e/2,l=s+e*.58;i.save(),x(i,n,l+e*.22,e*.75,.3),i.fillStyle="#8b8d90",i.strokeStyle="#3b3d40",i.lineWidth=1.5,i.beginPath(),i.moveTo(n-e*.36,l+e*.18),i.lineTo(n-e*.3,l-e*.12),i.lineTo(n-e*.06,l-e*.28),i.lineTo(n+e*.24,l-e*.2),i.lineTo(n+e*.36,l+e*.12),i.lineTo(n+e*.12,l+e*.24),i.closePath(),i.fill(),i.stroke(),i.fillStyle="#b4b6b8",i.beginPath(),i.moveTo(n-e*.22,l-e*.1),i.lineTo(n-e*.04,l-e*.22),i.lineTo(n+e*.1,l-e*.14),i.lineTo(n-e*.1,l-e*.04),i.closePath(),i.fill();const h=1+Math.floor(a*4)+Math.floor(U(o,r,9)*2);i.strokeStyle="#2a2c2e",i.lineWidth=1.2;for(let f=0;f<h;f++){const p=U(o+f,r,11)*Math.PI*2;i.beginPath(),i.moveTo(n,l),i.lineTo(n+Math.cos(p)*e*.22,l+Math.sin(p)*e*.16),i.stroke()}i.restore()}function ce(i,t,s,e,o,r,a){i.save();const n=e*.06,l=t+(a[3]?0:n),h=t+e-(a[1]?0:n),f=s+(a[0]?0:n),p=s+e-(a[2]?0:n);i.fillStyle="#5d6168",i.fillRect(l,f,h-l,p-f),i.fillStyle="#767b83",i.fillRect(l+e*.08,f+e*.06,(h-l)*.7,(p-f)*.45),i.fillStyle="#41444a",i.fillRect(l,p-e*.14,h-l,e*.14),U(o,r,5)<.6&&(i.fillStyle="rgba(110,160,70,0.75)",i.beginPath(),i.ellipse(t+e*(.3+U(o,r,6)*.4),f+e*.18,e*.16,e*.08,0,0,Math.PI*2),i.fill()),i.strokeStyle="#2b2d31",i.lineWidth=2,i.beginPath(),a[0]||(i.moveTo(l,f),i.lineTo(h,f)),a[1]||(i.moveTo(h,f),i.lineTo(h,p)),a[2]||(i.moveTo(l,p),i.lineTo(h,p)),a[3]||(i.moveTo(l,f),i.lineTo(l,p)),i.stroke(),i.restore()}function ue(i,t,s,e,o=0,r=0){const a=t+e/2,n=s+e*.82;i.save();const l=.5+.5*Math.sin(o/300+t*.05),h=i.createRadialGradient(a,n-e*.3,2,a,n-e*.3,e*.7);h.addColorStop(0,`rgba(210,140,255,${.35+.25*l})`),h.addColorStop(1,"rgba(210,140,255,0)"),i.fillStyle=h,i.fillRect(t-e*.2,s-e*.2,e*1.4,e*1.4),i.fillStyle="#4a3a2a",i.beginPath(),i.ellipse(a,n,e*.32,e*.1,0,0,Math.PI*2),i.fill();const f=[[-.16,.42,-.25],[.15,.36,.3],[0,.6-r*.2,0]];for(const[p,k,y]of f){const b=a+p*e;i.fillStyle="#9b59d0",i.strokeStyle="#3a1e57",i.lineWidth=1.2,i.beginPath(),i.moveTo(b-e*.08,n),i.lineTo(b-e*.08+y*e*.2,n-k*e*.8),i.lineTo(b+y*e*.24,n-k*e),i.lineTo(b+e*.08+y*e*.2,n-k*e*.8),i.lineTo(b+e*.08,n),i.closePath(),i.fill(),i.stroke(),i.fillStyle="rgba(240,210,255,0.7)",i.beginPath(),i.moveTo(b-e*.04,n-e*.05),i.lineTo(b-e*.04+y*e*.2,n-k*e*.75),i.lineTo(b+y*e*.18,n-k*e*.85),i.closePath(),i.fill()}i.restore()}function te(i,t,s,e,o,r,a,n,l=0,h=-1,f=0){i.save();const p=f?(U(a,n,Math.floor(f*50))-.5)*3*f:0;if(t+=p,o===2){i.fillStyle="#7d8088",i.fillRect(t,s,e,e),i.strokeStyle="#4a4c52",i.lineWidth=1.5;const y=3;for(let b=0;b<y;b++){const W=s+b*e/y;i.beginPath(),i.moveTo(t,W),i.lineTo(t+e,W),i.stroke();const d=b%2?e*.5:e*.25;for(let m=d;m<e;m+=e*.5)i.beginPath(),i.moveTo(t+m,W),i.lineTo(t+m,W+e/y),i.stroke()}i.fillStyle="rgba(255,255,255,0.12)",i.fillRect(t+2,s+2,e-4,e*.12)}else{i.fillStyle="#9a6a3a",i.fillRect(t,s,e,e),i.strokeStyle="#5b3b1c",i.lineWidth=1.5;for(let y=1;y<4;y++)i.beginPath(),i.moveTo(t,s+y*e/4),i.lineTo(t+e,s+y*e/4),i.stroke();i.fillStyle="#d8d0c0";for(let y=0;y<4;y++)i.fillRect(t+e*.12,s+y*e/4+e*.1,2,2),i.fillRect(t+e*.84,s+y*e/4+e*.1,2,2)}i.strokeStyle="#1e1e22",i.lineWidth=2,i.strokeRect(t+1,s+1,e-2,e-2);const k=r>.75?0:r>.5?1:r>.25?3:5;i.strokeStyle="rgba(20,10,5,0.85)",i.lineWidth=1.6;for(let y=0;y<k;y++){let b=t+e*(.2+U(a,n,y)*.6),W=s+e*(.2+U(a,n,y+7)*.6);i.beginPath(),i.moveTo(b,W);for(let d=0;d<3;d++)b+=(U(a+d,n+y,3)-.5)*e*.4,W+=(U(a+y,n+d,4)-.5)*e*.4,i.lineTo(b,W);i.stroke()}h>=0&&(i.strokeStyle="rgba(255,80,60,0.9)",i.lineWidth=3,i.beginPath(),h===0&&(i.moveTo(t,s+1.5),i.lineTo(t+e,s+1.5)),h===1&&(i.moveTo(t+e-1.5,s),i.lineTo(t+e-1.5,s+e)),h===2&&(i.moveTo(t,s+e-1.5),i.lineTo(t+e,s+e-1.5)),h===3&&(i.moveTo(t+1.5,s),i.lineTo(t+1.5,s+e)),i.stroke()),l>0&&(i.fillStyle=`rgba(255,255,255,${.6*l})`,i.fillRect(t,s,e,e)),r<.999&&(i.fillStyle="rgba(0,0,0,0.6)",i.fillRect(t+3,s+e-6,e-6,4),i.fillStyle=r>.5?"#6fdc6f":r>.25?"#ffc94a":"#ff5a4a",i.fillRect(t+3,s+e-6,(e-6)*Math.max(0,r),4)),i.restore()}function Ce(i,t,s,e,o=1){i.save(),i.globalAlpha=.55*o,i.fillStyle="#c9a25a",i.fillRect(t+2,s+2,e-4,e-4),i.strokeStyle="#8a6a2a",i.lineWidth=1.2;for(let r=-e;r<e;r+=6)i.beginPath(),i.moveTo(t+2+Math.max(0,r),s+2+Math.max(0,-r)),i.lineTo(t+e-2+Math.min(0,r),s+e-2+Math.min(0,-r)),i.stroke();i.restore()}const He=[0,1,0,-1],Ee=[-1,0,1,0];function me(i,t,s,e,o,r,a){i.save(),i.translate(t,s),i.rotate(Math.atan2(-Ee[o],-He[o])-Math.PI/2),i.globalAlpha=.35+.65*r,i.fillStyle=a?"#ff6a4a":"#ffd84a",i.strokeStyle="#1a1a1a",i.lineWidth=2,i.beginPath(),i.moveTo(0,e*.5),i.lineTo(-e*.32,-e*.05),i.lineTo(-e*.12,-e*.05),i.lineTo(-e*.12,-e*.5),i.lineTo(e*.12,-e*.5),i.lineTo(e*.12,-e*.05),i.lineTo(e*.32,-e*.05),i.closePath(),i.fill(),i.stroke(),i.restore()}function Be(i,t,s,e,o){i.save(),o==="wood"?(i.fillStyle="#8a5a2a",i.fillRect(t+e*.1,s+e*.3,e*.8,e*.4),i.fillStyle="#e0c08a",i.beginPath(),i.ellipse(t+e*.88,s+e*.5,e*.1,e*.2,0,0,Math.PI*2),i.fill(),i.strokeStyle="#4a2a10",i.lineWidth=1,i.strokeRect(t+e*.1,s+e*.3,e*.8,e*.4)):o==="stone"?(i.fillStyle="#9a9ca0",i.strokeStyle="#3a3c40",i.lineWidth=1,i.beginPath(),i.moveTo(t+e*.1,s+e*.8),i.lineTo(t+e*.2,s+e*.3),i.lineTo(t+e*.6,s+e*.15),i.lineTo(t+e*.9,s+e*.5),i.lineTo(t+e*.75,s+e*.85),i.closePath(),i.fill(),i.stroke()):(i.fillStyle="#b070e0",i.strokeStyle="#3a1e57",i.lineWidth=1,i.beginPath(),i.moveTo(t+e*.5,s+e*.05),i.lineTo(t+e*.8,s+e*.45),i.lineTo(t+e*.5,s+e*.95),i.lineTo(t+e*.2,s+e*.45),i.closePath(),i.fill(),i.stroke()),i.restore()}function Oe(i,t,s,e,o,r,a="#9ad8ff",n=0){const l=Math.min(1,n/20),h=.5+.5*Math.sin(r/(220-l*120)),f=o*(.85+.25*l+.1*h),p=Math.sin(r/300)*3;i.save(),i.translate(t,s+p),i.rotate(e),i.shadowColor=a,i.shadowBlur=8+8*h,i.fillStyle=a,i.strokeStyle="rgba(10,20,40,0.85)",i.lineWidth=2,i.beginPath(),i.moveTo(f*.6,0),i.lineTo(-f*.2,-f*.42),i.lineTo(-f*.05,0),i.lineTo(-f*.2,f*.42),i.closePath(),i.fill(),i.shadowBlur=0,i.stroke(),i.restore()}const E=i=>i<0?0:i>1?1:i,Q=(i,t,s)=>i+(t-i)*s,Ie=i=>1-Math.pow(1-E(i),3),De=i=>-(Math.cos(Math.PI*E(i))-1)/2,ve=i=>{const e=E(i);return 1+2.70158*Math.pow(e-1,3)+1.70158*Math.pow(e-1,2)};let ie=1234567;function Y(){return ie=ie*1664525+1013904223>>>0,ie/4294967296}const N=(i,t)=>i+(t-i)*Y();class Ue{constructor(t=100,s=2.5){this.dur=t,this.jump=s,this.m=new Map}get(t,s,e,o){let r=this.m.get(t);if(r||(r={fx:s,fy:e,tx:s,ty:e,t0:o,moving:-1e9,face:1},this.m.set(t,r)),r.tx!==s||r.ty!==e){const l=E((o-r.t0)/this.dur),h=Q(r.fx,r.tx,l),f=Q(r.fy,r.ty,l),p=Math.abs(s-h)>this.jump||Math.abs(e-f)>this.jump;s!==r.tx&&(r.face=s>r.tx?1:-1),r.fx=p?s:h,r.fy=p?e:f,r.tx=s,r.ty=e,r.t0=o,r.moving=o}const a=De((o-r.t0)/this.dur),n=o-r.moving<this.dur*1.6;return{x:Q(r.fx,r.tx,a),y:Q(r.fy,r.ty,a),walk:n?(o-r.moving)/(this.dur*2)%1:0,moving:n,face:r.face}}keep(t){const s=new Set(t);for(const e of this.m.keys())s.has(e)||this.m.delete(e)}}class Ge{constructor(t=900){this.cap=t,this.ps=[]}clear(){this.ps=[]}emit(t,s,e={}){const o=e.count??8,r=e.colors??["#ffffff"];for(let a=0;a<o;a++){this.ps.length>=this.cap&&this.ps.shift();const n=e.angle!==void 0?e.angle+N(-(e.spread??Math.PI),e.spread??Math.PI):N(0,Math.PI*2),l=N(...e.speed??[40,160]),h=N(...e.life??[.3,.7]),f=e.jitter??0;this.ps.push({x:t+N(-f,f),y:s+N(-f,f),vx:Math.cos(n)*l,vy:Math.sin(n)*l,life:h,max:h,size:N(...e.size??[2,4]),color:r[Math.floor(Y()*r.length)],shape:e.shape??"square",g:e.gravity??420,drag:e.drag??1.5,spin:N(-8,8),rot:N(0,Math.PI),floor:e.floor??null})}}update(t){for(const s of this.ps){s.life-=t,s.vy+=s.g*t;const e=Math.exp(-s.drag*t);s.vx*=e,s.vy*=e,s.x+=s.vx*t,s.y+=s.vy*t,s.rot+=s.spin*t,s.floor!==null&&s.y>s.floor&&(s.y=s.floor,s.vy*=-.35,s.vx*=.6,s.spin*=.5)}this.ps=this.ps.filter(s=>s.life>0)}draw(t,s,e=0){t.save();for(const o of this.ps){const r=E(o.life/o.max),a=o.x-s,n=o.y-e;switch(t.globalAlpha=o.shape==="smoke"?r*.45:Math.min(1,r*1.6),t.fillStyle=o.color,t.strokeStyle=o.color,o.shape){case"circle":t.beginPath(),t.arc(a,n,o.size*(.5+.5*r),0,Math.PI*2),t.fill();break;case"smoke":t.beginPath(),t.arc(a,n,o.size*(1.8-r),0,Math.PI*2),t.fill();break;case"ring":t.lineWidth=Math.max(1,o.size*.4*r),t.beginPath(),t.arc(a,n,o.size*(1+(1-r)*4),0,Math.PI*2),t.stroke();break;case"spark":{t.lineWidth=Math.max(1,o.size*.5),t.lineCap="round",t.beginPath(),t.moveTo(a,n),t.lineTo(a-o.vx*.04,n-o.vy*.04),t.stroke();break}case"drop":t.lineWidth=1.2,t.beginPath(),t.moveTo(a,n),t.lineTo(a-o.vx*.025,n-o.vy*.025),t.stroke();break;default:t.translate(a,n),t.rotate(o.rot),t.fillRect(-o.size/2,-o.size/2,o.size,o.size),t.setTransform(1,0,0,1,0,0)}}t.restore()}get count(){return this.ps.length}}class ze{constructor(){this.fs=[],this.avoid=null}clear(){this.fs=[]}add(t,s,e,o="#fff",r=14,a=.9){const n=this.fs.filter(l=>Math.abs(l.x-t)<20&&l.t<.3).length;this.fs.push({x:t+n*6,y:s-n*10,text:e,color:o,t:0,max:a,size:r}),this.fs.length>60&&this.fs.shift()}addMerge(t,s,e,o="#fff",r=14,a=.9,n=70){const l=this.fs.find(h=>h.base===e&&h.t<h.max*.6&&Math.abs(h.x-t)<n&&Math.abs(h.y-s)<n);if(!l){this.add(t,s,e,o,r,a);const h=this.fs[this.fs.length-1];h.base=e,h.n=1;return}l.n=(l.n??1)+1,l.text=`${e} ×${l.n}`,l.size=Math.min(r*1.8,r+l.n*.6),l.t=Math.min(l.t,l.max*.2)}addSum(t,s,e,o,r="#fff",a=12,n=.7,l=60,h=f=>`${Math.round(f)}`){const f="sum:"+e,p=this.fs.find(k=>k.base===f&&k.t<k.max*.6&&Math.abs(k.x-t)<l&&Math.abs(k.y-s)<l);if(!p){this.add(t,s,h(o),r,a,n);const k=this.fs[this.fs.length-1];k.base=f,k.sum=o,k.n=1,k.fmt=h;return}p.sum=(p.sum??0)+o,p.n=(p.n??1)+1,p.text=(p.fmt??h)(p.sum),p.size=Math.min(a*1.9,a+Math.sqrt(p.n)*1.2),p.t=Math.min(p.t,p.max*.2)}update(t){for(const s of this.fs)s.t+=t;this.fs=this.fs.filter(s=>s.t<s.max)}draw(t,s,e=0){t.save(),t.textAlign="center";let o=0;const r=[];for(const a of this.fs){const n=a.t/a.max,l=n<.18?ve(n/.18):1,h=Ie(n)*26;let f=a.y-e-h;const p=this.avoid;p&&f>p.y0-a.size*.4&&f-a.size<p.y1&&(f=p.y1+a.size+2+o,o+=a.size+4),t.font=`bold ${Math.round(a.size*(.6+.4*l))}px sans-serif`;const k=t.measureText(a.text).width/2+2,y=a.x-s;for(let b=0;b<5;b++){const W=r.find(d=>y+k>d.x0&&y-k<d.x1&&f>d.y0&&f-a.size<d.y1);if(!W)break;f=W.y0-1}p&&f>p.y0-a.size*.4&&f-a.size<p.y1&&(f=p.y1+a.size+2+o,o+=a.size+4),r.push({x0:y-k,x1:y+k,y0:f-a.size,y1:f+1}),t.globalAlpha=n>.7?1-(n-.7)/.3:1,t.lineWidth=3,t.strokeStyle="rgba(0,0,0,0.8)",t.strokeText(a.text,a.x-s,f),t.fillStyle=a.color,t.fillText(a.text,a.x-s,f)}t.restore()}}class Ne{constructor(){this.trauma=0}add(t){this.trauma=Math.min(1,this.trauma+t)}update(t){this.trauma=Math.max(0,this.trauma-t*1.6)}offset(t,s=10){const e=this.trauma*this.trauma*s;return{x:e*Math.sin(t*.061+1.3)*Math.cos(t*.023),y:e*Math.sin(t*.047+.4)*Math.cos(t*.031+2)}}}class je{constructor(){this.m=new Map}hit(t,s,e=120){this.m.set(t,s+e)}level(t,s,e=120){const o=this.m.get(t);if(o===void 0)return 0;const r=o-s;return r<=0?(this.m.delete(t),0):E(r/e)}}class Fe{constructor(t=.5){this.scale=t,this.cv=null}draw(t,s,e,o,r,a,n,l,h){if(a<=.01)return;const f=this.scale,p=Math.max(1,Math.round(o*f)),k=Math.max(1,Math.round(r*f));(!this.cv||this.cv.width!==p||this.cv.height!==k)&&(this.cv=Object.assign(document.createElement("canvas"),{width:p,height:k}));const y=this.cv.getContext("2d");y.globalCompositeOperation="source-over",y.clearRect(0,0,p,k),y.fillStyle=n,y.globalAlpha=a,y.fillRect(0,0,p,k),y.globalAlpha=1,y.globalCompositeOperation="destination-out";for(const b of l){const W=b.flicker?1+Math.sin(h*.013+b.x)*b.flicker*.5+Math.sin(h*.031+b.y)*b.flicker*.5:1,d=b.r*W*f,m=b.x*f,v=b.y*f;if(!Number.isFinite(m)||!Number.isFinite(v)||!Number.isFinite(d)||d<=0)continue;const M=y.createRadialGradient(m,v,d*.15,m,v,d);M.addColorStop(0,`rgba(0,0,0,${b.power??1})`),M.addColorStop(1,"rgba(0,0,0,0)"),y.fillStyle=M,y.fillRect(m-d,v-d,d*2,d*2)}y.globalCompositeOperation="source-over",t.drawImage(this.cv,s,e,o,r)}}function Ke(i){let t=performance.now(),s=0;const e=o=>{var a;const r=Math.min(.1,(o-t)/1e3);if(t=o,!((a=i.paused)!=null&&a.call(i))){s+=r*1e3;let n=0;for(;s>=i.tickMs&&n<(i.maxCatchUp??5);)i.step(),s-=i.tickMs,n++;n>=(i.maxCatchUp??5)&&(s=0)}i.draw(r,o),requestAnimationFrame(e)};requestAnimationFrame(e)}function Ye(i,t,s,e,o,r="#ffd84a"){i.save();const a=i.createRadialGradient(t,s-e*.45,2,t,s-e*.45,e*.9);a.addColorStop(0,"rgba(255,240,200,0.35)"),a.addColorStop(1,"rgba(255,240,200,0)"),i.fillStyle=a,i.fillRect(t-e,s-e*1.4,e*2,e*1.6),i.strokeStyle="rgba(255,230,150,0.85)",i.lineWidth=2,i.beginPath(),i.ellipse(t,s-1,e*.42,e*.13,0,0,Math.PI*2),i.stroke();const n=s-e-14+Math.sin(o/180)*2;i.fillStyle=r,i.strokeStyle="#000",i.lineWidth=1.5,i.beginPath(),i.moveTo(t-6,n-7),i.lineTo(t+6,n-7),i.lineTo(t,n),i.closePath(),i.fill(),i.stroke(),i.restore()}class Je{constructor(){this.cur=null,this.wait=[]}push(t,s,e=t,o=0,r=o){if(this.cur&&this.cur.key===e&&e!==t){this.cur.n++,this.cur.text=t,this.cur.t0=Math.max(this.cur.t0,o-300);return}const a=this.wait.find(n=>n.key===e&&e!==t);if(a){a.n++,a.text=t,a.at=r;return}this.wait.push({text:t,color:s,key:e,n:1,t0:0,at:r}),this.wait.length>6&&this.wait.shift()}get(t,s=2200,e=0,o=t){if(e>0&&this.wait.length>1){const a=this.wait[this.wait.length-1];this.wait=this.wait.filter(n=>n===a||n.key==="end"||o-(n.at??o)<=e)}const r=this.wait.length>2?s*.55:s;return this.cur&&t-this.cur.t0>=r&&(this.cur=null),!this.cur&&this.wait.length&&(this.cur=this.wait.shift(),this.cur.t0=t),this.cur?{b:this.cur,k:(t-this.cur.t0)/r}:null}clear(){this.cur=null,this.wait=[]}}const c=32,T=58,se=34,D=i=>{const t=Math.max(0,Math.floor(i/10));return`${Math.floor(t/60)}:${String(t%60).padStart(2,"0")}`};class _e{constructor(t){this.canvas=t,this.interp=new Ue(200,0),this.parts=new Ge(700),this.floats=new ze,this.shake=new Ne,this.flash=new je,this.light=new Fe(.5),this.banners=new Je,this.swingT=0,this.hurtT=0,this.lastTick=-1,this.sealedT=0,this.podT=-1,this.veerWarnT=-1e9,this.cards=[],this.skipRect=null,this.speed=1,t.width=u.W*c,t.height=T+u.H*c+se,this.ctx=t.getContext("2d")}reset(){this.banners.clear(),this.lastTick=-1,this.podT=-1}consume(t){if(t.tick===this.lastTick)return;this.lastTick=t.tick;const s=performance.now(),e=t.tick*100,o=a=>a*c+c/2,r=a=>T+a*c+c/2;for(const a of t.events){const n=o(a.x),l=r(a.y);switch(a.kind){case"work":this.swingT=s,a.v===g.TREE&&this.flash.hit(`t${a.x},${a.y}`,s,180),t.tick%3===0&&this.parts.emit(n,l,{count:3,colors:a.v===g.TREE?["#c89a5a","#6a4a2a","#3f7a2f"]:a.v===g.ROCK?["#9a9ca0","#d0d0d0"]:["#d08aff","#ffffff"],speed:[40,110],life:[.2,.45],size:[2,4],gravity:260,shape:a.v===g.CRYSTAL?"spark":"square"});break;case"chop":this.parts.emit(n,l,{count:16,colors:["#3f7a2f","#5a9a3a","#c89a5a"],speed:[60,180],life:[.4,.9],size:[2,5],gravity:200}),this.floats.add(n,l-10,`+木${a.v}`,"#e0c08a",14);break;case"mine":this.parts.emit(n,l,{count:14,colors:["#9a9ca0","#c0c2c4","#606264"],speed:[60,200],life:[.3,.8],size:[2,5],gravity:300}),this.floats.add(n,l-10,`+石${a.v}`,"#d0d4da",14),this.shake.add(2);break;case"crystal":this.parts.emit(n,l,{count:26,colors:["#d08aff","#ffffff","#9b59d0"],speed:[60,220],life:[.5,1.1],size:[2,4],gravity:-40,shape:"spark"}),this.floats.add(n,l-12,`+結晶${a.v}`,"#e6b0ff",17,1.2);break;case"build":this.parts.emit(n,l+c/3,{count:12,colors:a.v===2?["#a0a2a8","#6a6c70"]:["#c89a5a","#8a5a2a"],speed:[30,120],life:[.3,.6],size:[2,4],gravity:200,shape:"smoke"}),this.flash.hit(`w${a.x},${a.y}`,s,160),this.shake.add(1.5);break;case"repair":this.floats.add(n,l-8,`+${a.v}`,"#8fe88f",13),this.flash.hit(`w${a.x},${a.y}`,s,160);break;case"dismantle":this.parts.emit(n,l,{count:10,colors:["#c89a5a","#a0a2a8"],speed:[40,120],life:[.3,.6],size:[2,4],gravity:250});break;case"gust":a.v&&(this.flash.hit(`w${a.x},${a.y}`,s,200),this.floats.addSum(n,l-6,`g${a.x},${a.y}`,a.v,"#ffb090",13),this.parts.emit(n,l,{count:8,colors:["#6a4a2a","#3f7a2f","#a0a2a8"],speed:[80,220],life:[.3,.7],size:[2,4],gravity:100}),this.shake.add(2.5));break;case"break":this.parts.emit(n,l,{count:30,colors:["#8a5a2a","#a0a2a8","#5b3b1c","#d0d0d0"],speed:[80,260],life:[.5,1.1],size:[3,6],gravity:250}),this.floats.add(n,l-10,"崩れた！","#ff7a5a",16,1.1),this.shake.add(7);break;case"hurt":this.hurtT=s,this.floats.addSum(n,l-16,"hurt",a.v??0,"#ff6a6a",13);break;case"forecast":this.banners.push(`嵐の予告: ${z[a.v??0]}から　${D(t.storm.startMin)}〜${D(t.storm.startMax)}${ae(t.storm)}${t.pod.cands.length?"　迎えは端の「?」のどこか":""}`,"#ffd84a","forecast",s,e);break;case"warn":this.banners.push(`空が暗くなった — 嵐まであと ${D(t.storm.start-t.et)}`,"#ffb04a","warn",s,e);break;case"storm":this.banners.push(`嵐が来た！ ${t.storm.omni?"全方位":`${z[a.v??0]}から`}（強さ ${t.storm.str.toFixed(1)}）`,"#ff6a4a","storm",s,e),this.shake.add(8);break;case"veerwarn":this.veerWarnT=s,this.banners.push(`風見が回り始めた — あと ${Math.round(u.veerWarn/10)} 秒で${z[a.v??0]}から！ ${z[a.v??0]}の壁を直せ（R）`,"#ffb04a","veerwarn",s,e),this.shake.add(3);break;case"veer":this.banners.push(`風が回った → ${z[a.v??0]}から`,"#ff8a4a","veer",s,e),this.shake.add(5);break;case"sealed":this.sealedT=s,this.banners.push(`閉じた！ 部屋 ${a.v} マス`,"#8fe88f","sealed",s,e),this.parts.emit(n,l,{count:18,colors:["#ffe9a0","#c9a25a"],speed:[30,90],life:[.5,1],size:[2,4],gravity:-30,shape:"spark"});break;case"breach":this.banners.push("部屋が割れた！ 直せ！","#ff5a4a","breach",s,e),this.shake.add(6);break;case"calm":this.banners.push(`嵐が止んだ — 迎えの船は${ke(t)}へ！`,"#9ad8ff","calm",s,e),this.podT=s;break;case"board":this.banners.push(`帰還！ 結晶 ${a.v} を持ち帰った`,"#8fe88f","end",s,e),this.parts.emit(n,l,{count:40,colors:["#d08aff","#ffe9a0","#ffffff"],speed:[80,260],life:[.6,1.3],size:[2,5],gravity:-60,shape:"spark"});break;case"die":this.banners.push("嵐に呑まれた… 結晶は失った","#ff5a4a","end",s,e),this.shake.add(10);break;case"strand":this.banners.push("船に乗り遅れた… 取り残された","#ff5a4a","end",s,e);break;case"expstart":this.floats.clear(),this.parts.clear(),this.banners.push(`降下 ${a.v}/${u.exps}`,"#ffffff","exp",s,e),this.podT=-1;break;case"upgrade":this.banners.push(`強化: ${a.text}`,"#e6b0ff","up",s,e);break}}}draw(t,s,e){const o=this.ctx,r=this.canvas.width,a=this.canvas.height;this.parts.update(e),this.floats.update(e),this.shake.update(e),o.save(),o.fillStyle="#16181c",o.fillRect(0,0,r,a);const n=this.shake.offset(s,9);o.translate(n.x,n.y),this.drawWorld(t,s),o.restore(),this.drawHud(t,s),this.drawBanner(t,s),this.drawLegendBar(),(t.phase==="camp"||t.phase==="over")&&this.drawCamp(t)}drawWorld(t,s){const e=this.ctx,o=t.storm,r=o.active?o.cur:-1,a=o.active?.8:t.storm.start>=0&&t.et>=t.storm.start-u.warn?.3:.08,n=r>=0?r:1,l=-B[n],h=this.outsideAir(t);for(let d=0;d<t.H;d++)for(let m=0;m<t.W;m++){const v=m*c,M=T+d*c;$e(e,v,M,c,m,d)}for(let d=0;d<t.kind.length;d++){const m=t.kind[d];if(m===g.WALL||m===g.BOULDER||h[d])continue;const v=d%t.W,M=(d-v)/t.W;e.fillStyle="#6a5236",e.fillRect(v*c,T+M*c,c,c)}for(let d=0;d<t.H;d++)for(let m=0;m<t.W;m++){const v=d*t.W+m,M=t.kind[v],P=m*c,w=T+d*c,A=t.player.workAt===v?E(t.player.work/Math.max(1,t.hp[v])):0;if(M===g.PAD){const S=m===t.pod.x&&d===t.pod.y,R=t.pod.cands.some($=>$.x===m&&$.y===d),L=t.pod.landed&&S;if(R&&t.pod.landed&&!S&&(e.globalAlpha=.35),he(e,P+c/2,w+c/2,R?c*(L?.62:.5):c,L,s),e.globalAlpha=1,R&&t.storm.known&&!t.pod.landed){const $=.6+.4*Math.sin(s/260+m);e.save(),e.font="bold 22px sans-serif",e.textAlign="center",e.textBaseline="middle",e.lineWidth=4,e.strokeStyle="rgba(10,20,40,0.9)";const C=Math.min(t.W*c-12,Math.max(12,P+c/2)),O=Math.min(T+t.H*c-12,Math.max(T+14,w+c/2))-4*$;e.strokeText("?",C,O),e.shadowColor="#9ad8ff",e.shadowBlur=10*$,e.fillStyle=`rgba(154,216,255,${.7+.3*$})`,e.fillText("?",C,O),e.restore()}}else if(M===g.ROCK)pe(e,P,w,c,m,d,A);else if(M===g.CRYSTAL)ue(e,P,w,c,s,A);else if(M===g.BOULDER){const S=(R,L)=>{const $=m+R,C=d+L;return $>=0&&C>=0&&$<t.W&&C<t.H&&t.kind[C*t.W+$]===g.BOULDER};ce(e,P,w,c,m,d,[S(0,-1),S(1,0),S(0,1),S(-1,0)])}else if(M===g.WALL){const S=t.mat[v]===2?u.stoneHp*(t.upgrades.includes("frame")?1.6:1):u.woodHp;let R=-1;if(r>=0){const $=m+B[r],C=d+I[r],O=C*t.W+$;($<0||C<0||$>=t.W||C>=t.H||t.kind[O]!==g.WALL&&t.kind[O]!==g.BOULDER&&h[O])&&(R=r)}const L=this.flash.level(`w${m},${d}`,s,200);te(e,P,w,c,t.mat[v],t.hp[v]/S,m,d,L,R,R>=0?s%1e3/1e3:0)}}for(let d=0;d<t.H;d++)for(let m=0;m<t.W;m++){const v=d*t.W+m;if(t.kind[v]!==g.TREE)continue;const M=l*a*(.7+.3*Math.sin(s/240+m*.7+d*.3)),P=this.flash.level(`t${m},${d}`,s,180),w=t.player.workAt===v?E(t.player.work/Math.max(1,t.hp[v])):0;de(e,m*c,T+d*c,c,m,d,M,P,w)}const f=t.player;if(f.room>0){const d=E((s-this.sealedT)/400);for(let m=0;m<t.kind.length;m++){if(h[m]||t.kind[m]===g.WALL||t.kind[m]===g.BOULDER)continue;const v=m%t.W,M=(m-v)/t.W;v===f.x&&M===f.y||Ce(e,v*c,T+M*c,c,d)}}if(t.pod.landed||this.podT>0){const d=this.podT>0?E((s-this.podT)/1500):1;Le(e,t.pod.x*c+c/2,T+t.pod.y*c+c/2-(1-d)*160,c,1-d,s)}const p=this.interp.get("p",f.x*c+c/2,T+f.y*c+c/2,s),k=p.y+c*.42;x(e,p.x,k,c*.6,.35);const y=E(1-(s-this.swingT)/220),b=E(1-(s-this.hurtT)/200);if(fe(e,p.x,p.y+c*.05,c*.95,{face:f.face===3?-1:1,body:"#3a7bd5",tool:"pick",walk:p.moving?p.walk:0,swing:y,flash:b,idle:s,lamp:o.active||o.start>=0&&t.et>=o.start-u.warn}),(o.active||f.exposed===!1)&&Ye(e,p.x,k,c,s),t.pod.landed&&t.phase==="expedition"){const d=t.pod.x*c+c/2,m=T+t.pod.y*c+c/2,v=Math.abs(t.pod.x-f.x)+Math.abs(t.pod.y-f.y);v>1&&Oe(e,p.x,p.y-c*.95,Math.atan2(m-p.y,d-p.x),c*.7,s,"#9ad8ff",v)}if(t.phase==="expedition"){const d=f.x+B[f.face],m=f.y+I[f.face];e.strokeStyle="rgba(255,255,255,0.55)",e.setLineDash([4,3]),e.lineWidth=1.5,e.strokeRect(d*c+2,T+m*c+2,c-4,c-4),e.setLineDash([])}if(o.active&&r>=0){const d=Math.atan2(-I[r],-B[r]);for(let m=0;m<6;m++){const v=r===1?t.W*c:r===3?0:Y()*t.W*c,M=r===0?T:r===2?T+t.H*c:T+Y()*t.H*c;this.parts.emit(v,M,{count:1,colors:["rgba(200,220,255,0.75)","rgba(160,190,230,0.6)","rgba(90,140,60,0.8)"],speed:[420,600],angle:d,spread:.12,life:[1.2,2],size:[1.5,3],shape:"drop",jitter:6})}}else if(o.active&&o.omni)for(let d=0;d<4;d++)this.parts.emit(Y()*t.W*c,T+Y()*t.H*c,{count:1,colors:["rgba(200,220,255,0.6)"],speed:[200,400],life:[.4,.8],size:[1.5,2.5],shape:"drop"});if(this.parts.draw(e,0,0),o.known&&!t.pod.landed){const d=.5+.5*Math.sin(s/200),m=o.dir1,v=o.veer&&o.dir2<0&&m>=0,M=v?[(m+1)%4,(m+3)%4]:[],P=o.omni?[0,1,2,3]:o.active?[r,...o.veer&&o.dir2>=0&&o.dir2!==r?[o.dir2]:[],...M]:o.veer?[m,...v?M:[o.dir2]]:[m];for(const w of P){if(w<0)continue;const A=o.veer&&w===o.dir2&&w!==r||M.includes(w);for(let S=1;S<5;S++){const R=S/5,L=w===1?t.W*c-18:w===3?18:R*t.W*c,$=w===0?T+18:w===2?T+t.H*c-18:T+R*t.H*c;e.globalAlpha=M.includes(w)?.3:A?.5:1,me(e,L,$,26,w,d,o.active&&!A),e.globalAlpha=1,M.includes(w)&&S===2&&(e.font="bold 16px sans-serif",e.fillStyle="rgba(255,216,74,0.9)",e.textAlign="center",e.fillText("?",L,$+22*(w===0?1:w===2?-1:0)+(w===1||w===3?-18:0)),e.textAlign="left")}}}let W=0;if(o.active?W=.55:o.start>=0&&t.et>=o.start-u.warn&&!t.pod.landed&&(W=.55*E((t.et-(o.start-u.warn))/u.warn)),W>0){const d=[{x:p.x,y:p.y,r:c*3.2,power:.95,flicker:.08}];t.pod.landed&&d.push({x:t.pod.x*c+c/2,y:T+t.pod.y*c+c/2,r:c*4,power:.9,flicker:0}),this.light.draw(e,0,T,t.W*c,t.H*c,W,"#0a0e1c",d.map(m=>({...m,y:m.y-T})),s)}if(o.known&&!t.pod.landed&&!o.omni&&o.dir1>=0){const d=o.dir1,m=[];if(o.active||m.push({d,a:.9}),o.veer)if(o.dir2>=0)o.dir2!==r&&m.push({d:o.dir2,a:o.active?1:.7});else for(const P of[(d+1)%4,(d+3)%4])m.push({d:P,a:t.player.room>0?.55:.35});const v=.6+.4*Math.sin(s/160),M=E(1-(s-this.veerWarnT)/2e3);e.save(),e.setLineDash([6,4]),e.lineDashOffset=-(s/40)%9;for(let P=0;P<t.kind.length;P++){if(t.kind[P]!==g.WALL)continue;const w=P%t.W,A=(P-w)/t.W;for(const S of m){const R=w+B[S.d],L=A+I[S.d];if(!(R<0||L<0||R>=t.W||L>=t.H||t.kind[L*t.W+R]!==g.WALL&&t.kind[L*t.W+R]!==g.BOULDER&&h[L*t.W+R]))continue;const C=w*c,O=T+A*c,ee=()=>{e.beginPath(),S.d===0?(e.moveTo(C+2,O+2),e.lineTo(C+c-2,O+2)):S.d===2?(e.moveTo(C+2,O+c-2),e.lineTo(C+c-2,O+c-2)):S.d===1?(e.moveTo(C+c-2,O+2),e.lineTo(C+c-2,O+c-2)):(e.moveTo(C+2,O+2),e.lineTo(C+2,O+c-2))},j=M>0&&S.d===o.dir2?M:0;e.shadowBlur=0,e.strokeStyle=`rgba(0,0,0,${.55*S.a})`,e.lineWidth=8+j*4,ee(),e.stroke(),e.shadowColor=j?"#ffd84a":"#ff3a2a",e.shadowBlur=10+j*10,e.strokeStyle=j?`rgba(255,${Math.round(120+100*j)},60,${Math.min(1,S.a*v+j)})`:`rgba(255,80,55,${S.a*v})`,e.lineWidth=5+j*4*(.6+.4*Math.sin(s/70)),ee(),e.stroke()}}e.restore()}if(o.active){const d=t.player,m=t.upgrades.includes("frame")?1.6:1;for(let v=0;v<4;v++){const M=d.x+B[v],P=d.y+I[v];if(M<0||P<0||M>=t.W||P>=t.H)continue;const w=P*t.W+M;if(t.kind[w]!==g.WALL)continue;const A=t.mat[w]===2?u.stoneHp*m:u.woodHp,S=t.hp[w]/A,R=t.mat[w]===2?d.stone:d.wood;if(S>.6)continue;const L=.35+.35*Math.sin(s/110+v);e.save(),e.shadowColor="#7dff8a",e.shadowBlur=14,e.shadowColor=R>0?"#7dff8a":"#ff6a4a",e.strokeStyle=R>0?`rgba(125,255,138,${L+.2})`:`rgba(255,106,74,${L+.2})`,e.lineWidth=3,e.strokeRect(M*c+3,T+P*c+3,c-6,c-6),e.restore(),e.font="bold 12px sans-serif",e.fillStyle=R>0?"#d8ffd8":"#ffd0c8",e.textAlign="center",e.fillText(R>0?"R":t.mat[w]===2?"石0":"木0",M*c+c/2,T+P*c+c/2+4),e.textAlign="left"}}if(o.active&&f.exposed){const d=e.createRadialGradient(t.W*c/2,T+t.H*c/2,t.H*c*.35,t.W*c/2,T+t.H*c/2,t.W*c*.62);d.addColorStop(0,"rgba(255,40,40,0)"),d.addColorStop(1,`rgba(255,40,40,${.25+.15*Math.sin(s/120)})`),e.fillStyle=d,e.fillRect(0,T,t.W*c,t.H*c)}this.floats.draw(e,0,0)}outsideAir(t){const s=t.W,e=t.H,o=new Uint8Array(s*e),r=l=>l===g.WALL||l===g.BOULDER,a=[],n=l=>{!o[l]&&!r(t.kind[l])&&(o[l]=1,a.push(l))};for(let l=0;l<s;l++)n(l),n((e-1)*s+l);for(let l=0;l<e;l++)n(l*s),n(l*s+s-1);for(let l=0;l<a.length;l++){const h=a[l],f=h%s,p=(h-f)/s;for(let k=0;k<4;k++){const y=f+B[k],b=p+I[k];y<0||b<0||y>=s||b>=e||n(b*s+y)}}return o}drawHud(t,s){const e=this.ctx,o=this.canvas.width;e.fillStyle="#20232a",e.fillRect(0,0,o,T),e.fillStyle="#3a3f48",e.fillRect(0,T-2,o,2),e.textBaseline="middle",e.font="bold 18px sans-serif",e.fillStyle="#fff",e.fillText(`降下 ${Math.min(t.exp+1,u.exps)}/${u.exps}`,12,18),e.font="14px sans-serif",e.fillStyle="#c8ccd4",e.fillText(`${D(t.et)}`,12,42);const r=t.storm;let a="",n="#c8ccd4";t.phase!=="expedition"?a="":t.pod.landed?(a=`迎えの船が${ke(t)}で待っている（${Math.abs(t.pod.x-t.player.x)+Math.abs(t.pod.y-t.player.y)}マス）— 飛び立つまで ${D(t.pod.departAt-t.et)}`,n="#9ad8ff"):r.active?(a=`嵐 ${r.omni?"全方位":z[r.cur]+"から"}・強さ ${r.str.toFixed(1)}・止むまで ${D(r.end-t.et)}${r.veer&&t.et<r.veerAt?r.dir2>=0?`　${D(r.veerAt-t.et)}後に${z[r.dir2]}へ！`:`　${D(r.veerAt-t.et)}後に左右どちらかへ回る`:""}`,n="#ff8a6a"):r.start>=0?(a=`嵐まで ${D(r.start-t.et)}　${r.omni?"全方位":z[r.dir1]+"から"}${ae(r)}`,n="#ffb04a"):r.known?(a=`予告: ${r.omni?"全方位":z[r.dir1]+"から"}${ae(r)}　${D(r.startMin)}〜${D(r.startMax)}　強さ ${r.strKnown?"":"約"}${r.str.toFixed(1)}`,n="#ffd84a"):a=`予告まで ${D(r.forecastAt-t.et)}（その間に木と岩を集める）`,e.font="bold 15px sans-serif",e.fillStyle=n,e.fillText(a,110,18);const l=t.player;let h=110;const f=(k,y,b)=>{Be(e,h,32,20,k),e.font="14px sans-serif",e.fillStyle="#e8e8e8",e.fillText(`${b} ${y}`,h+24,42),h+=92};f("wood",l.wood,"木"),f("stone",l.stone,"石"),f("crystal",l.crystals,"結晶"),e.fillStyle="#3a1a1a",e.fillRect(h,35,150,14);const p=l.hp/l.maxHp;e.fillStyle=p>.5?"#5fd35f":p>.25?"#ffc94a":"#ff4a4a",e.fillRect(h,35,150*E(p),14),e.fillStyle="#fff",e.font="12px sans-serif",e.fillText(`HP ${Math.ceil(l.hp)}${l.exposed&&r.active?"  晒されている！":l.room>0?`  部屋 ${l.room}マス`:""}`,h+4,42),h+=170,e.fillStyle="#e6b0ff",e.font="13px sans-serif",e.fillText(`蓄え ${t.bank}　強化 ${t.upgrades.map(k=>Z[k].name).join("・")||"なし"}`,h,42);for(let k=0;k<u.exps;k++){const y=t.results[k];e.fillStyle=y?y.survived?"#5fd35f":"#ff4a4a":"#444",e.beginPath(),e.arc(o-90+k*16,18,6,0,Math.PI*2),e.fill()}}drawBanner(t,s){if(t.phase!=="expedition"){this.banners.get(s,1,1,t.tick*100);return}const e=this.banners.get(s,2200/Math.max(1,Math.sqrt(this.speed)),6e3,t.tick*100);if(!e)return;const o=this.ctx,r=this.canvas.width,a=e.k,n=a<.15?ve(a/.15):a>.85?(1-a)/.15:1,l=T+30;o.save(),o.globalAlpha=E(n),o.fillStyle="rgba(10,12,18,0.78)",o.fillRect(0,l-20,r,40),o.font="bold 22px sans-serif",o.textAlign="center",o.textBaseline="middle",o.fillStyle=e.b.color,o.fillText(e.b.text+(e.b.n>1?` ×${e.b.n}`:""),r/2,l+(1-Math.min(1,n))*8),o.restore()}drawLegendBar(){const t=this.ctx,s=T+u.H*c;t.fillStyle="#20232a",t.fillRect(0,s,this.canvas.width,se);const e=[{label:"自分",draw:(o,r,a,n)=>fe(o,r+n/2,a+n/2,n,{body:"#3a7bd5",tool:"pick"})},{label:"木（→木2）",draw:(o,r,a,n)=>de(o,r,a,n,1,1)},{label:"岩（→石2）",draw:(o,r,a,n)=>pe(o,r,a,n,1,1)},{label:"大岩（風よけ）",draw:(o,r,a,n)=>ce(o,r,a,n,1,1,[!1,!1,!1,!1])},{label:"結晶（持ち帰る）",draw:(o,r,a,n)=>ue(o,r,a,n,0)},{label:"木の壁",draw:(o,r,a,n)=>te(o,r,a,n,1,1,1,1)},{label:"石の壁",draw:(o,r,a,n)=>te(o,r,a,n,2,1,1,1)},{label:"発着場・迎え（?）",draw:(o,r,a,n)=>he(o,r+n/2,a+n/2,n*.45,!1,0)},{label:"嵐の向き",draw:(o,r,a,n)=>me(o,r+n/2,a+n/2,n,1,1,!1)}];Pe(t,8,s+6,22,e,this.canvas.width-16)}drawCamp(t){const s=this.ctx,e=this.canvas.width,o=this.canvas.height;s.fillStyle="rgba(8,10,16,0.82)",s.fillRect(0,T,e,o-T-se),s.textAlign="center",s.textBaseline="middle",s.fillStyle="#fff",s.font="bold 26px sans-serif";const r=t.results[t.results.length-1];if(t.phase==="over"){s.fillText(`5回の降下が終わった — 生還 ${t.metrics.survived}/5・持ち帰った結晶 ${t.metrics.bankTotal}`,e/2,T+120),s.font="16px sans-serif",s.fillStyle="#c8ccd4",s.fillText(`強化: ${t.upgrades.map(h=>Z[h].name).join("・")||"なし"}　（R でもう一度）`,e/2,T+160),s.textAlign="left",this.cards=[];return}s.fillText(`野営 — 降下 ${t.exp+1} は${r!=null&&r.survived?`生還（結晶 +${r.crystals}）`:(r==null?void 0:r.cause)==="strand"?"取り残された":"嵐に呑まれた"}`,e/2,T+70),s.font="16px sans-serif",s.fillStyle="#e6b0ff",s.fillText(`蓄え 結晶 ${t.bank}　— 強化を1つ選ぶ（1〜3 / クリック、Enter で買わずに次へ）　次の嵐の強さ 約${(be(t.exp+1)*u.strMul).toFixed(1)}`,e/2,T+102),this.cards=[];const a=250,n=24,l=e/2-(a*3+n*2)/2;t.offers.forEach((h,f)=>{const p=Z[h],k=l+f*(a+n),y=T+140,b=t.bank>=p.cost&&!u.noUpgrades;s.fillStyle=b?"#2a2f3a":"#1c1e24",s.fillRect(k,y,a,170),s.strokeStyle=b?"#e6b0ff":"#555",s.lineWidth=2,s.strokeRect(k,y,a,170),s.fillStyle=b?"#fff":"#888",s.font="bold 20px sans-serif",s.fillText(`${f+1}. ${p.name}`,k+a/2,y+34),s.font="15px sans-serif",s.fillStyle=b?"#e6b0ff":"#777",s.fillText(`結晶 ${p.cost}`,k+a/2,y+66),s.fillStyle=b?"#d8dce4":"#777",s.font="13px sans-serif";const W=p.desc.replace(/（/g,`
+（`).replace(/・/g,`・
+`).split(`
+`),d=[];for(const m of W)d.length&&(d[d.length-1]+m).length<=16?d[d.length-1]+=m:d.push(m);d.forEach((m,v)=>s.fillText(m,k+a/2,y+100+v*22)),this.cards.push({x:k,y,w:a,h:170,index:f})}),this.skipRect={x:e/2-110,y:T+330,w:220,h:40},s.fillStyle="#3a3f48",s.fillRect(this.skipRect.x,this.skipRect.y,this.skipRect.w,this.skipRect.h),s.fillStyle="#fff",s.font="15px sans-serif",s.fillText("買わずに次の降下へ（Enter）",e/2,this.skipRect.y+20),s.textAlign="left"}}function ke(i){const{x:t,y:s}=i.pod;return t===i.pad.x&&s===i.pad.y?"発着場":s===0?"北の端":s===i.H-1?"南の端":t===i.W-1?"東の端":t===0?"西の端":"発着場"}function ae(i){return i.veer?i.dir2>=0?`→途中で${z[i.dir2]}へ`:"→途中で左右どちらかへ（嵐の中で分かる）":""}class qe{constructor(){this.pressed=new Set,this.tapped=new Set,this.order=[],this.queued=[],window.addEventListener("keydown",t=>{const s=t.key.toLowerCase();this.pressed.add(s),this.tapped.add(s),this.order=this.order.filter(e=>e!==s),this.order.push(s),["arrowup","arrowdown","arrowleft","arrowright"," "].includes(s)&&t.preventDefault()}),window.addEventListener("keyup",t=>this.pressed.delete(t.key.toLowerCase())),window.addEventListener("blur",()=>this.pressed.clear())}push(t){this.queued.push(t)}poll(t){const s=n=>this.pressed.has(n)||this.tapped.has(n),e=this.queued.shift();let o={type:"wait"};const r=t.player,a=r.face;if(e)o=e;else if(s("b"))o={type:"build",dir:a,mat:1};else if(s("v"))o={type:"build",dir:a,mat:2};else if(s("r"))o={type:"repair",dir:a};else if(s("x"))o={type:"dismantle",dir:a};else if(s(" ")||s("e"))o={type:"work",dir:a};else{const n=[[["w","arrowup"],0],[["d","arrowright"],1],[["s","arrowdown"],2],[["a","arrowleft"],3]];let l=-1;for(let h=this.order.length-1;h>=0&&l<0;h--){const f=this.order[h];if(s(f))for(const[p,k]of n)p.includes(f)&&(l=k)}if(l!==-1){const h=l,f=r.x+B[h],p=r.y+I[h],k=f>=0&&p>=0&&f<t.W&&p<t.H?t.kind[p*t.W+f]:-1;o=k===g.TREE||k===g.ROCK||k===g.CRYSTAL?{type:"work",dir:h}:{type:"move",dir:h}}}return this.tapped.clear(),o}}function Xe(i){return{version:1,takeControl:()=>i.setAiControlled(!0),release:()=>i.setAiControlled(!1),reset(t){return i.setGame(new oe(t)),i.getGame().getState()},getState:()=>i.getGame().getState(),step(t){return i.getGame().step(t??{type:"wait"}),i.afterStep(),i.getGame().getState()},run(t){const s=i.getGame();for(const e of t)if(s.step(e),i.afterStep(),s.over)break;return s.getState()},getActionSpec:()=>Me}}const Ve=100,re=new URLSearchParams(location.search);We(re.get("preset"));for(const i of(re.get("tune")??"").split(",").filter(Boolean)){const[t,s]=i.split("=");t in u&&(u[t]=Number(s))}const q=document.getElementById("game"),F=new _e(q),X=new qe;let G=new oe(Number(re.get("seed")??1)),ne=!1;const we=()=>F.consume(G.peek());window.__AIP__=Xe({getGame:()=>G,setGame:i=>{G=i,F.reset()},afterStep:we,setAiControlled:i=>ne=i});window.addEventListener("keydown",i=>{const t=G.peek();if(t.phase==="camp"&&!ne){const s=i.code.startsWith("Digit")?Number(i.code.slice(5)):NaN;s>=1&&s<=3&&t.offers[s-1]&&X.push({type:"upgrade",id:t.offers[s-1]}),i.key==="Enter"&&X.push({type:"skip"}),i.preventDefault();return}i.key.toLowerCase()==="r"&&G.over&&(G=new oe(G.seed+1),F.reset())});q.addEventListener("pointerdown",i=>{const t=q.getBoundingClientRect(),s=(i.clientX-t.left)/t.width*q.width,e=(i.clientY-t.top)/t.height*q.height,o=a=>s>=a.x&&s<=a.x+a.w&&e>=a.y&&e<=a.y+a.h,r=G.peek();if(r.phase==="camp"){for(const a of F.cards)o(a)&&r.offers[a.index]&&X.push({type:"upgrade",id:r.offers[a.index]});F.skipRect&&o(F.skipRect)&&X.push({type:"skip"})}});Ke({tickMs:Ve,paused:()=>ne||G.over,step:()=>{const i=G.peek(),t=X.poll(i);i.phase==="camp"&&t.type!=="upgrade"&&t.type!=="skip"||(G.step(t),we())},draw:(i,t)=>F.draw(G.peek(),t,i)});
+
+</script>
+<script>
+"use strict";
+var __BOTLIB__ = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // headless/simulate.ts
+  var simulate_exports = {};
+  __export(simulate_exports, {
+    Bot: () => Bot,
+    PERSONAS: () => PERSONAS,
+    outsideAirOf: () => outsideAirOf,
+    runOne: () => runOne,
+    summarize: () => summarize
+  });
+
+  // src/core/rng.ts
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = a + 1831565813 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function randInt(rng, n) {
+    return Math.floor(rng() * n);
+  }
+
+  // src/core/types.ts
+  var T = {
+    GRASS: 0,
+    TREE: 1,
+    ROCK: 2,
+    BOULDER: 3,
+    CRYSTAL: 4,
+    WALL: 5,
+    PAD: 6
+  };
+  var MAT = { NONE: 0, WOOD: 1, STONE: 2 };
+  var DX = [0, 1, 0, -1];
+  var DY = [-1, 0, 1, 0];
+  var UPGRADE_IDS = ["axe", "frame", "pack", "baro", "cloak", "lens", "kit"];
+  var ACTION_SPEC = [
+    { type: "wait", params: {}, desc: "\u4F55\u3082\u3057\u306A\u3044\uFF081tick\uFF09" },
+    { type: "move", params: { dir: "0\u5317 1\u6771 2\u5357 3\u897F" }, desc: "1\u30DE\u30B9\u6B69\u304F\uFF082tick\u306B1\u6B69\uFF09\u3002\u5411\u304D\u3082\u5909\u308F\u308B" },
+    { type: "work", params: { dir: "0\u301C3" }, desc: "\u96A3\u306E\u6728\uFF0810\uFF09\u30FB\u5CA9\uFF0818\uFF09\u30FB\u7D50\u6676\uFF0830 tick\uFF09\u3092\u7D9A\u3051\u3066\u4F5C\u696D\u3059\u308B\u3068\u53D6\u308C\u308B" },
+    { type: "build", params: { dir: "0\u301C3", mat: "1 \u6728 / 2 \u77F3" }, desc: "\u96A3\u306E\u8349\u5730\u306B\u58C1\u3092\u5EFA\u3066\u308B\uFF08\u6750\u65992\u30014tick\uFF09" },
+    { type: "repair", params: { dir: "0\u301C3" }, desc: "\u96A3\u306E\u58C1\u3092 +30 \u76F4\u3059\uFF08\u305D\u306E\u6750\u65991\u30015tick\uFF09" },
+    { type: "dismantle", params: { dir: "0\u301C3" }, desc: "\u96A3\u306E\u58C1\u3092\u58CA\u3059\uFF08\u6750\u65991\u304C\u623B\u308B\u30014tick\uFF09" },
+    { type: "upgrade", params: { id: UPGRADE_IDS.join("|") }, desc: "\u91CE\u55B6: \u7D50\u6676\u3067\u5F37\u5316\u30921\u3064\u8CB7\u3063\u3066\u6B21\u306E\u964D\u4E0B\u3078" },
+    { type: "skip", params: {}, desc: "\u91CE\u55B6: \u8CB7\u308F\u305A\u306B\u6B21\u306E\u964D\u4E0B\u3078" }
+  ];
+
+  // src/core/game.ts
+  var VERSION = "0.3.0";
+  var TUNE = {
+    W: 30,
+    H: 22,
+    /** 降下の数 */
+    exps: 5,
+    /** 嵐の強さ（降下ごと）に掛ける */
+    strMul: 1,
+    /** 風上に晒された壁の面が1tickに受ける削り（×強さ） */
+    wind: 0.5,
+    /** 風上の隣が木なら削りをこれだけに */
+    treeShield: 0.5,
+    /** 突風: 間隔（tick、この幅で揺れる）と1発の削り（×強さ） */
+    gustMin: 25,
+    gustJit: 30,
+    gust: 20,
+    /** 部屋の外に居る時の1tickの削り（×強さ） */
+    expose: 0.35,
+    /** 屋根が届く部屋の広さ（これより広いと閉じていても晒される） */
+    roomMax: 30,
+    woodHp: 40,
+    stoneHp: 120,
+    /** 予告が出る時刻（tick）。noForecast=1 で予告なし（嵐が来て初めて向きが分かる） */
+    forecastAt: 300,
+    noForecast: 0,
+    /** 嵐の強さの揺れ（目安 ×(1±strJit)、気象計で分かる） */
+    strJit: 0.25,
+    /** 予告の時刻の窓の幅（tick、v3 で 300→200）と、本当の時刻が分かる前触れ（tick） */
+    window: 200,
+    warn: 150,
+    /** 嵐の始まり（tick）とずれ、長さ */
+    stormAt: 900,
+    stormJit: 300,
+    stormLen: 500,
+    /** 風向きが途中で90度回る確率 */
+    veerP: 0.5,
+    /** 嵐が止んでから迎えの船が飛び立つまで（tick、v3 で端の迎えに合わせて 150→80） */
+    depart: 80,
+    /** v2: 回る先（左か右）は嵐の中の「風見の前触れ」まで分からない（0 で v1＝予告で分かる） */
+    veerHide: 1,
+    /** v2: 回る何 tick 前に回る先が分かるか */
+    veerWarn: 80,
+    /** ボット: 向きを読まない型の各向きの見積もり（嵐の長さ×この値。全方位の対照では omniK に合わせる） */
+    noreadK: 0.6,
+    /** v2: 当て木で届く壁の列の深さ（1 で v1＝隣の壁だけ） */
+    lineRepair: 1,
+    /** v2: 降下ごとの嵐の強さ（v1 は 1.0・1.4・1.8・2.3・2.8、v2 の s1 は 1.8） */
+    s1: 1.5,
+    s2: 2,
+    s3: 2.2,
+    s4: 2.5,
+    s5: 2.8,
+    /** 対照: 全方位から吹く（各向き omniK 倍） */
+    omni: 0,
+    omniK: 0.35,
+    /** 地図 */
+    trees: 70,
+    rocks: 10,
+    boulders: 8,
+    crystals: 16,
+    /** 作業の手間（tick） */
+    workTree: 10,
+    workRock: 18,
+    workCrystal: 30,
+    /** 材料が取れる数 */
+    yieldTree: 2,
+    yieldRock: 2,
+    wallCost: 2,
+    buildTicks: 4,
+    repairTicks: 5,
+    repairHp: 30,
+    /** 1回の降下で持ち帰りに付く基本の結晶（生還したら） */
+    baseReward: 1,
+    /** 対照: 強化を買えない */
+    noUpgrades: 0,
+    /** v3: 1回目の降下だけの「読める量」（-1 でほかの回と同じ）。回る確率・予告の時刻（tick）・大岩の塊の数 */
+    veer1: -1,
+    fc1: 750,
+    bould1: -1,
+    /** v3: 補強＝直すと壁の最大 HP のこの倍まで積める（1 で v2＝最大まで） */
+    overMax: 1,
+    /** v3: 迎えの船が降りる所を地図の端の3か所の候補から選ぶ（予告で候補・嵐が止むと本当の1か所。0 で v2＝発着場） */
+    pickup: 1,
+    /** ボット: 閉じた後に扉を開けて結晶へ出るか（1 出る・0 v2 のまま待つ）と、その見積もりの余裕（tick） */
+    reopen: 0,
+    reopenPad: 30
+  };
+  var seedPickup = (seed, e) => mulberry32(seed * 4099 + e * 271 + 11 >>> 0);
+  var strOf = (e) => [TUNE.s1, TUNE.s2, TUNE.s3, TUNE.s4, TUNE.s5][Math.min(4, e)];
+  var UPGRADES = {
+    axe: { id: "axe", name: "\u65A7\u306E\u5203", cost: 3, desc: "\u6728\u30FB\u5CA9\u30FB\u7D50\u6676\u306E\u4F5C\u696D\u304C \xD71.6 \u901F\u3044" },
+    frame: { id: "frame", name: "\u77F3\u306E\u578B\u67A0", cost: 4, desc: "\u77F3\u306E\u58C1\u306E HP \xD71.6\uFF08120\u2192192\uFF09" },
+    pack: { id: "pack", name: "\u80CC\u8CA0\u3044\u7C60", cost: 3, desc: "\u964D\u4E0B\u306E\u6642\u306B\u67286\u30FB\u77F36\u3092\u6301\u3063\u3066\u964D\u308A\u308B" },
+    baro: { id: "baro", name: "\u6C17\u8C61\u8A08", cost: 2, desc: "\u5D50\u306E\u4E88\u544A\u304C\u964D\u308A\u3066\u3059\u3050\u51FA\u308B\uFF08\u672C\u5F53\u306E\u6642\u523B\u3068\u5F37\u3055\u3082\uFF09" },
+    cloak: { id: "cloak", name: "\u5D50\u306E\u5916\u5957", cost: 3, desc: "\u6652\u3055\u308C\u305F\u6642\u306E\u524A\u308A \xD70.5\u30FBHP +30" },
+    lens: { id: "lens", name: "\u7D50\u6676\u306E\u52D8", cost: 3, desc: "\u7D50\u66761\u3064\u304B\u30892\u3064\u53D6\u308C\u308B" },
+    kit: { id: "kit", name: "\u88DC\u4FEE\u306E\u624B", cost: 2, desc: "\u76F4\u3059\u91CF \xD72\uFF08+60\uFF09\u30FB\u5EFA\u3066\u308B\u624B\u9593 4\u21922" }
+  };
+  var TUNE_V3 = { ...TUNE };
+  function applyPreset(name) {
+    Object.assign(TUNE, TUNE_V3);
+    if (name === "v1" || name === "v2") {
+      Object.assign(TUNE, { veer1: -1, fc1: -1, bould1: -1, overMax: 1, pickup: 0, window: 300, depart: 150, reopen: 0, s1: 1.8 });
+    }
+    if (name === "v1") {
+      Object.assign(TUNE, { s1: 1, s2: 1.4, s3: 1.8, s4: 2.3, s5: 2.8 });
+      TUNE.veerHide = 0;
+      TUNE.lineRepair = 1;
+      TUNE.depart = 250;
+    }
+  }
+  function repairTargetOf(s, d, frame) {
+    const p = s.player;
+    let best = -1;
+    let bestK = TUNE.overMax;
+    let x = p.x;
+    let y = p.y;
+    for (let k = 0; k < Math.max(1, TUNE.lineRepair); k++) {
+      x += DX[d];
+      y += DY[d];
+      if (x < 0 || y < 0 || x >= s.W || y >= s.H) break;
+      const j = y * s.W + x;
+      if (s.kind[j] !== T.WALL) break;
+      const max = s.mat[j] === MAT.STONE ? TUNE.stoneHp * (frame ? 1.6 : 1) : TUNE.woodHp;
+      const r = s.hp[j] / max;
+      if (r < bestK) {
+        bestK = r;
+        best = j;
+      }
+    }
+    return best;
+  }
+  var isOpen = (k) => k === T.GRASS || k === T.PAD;
+  var isSolid = (k) => k === T.WALL || k === T.BOULDER;
+  var Game = class {
+    constructor(seed) {
+      this.mapRng = mulberry32(1);
+      this.gustRng = mulberry32(2);
+      this.gustNext = 0;
+      this.sealedBefore = -1;
+      this.wasExposed = true;
+      /** v3: 迎えの船の候補（予告で見せる）と本当の1か所（嵐が止むと見せる） */
+      this.pickCands = [];
+      this.pickAt = { x: 0, y: 0 };
+      /** 予告が出るまで state から隠す嵐の中身 */
+      this.hiddenStorm = { start: 0, dir1: 0, dir2: 0, veer: false, veerAt: -1, str: 1, winLo: 0, winHi: 0 };
+      /** 外の空気: 地図の縁から、壁と大岩を通らずにつながるマス */
+      this.outside = null;
+      this.seed = seed;
+      this.s = {
+        version: VERSION,
+        seed,
+        tick: 0,
+        phase: "expedition",
+        exp: 0,
+        et: 0,
+        W: TUNE.W,
+        H: TUNE.H,
+        kind: [],
+        hp: [],
+        mat: [],
+        pad: { x: 0, y: 0 },
+        pod: { landed: false, departAt: 0, x: 0, y: 0, cands: [] },
+        player: { x: 0, y: 0, face: 2, hp: 100, maxHp: 100, wood: 0, stone: 0, crystals: 0, busy: 0, moveCd: 0, workAt: -1, work: 0, exposed: true, room: 0 },
+        storm: { forecastAt: 0, known: false, startMin: -1, startMax: -1, start: -1, end: -1, veer: false, veerAt: -1, dir1: -1, dir2: -1, str: 1, strKnown: false, active: false, cur: -1, omni: false },
+        bank: 0,
+        upgrades: [],
+        offers: [],
+        results: [],
+        events: [],
+        over: false,
+        metrics: { survived: 0, survivedFlags: [], bankTotal: 0, upgrades: 0, wallsBuilt: 0, wallsBroken: 0 }
+      };
+      this.startExpedition();
+    }
+    get over() {
+      return this.s.over;
+    }
+    /** 描画用（コピーしない） */
+    peek() {
+      return this.s;
+    }
+    getState() {
+      return JSON.parse(JSON.stringify(this.s));
+    }
+    has(id) {
+      return this.s.upgrades.includes(id);
+    }
+    /** 壁の最大 HP */
+    wallMax(mat) {
+      return mat === MAT.STONE ? TUNE.stoneHp * (this.has("frame") ? 1.6 : 1) : TUNE.woodHp;
+    }
+    // ─────────────── 降下の始まり（地図と嵐） ───────────────
+    startExpedition() {
+      const s = this.s;
+      const W = TUNE.W;
+      const H = TUNE.H;
+      s.W = W;
+      s.H = H;
+      s.et = 0;
+      s.phase = "expedition";
+      this.mapRng = mulberry32(this.seed * 7919 + s.exp * 104729 + 13 >>> 0);
+      this.gustRng = mulberry32(this.seed * 31337 + s.exp * 7 + 5 >>> 0);
+      const r = this.mapRng;
+      const kind = new Array(W * H).fill(T.GRASS);
+      const hp = new Array(W * H).fill(0);
+      const mat = new Array(W * H).fill(0);
+      const pad = { x: Math.floor(W / 2), y: Math.floor(H / 2) };
+      const nearPad = (x, y, d) => Math.abs(x - pad.x) <= d && Math.abs(y - pad.y) <= d;
+      const put = (x, y, k, h) => {
+        if (x < 0 || y < 0 || x >= W || y >= H) return false;
+        const i = y * W + x;
+        if (kind[i] !== T.GRASS || nearPad(x, y, 1)) return false;
+        kind[i] = k;
+        hp[i] = h;
+        return true;
+      };
+      const nB = s.exp === 0 && TUNE.bould1 >= 0 ? TUNE.bould1 : TUNE.boulders;
+      for (let b = 0; b < nB; b++) {
+        let x = 2 + randInt(r, W - 4);
+        let y = 2 + randInt(r, H - 4);
+        const n = 2 + randInt(r, 4);
+        for (let k = 0; k < n; k++) {
+          put(x, y, T.BOULDER, 0);
+          const d = randInt(r, 4);
+          x = Math.max(1, Math.min(W - 2, x + DX[d]));
+          y = Math.max(1, Math.min(H - 2, y + DY[d]));
+        }
+      }
+      let placed = 0;
+      for (let guard = 0; placed < TUNE.trees && guard < 4e3; guard++) {
+        const cx = randInt(r, W);
+        const cy = randInt(r, H);
+        const n = 3 + randInt(r, 5);
+        for (let k = 0; k < n && placed < TUNE.trees; k++) {
+          if (put(cx + randInt(r, 5) - 2, cy + randInt(r, 5) - 2, T.TREE, TUNE.workTree)) placed++;
+        }
+      }
+      placed = 0;
+      for (let guard = 0; placed < TUNE.rocks && guard < 4e3; guard++) {
+        if (put(randInt(r, W), randInt(r, H), T.ROCK, TUNE.workRock)) placed++;
+      }
+      placed = 0;
+      for (let guard = 0; placed < TUNE.crystals && guard < 4e3; guard++) {
+        const x = randInt(r, W);
+        const y = randInt(r, H);
+        const d = Math.abs(x - pad.x) + Math.abs(y - pad.y);
+        if (d < 7) continue;
+        if (put(x, y, T.CRYSTAL, TUNE.workCrystal)) placed++;
+      }
+      kind[pad.y * W + pad.x] = T.PAD;
+      s.kind = kind;
+      s.hp = hp;
+      s.mat = mat;
+      s.pad = pad;
+      const base = strOf(s.exp) * TUNE.strMul;
+      const str = base * (1 - TUNE.strJit + 2 * TUNE.strJit * r());
+      const start = TUNE.stormAt + randInt(r, TUNE.stormJit + 1);
+      const dir1 = randInt(r, 4);
+      const veer = r() < (s.exp === 0 && TUNE.veer1 >= 0 ? TUNE.veer1 : TUNE.veerP);
+      const dir2 = veer ? (dir1 + (r() < 0.5 ? 1 : 3)) % 4 : dir1;
+      const winLo = start - randInt(r, TUNE.window + 1);
+      const baro = this.has("baro");
+      s.storm = {
+        forecastAt: TUNE.noForecast ? start : baro ? 1 : s.exp === 0 && TUNE.fc1 >= 0 ? TUNE.fc1 : TUNE.forecastAt,
+        known: false,
+        startMin: -1,
+        startMax: -1,
+        start: -1,
+        end: -1,
+        veer: false,
+        veerAt: -1,
+        dir1: -1,
+        dir2: -1,
+        str: base,
+        strKnown: false,
+        active: false,
+        cur: -1,
+        omni: !!TUNE.omni
+      };
+      this.hiddenStorm = { start, dir1, dir2, veer, veerAt: veer ? start + Math.floor(TUNE.stormLen / 2) : -1, str, winLo: baro ? start : winLo, winHi: baro ? start : winLo + TUNE.window };
+      s.pod = { landed: false, departAt: start + TUNE.stormLen + TUNE.depart, x: pad.x, y: pad.y, cands: [] };
+      this.pickAt = { x: pad.x, y: pad.y };
+      this.pickCands = TUNE.pickup ? this.makePickups(seedPickup(this.seed, s.exp)) : [];
+      if (this.pickCands.length) this.pickAt = this.pickCands[seedPickup(this.seed, s.exp + 77)() * this.pickCands.length | 0];
+      const p = s.player;
+      p.x = pad.x;
+      p.y = pad.y + 1;
+      p.face = 2;
+      p.maxHp = 100 + (this.has("cloak") ? 30 : 0);
+      p.hp = p.maxHp;
+      p.wood = this.has("pack") ? 6 : 0;
+      p.stone = this.has("pack") ? 6 : 0;
+      p.crystals = 0;
+      p.busy = 0;
+      p.moveCd = 0;
+      p.workAt = -1;
+      p.work = 0;
+      p.exposed = true;
+      p.room = 0;
+      this.gustNext = 0;
+      this.sealedBefore = -1;
+      this.wasExposed = true;
+      this.cur = {
+        exp: s.exp,
+        survived: false,
+        cause: "ok",
+        crystals: 0,
+        wallsBuilt: 0,
+        wallsBroken: 0,
+        repairs: 0,
+        minHp: p.hp,
+        margin: 0,
+        exposedTicks: 0,
+        t: { gather: 0, crystal: 0, build: 0, walk: 0, idle: 0 },
+        stormBusy: 0,
+        stormRepairs: 0,
+        stormRebuilds: 0,
+        str,
+        veer
+      };
+      this.ev("expstart", pad.x, pad.y, s.exp + 1);
+    }
+    /**
+     * 迎えの候補: 地図の端の違う3辺に1か所ずつ。大岩に囲まれた所は避け、発着場から大岩と壁を通らずに行ける所だけ。
+     * そのマスと内側の隣は草地（発着場の印）にする。地図の乱数とは別の乱数（v2 と同じ地図のまま）
+     */
+    makePickups(r) {
+      const s = this.s;
+      const W = s.W;
+      const H = s.H;
+      const reach = new Uint8Array(W * H);
+      const q = [s.pad.y * W + s.pad.x];
+      reach[q[0]] = 1;
+      for (let h = 0; h < q.length; h++) {
+        const i = q[h];
+        const x = i % W;
+        const y = (i - x) / W;
+        for (let d = 0; d < 4; d++) {
+          const nx = x + DX[d];
+          const ny = y + DY[d];
+          if (!this.inB(nx, ny)) continue;
+          const j = ny * W + nx;
+          if (reach[j] || s.kind[j] === T.BOULDER) continue;
+          reach[j] = 1;
+          q.push(j);
+        }
+      }
+      const sides = [0, 1, 2, 3];
+      const skip = randInt(r, 4);
+      sides.splice(skip, 1);
+      const out = [];
+      for (const side of sides) {
+        for (let guard = 0; guard < 40; guard++) {
+          const along = side === 0 || side === 2 ? 3 + randInt(r, W - 6) : 3 + randInt(r, H - 6);
+          const x = side === 1 ? W - 1 : side === 3 ? 0 : along;
+          const y = side === 0 ? 0 : side === 2 ? H - 1 : along;
+          const i = y * W + x;
+          if (!reach[i]) continue;
+          const ix = x - (side === 1 ? 1 : side === 3 ? -1 : 0);
+          const iy = y - (side === 2 ? 1 : side === 0 ? -1 : 0);
+          s.kind[i] = T.PAD;
+          s.hp[i] = 0;
+          const ii = iy * W + ix;
+          if (s.kind[ii] !== T.BOULDER) {
+            s.kind[ii] = T.GRASS;
+            s.hp[ii] = 0;
+          }
+          out.push({ x, y });
+          break;
+        }
+      }
+      return out;
+    }
+    ev(kind, x, y, v, text) {
+      this.s.events.push({ kind, x, y, v, text });
+    }
+    idx(x, y) {
+      return y * this.s.W + x;
+    }
+    inB(x, y) {
+      return x >= 0 && y >= 0 && x < this.s.W && y < this.s.H;
+    }
+    // ─────────────── 1tick ───────────────
+    step(a) {
+      const s = this.s;
+      if (s.over) return;
+      s.events = [];
+      s.tick++;
+      if (s.phase === "camp") {
+        this.stepCamp(a);
+        return;
+      }
+      s.et++;
+      this.stepStormClock();
+      this.stepPlayer(a);
+      this.stepWeather();
+      this.stepEnd();
+    }
+    stepCamp(a) {
+      const s = this.s;
+      if (a.type === "upgrade" && s.offers.includes(a.id) && !TUNE.noUpgrades) {
+        const def = UPGRADES[a.id];
+        if (s.bank >= def.cost && !s.upgrades.includes(a.id)) {
+          s.bank -= def.cost;
+          s.upgrades.push(a.id);
+          s.metrics.upgrades++;
+          this.ev("upgrade", 0, 0, def.cost, def.name);
+        } else return;
+      } else if (a.type !== "skip") return;
+      s.exp++;
+      this.startExpedition();
+    }
+    stepStormClock() {
+      const s = this.s;
+      const st = s.storm;
+      const h = this.hiddenStorm;
+      if (!st.known && s.et >= st.forecastAt) {
+        st.known = true;
+        st.startMin = h.winLo;
+        st.startMax = h.winHi;
+        st.dir1 = h.dir1;
+        st.dir2 = h.veer && TUNE.veerHide ? -1 : h.dir2;
+        st.veer = h.veer && !st.omni;
+        if (this.has("baro")) {
+          st.str = h.str;
+          st.strKnown = true;
+        }
+        s.pod.cands = this.pickCands.map((c) => ({ ...c }));
+        this.ev("forecast", s.pad.x, s.pad.y, h.dir1);
+      }
+      if (st.start < 0 && (s.et >= h.start - TUNE.warn || st.known && this.has("baro"))) {
+        st.start = h.start;
+        st.end = h.start + TUNE.stormLen;
+        st.veerAt = h.veerAt;
+        if (s.et >= h.start - TUNE.warn) this.ev("warn", s.pad.x, s.pad.y);
+      }
+      if (s.et === h.start) {
+        st.active = true;
+        st.cur = st.omni ? -1 : h.dir1;
+        st.dir1 = h.dir1;
+        st.dir2 = h.veer && TUNE.veerHide ? -1 : h.dir2;
+        st.veer = h.veer && !st.omni;
+        st.str = h.str;
+        st.strKnown = true;
+        this.cur.margin = this.sealedBefore >= 0 ? h.start - this.sealedBefore : -1;
+        this.ev("storm", s.pad.x, s.pad.y, h.dir1);
+      }
+      if (st.active && h.veerAt >= 0 && st.dir2 < 0 && s.et >= h.veerAt - TUNE.veerWarn && !st.omni) {
+        st.dir2 = h.dir2;
+        this.ev("veerwarn", s.pad.x, s.pad.y, h.dir2);
+      }
+      if (st.active && h.veerAt >= 0 && s.et === h.veerAt && !st.omni) {
+        st.dir2 = h.dir2;
+        st.cur = h.dir2;
+        this.ev("veer", s.pad.x, s.pad.y, h.dir2);
+      }
+      if (st.active && s.et >= h.start + TUNE.stormLen) {
+        st.active = false;
+        st.cur = -1;
+        s.pod.landed = true;
+        s.pod.x = this.pickAt.x;
+        s.pod.y = this.pickAt.y;
+        s.pod.cands = this.pickCands.map((c) => ({ ...c }));
+        this.ev("calm", s.pad.x, s.pad.y);
+        this.ev("podland", s.pod.x, s.pod.y);
+      }
+    }
+    stepPlayer(a) {
+      const s = this.s;
+      const p = s.player;
+      const tt = this.cur.t;
+      if (p.moveCd > 0) p.moveCd--;
+      if (p.busy > 0) {
+        p.busy--;
+        tt.build++;
+        if (s.storm.active) this.cur.stormBusy++;
+        return;
+      }
+      const tgt = (dir) => {
+        const x = p.x + DX[dir];
+        const y = p.y + DY[dir];
+        return this.inB(x, y) ? this.idx(x, y) : -1;
+      };
+      switch (a.type) {
+        case "move": {
+          p.face = a.dir;
+          p.workAt = -1;
+          if (p.moveCd > 0) {
+            tt.walk++;
+            return;
+          }
+          const i = tgt(a.dir);
+          if (i >= 0 && isOpen(s.kind[i])) {
+            p.x += DX[a.dir];
+            p.y += DY[a.dir];
+            p.moveCd = 2;
+          }
+          tt.walk++;
+          return;
+        }
+        case "work": {
+          p.face = a.dir;
+          const i = tgt(a.dir);
+          if (i < 0) return;
+          const k = s.kind[i];
+          if (k !== T.TREE && k !== T.ROCK && k !== T.CRYSTAL) {
+            tt.idle++;
+            return;
+          }
+          if (k === T.CRYSTAL) tt.crystal++;
+          else tt.gather++;
+          if (p.workAt !== i) {
+            p.workAt = i;
+            p.work = 0;
+          }
+          p.work += this.has("axe") ? 1.6 : 1;
+          const x = i % s.W;
+          const y = Math.floor(i / s.W);
+          this.ev("work", x, y, k);
+          if (p.work >= s.hp[i]) {
+            s.kind[i] = T.GRASS;
+            s.hp[i] = 0;
+            p.workAt = -1;
+            p.work = 0;
+            if (k === T.TREE) {
+              p.wood += TUNE.yieldTree;
+              this.ev("chop", x, y, TUNE.yieldTree);
+            } else if (k === T.ROCK) {
+              p.stone += TUNE.yieldRock;
+              this.ev("mine", x, y, TUNE.yieldRock);
+            } else {
+              const n = this.has("lens") ? 2 : 1;
+              p.crystals += n;
+              this.ev("crystal", x, y, n);
+            }
+          }
+          return;
+        }
+        case "build": {
+          p.face = a.dir;
+          const i = tgt(a.dir);
+          if (i < 0 || s.kind[i] !== T.GRASS) return;
+          const x = i % s.W;
+          const y = Math.floor(i / s.W);
+          if (a.mat === MAT.WOOD) {
+            if (p.wood < TUNE.wallCost) return;
+            p.wood -= TUNE.wallCost;
+          } else {
+            if (p.stone < TUNE.wallCost) return;
+            p.stone -= TUNE.wallCost;
+          }
+          s.kind[i] = T.WALL;
+          s.mat[i] = a.mat;
+          s.hp[i] = this.wallMax(a.mat);
+          p.busy = this.has("kit") ? 2 : TUNE.buildTicks;
+          p.workAt = -1;
+          tt.build++;
+          if (s.storm.active) {
+            this.cur.stormBusy++;
+            this.cur.stormRebuilds++;
+          }
+          this.cur.wallsBuilt++;
+          s.metrics.wallsBuilt++;
+          this.ev("build", x, y, a.mat);
+          return;
+        }
+        case "repair": {
+          p.face = a.dir;
+          const i = repairTargetOf(s, a.dir, this.has("frame"));
+          if (i < 0 || s.kind[i] !== T.WALL) return;
+          const m = s.mat[i];
+          const max = this.wallMax(m) * TUNE.overMax;
+          if (s.hp[i] >= max) return;
+          if (m === MAT.WOOD) {
+            if (p.wood < 1) return;
+            p.wood--;
+          } else {
+            if (p.stone < 1) return;
+            p.stone--;
+          }
+          const add = TUNE.repairHp * (this.has("kit") ? 2 : 1);
+          s.hp[i] = Math.min(max, s.hp[i] + add);
+          p.busy = TUNE.repairTicks;
+          tt.build++;
+          this.cur.repairs++;
+          if (s.storm.active) {
+            this.cur.stormBusy++;
+            this.cur.stormRepairs++;
+          }
+          this.ev("repair", i % s.W, Math.floor(i / s.W), add);
+          return;
+        }
+        case "dismantle": {
+          p.face = a.dir;
+          const i = tgt(a.dir);
+          if (i < 0 || s.kind[i] !== T.WALL) return;
+          if (s.mat[i] === MAT.WOOD) p.wood++;
+          else p.stone++;
+          s.kind[i] = T.GRASS;
+          s.mat[i] = 0;
+          s.hp[i] = 0;
+          p.busy = TUNE.buildTicks;
+          tt.build++;
+          this.ev("dismantle", i % s.W, Math.floor(i / s.W));
+          return;
+        }
+        default:
+          p.workAt = -1;
+          tt.idle++;
+      }
+    }
+    /** 自分の居るマスから、壁と大岩で囲まれた所の広さ（外とつながれば -1） */
+    roomSize(x, y) {
+      const s = this.s;
+      const W = s.W;
+      const seen = new Uint8Array(W * s.H);
+      const q = [this.idx(x, y)];
+      seen[q[0]] = 1;
+      let n = 0;
+      while (q.length) {
+        const i = q.pop();
+        n++;
+        if (n > TUNE.roomMax) return -1;
+        const cx = i % W;
+        const cy = (i - cx) / W;
+        for (let d = 0; d < 4; d++) {
+          const nx = cx + DX[d];
+          const ny = cy + DY[d];
+          if (!this.inB(nx, ny)) return -1;
+          const j = ny * W + nx;
+          if (seen[j] || isSolid(s.kind[j])) continue;
+          seen[j] = 1;
+          q.push(j);
+        }
+      }
+      return n;
+    }
+    /** 風向き d から見て、壁 i の風上の面がどれだけ晒されているか（0〜1） */
+    exposure(i, d) {
+      const s = this.s;
+      const x = i % s.W + DX[d];
+      const y = Math.floor(i / s.W) + DY[d];
+      if (!this.inB(x, y)) return 1;
+      const j = y * s.W + x;
+      const k = s.kind[j];
+      if (isSolid(k)) return 0;
+      if (this.outside && !this.outside[j]) return 0;
+      if (k === T.TREE) return TUNE.treeShield;
+      return 1;
+    }
+    stepWeather() {
+      const s = this.s;
+      const p = s.player;
+      const st = s.storm;
+      const room = this.roomSize(p.x, p.y);
+      p.room = room > 0 ? room : 0;
+      p.exposed = room <= 0;
+      if (!p.exposed && this.wasExposed && !st.active && s.et < this.hiddenStorm.start) {
+        this.sealedBefore = s.et;
+        this.ev("sealed", p.x, p.y, room);
+      }
+      if (p.exposed && !this.wasExposed && st.active) this.ev("breach", p.x, p.y);
+      if (p.exposed && this.sealedBefore >= 0 && s.et < this.hiddenStorm.start) this.sealedBefore = -1;
+      this.wasExposed = p.exposed;
+      if (!st.active) return;
+      this.outside = this.outsideAir();
+      const dirs = st.omni ? [0, 1, 2, 3].map((d) => ({ d, k: TUNE.omniK })) : [{ d: st.cur, k: 1 }];
+      const dmg = TUNE.wind * this.hiddenStorm.str;
+      const exposedWalls = [];
+      for (let i = 0; i < s.kind.length; i++) {
+        if (s.kind[i] !== T.WALL) continue;
+        let e = 0;
+        for (const w of dirs) e += this.exposure(i, w.d) * w.k;
+        if (e <= 0) continue;
+        exposedWalls.push(i);
+        s.hp[i] -= dmg * e;
+        if (s.hp[i] <= 0) this.breakWall(i);
+      }
+      if (s.et >= this.gustNext) {
+        this.gustNext = s.et + TUNE.gustMin + randInt(this.gustRng, TUNE.gustJit + 1);
+        const live = exposedWalls.filter((i) => s.kind[i] === T.WALL);
+        if (live.length) {
+          const i = live[randInt(this.gustRng, live.length)];
+          const g = TUNE.gust * this.hiddenStorm.str;
+          s.hp[i] -= g;
+          this.ev("gust", i % s.W, Math.floor(i / s.W), g);
+          if (s.hp[i] <= 0) this.breakWall(i);
+        } else this.ev("gust", p.x, p.y, 0);
+      }
+      const room2 = this.roomSize(p.x, p.y);
+      p.exposed = room2 <= 0;
+      p.room = room2 > 0 ? room2 : 0;
+      if (p.exposed) {
+        const d = TUNE.expose * this.hiddenStorm.str * (this.has("cloak") ? 0.5 : 1);
+        p.hp -= d;
+        this.cur.exposedTicks++;
+        if (s.et % 5 === 0) this.ev("hurt", p.x, p.y, d * 5);
+      }
+      this.cur.minHp = Math.min(this.cur.minHp, p.hp);
+    }
+    outsideAir() {
+      const s = this.s;
+      const W = s.W;
+      const H = s.H;
+      const o = new Uint8Array(W * H);
+      const q = [];
+      for (let x = 0; x < W; x++)
+        for (const y of [0, H - 1]) {
+          const i = y * W + x;
+          if (!o[i] && !isSolid(s.kind[i])) {
+            o[i] = 1;
+            q.push(i);
+          }
+        }
+      for (let y = 0; y < H; y++)
+        for (const x of [0, W - 1]) {
+          const i = y * W + x;
+          if (!o[i] && !isSolid(s.kind[i])) {
+            o[i] = 1;
+            q.push(i);
+          }
+        }
+      for (let h = 0; h < q.length; h++) {
+        const i = q[h];
+        const x = i % W;
+        const y = (i - x) / W;
+        for (let d = 0; d < 4; d++) {
+          const nx = x + DX[d];
+          const ny = y + DY[d];
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const j = ny * W + nx;
+          if (o[j] || isSolid(s.kind[j])) continue;
+          o[j] = 1;
+          q.push(j);
+        }
+      }
+      return o;
+    }
+    breakWall(i) {
+      const s = this.s;
+      s.kind[i] = T.GRASS;
+      s.mat[i] = 0;
+      s.hp[i] = 0;
+      this.cur.wallsBroken++;
+      s.metrics.wallsBroken++;
+      this.ev("break", i % s.W, Math.floor(i / s.W));
+    }
+    stepEnd() {
+      const s = this.s;
+      const p = s.player;
+      if (p.hp <= 0) {
+        p.hp = 0;
+        this.finish(false, "hp");
+        return;
+      }
+      if (s.pod.landed && p.x === s.pod.x && p.y === s.pod.y) {
+        this.finish(true, "ok");
+        return;
+      }
+      if (s.et >= s.pod.departAt) this.finish(false, "strand");
+    }
+    finish(ok, cause) {
+      const s = this.s;
+      const p = s.player;
+      const r = this.cur;
+      r.survived = ok;
+      r.cause = cause;
+      r.crystals = ok ? p.crystals + TUNE.baseReward : 0;
+      s.results.push(r);
+      s.metrics.survivedFlags.push(ok);
+      if (ok) {
+        s.metrics.survived++;
+        s.bank += r.crystals;
+        s.metrics.bankTotal += r.crystals;
+        this.ev("board", p.x, p.y, r.crystals);
+      } else this.ev(cause === "hp" ? "die" : "strand", p.x, p.y);
+      s.storm.active = false;
+      if (s.exp + 1 >= TUNE.exps) {
+        s.phase = "over";
+        s.over = true;
+        this.ev("over", 0, 0, s.metrics.survived);
+        return;
+      }
+      s.phase = "camp";
+      const rr = mulberry32(this.seed * 977 + s.exp * 61 + 3 >>> 0);
+      const pool = UPGRADE_IDS.filter((u) => !s.upgrades.includes(u));
+      const offers = [];
+      while (offers.length < 3 && pool.length) offers.push(pool.splice(randInt(rr, pool.length), 1)[0]);
+      s.offers = offers;
+    }
+  };
+
+  // headless/simulate.ts
+  var PERSONAS = [
+    { name: "p01", hedge: 0, veerRes: 4, plan: "\u7D50\u6676\u3092\u5148\u306B\u6B32\u5F35\u308A\u3001\u4E88\u544A\u306E\u5411\u304D\u3060\u3051\u5927\u5CA9\u3068\u77F3\u3067\u56FA\u3081\u3066\u30AE\u30EA\u30AE\u30EA\u306B\u9589\u3058\u308B", read: "dir", safety: 1.05, pess: 0.2, late: 0.5, greed: "first", margin: 30, reserve: 1, useBoulders: true, upgrades: ["lens", "axe", "baro", "frame", "kit", "cloak", "pack"] },
+    { name: "p02", hedge: 0.6, veerRes: 6, plan: "\u5148\u306B\u539A\u3044\u5C0F\u5C4B\u3092\u5EFA\u3066\u3001\u4F59\u88D5\u3092\u6301\u3063\u3066\u9589\u3058\u308B\u3002\u7D50\u6676\u306F\u5C0F\u5C4B\u306E\u8FD1\u304F\u3060\u3051", read: "dir", safety: 1.3, pess: 1, late: 0, greed: "after", margin: 200, reserve: 6, useBoulders: true, upgrades: ["frame", "cloak", "kit", "pack", "baro", "axe", "lens"] },
+    { name: "hint", hedge: 0.35, veerRes: 6, plan: "\u304A\u3059\u3059\u3081: \u4E88\u544A\u306E\u5411\u304D\u3092\u8AAD\u307F\u3001\u5927\u5CA9\u3092\u80CC\u306B\u5EFA\u3066\u3066\u304B\u3089\u7D50\u6676\u3078", read: "dir", safety: 1.15, pess: 0.6, late: 0.2, greed: "after", margin: 80, reserve: 3, useBoulders: true, upgrades: ["frame", "axe", "baro", "lens", "cloak", "kit", "pack"] },
+    { name: "noread", hedge: 0.35, veerRes: 6, plan: "hint \u3068\u540C\u3058\u3060\u304C\u4E88\u544A\u306E\u5411\u304D\u3092\u8AAD\u307E\u306A\u3044\uFF084\u65B9\u3092\u540C\u3058\u3060\u3051\u56FA\u3081\u308B\uFF1D\u8AAD\u307F\u306E\u5BFE\u7167\uFF09", read: "none", safety: 1.15, pess: 0.6, late: 0.2, greed: "after", margin: 80, reserve: 3, useBoulders: true, upgrades: ["frame", "axe", "baro", "lens", "cloak", "kit", "pack"] },
+    { name: "noboulder", hedge: 0.35, veerRes: 6, plan: "hint \u3068\u540C\u3058\u3060\u304C\u5927\u5CA9\u3092\u4F7F\u308F\u305A\u767A\u7740\u5834\u306E\u8FD1\u304F\u306B\u5EFA\u3066\u308B\uFF08\u98A8\u3088\u3051\u306E\u5BFE\u7167\uFF09", read: "dir", safety: 1.15, pess: 0.6, late: 0.2, greed: "after", margin: 80, reserve: 3, useBoulders: false, upgrades: ["frame", "axe", "baro", "lens", "cloak", "kit", "pack"] },
+    { name: "noup", hedge: 0.35, veerRes: 6, plan: "hint \u3068\u540C\u3058\u3060\u304C\u5F37\u5316\u3092\u8CB7\u308F\u306A\u3044\uFF08\u6301\u3061\u5E30\u308A\u306E\u5BFE\u7167\uFF09", read: "dir", safety: 1.15, pess: 0.6, late: 0.2, greed: "after", margin: 80, reserve: 3, useBoulders: true, upgrades: [] },
+    { name: "random", hedge: 0.35, veerRes: 6, plan: "\u3067\u305F\u3089\u3081\u306A\u5411\u304D\u3092\u5F53\u3066\u306B\u3057\u3066\u56FA\u3081\u308B\u30FB\u5F37\u5316\u3082\u3067\u305F\u3089\u3081", read: "guess", safety: 1.15, pess: 0.6, late: 0.2, greed: "after", margin: 80, reserve: 2, useBoulders: true, upgrades: ["axe", "frame", "pack", "baro", "cloak", "lens", "kit"] },
+    { name: "still", plan: "hint \u3068\u540C\u3058\u3060\u304C\u5D50\u306E\u4E2D\u3067\u624B\u3092\u52D5\u304B\u3055\u306A\u3044\uFF08\u76F4\u3059\u30FB\u5EFA\u3066\u76F4\u3059\u306E\u5024\u6253\u3061\u306E\u5BFE\u7167\uFF09", read: "dir", safety: 1.15, pess: 0.6, late: 0.2, greed: "after", margin: 80, reserve: 3, useBoulders: true, hedge: 0.35, veerRes: 6, still: true, upgrades: ["frame", "axe", "baro", "lens", "cloak", "kit", "pack"] },
+    { name: "hedge", plan: "hint \u3068\u540C\u3058\u3060\u304C\u56DE\u308B\u5148\u306E\u5019\u88DC\u3092\u4E21\u65B9\u3068\u3082\u524D\u3082\u3063\u3066\u56FA\u3081\u308B\uFF08\u5D50\u306E\u4E2D\u3067\u76F4\u3055\u305A\u306B\u6E08\u307E\u305B\u308B\u8AAC\uFF09", read: "dir", safety: 1.15, pess: 0.6, late: 0.2, greed: "after", margin: 80, reserve: 3, useBoulders: true, hedge: 1, veerRes: 0, upgrades: ["frame", "axe", "baro", "lens", "cloak", "kit", "pack"] },
+    { name: "nohut", plan: "\u5EFA\u3066\u306A\u3044\uFF08\u7D50\u6676\u3060\u3051\u62FE\u3063\u3066\u5D50\u306E\u4E2D\u3067\u5F85\u3064\uFF1D\u5EFA\u7BC9\u306E\u5024\u6253\u3061\u306E\u5BFE\u7167\uFF09", read: "dir", safety: 1, pess: 0, late: 0.5, greed: "first", margin: 0, reserve: 0, useBoulders: false, nohut: true, upgrades: ["lens", "axe", "cloak"] }
+  ];
+  var walkable = (k) => k === T.GRASS || k === T.PAD;
+  var clearable = (k) => k === T.TREE || k === T.ROCK || k === T.CRYSTAL;
+  var Bot = class {
+    constructor(cfg) {
+      this.cfg = cfg;
+      this.plan = null;
+      this.expSeen = -1;
+      this.planned = false;
+      this.rng = mulberry32(1);
+      this.guessDir = 0;
+      this.reopens = 0;
+    }
+    // ─────────────── 道（幅優先） ───────────────
+    /** 自分から歩いて行ける所の距離と1歩目 */
+    bfs(s, throughWalls = false) {
+      const W = s.W;
+      const N = W * s.H;
+      const dist = new Int32Array(N).fill(-1);
+      const first = new Int8Array(N).fill(-1);
+      const st = s.player.y * W + s.player.x;
+      dist[st] = 0;
+      const q = [st];
+      for (let h = 0; h < q.length; h++) {
+        const i = q[h];
+        const x = i % W;
+        const y = (i - x) / W;
+        for (let d = 0; d < 4; d++) {
+          const nx = x + DX[d];
+          const ny = y + DY[d];
+          if (nx < 0 || ny < 0 || nx >= W || ny >= s.H) continue;
+          const j = ny * W + nx;
+          if (dist[j] >= 0) continue;
+          const k = s.kind[j];
+          if (!(walkable(k) || throughWalls && (k === T.WALL || clearable(k)))) continue;
+          dist[j] = dist[i] + 1;
+          first[j] = i === st ? d : first[i];
+          q.push(j);
+        }
+      }
+      return { dist, first };
+    }
+    /** 対象マス tgt の隣に立って向く手。着いていれば作業の向き、着いていなければ1歩、行けなければ null */
+    approach(s, b, tgt, avoid) {
+      const W = s.W;
+      const tx = tgt % W;
+      const ty = (tgt - tx) / W;
+      let best = -1;
+      let bestD = 1e9;
+      let bestDir = 0;
+      for (let d = 0; d < 4; d++) {
+        const nx = tx - DX[d];
+        const ny = ty - DY[d];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= s.H) continue;
+        const j = ny * W + nx;
+        if (b.dist[j] < 0) continue;
+        if (avoid && avoid.has(j) && !(nx === s.player.x && ny === s.player.y)) continue;
+        if (b.dist[j] < bestD) {
+          bestD = b.dist[j];
+          best = j;
+          bestDir = d;
+        }
+      }
+      if (best < 0) return null;
+      if (bestD === 0) return { at: true, dir: bestDir, d: 0 };
+      return { at: false, dir: b.first[best], d: bestD };
+    }
+    // ─────────────── 小屋の計画 ───────────────
+    winds(s) {
+      const st = s.storm;
+      const L = TUNE.stormLen;
+      if (this.cfg.read === "none" || this.cfg.read === "dir" && !st.known) return [0, 1, 2, 3].map((d) => ({ d, t: L * TUNE.noreadK }));
+      if (this.cfg.read === "guess") return [{ d: this.guessDir, t: L }];
+      if (st.omni) return [0, 1, 2, 3].map((d) => ({ d, t: L * TUNE.omniK }));
+      if (st.veer && st.dir2 < 0) {
+        const h = this.cfg.hedge ?? 0;
+        const d1 = st.dir1;
+        const out = [{ d: d1, t: L * 0.5 }];
+        if (h > 0) out.push({ d: (d1 + 1) % 4, t: L * 0.5 * h }, { d: (d1 + 3) % 4, t: L * 0.5 * h });
+        return out;
+      }
+      if (st.veer) return [{ d: st.dir1, t: L * 0.5 }, { d: st.dir2, t: L * 0.5 }];
+      return [{ d: st.dir1, t: L }];
+    }
+    makePlan(s, P, stoneHp, stoneBudget) {
+      const W = s.W;
+      const H = s.H;
+      const px = P % W;
+      const py = (P - px) / W;
+      if (s.kind[P] !== T.GRASS) return null;
+      const place = /* @__PURE__ */ new Map();
+      const inner = [];
+      const at = (x, y) => x < 0 || y < 0 || x >= W || y >= H ? -1 : y * W + x;
+      for (let d = 0; d < 4; d++) {
+        const q = at(px + DX[d], py + DY[d]);
+        if (q < 0) return null;
+        const k = s.kind[q];
+        if (k === T.BOULDER || k === T.WALL) continue;
+        if (k === T.PAD) return null;
+        inner.push(q);
+        place.set(q, 1);
+      }
+      const hpOf = (m) => m === 2 ? stoneHp : TUNE.woodHp;
+      const str = s.storm.strKnown ? s.storm.str : s.storm.str * (1 + TUNE.strJit * this.cfg.pess);
+      let stone = 0;
+      let penalty = 0;
+      for (const w of this.winds(s)) {
+        const need = (TUNE.wind * str * w.t + w.t / 40 * TUNE.gust * str * 0.5) * this.cfg.safety;
+        for (const q of inner) {
+          const qx = q % W;
+          const qy = (q - qx) / W;
+          if (qx + DX[w.d] === px && qy + DY[w.d] === py) continue;
+          let sum = hpOf(place.get(q) ?? 1);
+          let cx = qx;
+          let cy = qy;
+          let depth = 0;
+          while (sum < need && depth < 5) {
+            cx += DX[w.d];
+            cy += DY[w.d];
+            const j = at(cx, cy);
+            if (j < 0) {
+              penalty += 400;
+              break;
+            }
+            const k = s.kind[j];
+            if (k === T.BOULDER || k === T.WALL && s.mat[j] === 2) {
+              sum = Infinity;
+              break;
+            }
+            if (k === T.PAD) {
+              penalty += 400;
+              break;
+            }
+            if (place.has(j)) {
+              sum += hpOf(place.get(j));
+            } else {
+              const useStone = stone + 2 <= stoneBudget;
+              place.set(j, useStone ? 2 : 1);
+              if (useStone) stone += 2;
+              sum += hpOf(useStone ? 2 : 1);
+            }
+            depth++;
+          }
+          if (sum < need) {
+            if (place.get(q) === 1 && stone + 2 <= stoneBudget) {
+              place.set(q, 2);
+              stone += 2;
+              sum += stoneHp - TUNE.woodHp;
+            }
+            if (sum < need) penalty += (need - sum) * 0.5;
+          }
+        }
+      }
+      let wood = 0;
+      stone = 0;
+      let clears = 0;
+      for (const [j, m] of place) {
+        if (m === 1) wood += TUNE.wallCost;
+        else stone += TUNE.wallCost;
+        if (clearable(s.kind[j])) clears++;
+      }
+      return { P, place, inner, wood, stone, cost: wood * 5 + stone * 11 + clears * 8 + penalty };
+    }
+    choosePlan(s) {
+      const W = s.W;
+      const b = this.bfs(s);
+      const p = s.player;
+      const stoneHp = TUNE.stoneHp * (s.upgrades.includes("frame") ? 1.6 : 1);
+      let rocks = 0;
+      for (let i = 0; i < s.kind.length; i++) if (s.kind[i] === T.ROCK) rocks++;
+      const budget = p.stone + Math.min(rocks, 10) * TUNE.yieldRock;
+      let best = null;
+      let bestScore = Infinity;
+      const padI = s.pad.y * W + s.pad.x;
+      for (let P = 0; P < s.kind.length; P++) {
+        if (s.kind[P] !== T.GRASS || b.dist[P] < 0) continue;
+        const x = P % W;
+        const y = (P - x) / W;
+        const dPad = Math.abs(x - s.pad.x) + Math.abs(y - s.pad.y);
+        if (dPad < 2) continue;
+        if (!this.cfg.useBoulders) {
+          if (dPad > 3) continue;
+          let nearB = false;
+          for (let d = 0; d < 4; d++) {
+            for (let k = 1; k <= 3; k++) {
+              const nx = x + DX[d] * k;
+              const ny = y + DY[d] * k;
+              if (nx >= 0 && ny >= 0 && nx < W && ny < s.H && s.kind[ny * W + nx] === T.BOULDER) nearB = true;
+            }
+          }
+          if (nearB) continue;
+        }
+        const pl = this.makePlan(s, P, stoneHp, budget);
+        if (!pl || pl.place.has(padI)) continue;
+        const cands = s.pod.cands;
+        const dPick = cands.length ? cands.reduce((a, c) => a + Math.abs(x - c.x) + Math.abs(y - c.y), 0) / cands.length : dPad;
+        if (cands.length && pl.place.size && [...pl.place.keys()].some((j) => cands.some((c) => c.y * W + c.x === j))) continue;
+        const score = pl.cost + b.dist[P] * 1.5 + dPick * (cands.length ? this.cfg.pickK ?? 1 : 1);
+        if (score < bestScore) {
+          bestScore = score;
+          best = pl;
+        }
+      }
+      this.plan = best;
+    }
+    // ─────────────── 決める ───────────────
+    decide(s) {
+      if (s.phase === "camp") return this.camp(s);
+      if (s.phase !== "expedition") return { type: "wait" };
+      if (s.exp !== this.expSeen) {
+        this.expSeen = s.exp;
+        this.plan = null;
+        this.planned = false;
+        this.rng = mulberry32(s.seed * 131 + s.exp * 17 + 1 >>> 0);
+        this.guessDir = Math.floor(this.rng() * 4);
+      }
+      const p = s.player;
+      if (p.busy > 0) return { type: "wait" };
+      const st = s.storm;
+      const cfg = this.cfg;
+      if (s.pod.landed) return this.goPad(s);
+      if (st.active) return this.inStorm(s);
+      const planTime = st.known || (TUNE.noForecast ? s.et >= TUNE.forecastAt : false);
+      if (!cfg.nohut && planTime && !this.planned) {
+        this.planned = true;
+        this.choosePlan(s);
+      }
+      const start = st.start >= 0 ? st.start : st.known ? st.startMin + (st.startMax - st.startMin) * this.cfg.late : TUNE.stormAt;
+      const b = this.bfs(s);
+      const speed = s.upgrades.includes("axe") ? 1.6 : 1;
+      if (cfg.nohut) {
+        const c = this.nearestRes(s, b, [T.CRYSTAL], (t) => s.et + t < start + TUNE.stormLen);
+        return c ?? { type: "wait" };
+      }
+      if (!this.plan) {
+        if (cfg.greed === "first") {
+          const c2 = this.nearestRes(s, b, [T.CRYSTAL], () => true);
+          if (c2) return c2;
+        }
+        if (p.stone < 6) {
+          const r = this.nearestRes(s, b, [T.ROCK], () => true);
+          if (r) return r;
+        }
+        if (p.wood < 8) {
+          const r = this.nearestRes(s, b, [T.TREE], () => true);
+          if (r) return r;
+        }
+        const c = this.nearestRes(s, b, [T.CRYSTAL], (t) => t < 120);
+        return c ?? { type: "wait" };
+      }
+      const pl = this.plan;
+      const todo = [...pl.place.keys()].filter((j) => s.kind[j] !== T.WALL);
+      const buildLeft = todo.length * (TUNE.buildTicks + 6) + todo.filter((j) => clearable(s.kind[j])).length * 14;
+      const distP = b.dist[pl.P] >= 0 ? b.dist[pl.P] : 10;
+      const needW = [...pl.place].filter(([j, m]) => m === 1 && s.kind[j] !== T.WALL).length * TUNE.wallCost;
+      const needS = [...pl.place].filter(([j, m]) => m === 2 && s.kind[j] !== T.WALL).length * TUNE.wallCost;
+      const res = cfg.reserve + (cfg.read === "dir" && st.known && st.veer && st.dir2 < 0 ? cfg.veerRes ?? 0 : 0);
+      const reserveW = Math.ceil(res / 2);
+      const reserveS = res - reserveW;
+      const lackS = Math.max(0, needS + reserveS - p.stone);
+      const lackW = Math.max(0, needW + reserveW - p.wood + Math.max(0, lackS - this.rocksLeft(s) * TUNE.yieldRock));
+      const lackS0 = Math.max(0, needS - p.stone);
+      const lackW0 = Math.max(0, needW - p.wood + Math.max(0, lackS0 - this.rocksLeft(s) * TUNE.yieldRock));
+      const gatherLeft = lackS0 / TUNE.yieldRock * (TUNE.workRock / speed + 12) + lackW0 / TUNE.yieldTree * (TUNE.workTree / speed + 8);
+      const resLeft = (lackS - lackS0) / TUNE.yieldRock * (TUNE.workRock / speed + 12) + (lackW - lackW0) / TUNE.yieldTree * (TUNE.workTree / speed + 8);
+      const slack = start - s.et - buildLeft - gatherLeft - distP * 2 - cfg.margin;
+      void resLeft;
+      const urgent = slack <= 0;
+      const crystalOk = (t) => t + TUNE.workCrystal / speed * (s.upgrades.includes("lens") ? 0.8 : 1) + 30 < slack;
+      if (!urgent && cfg.greed === "first") {
+        const c = this.nearestRes(s, b, [T.CRYSTAL], crystalOk);
+        if (c) return c;
+      }
+      if (!urgent || p.stone + p.wood < 8) {
+        if (lackS > 0 && this.rocksLeft(s) > 0) {
+          const r = this.nearestRes(s, b, [T.ROCK], () => true);
+          if (r) return r;
+        }
+        if (lackW > 0) {
+          const r = this.nearestRes(s, b, [T.TREE], () => true);
+          if (r) return r;
+        }
+      }
+      const P = pl.P;
+      const innerSet = new Set(pl.inner);
+      const outer = todo.filter((j) => !innerSet.has(j));
+      const distFromP = (j) => Math.abs(j % s.W - P % s.W) + Math.abs(Math.floor(j / s.W) - Math.floor(P / s.W));
+      outer.sort((a, c) => distFromP(c) - distFromP(a));
+      const avoid = new Set(pl.place.keys());
+      avoid.add(P);
+      if (!urgent || slack > -40) {
+        for (const j of outer) {
+          const ap = this.approach(s, b, j, avoid) ?? this.approach(s, b, j);
+          if (!ap) continue;
+          const want = pl.place.get(j);
+          const mat = this.pickMat(s, want);
+          if (!mat && !clearable(s.kind[j])) continue;
+          if (!ap.at) return { type: "move", dir: ap.dir };
+          if (clearable(s.kind[j])) return { type: "work", dir: ap.dir };
+          return { type: "build", dir: ap.dir, mat };
+        }
+      }
+      if (!urgent && cfg.greed === "after") {
+        const c = this.nearestRes(s, b, [T.CRYSTAL], crystalOk);
+        if (c) return c;
+      }
+      for (const j of pl.inner) {
+        if (clearable(s.kind[j])) {
+          const ap = this.approach(s, b, j);
+          if (ap) return ap.at ? { type: "work", dir: ap.dir } : { type: "move", dir: ap.dir };
+        }
+      }
+      if (p.y * s.W + p.x !== P) {
+        if (b.dist[P] < 0) {
+          return this.digTo(s, P);
+        }
+        const ap = this.stepTo(s, b, P);
+        return ap;
+      }
+      for (let d = 0; d < 4; d++) {
+        const j = (p.y + DY[d]) * s.W + p.x + DX[d];
+        if (s.kind[j] === T.GRASS && innerSet.has(j)) {
+          const mat = this.pickMat(s, pl.place.get(j) ?? 1);
+          if (mat) return { type: "build", dir: d, mat };
+        }
+      }
+      if (cfg.reopen !== false && TUNE.reopen) {
+        const open = this.reopen(s, slack, speed);
+        if (open) return open;
+      }
+      if (TUNE.overMax > 1 && !cfg.noPre) {
+        const pre = this.reinforce(s, res);
+        if (pre) return pre;
+      }
+      return { type: "wait" };
+    }
+    /**
+     * 扉を開けて結晶へ: 壁を通れるとした道で一番近い結晶まで、往復＋掘る＋閉じ直すが余裕（slack）に収まるなら、
+     * その道の1歩目の内の壁を壊す（材料が1つ戻る）。後は普段の流れ（結晶→部屋へ→内の壁を建てる）が続く
+     */
+    reopen(s, slack, speed) {
+      const st = s.storm;
+      if (st.active || slack <= 0) return null;
+      const b = this.bfs(s, true);
+      let best = -1;
+      let bestD = 1e9;
+      for (let i = 0; i < s.kind.length; i++) {
+        if (s.kind[i] !== T.CRYSTAL || b.dist[i] < 0) continue;
+        if (b.dist[i] < bestD) {
+          bestD = b.dist[i];
+          best = i;
+        }
+      }
+      if (best < 0) return null;
+      const t = bestD * 2 * 2 + TUNE.workCrystal / speed + TUNE.buildTicks * 2 + 20 + TUNE.reopenPad;
+      if (t > slack) return null;
+      const d = b.first[best];
+      const j = (s.player.y + DY[d]) * s.W + s.player.x + DX[d];
+      if (s.kind[j] !== T.WALL) return null;
+      this.reopens++;
+      return { type: "dismantle", dir: d };
+    }
+    /** 閉じた部屋の中から、これから風を受ける内の壁を補強する手（余り keep を残す） */
+    reinforce(s, keep) {
+      const p = s.player;
+      const st = s.storm;
+      const threat = [];
+      if (this.cfg.read === "dir" && st.known && !st.omni) {
+        threat.push(st.dir1);
+        if (st.veer && st.dir2 >= 0) threat.push(st.dir2);
+      } else if (this.cfg.read === "guess") threat.push(this.guessDir);
+      else threat.push(0, 1, 2, 3);
+      const frame = s.upgrades.includes("frame");
+      const add = TUNE.repairHp * (s.upgrades.includes("kit") ? 2 : 1);
+      const out = outsideAirOf(s);
+      let best = -1;
+      let bestK = 1e9;
+      for (let d = 0; d < 4; d++) {
+        const j = repairTargetOf(s, d, frame);
+        if (j < 0) continue;
+        const max = (s.mat[j] === MAT.STONE ? TUNE.stoneHp * (frame ? 1.6 : 1) : TUNE.woodHp) * TUNE.overMax;
+        if (s.hp[j] > max - add * 0.7) continue;
+        const have = s.mat[j] === MAT.STONE ? p.stone : p.wood;
+        if (p.stone + p.wood - 1 < keep || have <= 0) continue;
+        let hit = false;
+        for (const w of threat) {
+          let x = p.x;
+          let y = p.y;
+          for (let k = 0; k < 6; k++) {
+            x += DX[d];
+            y += DY[d];
+            if (x < 0 || y < 0 || x >= s.W || y >= s.H) break;
+            const i = y * s.W + x;
+            if (s.kind[i] !== T.WALL) break;
+            const ox = x + DX[w];
+            const oy = y + DY[w];
+            if (ox < 0 || oy < 0 || ox >= s.W || oy >= s.H || s.kind[oy * s.W + ox] !== T.WALL && s.kind[oy * s.W + ox] !== T.BOULDER && out[oy * s.W + ox]) hit = true;
+          }
+        }
+        if (!hit) continue;
+        const r = s.hp[j] / max;
+        if (r < bestK) {
+          bestK = r;
+          best = d;
+        }
+      }
+      return best >= 0 ? { type: "repair", dir: best } : null;
+    }
+    rocksLeft(s) {
+      let n = 0;
+      for (const k of s.kind) if (k === T.ROCK) n++;
+      return n;
+    }
+    pickMat(s, want) {
+      const p = s.player;
+      if (want === 2 && p.stone >= TUNE.wallCost) return 2;
+      if (want === 1 && p.wood >= TUNE.wallCost) return 1;
+      if (p.stone >= TUNE.wallCost) return 2;
+      if (p.wood >= TUNE.wallCost) return 1;
+      return null;
+    }
+    stepTo(_s, b, tgt) {
+      if (b.dist[tgt] <= 0) return { type: "wait" };
+      return { type: "move", dir: b.first[tgt] };
+    }
+    /** 壁を壊しながら tgt へ */
+    digTo(s, tgt) {
+      const b = this.bfs(s, true);
+      if (b.dist[tgt] < 0) return { type: "wait" };
+      const d = b.first[tgt];
+      const j = (s.player.y + DY[d]) * s.W + s.player.x + DX[d];
+      if (s.kind[j] === T.WALL) return { type: "dismantle", dir: d };
+      if (clearable(s.kind[j])) return { type: "work", dir: d };
+      return { type: "move", dir: d };
+    }
+    /** 一番近い資源へ（ok(往復の見積もり tick) が真の物だけ） */
+    nearestRes(s, b, kinds, ok) {
+      const W = s.W;
+      let best = -1;
+      let bestD = 1e9;
+      let bestAp = null;
+      const avoid = this.plan ? /* @__PURE__ */ new Set([...this.plan.place.keys(), this.plan.P]) : void 0;
+      for (let i = 0; i < s.kind.length; i++) {
+        if (!kinds.includes(s.kind[i])) continue;
+        if (avoid && this.plan && this.plan.place.has(i) && s.kind[i] !== T.CRYSTAL) {
+        }
+        const ap = this.approach(s, b, i);
+        if (!ap) continue;
+        let back = 0;
+        if (this.plan) {
+          const P = this.plan.P;
+          back = Math.abs(i % W - P % W) + Math.abs(Math.floor(i / W) - Math.floor(P / W));
+        }
+        const t = ap.d * 2 + back * 2.4;
+        if (!ok(t)) continue;
+        if (ap.d < bestD) {
+          bestD = ap.d;
+          best = i;
+          bestAp = ap;
+        }
+      }
+      if (best < 0 || !bestAp) return null;
+      return bestAp.at ? { type: "work", dir: bestAp.dir } : { type: "move", dir: bestAp.dir };
+    }
+    inStorm(s) {
+      const p = s.player;
+      const pl = this.plan;
+      if (!pl) return { type: "wait" };
+      const here = p.y * s.W + p.x;
+      if (here !== pl.P) {
+        const b = this.bfs(s);
+        if (b.dist[pl.P] > 0) return this.stepTo(s, b, pl.P);
+        if (b.dist[pl.P] < 0) return this.digTo(s, pl.P);
+      }
+      if (this.cfg.still) return { type: "wait" };
+      const st = s.storm;
+      const threat = /* @__PURE__ */ new Set();
+      if (st.cur >= 0) threat.add(st.cur);
+      if (st.veer && st.dir2 >= 0) threat.add(st.dir2);
+      const out = outsideAirOf(s);
+      const frame = s.upgrades.includes("frame");
+      const kitAdd = TUNE.repairHp * (s.upgrades.includes("kit") ? 2 : 1);
+      const isOut = (x, y) => x < 0 || y < 0 || x >= s.W || y >= s.H || s.kind[y * s.W + x] !== T.WALL && s.kind[y * s.W + x] !== T.BOULDER && out[y * s.W + x] === 1;
+      let hot = -1;
+      let hotK = 2;
+      for (let d = 0; d < 4; d++) {
+        const j = repairTargetOf(s, d, frame);
+        if (j < 0) continue;
+        const jx = j % s.W;
+        const jy = (j - jx) / s.W;
+        const max = s.mat[j] === MAT.STONE ? TUNE.stoneHp * (frame ? 1.6 : 1) : TUNE.woodHp;
+        const have = s.mat[j] === MAT.STONE ? p.stone : p.wood;
+        if (have <= 0 || s.hp[j] > max * TUNE.overMax - kitAdd * 0.7) continue;
+        let exposed = false;
+        for (const w of threat) {
+          let x = p.x;
+          let y = p.y;
+          for (let k = 0; k < Math.max(1, TUNE.lineRepair); k++) {
+            x += DX[d];
+            y += DY[d];
+            if (x < 0 || y < 0 || x >= s.W || y >= s.H || s.kind[y * s.W + x] !== T.WALL) break;
+            if (isOut(x + DX[w], y + DY[w])) exposed = true;
+          }
+        }
+        void jy;
+        if (!exposed) continue;
+        const r = s.hp[j] / max;
+        if (r < hotK) {
+          hotK = r;
+          hot = d;
+        }
+      }
+      let worst = -1;
+      let worstK = 0.5;
+      for (let d = 0; d < 4; d++) {
+        const nx = p.x + DX[d];
+        const ny = p.y + DY[d];
+        const j = ny * s.W + nx;
+        const k = s.kind[j];
+        if (k === T.GRASS) {
+          const mat = this.pickMat(s, 2);
+          if (mat) return { type: "build", dir: d, mat };
+        }
+        if (k === T.WALL) {
+          const max = s.mat[j] === MAT.STONE ? TUNE.stoneHp * (s.upgrades.includes("frame") ? 1.6 : 1) : TUNE.woodHp;
+          const r = s.hp[j] / max;
+          const have = s.mat[j] === MAT.STONE ? p.stone : p.wood;
+          if (r < worstK && have > 0) {
+            worstK = r;
+            worst = d;
+          }
+        }
+      }
+      if (hot >= 0) return { type: "repair", dir: hot };
+      if (worst >= 0) return { type: "repair", dir: worst };
+      return { type: "wait" };
+    }
+    /** 迎えの船へ（v3: 船は端の候補に降りる。壁は壊し、木や岩は切って通る） */
+    goPad(s) {
+      const padI = s.pod.y * s.W + s.pod.x;
+      const b = this.bfs(s);
+      if (b.dist[padI] > 0) return this.stepTo(s, b, padI);
+      return this.digTo(s, padI);
+    }
+    camp(s) {
+      if (TUNE.noUpgrades) return { type: "skip" };
+      let order = this.cfg.upgrades;
+      if (this.cfg.read === "guess") {
+        const r = mulberry32(s.seed * 53 + s.exp >>> 0);
+        order = [...order].sort(() => r() - 0.5);
+      }
+      for (const id of order) {
+        if (s.offers.includes(id) && UPGRADES[id].cost <= s.bank) return { type: "upgrade", id };
+      }
+      return { type: "skip" };
+    }
+  };
+  function outsideAirOf(s) {
+    const W = s.W;
+    const H = s.H;
+    const o = new Uint8Array(W * H);
+    const solid = (k) => k === T.WALL || k === T.BOULDER;
+    const q = [];
+    const seed = (i) => {
+      if (!o[i] && !solid(s.kind[i])) {
+        o[i] = 1;
+        q.push(i);
+      }
+    };
+    for (let x = 0; x < W; x++) seed(x), seed((H - 1) * W + x);
+    for (let y = 0; y < H; y++) seed(y * W), seed(y * W + W - 1);
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h];
+      const x = i % W;
+      const y = (i - x) / W;
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DX[d];
+        const ny = y + DY[d];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        seed(ny * W + nx);
+      }
+    }
+    return o;
+  }
+  function runOne(cfg, seed, maxTicks = 2e4) {
+    const g = new Game(seed);
+    const bot = new Bot(cfg);
+    let n = 0;
+    while (!g.over && n < maxTicks) {
+      g.step(bot.decide(g.peek()));
+      n++;
+    }
+    const s = g.peek();
+    return {
+      name: cfg.name,
+      seed,
+      survived: s.metrics.survived,
+      flags: s.metrics.survivedFlags,
+      bankTotal: s.metrics.bankTotal,
+      upgrades: [...s.upgrades],
+      exps: s.results,
+      ticks: s.tick
+    };
+  }
+  var mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  var se = (a) => {
+    if (a.length < 2) return 0;
+    const m = mean(a);
+    return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / (a.length - 1) / a.length);
+  };
+  var r2 = (v) => Math.round(v * 100) / 100;
+  function summarize(name, rs) {
+    const per = [0, 1, 2, 3, 4].map((e) => {
+      const xs = rs.map((r) => r.exps[e]).filter(Boolean);
+      const surv = xs.map((x) => x.survived ? 1 : 0);
+      const tt = (k) => mean(xs.map((x) => x.t[k]));
+      const tot = tt("gather") + tt("crystal") + tt("build") + tt("walk") + tt("idle");
+      return {
+        exp: e + 1,
+        surv: r2(mean(surv)),
+        se: r2(se(surv)),
+        hp: xs.filter((x) => x.cause === "hp").length,
+        strand: xs.filter((x) => x.cause === "strand").length,
+        crystals: r2(mean(xs.map((x) => x.crystals))),
+        built: r2(mean(xs.map((x) => x.wallsBuilt))),
+        broken: r2(mean(xs.map((x) => x.wallsBroken))),
+        repairs: r2(mean(xs.map((x) => x.repairs))),
+        stormBusy: r2(mean(xs.map((x) => x.stormBusy))),
+        stormRepairs: r2(mean(xs.map((x) => x.stormRepairs))),
+        stormRebuilds: r2(mean(xs.map((x) => x.stormRebuilds))),
+        margin: r2(mean(xs.map((x) => x.margin))),
+        exposed: r2(mean(xs.map((x) => x.exposedTicks))),
+        minHp: r2(mean(xs.map((x) => x.minHp))),
+        buildShare: r2(tot ? tt("build") / tot : 0),
+        gatherShare: r2(tot ? tt("gather") / tot : 0),
+        crystalShare: r2(tot ? tt("crystal") / tot : 0),
+        walkShare: r2(tot ? tt("walk") / tot : 0)
+      };
+    });
+    const up = {};
+    for (const r of rs) for (const u of r.upgrades) up[u] = (up[u] ?? 0) + 1;
+    return {
+      name,
+      runs: rs.length,
+      survivedMean: r2(mean(rs.map((r) => r.survived))),
+      allFive: r2(mean(rs.map((r) => r.survived === 5 ? 1 : 0))),
+      bankTotal: r2(mean(rs.map((r) => r.bankTotal))),
+      upgrades: r2(mean(rs.map((r) => r.upgrades.length))),
+      upgradeCounts: up,
+      per
+    };
+  }
+  if (typeof process !== "undefined" && process.argv && /simulate/.test(process.argv[1] ?? "")) {
+    const args = process.argv.slice(2);
+    const get = (k) => {
+      const i = args.indexOf(k);
+      return i >= 0 ? args[i + 1] : void 0;
+    };
+    applyPreset(get("--preset") ?? null);
+    for (const kv of (get("--tune") ?? "").split(",").filter(Boolean)) {
+      const [k, v] = kv.split("=");
+      if (!(k in TUNE)) throw new Error(`unknown tune ${k}`);
+      TUNE[k] = Number(v);
+    }
+    const [a, b] = (get("--seeds") ?? "1-10").split("-").map(Number);
+    const names = (get("--strategies") ?? PERSONAS.map((p) => p.name).join(",")).split(",");
+    const runs = args.includes("--runs");
+    const out = [];
+    const t0 = Date.now();
+    for (const n of names) {
+      const cfg = PERSONAS.find((p) => p.name === n);
+      if (!cfg) throw new Error(`unknown strategy ${n}`);
+      const rs = [];
+      for (let sd = a; sd <= (b ?? a); sd++) rs.push(runOne(cfg, sd));
+      out.push(runs ? { name: n, runs: rs.map((r) => ({ seed: r.seed, flags: r.flags, bank: r.bankTotal, upgrades: r.upgrades, exps: r.exps })) } : summarize(n, rs));
+    }
+    console.log(JSON.stringify({ version: VERSION, tune: TUNE, ms: Date.now() - t0, results: out }, null, runs ? 0 : 1));
+  }
+  return __toCommonJS(simulate_exports);
+})();
+
+</script>
+<script>
+(() => {
+  const CFG = {"name":"056-building-stormhut","title":"Stormhut (056)","version":"0.3.0","strategies":["hint","p01","p02","hedge","still","noread","noboulder","noup","random","nohut"],"maxTicks":20000,"actions":[{"label":"作業","key":" ","hold":true,"when":"s.phase === 'expedition' && s.player.busy <= 0","text":"s.phase === 'camp' ? '—' : '作業（切る・割る・掘る）'"},{"label":"木の壁","key":"b","when":"s.phase === 'expedition' && s.player.wood >= 2","text":"s.phase === 'camp' ? '—' : 'B 木の壁（木 ' + s.player.wood + '）'"},{"label":"石の壁","key":"v","when":"s.phase === 'expedition' && s.player.stone >= 2","text":"s.phase === 'camp' ? '—' : 'V 石の壁（石 ' + s.player.stone + '）'"},{"label":"直す","key":"r","hold":true,"when":"s.phase === 'expedition' && (s.player.wood + s.player.stone) > 0","text":"s.phase === 'camp' ? '—' : (s.storm.active ? 'R 直す！' : 'R 直す') + '（+' + (s.upgrades.includes('kit') ? 60 : 30) + '）'"}],"shop":[{"label":"強化 1","key":"1"},{"label":"強化 2","key":"2"},{"label":"強化 3","key":"3"},{"label":"買わずに次へ","key":"Enter"},{"label":"壊す（X）","key":"x"},{"label":"もう1回（R）","key":"r"}],"help":"見下ろしの小さな森に降り、予告された嵐を小屋の中でやり過ごして、迎えの船で帰る。これを5回。左下の仮想スティックで歩き、木・岩・結晶にぶつかるとそのまま切る・割る・掘る（「作業」でも同じ）。「木の壁」「石の壁」で向いているマスに壁を建て（材料2）、壁で囲んだ30マス以内の部屋を閉じると、その中だけ嵐が防げる。【読む】0:30（1回目は 1:15）に予告が出る: 風上の向き・時刻の窓（20秒）・強さの目安、途中で左右どちらかへ回るか。風上の面だけ厚く（石の壁・大岩を背に）すれば材料が足りる。回る先は嵐の中の「風見の前触れ」（回る8秒前、帯と HUD）で分かるので、石を持ち込んで回る先の内の壁を「直す」（+30）。【帰る】嵐が止むと迎えの船が地図の端の3つの候補（予告で「?」）のどれかに降り、8秒で飛び立つ。持ち帰った結晶で野営の3択（「強化 1〜3」または盤面のカードをタップ）から1つ買う。観戦の hint はおすすめ（読む・大岩を背に・嵐の中で直す）、p01 は結晶を欲張る、p02 は厚い小屋で早く閉じる、hedge は回る先の候補を両方前もって固める、still は嵐の中で動かない、noread は向きを読まない、noboulder は大岩を使わない、noup は強化を買わない、random はでたらめな向き、nohut は建てない（対照）。【手触り】点線の赤＝これから風を受ける面、黄色の脈打ち＝回る先、緑の R＝直せる壁、迎えへの矢印。","hud":["(s.over ? '終わり　生還 ' + s.metrics.survived + '/5　' : s.phase === 'camp' ? '野営　結晶 ' + s.bank + '　強化を1つ選ぶ　' : (s.exp + 1) + '回目の降下 ' + Math.floor(s.et / 600) + ':' + String(Math.floor(s.et / 10) % 60).padStart(2, '0') + '　') + 'HP ' + Math.ceil(s.player.hp) + '　木 ' + s.player.wood + '　石 ' + s.player.stone + '　結晶 ' + s.player.crystals","(() => { const N = ['北','東','南','西']; const st = s.storm; if (s.phase !== 'expedition') return '強化: ' + (s.upgrades.length ? s.upgrades.map((u) => ({axe:'斧の刃',frame:'石の型枠',pack:'背負い籠',baro:'気象計',cloak:'嵐の外套',lens:'結晶の勘',kit:'補修の手'})[u]).join('・') : 'なし'); if (!st.known) return '予告まで ' + Math.max(0, Math.ceil((st.forecastAt - s.et) / 10)) + '秒'; if (st.active) return '嵐！ ' + (st.cur >= 0 ? N[st.cur] + 'から' : '全方位') + (st.veer && st.dir2 >= 0 && s.et < st.veerAt ? '　' + Math.ceil((st.veerAt - s.et) / 10) + '秒後に' + N[st.dir2] + 'へ！' : '') + '　止むまで ' + Math.ceil((st.end - s.et) / 10) + '秒'; if (s.pod.landed) return '迎えの船！ 飛び立つまで ' + Math.max(0, Math.ceil((s.pod.departAt - s.et) / 10)) + '秒'; return '予告: ' + (st.dir1 >= 0 ? N[st.dir1] + 'から' : '?') + (st.veer ? '→途中で回る' : '') + '　' + (st.start >= 0 ? 'あと ' + Math.ceil((st.start - s.et) / 10) + '秒' : Math.floor(st.startMin / 600) + ':' + String(Math.floor(st.startMin / 10) % 60).padStart(2, '0') + '〜' + Math.floor(st.startMax / 600) + ':' + String(Math.floor(st.startMax / 10) % 60).padStart(2, '0')) + '　強さ ' + st.str.toFixed(1) + (st.strKnown ? '' : '?'); })()","s.phase === 'camp' ? s.offers.map((id, i) => (i + 1) + ': ' + ({axe:'斧の刃',frame:'石の型枠',pack:'背負い籠',baro:'気象計',cloak:'嵐の外套',lens:'結晶の勘',kit:'補修の手'})[id]).join('　') : (s.player.room > 0 ? '部屋は閉じている（' + s.player.room + 'マス）' : s.player.exposed ? '晒されている！' : '部屋は開いている')"],"stick":true,"hasBot":true,"botSeed":false};
+  const $ = (id) => document.getElementById(id);
+  // 055: 数字キーは code（Digit1 など）も付ける（e.code で数字を読むゲームがある）
+  const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, code: /^[0-9]$/.test(k) ? 'Digit' + k : k === ' ' ? 'Space' : k === 'Enter' ? 'Enter' : '', bubbles: true }));
+  let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null, realRate = 0;
+
+  function aip() { return window.__AIP__; }
+  const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
+  const actFns = CFG.actions.map((a) => {
+    const mk = (e) => { if (!e) return null; try { return new Function('s', 'return (' + e + ');'); } catch { return null; } };
+    return { when: mk(a.when), text: mk(a.text) };
+  });
+  const actBtns = [];
+  function acts(s) {
+    actBtns.forEach((b, i) => {
+      const f = actFns[i];
+      if (!f) return;
+      if (f.when) { let on = false; try { on = !!f.when(s); } catch { on = false; } b.classList.toggle('off', !on); b.classList.toggle('on', on); }
+      if (f.text) { let t = CFG.actions[i].label; try { t = String(f.text(s) ?? t); } catch { /* 字はそのまま */ } if (b.textContent !== t) b.textContent = t; }
+    });
+  }
+  function hud(s) {
+    if (!hudFns.length) return;
+    const box = $('hud');
+    box.hidden = false;
+    while (box.children.length < hudFns.length) box.appendChild(document.createElement('div'));
+    hudFns.forEach((f, i) => { let t = ''; try { t = String(f(s) ?? ''); } catch { t = ''; } if (box.children[i].textContent !== t) box.children[i].textContent = t; });
+  }
+  function status(s) {
+    if (!s) return;
+    hud(s);
+    acts(s);
+    const m = s.metrics || {}, p = s.player || {};
+    const parts = ['tick <b>' + s.tick + '</b>'];
+    if (m.score !== undefined) parts.push('score <b>' + Math.round(m.score) + '</b>');
+    if (p.hp !== undefined) parts.push('HP <b>' + Math.round(p.hp) + '</b>');
+    if (m.moneyEarned !== undefined) parts.push('稼ぎ <b>' + Math.round(m.moneyEarned) + '</b>');
+    if (m.rescues !== undefined) parts.push('救助 <b>' + m.rescues + '</b>');
+    if (mode === 'watch' && running) parts.push('実速 ×' + realRate.toFixed(1));
+    if (s.over) parts.push('<b>終了</b>');
+    else if (mode === 'watch' && s.tick >= CFG.maxTicks) parts.push('<b>' + CFG.maxTicks + 'tickで終了</b>');
+    $('status').innerHTML = parts.join('　');
+  }
+  function seed() { return Math.max(1, Number($('seed').value) || 1); }
+  function reset() {
+    state = aip().reset(seed());
+    // Bot の作り方はゲームで違う: 名前を渡す型（036など）と、PERSONAS／STRATEGIES の要素を渡す型（027〜037の戦闘・046 の採掘など）
+    // 046: PERSONAS に無い戦略（banker・prep など）は STRATEGIES の設定（BotConfig）から探す
+    // 050: STRATEGIES が名前→設定のオブジェクト（配列でない）のゲームもある。その時は名前の文字列で Bot を作る
+    const asList = (v) => (Array.isArray(v) ? v : []);
+    const pool = CFG.hasBot ? [...asList(__BOTLIB__.PERSONAS), ...asList(__BOTLIB__.STRATEGIES)] : [];
+    const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
+    // 055: botSeed=true のゲームは Bot の第2引数にシードを渡す（random の型がヘッドレスと同じ持ち込みを引く。054 final の残り#8）
+    bot = CFG.hasBot ? (CFG.botSeed ? new __BOTLIB__.Bot(per ?? $('strategy').value, seed()) : new __BOTLIB__.Bot(per ?? $('strategy').value)) : null;
+    status(state);
+  }
+  function setRunning(on) { running = on && !!bot; $('playpause').textContent = running ? '⏸ 一時停止' : '▶ 再生'; last = performance.now(); acc = 0; }
+  function frame(now) {
+    if (mode === 'watch' && running && state) {
+      acc += Math.min(250, now - last) / 100 * speed;
+      const t0 = performance.now();
+      // 049: 1フレームの step は 7ms まで（×16 でも描画の 60fps を保つ。追いつけない分は捨て、実際の速さを出す）
+      let n = 0;
+      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide(state)); acc -= 1; n++; }
+      realRate = realRate * 0.95 + (n / Math.max(1, now - last) * 100) * 0.05;
+      if (acc > 2 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
+      if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
+      status(state);
+    } else if (mode === 'play') {
+      status(aip().getState());
+    }
+    last = now;
+    requestAnimationFrame(frame);
+  }
+  function setMode(m) {
+    mode = m;
+    $('tabWatch').setAttribute('aria-pressed', String(m === 'watch'));
+    $('tabPlay').setAttribute('aria-pressed', String(m === 'play'));
+    $('watch').hidden = m !== 'watch';
+    $('play').hidden = m !== 'play';
+    document.body.classList.toggle('padspace', m === 'play' && CFG.stick);
+    if (m === 'watch') { aip().takeControl(); } else { setRunning(false); aip().release(); }
+  }
+  function holdButton(btn, k) {
+    const down = (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; btn.classList.add('down'); key('keydown', k); };
+    const up = (e) => { e.preventDefault(); if (!btn.classList.contains('down')) return; btn.classList.remove('down'); key('keyup', k); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  }
+  function tapButton(btn, k) {
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; key('keydown', k); setTimeout(() => key('keyup', k), 120); });
+  }
+  function toggleButton(btn, k) {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const on = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', String(on));
+      key(on ? 'keydown' : 'keyup', k);
+    });
+  }
+  // 仮想スティック: 中心から 14px 以上離れたら 8方向に量子化し、必要な矢印キーだけ押し続ける（離すと全部離す）
+  function setupStick() {
+    $('dpad').hidden = true;
+    $('dpad').parentElement.classList.add('float');
+    const el = $('stick'), knob = $('knob');
+    el.hidden = false;
+    const held = new Set();
+    const R = 40;
+    const set = (want) => {
+      for (const k of [...held]) if (!want.has(k)) { held.delete(k); key('keyup', k); }
+      for (const k of want) if (!held.has(k)) { held.add(k); key('keydown', k); }
+    };
+    const move = (e) => {
+      const r = el.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
+      knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      const want = new Set();
+      if (d >= 14) {
+        const oct = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+        const ux = Math.round(Math.cos(oct * Math.PI / 4)), uy = Math.round(Math.sin(oct * Math.PI / 4));
+        if (ux > 0) want.add('ArrowRight'); if (ux < 0) want.add('ArrowLeft');
+        if (uy > 0) want.add('ArrowDown'); if (uy < 0) want.add('ArrowUp');
+      }
+      set(want);
+    };
+    const end = (e) => { e.preventDefault(); el.classList.remove('on'); knob.style.transform = ''; set(new Set()); };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); move(e); });
+    el.addEventListener('pointermove', (e) => { if (el.classList.contains('on')) { e.preventDefault(); move(e); } });
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+  function build() {
+    for (const s of CFG.strategies) { const o = document.createElement('option'); o.value = o.textContent = s; $('strategy').appendChild(o); }
+    for (const v of [1, 4, 16]) {
+      const b = document.createElement('button'); b.textContent = '×' + v; b.setAttribute('aria-pressed', String(v === speed));
+      b.onclick = () => { speed = v; for (const x of $('speeds').children) x.setAttribute('aria-pressed', String(x === b)); };
+      $('speeds').appendChild(b);
+    }
+    for (const b of $('dpad').querySelectorAll('button')) holdButton(b, b.dataset.key);
+    if (CFG.stick) setupStick();
+    for (const a of CFG.actions) {
+      const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
+      (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
+    }
+    for (const a of CFG.shop) { const b = document.createElement('button'); b.textContent = a.label; $('shop').appendChild(b); tapButton(b, a.key); }
+    $('help').textContent = CFG.help;
+    if (!CFG.hasBot) { $('tabWatch').disabled = true; }
+    $('playpause').onclick = () => setRunning(!running);
+    $('reset').onclick = () => { reset(); if (mode === 'watch') setRunning(false); };
+    $('strategy').onchange = () => { reset(); setRunning(false); };
+    $('tabWatch').onclick = () => setMode('watch');
+    $('tabPlay').onclick = () => { setMode('play'); reset(); };
+  }
+  function start() {
+    if (!window.__AIP__) return setTimeout(start, 30);
+    build();
+    setMode(CFG.hasBot ? 'watch' : 'play');
+    reset();
+    requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
+  }
+  start();
+})();
+</script>
