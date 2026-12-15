@@ -18,6 +18,7 @@ import {
   drawHutWall,
   drawRoof,
   drawWindArrow,
+  drawGuideArrow,
   drawMatIcon,
   type LegendItem,
 } from './sprites';
@@ -46,6 +47,8 @@ export class Renderer {
   private lastTick = -1;
   private sealedT = 0;
   private podT = -1;
+  /** v3: 風見の前触れの時刻（回る先の面を大きく脈打たせる） */
+  private veerWarnT = -1e9;
   /** 野営のカードの当たり（main.ts のクリック用） */
   cards: { x: number; y: number; w: number; h: number; index: number }[] = [];
   skipRect: { x: number; y: number; w: number; h: number } | null = null;
@@ -134,7 +137,7 @@ export class Renderer {
           this.floats.addSum(X, Y - 16, 'hurt', e.v ?? 0, '#ff6a6a', 13);
           break;
         case 'forecast':
-          this.banners.push(`嵐の予告: ${DIR_NAME[e.v ?? 0]}から　${fmt(s.storm.startMin)}〜${fmt(s.storm.startMax)}${veerTxt(s.storm)}`, '#ffd84a', 'forecast', now, at);
+          this.banners.push(`嵐の予告: ${DIR_NAME[e.v ?? 0]}から　${fmt(s.storm.startMin)}〜${fmt(s.storm.startMax)}${veerTxt(s.storm)}${s.pod.cands.length ? '　迎えは端の「?」のどこか' : ''}`, '#ffd84a', 'forecast', now, at);
           break;
         case 'warn':
           this.banners.push(`空が暗くなった — 嵐まであと ${fmt(s.storm.start - s.et)}`, '#ffb04a', 'warn', now, at);
@@ -144,6 +147,7 @@ export class Renderer {
           this.shake.add(8);
           break;
         case 'veerwarn':
+          this.veerWarnT = now;
           this.banners.push(`風見が回り始めた — あと ${Math.round(TUNE.veerWarn / 10)} 秒で${DIR_NAME[e.v ?? 0]}から！ ${DIR_NAME[e.v ?? 0]}の壁を直せ（R）`, '#ffb04a', 'veerwarn', now, at);
           this.shake.add(3);
           break;
@@ -161,7 +165,7 @@ export class Renderer {
           this.shake.add(6);
           break;
         case 'calm':
-          this.banners.push('嵐が止んだ — 迎えの船へ！', '#9ad8ff', 'calm', now, at);
+          this.banners.push(`嵐が止んだ — 迎えの船は${podSide(s)}へ！`, '#9ad8ff', 'calm', now, at);
           this.podT = now;
           break;
         case 'board':
@@ -242,7 +246,33 @@ export class Renderer {
         const px = x * TS;
         const py = HUD + y * TS;
         const work = s.player.workAt === i ? clamp01(s.player.work / Math.max(1, s.hp[i])) : 0;
-        if (k === T.PAD) drawPad(ctx, px + TS / 2, py + TS / 2, TS, s.pod.landed, now);
+        if (k === T.PAD) {
+          const isPod = x === s.pod.x && y === s.pod.y;
+          // v3: 端の迎えの候補は1マスに収まる小さい発着場（真ん中の降りた所は大きいまま）
+          const cand = s.pod.cands.some((c) => c.x === x && c.y === y);
+          const landedHere = s.pod.landed && isPod;
+          if (cand && s.pod.landed && !isPod) ctx.globalAlpha = 0.35;
+          drawPad(ctx, px + TS / 2, py + TS / 2, cand ? TS * (landedHere ? 0.62 : 0.5) : TS, landedHere, now);
+          ctx.globalAlpha = 1;
+          // 予告から嵐が止むまで「?」が脈打つ（どれに降りるかは嵐が止むまで分からない）
+          if (cand && s.storm.known && !s.pod.landed) {
+            const k = 0.6 + 0.4 * Math.sin(now / 260 + x);
+            ctx.save();
+            ctx.font = 'bold 22px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = 'rgba(10,20,40,0.9)';
+            const qx = Math.min(s.W * TS - 12, Math.max(12, px + TS / 2));
+            const qy = Math.min(HUD + s.H * TS - 12, Math.max(HUD + 14, py + TS / 2)) - 4 * k;
+            ctx.strokeText('?', qx, qy);
+            ctx.shadowColor = '#9ad8ff';
+            ctx.shadowBlur = 10 * k;
+            ctx.fillStyle = `rgba(154,216,255,${0.7 + 0.3 * k})`;
+            ctx.fillText('?', qx, qy);
+            ctx.restore();
+          }
+        }
         else if (k === T.ROCK) drawSmallRock(ctx, px, py, TS, x, y, work);
         else if (k === T.CRYSTAL) drawCrystal(ctx, px, py, TS, now, work);
         else if (k === T.BOULDER) {
@@ -293,7 +323,7 @@ export class Renderer {
     // 迎えの船
     if (s.pod.landed || this.podT > 0) {
       const k = this.podT > 0 ? clamp01((now - this.podT) / 1500) : 1;
-      drawDropship(ctx, s.pad.x * TS + TS / 2, HUD + s.pad.y * TS + TS / 2 - (1 - k) * 160, TS, 1 - k, now);
+      drawDropship(ctx, s.pod.x * TS + TS / 2, HUD + s.pod.y * TS + TS / 2 - (1 - k) * 160, TS, 1 - k, now);
     }
     // 自分
     const ip = this.interp.get('p', p.x * TS + TS / 2, HUD + p.y * TS + TS / 2, now);
@@ -312,6 +342,13 @@ export class Renderer {
       lamp: st.active || (st.start >= 0 && s.et >= st.start - TUNE.warn),
     });
     if (st.active || p.exposed === false) hereMarker(ctx, ip.x, foot, TS, now);
+    // v3: 迎えの船が降りたら、自分の頭の上に船への矢印（遠いほど大きく脈打つ）
+    if (s.pod.landed && s.phase === 'expedition') {
+      const tx = s.pod.x * TS + TS / 2;
+      const ty = HUD + s.pod.y * TS + TS / 2;
+      const dist = Math.abs(s.pod.x - p.x) + Math.abs(s.pod.y - p.y);
+      if (dist > 1) drawGuideArrow(ctx, ip.x, ip.y - TS * 0.95, Math.atan2(ty - ip.y, tx - ip.x), TS * 0.7, now, '#9ad8ff', dist);
+    }
     // 向いているマス（作業・建てる先）
     if (s.phase === 'expedition') {
       const fx = p.x + DX[p.face];
@@ -367,7 +404,7 @@ export class Renderer {
     else if (st.start >= 0 && s.et >= st.start - TUNE.warn && !s.pod.landed) dark = 0.55 * clamp01((s.et - (st.start - TUNE.warn)) / TUNE.warn);
     if (dark > 0) {
       const spots = [{ x: ip.x, y: ip.y, r: TS * 3.2, power: 0.95, flicker: 0.08 }];
-      if (s.pod.landed) spots.push({ x: s.pad.x * TS + TS / 2, y: HUD + s.pad.y * TS + TS / 2, r: TS * 4, power: 0.9, flicker: 0 });
+      if (s.pod.landed) spots.push({ x: s.pod.x * TS + TS / 2, y: HUD + s.pod.y * TS + TS / 2, r: TS * 4, power: 0.9, flicker: 0 });
       this.light.draw(ctx, 0, HUD, s.W * TS, s.H * TS, dark, '#0a0e1c', spots.map((q) => ({ ...q, y: q.y - HUD })), now);
     }
     // 予告の後〜嵐の間: これから風を受ける面を点線の赤で予告（回る先が分からない間は左右の候補を薄く）
@@ -378,11 +415,12 @@ export class Renderer {
       if (st.veer) {
         if ((st.dir2 as number) >= 0) {
           if (st.dir2 !== wind) faces.push({ d: st.dir2 as number, a: st.active ? 1 : 0.7 });
-        } else for (const d of [(d1 + 1) % 4, (d1 + 3) % 4]) faces.push({ d, a: 0.35 });
+        } else for (const d of [(d1 + 1) % 4, (d1 + 3) % 4]) faces.push({ d, a: s.player.room > 0 ? 0.55 : 0.35 });
       }
       const pulse = 0.6 + 0.4 * Math.sin(now / 160);
+      // v3: 風見の前触れから2秒は、回る先の面を太く黄色く脈打たせる
+      const vw = clamp01(1 - (now - this.veerWarnT) / 2000);
       ctx.save();
-      ctx.lineWidth = 4;
       ctx.setLineDash([6, 4]);
       ctx.lineDashOffset = -(now / 40) % 9;
       for (let i = 0; i < s.kind.length; i++) {
@@ -394,14 +432,27 @@ export class Renderer {
           const ny = y + DY[f.d];
           const open = nx < 0 || ny < 0 || nx >= s.W || ny >= s.H || (s.kind[ny * s.W + nx] !== T.WALL && s.kind[ny * s.W + nx] !== T.BOULDER && outside[ny * s.W + nx]);
           if (!open) continue;
-          ctx.strokeStyle = `rgba(255,70,50,${f.a * pulse})`;
           const px = x * TS;
           const py = HUD + y * TS;
-          ctx.beginPath();
-          if (f.d === 0) (ctx.moveTo(px + 2, py + 2), ctx.lineTo(px + TS - 2, py + 2));
-          else if (f.d === 2) (ctx.moveTo(px + 2, py + TS - 2), ctx.lineTo(px + TS - 2, py + TS - 2));
-          else if (f.d === 1) (ctx.moveTo(px + TS - 2, py + 2), ctx.lineTo(px + TS - 2, py + TS - 2));
-          else (ctx.moveTo(px + 2, py + 2), ctx.lineTo(px + 2, py + TS - 2));
+          const path = () => {
+            ctx.beginPath();
+            if (f.d === 0) (ctx.moveTo(px + 2, py + 2), ctx.lineTo(px + TS - 2, py + 2));
+            else if (f.d === 2) (ctx.moveTo(px + 2, py + TS - 2), ctx.lineTo(px + TS - 2, py + TS - 2));
+            else if (f.d === 1) (ctx.moveTo(px + TS - 2, py + 2), ctx.lineTo(px + TS - 2, py + TS - 2));
+            else (ctx.moveTo(px + 2, py + 2), ctx.lineTo(px + 2, py + TS - 2));
+          };
+          const hot = vw > 0 && f.d === st.dir2 ? vw : 0;
+          // 暗い下地で縁取り → 光る赤（暗い嵐の中でも見える）
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = `rgba(0,0,0,${0.55 * f.a})`;
+          ctx.lineWidth = 8 + hot * 4;
+          path();
+          ctx.stroke();
+          ctx.shadowColor = hot ? '#ffd84a' : '#ff3a2a';
+          ctx.shadowBlur = 10 + hot * 10;
+          ctx.strokeStyle = hot ? `rgba(255,${Math.round(120 + 100 * hot)},60,${Math.min(1, f.a * pulse + hot)})` : `rgba(255,80,55,${f.a * pulse})`;
+          ctx.lineWidth = 5 + hot * 4 * (0.6 + 0.4 * Math.sin(now / 70));
+          path();
           ctx.stroke();
         }
       }
@@ -496,7 +547,7 @@ export class Renderer {
     let col = '#c8ccd4';
     if (s.phase !== 'expedition') msg = '';
     else if (s.pod.landed) {
-      msg = `迎えの船が待っている — 飛び立つまで ${fmt(s.pod.departAt - s.et)}`;
+      msg = `迎えの船が${podSide(s)}で待っている（${Math.abs(s.pod.x - s.player.x) + Math.abs(s.pod.y - s.player.y)}マス）— 飛び立つまで ${fmt(s.pod.departAt - s.et)}`;
       col = '#9ad8ff';
     } else if (st.active) {
       msg = `嵐 ${st.omni ? '全方位' : DIR_NAME[st.cur as number] + 'から'}・強さ ${st.str.toFixed(1)}・止むまで ${fmt(st.end - s.et)}${st.veer && s.et < st.veerAt ? ((st.dir2 as number) >= 0 ? `　${fmt(st.veerAt - s.et)}後に${DIR_NAME[st.dir2 as number]}へ！` : `　${fmt(st.veerAt - s.et)}後に左右どちらかへ回る`) : ''}`;
@@ -585,7 +636,7 @@ export class Renderer {
       { label: '結晶（持ち帰る）', draw: (c, x, yy, s) => drawCrystal(c, x, yy, s, 0) },
       { label: '木の壁', draw: (c, x, yy, s) => drawHutWall(c, x, yy, s, 1, 1, 1, 1) },
       { label: '石の壁', draw: (c, x, yy, s) => drawHutWall(c, x, yy, s, 2, 1, 1, 1) },
-      { label: '発着場', draw: (c, x, yy, s) => drawPad(c, x + s / 2, yy + s / 2, s * 0.45, false, 0) },
+      { label: '発着場・迎え（?）', draw: (c, x, yy, s) => drawPad(c, x + s / 2, yy + s / 2, s * 0.45, false, 0) },
       { label: '嵐の向き', draw: (c, x, yy, s) => drawWindArrow(c, x + s / 2, yy + s / 2, s, 1, 1, false) },
     ];
     drawLegend(ctx, 8, y + 6, 22, items, this.canvas.width - 16);
@@ -658,6 +709,13 @@ export class Renderer {
 }
 
 /** 回る向きの字（v2: 回る先は嵐の中の風見の前触れまで分からない） */
+/** 迎えの船の降りた所を言葉に（端の辺の名前） */
+function podSide(s: GameState): string {
+  const { x, y } = s.pod;
+  if (x === s.pad.x && y === s.pad.y) return '発着場';
+  return y === 0 ? '北の端' : y === s.H - 1 ? '南の端' : x === s.W - 1 ? '東の端' : x === 0 ? '西の端' : '発着場';
+}
+
 function veerTxt(st: GameState['storm']): string {
   if (!st.veer) return '';
   if ((st.dir2 as number) >= 0) return `→途中で${DIR_NAME[st.dir2 as number]}へ`;
