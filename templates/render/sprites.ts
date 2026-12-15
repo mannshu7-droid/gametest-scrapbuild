@@ -2759,3 +2759,154 @@ export function drawGuideArrow(ctx: CanvasRenderingContext2D, x: number, y: numb
   ctx.stroke();
   ctx.restore();
 }
+
+// ───────────── 2026-12-15（057-mining-lastbreath）: 横から見た海中の岩場 ─────────────
+
+/** 鉱石の色（1 銅・2 銀・3 金・4 宝石） */
+export const ORE_COLOR: Record<number, string> = { 1: '#d9824a', 2: '#dfe6f0', 3: '#ffd34a', 4: '#5ef0ff' };
+
+/**
+ * 岩の上に鉱石の粒を重ねる（層の地の色はそのまま）。ore 1 銅（丸い粒）・2 銀（細い筋）・3 金（大きな塊）・4 宝石（光る結晶）。
+ * 深い物ほど大きく光る（t でゆっくり瞬く）
+ */
+export function oreOverlay(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, ore: number, t = 0): void {
+  const col = ORE_COLOR[ore] ?? '#fff';
+  ctx.save();
+  if (ore >= 3) {
+    const g = ctx.createRadialGradient(x + s / 2, y + s / 2, 1, x + s / 2, y + s / 2, s * 0.6);
+    g.addColorStop(0, ore === 4 ? 'rgba(94,240,255,0.45)' : 'rgba(255,211,74,0.35)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, s, s);
+  }
+  const n = ore === 1 ? 5 : ore === 2 ? 3 : ore === 3 ? 3 : 2;
+  for (let i = 0; i < n; i++) {
+    const cx = x + s * (0.2 + 0.6 * hash01(tx, ty, i + 30));
+    const cy = y + s * (0.2 + 0.6 * hash01(tx, ty, i + 40));
+    const r = s * (ore === 1 ? 0.08 : ore === 2 ? 0.1 : ore === 3 ? 0.15 : 0.2) * (0.8 + 0.4 * hash01(tx, ty, i + 50));
+    ctx.fillStyle = col;
+    ctx.strokeStyle = shade(col, -0.55);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (ore === 1) ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    else if (ore === 2) {
+      ctx.moveTo(cx - r * 1.6, cy + r * 0.5);
+      ctx.lineTo(cx + r * 1.4, cy - r * 0.7);
+      ctx.lineTo(cx + r * 1.6, cy - r * 0.1);
+      ctx.lineTo(cx - r * 1.3, cy + r * 1.0);
+      ctx.closePath();
+    } else if (ore === 3) {
+      ctx.moveTo(cx - r, cy);
+      ctx.lineTo(cx - r * 0.4, cy - r * 0.9);
+      ctx.lineTo(cx + r * 0.8, cy - r * 0.6);
+      ctx.lineTo(cx + r, cy + r * 0.4);
+      ctx.lineTo(cx, cy + r * 0.9);
+      ctx.closePath();
+    } else {
+      ctx.moveTo(cx, cy - r * 1.3);
+      ctx.lineTo(cx + r * 0.7, cy);
+      ctx.lineTo(cx, cy + r * 1.1);
+      ctx.lineTo(cx - r * 0.7, cy);
+      ctx.closePath();
+    }
+    ctx.fill();
+    ctx.stroke();
+    // きらめき
+    const tw = 0.5 + 0.5 * Math.sin(t / 300 + hash01(tx, ty, i) * 6.28);
+    ctx.fillStyle = `rgba(255,255,255,${(ore >= 3 ? 0.5 : 0.3) + 0.5 * tw})`;
+    ctx.fillRect(cx - 1, cy - r * 0.5, 2, 2);
+  }
+  ctx.restore();
+}
+
+/** 叩いた岩のひび（k 0〜1、崩れる手前ほど深く広い） */
+export function drawCracks(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, k: number, tx: number, ty: number): void {
+  if (k <= 0) return;
+  ctx.save();
+  ctx.strokeStyle = `rgba(0,0,0,${0.5 + 0.4 * k})`;
+  ctx.lineWidth = 1 + k * 1.5;
+  const n = 1 + Math.round(k * 4);
+  for (let i = 0; i < n; i++) {
+    const a = hash01(tx, ty, i + 90) * Math.PI * 2;
+    let px = x + s / 2;
+    let py = y + s / 2;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    for (let j = 0; j < 3; j++) {
+      const aa = a + (hash01(tx, ty, i * 7 + j) - 0.5) * 1.2;
+      px += Math.cos(aa) * s * 0.16 * (0.5 + k);
+      py += Math.sin(aa) * s * 0.16 * (0.5 + k);
+      ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
+
+/** 水面の小舟（cx 中心、waterY 水面の画面 y、s 1マス）。t でゆっくり揺れる。船尾にウインチと潜水旗 */
+export function drawBoat(ctx: CanvasRenderingContext2D, cx: number, waterY: number, s: number, t = 0): void {
+  const rock = Math.sin(t / 700) * 0.04;
+  const bob = Math.sin(t / 520) * 2;
+  ctx.save();
+  ctx.translate(cx, waterY + bob);
+  ctx.rotate(rock);
+  const w = s * 3.2;
+  // 船体
+  ctx.fillStyle = '#b8452f';
+  ctx.strokeStyle = '#3a1810';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-w / 2, -s * 0.45);
+  ctx.lineTo(w / 2, -s * 0.45);
+  ctx.lineTo(w / 2 - s * 0.45, s * 0.2);
+  ctx.lineTo(-w / 2 + s * 0.3, s * 0.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#f0e2c0';
+  ctx.fillRect(-w / 2 + 2, -s * 0.45, w - 4, s * 0.1);
+  // 小屋
+  ctx.fillStyle = '#e9e3d2';
+  ctx.fillRect(-s * 0.9, -s * 1.15, s * 1.1, s * 0.7);
+  ctx.strokeRect(-s * 0.9, -s * 1.15, s * 1.1, s * 0.7);
+  ctx.fillStyle = '#6ac0e8';
+  ctx.fillRect(-s * 0.75, -s * 1.02, s * 0.35, s * 0.28);
+  // ウインチの柱と潜水旗（赤に白い斜線）
+  ctx.strokeStyle = '#333';
+  ctx.beginPath();
+  ctx.moveTo(s * 0.9, -s * 0.45);
+  ctx.lineTo(s * 0.9, -s * 1.7);
+  ctx.stroke();
+  ctx.fillStyle = '#d8282a';
+  ctx.fillRect(s * 0.9, -s * 1.7, s * 0.6, s * 0.42);
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(s * 0.9, -s * 1.7);
+  ctx.lineTo(s * 1.5, -s * 1.28);
+  ctx.stroke();
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
+
+/** 背中のボンベ（酸素の残り k 0〜1 を帯で）。face で背中の側に描く */
+export function drawDiverTank(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, face: number, k: number): void {
+  ctx.save();
+  const w = s * 0.2;
+  const h = s * 0.5;
+  ctx.fillStyle = '#e8e8e8';
+  ctx.strokeStyle = '#222';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.rect(cx - w / 2, cy - h / 2, w, h);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = k < 0.25 ? '#ff4a3a' : k < 0.5 ? '#ffb040' : '#4fd0ff';
+  ctx.fillRect(cx - w / 2 + 1.5, cy + h / 2 - 1.5 - (h - 3) * Math.max(0, Math.min(1, k)), w - 3, (h - 3) * Math.max(0, Math.min(1, k)));
+  ctx.fillStyle = '#555';
+  ctx.fillRect(cx - w * 0.25, cy - h / 2 - 3, w * 0.5, 3);
+  void face;
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
