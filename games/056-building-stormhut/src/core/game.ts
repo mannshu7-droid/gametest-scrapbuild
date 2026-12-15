@@ -22,7 +22,7 @@ import {
   type UpgradeId,
 } from './types';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 /** 調整値（simulate の --tune k=v、ブラウザの ?tune=k=v で上書き） */
 export const TUNE = {
@@ -51,8 +51,8 @@ export const TUNE = {
   noForecast: 0,
   /** 嵐の強さの揺れ（目安 ×(1±strJit)、気象計で分かる） */
   strJit: 0.25,
-  /** 予告の時刻の窓の幅（tick）と、本当の時刻が分かる前触れ（tick） */
-  window: 300,
+  /** 予告の時刻の窓の幅（tick、v3 で 300→200）と、本当の時刻が分かる前触れ（tick） */
+  window: 200,
   warn: 150,
   /** 嵐の始まり（tick）とずれ、長さ */
   stormAt: 900,
@@ -60,8 +60,8 @@ export const TUNE = {
   stormLen: 500,
   /** 風向きが途中で90度回る確率 */
   veerP: 0.5,
-  /** 嵐が止んでから迎えの船が飛び立つまで（tick） */
-  depart: 150,
+  /** 嵐が止んでから迎えの船が飛び立つまで（tick、v3 で端の迎えに合わせて 150→80） */
+  depart: 80,
   /** v2: 回る先（左か右）は嵐の中の「風見の前触れ」まで分からない（0 で v1＝予告で分かる） */
   veerHide: 1,
   /** v2: 回る何 tick 前に回る先が分かるか */
@@ -70,8 +70,8 @@ export const TUNE = {
   noreadK: 0.6,
   /** v2: 当て木で届く壁の列の深さ（1 で v1＝隣の壁だけ） */
   lineRepair: 1,
-  /** v2: 降下ごとの嵐の強さ（v1 は 1.0・1.4・1.8・2.3・2.8） */
-  s1: 1.8,
+  /** v2: 降下ごとの嵐の強さ（v1 は 1.0・1.4・1.8・2.3・2.8、v2 の s1 は 1.8） */
+  s1: 1.5,
   s2: 2.0,
   s3: 2.2,
   s4: 2.5,
@@ -99,9 +99,23 @@ export const TUNE = {
   baseReward: 1,
   /** 対照: 強化を買えない */
   noUpgrades: 0,
+  /** v3: 1回目の降下だけの「読める量」（-1 でほかの回と同じ）。回る確率・予告の時刻（tick）・大岩の塊の数 */
+  veer1: -1,
+  fc1: 750,
+  bould1: -1,
+  /** v3: 補強＝直すと壁の最大 HP のこの倍まで積める（1 で v2＝最大まで） */
+  overMax: 1,
+  /** v3: 迎えの船が降りる所を地図の端の3か所の候補から選ぶ（予告で候補・嵐が止むと本当の1か所。0 で v2＝発着場） */
+  pickup: 1,
+  /** ボット: 閉じた後に扉を開けて結晶へ出るか（1 出る・0 v2 のまま待つ）と、その見積もりの余裕（tick） */
+  reopen: 0,
+  reopenPad: 30,
 };
 
 /** 降下ごとの嵐の強さ */
+/** 迎えの候補の乱数（地図の乱数と別） */
+const seedPickup = (seed: number, e: number): Rng => mulberry32((seed * 4099 + e * 271 + 11) >>> 0);
+
 export const strOf = (e: number): number => [TUNE.s1, TUNE.s2, TUNE.s3, TUNE.s4, TUNE.s5][Math.min(4, e)];
 
 export const UPGRADES: Record<UpgradeId, UpgradeDef> = {
@@ -114,11 +128,14 @@ export const UPGRADES: Record<UpgradeId, UpgradeDef> = {
   kit: { id: 'kit', name: '補修の手', cost: 2, desc: '直す量 ×2（+60）・建てる手間 4→2' },
 };
 
-const TUNE_V2 = { ...TUNE };
+const TUNE_V3 = { ...TUNE };
 
-/** --preset v1 で v0.1.0 の規則に戻す（強さの段・回る先が予告で分かる・船の待ち 25 秒） */
+/** --preset v2 で v0.2.0、--preset v1 で v0.1.0 の規則に戻す */
 export function applyPreset(name: string | null): void {
-  Object.assign(TUNE, TUNE_V2);
+  Object.assign(TUNE, TUNE_V3);
+  if (name === 'v1' || name === 'v2') {
+    Object.assign(TUNE, { veer1: -1, fc1: -1, bould1: -1, overMax: 1, pickup: 0, window: 300, depart: 150, reopen: 0, s1: 1.8 });
+  }
   if (name === 'v1') {
     Object.assign(TUNE, { s1: 1.0, s2: 1.4, s3: 1.8, s4: 2.3, s5: 2.8 });
     TUNE.veerHide = 0;
@@ -134,7 +151,7 @@ export function applyPreset(name: string | null): void {
 export function repairTargetOf(s: GameState, d: Dir, frame: boolean): number {
   const p = s.player;
   let best = -1;
-  let bestK = 1;
+  let bestK = TUNE.overMax;
   let x = p.x;
   let y = p.y;
   for (let k = 0; k < Math.max(1, TUNE.lineRepair); k++) {
@@ -181,7 +198,7 @@ export class Game {
       hp: [],
       mat: [],
       pad: { x: 0, y: 0 },
-      pod: { landed: false, departAt: 0 },
+      pod: { landed: false, departAt: 0, x: 0, y: 0, cands: [] },
       player: { x: 0, y: 0, face: 2, hp: 100, maxHp: 100, wood: 0, stone: 0, crystals: 0, busy: 0, moveCd: 0, workAt: -1, work: 0, exposed: true, room: 0 },
       storm: { forecastAt: 0, known: false, startMin: -1, startMax: -1, start: -1, end: -1, veer: false, veerAt: -1, dir1: -1, dir2: -1, str: 1, strKnown: false, active: false, cur: -1, omni: false },
       bank: 0,
@@ -244,7 +261,8 @@ export class Game {
       return true;
     };
     // 大岩の塊（壊せない・風を止める＝自然の壁）
-    for (let b = 0; b < TUNE.boulders; b++) {
+    const nB = s.exp === 0 && TUNE.bould1 >= 0 ? TUNE.bould1 : TUNE.boulders;
+    for (let b = 0; b < nB; b++) {
       let x = 2 + randInt(r, W - 4);
       let y = 2 + randInt(r, H - 4);
       const n = 2 + randInt(r, 4);
@@ -289,12 +307,12 @@ export class Game {
     const str = base * (1 - TUNE.strJit + 2 * TUNE.strJit * r());
     const start = TUNE.stormAt + randInt(r, TUNE.stormJit + 1);
     const dir1 = randInt(r, 4) as Dir;
-    const veer = r() < TUNE.veerP;
+    const veer = r() < (s.exp === 0 && TUNE.veer1 >= 0 ? TUNE.veer1 : TUNE.veerP);
     const dir2 = (veer ? (dir1 + (r() < 0.5 ? 1 : 3)) % 4 : dir1) as Dir;
     const winLo = start - randInt(r, TUNE.window + 1);
     const baro = this.has('baro');
     s.storm = {
-      forecastAt: TUNE.noForecast ? start : baro ? 1 : TUNE.forecastAt,
+      forecastAt: TUNE.noForecast ? start : baro ? 1 : s.exp === 0 && TUNE.fc1 >= 0 ? TUNE.fc1 : TUNE.forecastAt,
       known: false,
       startMin: -1,
       startMax: -1,
@@ -311,7 +329,10 @@ export class Game {
       omni: !!TUNE.omni,
     };
     this.hiddenStorm = { start, dir1, dir2, veer, veerAt: veer ? start + Math.floor(TUNE.stormLen / 2) : -1, str, winLo: baro ? start : winLo, winHi: baro ? start : winLo + TUNE.window };
-    s.pod = { landed: false, departAt: start + TUNE.stormLen + TUNE.depart };
+    s.pod = { landed: false, departAt: start + TUNE.stormLen + TUNE.depart, x: pad.x, y: pad.y, cands: [] };
+    this.pickAt = { x: pad.x, y: pad.y };
+    this.pickCands = TUNE.pickup ? this.makePickups(seedPickup(this.seed, s.exp)) : [];
+    if (this.pickCands.length) this.pickAt = this.pickCands[seedPickup(this.seed, s.exp + 77)() * this.pickCands.length | 0];
     const p = s.player;
     p.x = pad.x;
     p.y = pad.y + 1;
@@ -349,6 +370,63 @@ export class Game {
       veer,
     };
     this.ev('expstart', pad.x, pad.y, s.exp + 1);
+  }
+
+  /** v3: 迎えの船の候補（予告で見せる）と本当の1か所（嵐が止むと見せる） */
+  private pickCands: { x: number; y: number }[] = [];
+  private pickAt = { x: 0, y: 0 };
+
+  /**
+   * 迎えの候補: 地図の端の違う3辺に1か所ずつ。大岩に囲まれた所は避け、発着場から大岩と壁を通らずに行ける所だけ。
+   * そのマスと内側の隣は草地（発着場の印）にする。地図の乱数とは別の乱数（v2 と同じ地図のまま）
+   */
+  private makePickups(r: Rng): { x: number; y: number }[] {
+    const s = this.s;
+    const W = s.W;
+    const H = s.H;
+    // 発着場から（大岩だけを壁として）行ける所
+    const reach = new Uint8Array(W * H);
+    const q = [s.pad.y * W + s.pad.x];
+    reach[q[0]] = 1;
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h];
+      const x = i % W;
+      const y = (i - x) / W;
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DX[d];
+        const ny = y + DY[d];
+        if (!this.inB(nx, ny)) continue;
+        const j = ny * W + nx;
+        if (reach[j] || s.kind[j] === T.BOULDER) continue;
+        reach[j] = 1;
+        q.push(j);
+      }
+    }
+    const sides = [0, 1, 2, 3];
+    const skip = randInt(r, 4);
+    sides.splice(skip, 1);
+    const out: { x: number; y: number }[] = [];
+    for (const side of sides) {
+      for (let guard = 0; guard < 40; guard++) {
+        const along = side === 0 || side === 2 ? 3 + randInt(r, W - 6) : 3 + randInt(r, H - 6);
+        const x = side === 1 ? W - 1 : side === 3 ? 0 : along;
+        const y = side === 0 ? 0 : side === 2 ? H - 1 : along;
+        const i = y * W + x;
+        if (!reach[i]) continue;
+        const ix = x - (side === 1 ? 1 : side === 3 ? -1 : 0);
+        const iy = y - (side === 2 ? 1 : side === 0 ? -1 : 0);
+        s.kind[i] = T.PAD;
+        s.hp[i] = 0;
+        const ii = iy * W + ix;
+        if (s.kind[ii] !== T.BOULDER) {
+          s.kind[ii] = T.GRASS;
+          s.hp[ii] = 0;
+        }
+        out.push({ x, y });
+        break;
+      }
+    }
+    return out;
   }
 
   /** 予告が出るまで state から隠す嵐の中身 */
@@ -414,6 +492,7 @@ export class Game {
         st.str = h.str;
         st.strKnown = true;
       }
+      s.pod.cands = this.pickCands.map((c) => ({ ...c }));
       this.ev('forecast', s.pad.x, s.pad.y, h.dir1);
     }
     // 前触れ: 始まりの warn tick 前に空が暗くなり、本当の時刻が分かる
@@ -448,8 +527,11 @@ export class Game {
       st.active = false;
       st.cur = -1;
       s.pod.landed = true;
+      s.pod.x = this.pickAt.x;
+      s.pod.y = this.pickAt.y;
+      s.pod.cands = this.pickCands.map((c) => ({ ...c }));
       this.ev('calm', s.pad.x, s.pad.y);
-      this.ev('podland', s.pad.x, s.pad.y);
+      this.ev('podland', s.pod.x, s.pod.y);
     }
   }
 
@@ -558,7 +640,8 @@ export class Game {
         const i = repairTargetOf(s, a.dir, this.has('frame'));
         if (i < 0 || s.kind[i] !== T.WALL) return;
         const m = s.mat[i];
-        const max = this.wallMax(m);
+        // v3: 補強＝最大 HP の overMax 倍まで積める
+        const max = this.wallMax(m) * TUNE.overMax;
         if (s.hp[i] >= max) return;
         if (m === MAT.WOOD) {
           if (p.wood < 1) return;
@@ -754,7 +837,7 @@ export class Game {
       this.finish(false, 'hp');
       return;
     }
-    if (s.pod.landed && p.x === s.pad.x && p.y === s.pad.y) {
+    if (s.pod.landed && p.x === s.pod.x && p.y === s.pod.y) {
       this.finish(true, 'ok');
       return;
     }

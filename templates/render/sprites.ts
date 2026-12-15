@@ -2730,3 +2730,32 @@ export function drawMatIcon(ctx: CanvasRenderingContext2D, x: number, y: number,
   }
   ctx.restore();
 }
+
+/**
+ * 行き先への矢印（頭の上に浮かべる）: angle の向きへ、ふわっと上下しながら脈打つ。
+ * dist（マス）が遠いほど大きく速く脈打つ＝急げ。056 v3 で迎えの船への道しるべに足した
+ */
+export function drawGuideArrow(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, size: number, t: number, color = '#9ad8ff', dist = 0): void {
+  const urg = Math.min(1, dist / 20);
+  const pulse = 0.5 + 0.5 * Math.sin(t / (220 - urg * 120));
+  const s = size * (0.85 + 0.25 * urg + 0.1 * pulse);
+  const bob = Math.sin(t / 300) * 3;
+  ctx.save();
+  ctx.translate(x, y + bob);
+  ctx.rotate(angle);
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 8 + 8 * pulse;
+  ctx.fillStyle = color;
+  ctx.strokeStyle = 'rgba(10,20,40,0.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(s * 0.6, 0);
+  ctx.lineTo(-s * 0.2, -s * 0.42);
+  ctx.lineTo(-s * 0.05, 0);
+  ctx.lineTo(-s * 0.2, s * 0.42);
+  ctx.closePath();
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.stroke();
+  ctx.restore();
+}

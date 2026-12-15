@@ -40,6 +40,12 @@ export interface BotCfg {
   hedge?: number;
   /** v2: 回る先が分からない時に、嵐の中で直す用に余分に持ち込む材料 */
   veerRes?: number;
+  /** v3: 迎えの候補への近さの重み（既定 1） */
+  pickK?: number;
+  /** v3: 閉じた後に扉を開けて結晶を取りに出ない（既定は出る） */
+  reopen?: boolean;
+  /** v3: 閉じた後〜嵐の前に、余りの材料で風上の内の壁を補強しない（対照） */
+  noPre?: boolean;
 }
 
 export const PERSONAS: BotCfg[] = [
@@ -80,6 +86,7 @@ export class Bot {
 
   /** 自分から歩いて行ける所の距離と1歩目 */
   private bfs(s: GameState, throughWalls = false): { dist: Int32Array; first: Int8Array } {
+    // throughWalls: 壁と木・岩・結晶も通れる物として数える（壊す・切る）
     const W = s.W;
     const N = W * s.H;
     const dist = new Int32Array(N).fill(-1);
@@ -98,7 +105,7 @@ export class Bot {
         const j = ny * W + nx;
         if (dist[j] >= 0) continue;
         const k = s.kind[j];
-        if (!(walkable(k) || (throughWalls && k === T.WALL))) continue;
+        if (!(walkable(k) || (throughWalls && (k === T.WALL || clearable(k))))) continue;
         dist[j] = dist[i] + 1;
         first[j] = i === st ? d : first[i];
         q.push(j);
@@ -266,7 +273,11 @@ export class Bot {
       }
       const pl = this.makePlan(s, P, stoneHp, budget);
       if (!pl || pl.place.has(padI)) continue;
-      const score = pl.cost + b.dist[P] * 1.5 + dPad * 1.0;
+      // v3: 迎えの候補が出ていれば、候補への平均の近さで選ぶ（発着場の近さの代わり）
+      const cands = s.pod.cands;
+      const dPick = cands.length ? cands.reduce((a, c) => a + Math.abs(x - c.x) + Math.abs(y - c.y), 0) / cands.length : dPad;
+      if (cands.length && pl.place.size && [...pl.place.keys()].some((j) => cands.some((c) => c.y * W + c.x === j))) continue;
+      const score = pl.cost + b.dist[P] * 1.5 + dPick * (cands.length ? this.cfg.pickK ?? 1 : 1);
       if (score < bestScore) {
         bestScore = score;
         best = pl;
@@ -295,7 +306,9 @@ export class Bot {
     if (s.pod.landed) return this.goPad(s);
     if (st.active) return this.inStorm(s);
     // 計画（予告が出たら。読まない型は予告の時刻に）
-    const planTime = cfg.read === 'dir' ? st.known || s.et >= TUNE.forecastAt : s.et >= Math.min(st.forecastAt, TUNE.forecastAt);
+    // v3: 読む型は予告を待つ（1回目は予告が遅い）。予告なしの対照だけ TUNE.forecastAt で見切って計画する
+    // 読まない・でたらめの型も計画する時刻は同じ（対照は「向きを使うか」の1つだけ違う）
+    const planTime = st.known || (TUNE.noForecast ? s.et >= TUNE.forecastAt : false);
     if (!cfg.nohut && planTime && !this.planned) {
       this.planned = true;
       this.choosePlan(s);
@@ -408,8 +421,93 @@ export class Bot {
         if (mat) return { type: 'build', dir: d as Dir, mat };
       }
     }
-    // 閉じた後: 嵐を待つ間に内の壁を厚くする材料があれば直す（満タンなら待つ）
+    // v3: 閉じた後〜嵐の前に時間が余っていれば、扉（内の壁）を開けて近くの結晶を取りに出る（戻って閉じ直す）
+    if (cfg.reopen !== false && TUNE.reopen) {
+      const open = this.reopen(s, slack, speed);
+      if (open) return open;
+    }
+    // v3: 閉じた後〜嵐の前: 直す用の余り（res）を超える材料で、風上（読めている向き）の内の壁を補強する
+    if (TUNE.overMax > 1 && !cfg.noPre) {
+      const pre = this.reinforce(s, res);
+      if (pre) return pre;
+    }
     return { type: 'wait' };
+  }
+
+  /**
+   * 扉を開けて結晶へ: 壁を通れるとした道で一番近い結晶まで、往復＋掘る＋閉じ直すが余裕（slack）に収まるなら、
+   * その道の1歩目の内の壁を壊す（材料が1つ戻る）。後は普段の流れ（結晶→部屋へ→内の壁を建てる）が続く
+   */
+  private reopen(s: GameState, slack: number, speed: number): Action | null {
+    const st = s.storm;
+    if (st.active || slack <= 0) return null;
+    const b = this.bfs(s, true);
+    let best = -1;
+    let bestD = 1e9;
+    for (let i = 0; i < s.kind.length; i++) {
+      if (s.kind[i] !== T.CRYSTAL || b.dist[i] < 0) continue;
+      if (b.dist[i] < bestD) {
+        bestD = b.dist[i];
+        best = i;
+      }
+    }
+    if (best < 0) return null;
+    const t = bestD * 2 * 2 + TUNE.workCrystal / speed + TUNE.buildTicks * 2 + 20 + TUNE.reopenPad;
+    if (t > slack) return null;
+    const d = b.first[best] as Dir;
+    const j = (s.player.y + DY[d]) * s.W + s.player.x + DX[d];
+    if (s.kind[j] !== T.WALL) return null;
+    this.reopens++;
+    return { type: 'dismantle', dir: d };
+  }
+  reopens = 0;
+
+  /** 閉じた部屋の中から、これから風を受ける内の壁を補強する手（余り keep を残す） */
+  private reinforce(s: GameState, keep: number): Action | null {
+    const p = s.player;
+    const st = s.storm;
+    const threat: number[] = [];
+    if (this.cfg.read === 'dir' && st.known && !st.omni) {
+      threat.push(st.dir1 as number);
+      if (st.veer && (st.dir2 as number) >= 0) threat.push(st.dir2 as number);
+    } else if (this.cfg.read === 'guess') threat.push(this.guessDir);
+    else threat.push(0, 1, 2, 3);
+    const frame = s.upgrades.includes('frame');
+    const add = TUNE.repairHp * (s.upgrades.includes('kit') ? 2 : 1);
+    const out = outsideAirOf(s);
+    let best = -1;
+    let bestK = 1e9;
+    for (let d = 0; d < 4; d++) {
+      const j = repairTargetOf(s, d as Dir, frame);
+      if (j < 0) continue;
+      const max = (s.mat[j] === MAT.STONE ? TUNE.stoneHp * (frame ? 1.6 : 1) : TUNE.woodHp) * TUNE.overMax;
+      if (s.hp[j] > max - add * 0.7) continue;
+      const have = s.mat[j] === MAT.STONE ? p.stone : p.wood;
+      if (p.stone + p.wood - 1 < keep || have <= 0) continue;
+      // その壁の列の外側が風上の外の空気か
+      let hit = false;
+      for (const w of threat) {
+        let x = p.x;
+        let y = p.y;
+        for (let k = 0; k < 6; k++) {
+          x += DX[d];
+          y += DY[d];
+          if (x < 0 || y < 0 || x >= s.W || y >= s.H) break;
+          const i = y * s.W + x;
+          if (s.kind[i] !== T.WALL) break;
+          const ox = x + DX[w];
+          const oy = y + DY[w];
+          if (ox < 0 || oy < 0 || ox >= s.W || oy >= s.H || (s.kind[oy * s.W + ox] !== T.WALL && s.kind[oy * s.W + ox] !== T.BOULDER && out[oy * s.W + ox])) hit = true;
+        }
+      }
+      if (!hit) continue;
+      const r = s.hp[j] / max;
+      if (r < bestK) {
+        bestK = r;
+        best = d;
+      }
+    }
+    return best >= 0 ? { type: 'repair', dir: best as Dir } : null;
   }
 
   private rocksLeft(s: GameState): number {
@@ -439,6 +537,7 @@ export class Bot {
     const d = b.first[tgt] as Dir;
     const j = (s.player.y + DY[d]) * s.W + s.player.x + DX[d];
     if (s.kind[j] === T.WALL) return { type: 'dismantle', dir: d };
+    if (clearable(s.kind[j])) return { type: 'work', dir: d };
     return { type: 'move', dir: d };
   }
 
@@ -503,7 +602,7 @@ export class Bot {
       const jy = (j - jx) / s.W;
       const max = s.mat[j] === MAT.STONE ? TUNE.stoneHp * (frame ? 1.6 : 1) : TUNE.woodHp;
       const have = s.mat[j] === MAT.STONE ? p.stone : p.wood;
-      if (have <= 0 || s.hp[j] > max - kitAdd * 0.7) continue;
+      if (have <= 0 || s.hp[j] > max * TUNE.overMax - kitAdd * 0.7) continue;
       // その列のどれかが風（今・これから）を受けているか
       let exposed = false;
       for (const w of threat) {
@@ -550,8 +649,9 @@ export class Bot {
     return { type: 'wait' };
   }
 
+  /** 迎えの船へ（v3: 船は端の候補に降りる。壁は壊し、木や岩は切って通る） */
   private goPad(s: GameState): Action {
-    const padI = s.pad.y * s.W + s.pad.x;
+    const padI = s.pod.y * s.W + s.pod.x;
     const b = this.bfs(s);
     if (b.dist[padI] > 0) return this.stepTo(s, b, padI);
     return this.digTo(s, padI);

@@ -157,8 +157,8 @@ export interface GameState {
   mat: number[];
   /** 発着場 */
   pad: { x: number; y: number };
-  /** 迎えの船: 嵐が止むと降りてきて、departAt に飛び立つ */
-  pod: { landed: boolean; departAt: number };
+  /** 迎えの船: 嵐が止むと (x,y) に降りてきて、departAt に飛び立つ。v3: cands＝予告で見せる候補（端の3か所。空なら発着場）、x,y は降りるまで発着場 */
+  pod: { landed: boolean; departAt: number; x: number; y: number; cands: { x: number; y: number }[] };
   player: Player;
   storm: Storm;
   /** 持ち帰った結晶の蓄え */
