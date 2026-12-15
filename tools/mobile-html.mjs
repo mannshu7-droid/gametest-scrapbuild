@@ -56,7 +56,10 @@ const config = {
 // </script> がコードの中に出ると壊れるので逃がす
 const safe = (s) => s.replace(/<\/script/gi, '<\\/script');
 
+// 056: Artifact の検索用の説明（mobile.json の search があればそれ、無ければ定型文）
+const search = (cfg.search ?? `${title} のスマホ確認ページ。小さなゲームのプロトタイプを、検証ボットの観戦（×1〜×16）か、画面のスティックとボタンのタッチ操作で遊べる。盤面の絵と大きな字の HUD つき。`).replace(/"/g, '&quot;');
 const page = `<title>${title}</title>
+<meta name="claude:search" content="${search}">
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>

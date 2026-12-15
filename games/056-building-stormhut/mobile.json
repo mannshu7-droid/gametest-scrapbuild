@@ -1,0 +1,77 @@
+{
+  "strategies": [
+    "hint",
+    "p01",
+    "p02",
+    "hedge",
+    "still",
+    "noread",
+    "noboulder",
+    "noup",
+    "random",
+    "nohut"
+  ],
+  "maxTicks": 20000,
+  "stick": true,
+  "actions": [
+    {
+      "label": "作業",
+      "key": " ",
+      "hold": true,
+      "when": "s.phase === 'expedition' && s.player.busy <= 0",
+      "text": "s.phase === 'camp' ? '—' : '作業（切る・割る・掘る）'"
+    },
+    {
+      "label": "木の壁",
+      "key": "b",
+      "when": "s.phase === 'expedition' && s.player.wood >= 2",
+      "text": "s.phase === 'camp' ? '—' : 'B 木の壁（木 ' + s.player.wood + '）'"
+    },
+    {
+      "label": "石の壁",
+      "key": "v",
+      "when": "s.phase === 'expedition' && s.player.stone >= 2",
+      "text": "s.phase === 'camp' ? '—' : 'V 石の壁（石 ' + s.player.stone + '）'"
+    },
+    {
+      "label": "直す",
+      "key": "r",
+      "hold": true,
+      "when": "s.phase === 'expedition' && (s.player.wood + s.player.stone) > 0",
+      "text": "s.phase === 'camp' ? '—' : (s.storm.active ? 'R 直す！' : 'R 直す') + '（+' + (s.upgrades.includes('kit') ? 60 : 30) + '）'"
+    }
+  ],
+  "shop": [
+    {
+      "label": "強化 1",
+      "key": "1"
+    },
+    {
+      "label": "強化 2",
+      "key": "2"
+    },
+    {
+      "label": "強化 3",
+      "key": "3"
+    },
+    {
+      "label": "買わずに次へ",
+      "key": "Enter"
+    },
+    {
+      "label": "壊す（X）",
+      "key": "x"
+    },
+    {
+      "label": "もう1回（R）",
+      "key": "r"
+    }
+  ],
+  "help": "見下ろしの小さな森に降り、予告された嵐を小屋の中でやり過ごして、迎えの船で帰る。これを5回。左下の仮想スティックで歩き、木・岩・結晶にぶつかるとそのまま切る・割る・掘る（「作業」でも同じ）。「木の壁」「石の壁」で向いているマスに壁を建て（材料2）、壁で囲んだ30マス以内の部屋を閉じると、その中だけ嵐が防げる。【読む】0:30（1回目は 1:15）に予告が出る: 風上の向き・時刻の窓（20秒）・強さの目安、途中で左右どちらかへ回るか。風上の面だけ厚く（石の壁・大岩を背に）すれば材料が足りる。回る先は嵐の中の「風見の前触れ」（回る8秒前、帯と HUD）で分かるので、石を持ち込んで回る先の内の壁を「直す」（+30）。【帰る】嵐が止むと迎えの船が地図の端の3つの候補（予告で「?」）のどれかに降り、8秒で飛び立つ。持ち帰った結晶で野営の3択（「強化 1〜3」または盤面のカードをタップ）から1つ買う。観戦の hint はおすすめ（読む・大岩を背に・嵐の中で直す）、p01 は結晶を欲張る、p02 は厚い小屋で早く閉じる、hedge は回る先の候補を両方前もって固める、still は嵐の中で動かない、noread は向きを読まない、noboulder は大岩を使わない、noup は強化を買わない、random はでたらめな向き、nohut は建てない（対照）。【手触り】点線の赤＝これから風を受ける面、黄色の脈打ち＝回る先、緑の R＝直せる壁、迎えへの矢印。",
+  "hud": [
+    "(s.over ? '終わり　生還 ' + s.metrics.survived + '/5　' : s.phase === 'camp' ? '野営　結晶 ' + s.bank + '　強化を1つ選ぶ　' : (s.exp + 1) + '回目の降下 ' + Math.floor(s.et / 600) + ':' + String(Math.floor(s.et / 10) % 60).padStart(2, '0') + '　') + 'HP ' + Math.ceil(s.player.hp) + '　木 ' + s.player.wood + '　石 ' + s.player.stone + '　結晶 ' + s.player.crystals",
+    "(() => { const N = ['北','東','南','西']; const st = s.storm; if (s.phase !== 'expedition') return '強化: ' + (s.upgrades.length ? s.upgrades.map((u) => ({axe:'斧の刃',frame:'石の型枠',pack:'背負い籠',baro:'気象計',cloak:'嵐の外套',lens:'結晶の勘',kit:'補修の手'})[u]).join('・') : 'なし'); if (!st.known) return '予告まで ' + Math.max(0, Math.ceil((st.forecastAt - s.et) / 10)) + '秒'; if (st.active) return '嵐！ ' + (st.cur >= 0 ? N[st.cur] + 'から' : '全方位') + (st.veer && st.dir2 >= 0 && s.et < st.veerAt ? '　' + Math.ceil((st.veerAt - s.et) / 10) + '秒後に' + N[st.dir2] + 'へ！' : '') + '　止むまで ' + Math.ceil((st.end - s.et) / 10) + '秒'; if (s.pod.landed) return '迎えの船！ 飛び立つまで ' + Math.max(0, Math.ceil((s.pod.departAt - s.et) / 10)) + '秒'; return '予告: ' + (st.dir1 >= 0 ? N[st.dir1] + 'から' : '?') + (st.veer ? '→途中で回る' : '') + '　' + (st.start >= 0 ? 'あと ' + Math.ceil((st.start - s.et) / 10) + '秒' : Math.floor(st.startMin / 600) + ':' + String(Math.floor(st.startMin / 10) % 60).padStart(2, '0') + '〜' + Math.floor(st.startMax / 600) + ':' + String(Math.floor(st.startMax / 10) % 60).padStart(2, '0')) + '　強さ ' + st.str.toFixed(1) + (st.strKnown ? '' : '?'); })()",
+    "s.phase === 'camp' ? s.offers.map((id, i) => (i + 1) + ': ' + ({axe:'斧の刃',frame:'石の型枠',pack:'背負い籠',baro:'気象計',cloak:'嵐の外套',lens:'結晶の勘',kit:'補修の手'})[id]).join('　') : (s.player.room > 0 ? '部屋は閉じている（' + s.player.room + 'マス）' : s.player.exposed ? '晒されている！' : '部屋は開いている')"
+  ],
+  "search": "嵐の前に森で木と石を集め、予告された風上の壁だけ厚くした小屋に閉じこもってやり過ごし、迎えの船で帰る見下ろしの建築ゲームのプロトタイプ。5回の降下を、検証ボットの観戦（×1〜×16）かスティックとボタンのタッチ操作で遊べる。ドット絵の森・壁・嵐の矢印と大きな字の HUD。"
+}
