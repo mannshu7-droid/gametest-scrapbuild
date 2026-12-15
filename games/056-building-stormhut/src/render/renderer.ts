@@ -3,7 +3,7 @@
  * 描画は requestAnimationFrame（main.ts の startLoop）、ロジックは 10tps。出来事（state.events）を拾って粒子・数字・揺れ・帯にする。
  */
 import { T, DX, DY, DIR_NAME, type GameState } from '../core/types';
-import { UPGRADES, TUNE, STR } from '../core/game';
+import { UPGRADES, TUNE, strOf } from '../core/game';
 import {
   drawPlayer,
   drawShadow,
@@ -134,7 +134,7 @@ export class Renderer {
           this.floats.addSum(X, Y - 16, 'hurt', e.v ?? 0, '#ff6a6a', 13);
           break;
         case 'forecast':
-          this.banners.push(`嵐の予告: ${DIR_NAME[e.v ?? 0]}から　${fmt(s.storm.startMin)}〜${fmt(s.storm.startMax)}${s.storm.veer ? `（途中で${DIR_NAME[s.storm.dir2 as number]}へ回る）` : ''}`, '#ffd84a', 'forecast', now, at);
+          this.banners.push(`嵐の予告: ${DIR_NAME[e.v ?? 0]}から　${fmt(s.storm.startMin)}〜${fmt(s.storm.startMax)}${veerTxt(s.storm)}`, '#ffd84a', 'forecast', now, at);
           break;
         case 'warn':
           this.banners.push(`空が暗くなった — 嵐まであと ${fmt(s.storm.start - s.et)}`, '#ffb04a', 'warn', now, at);
@@ -142,6 +142,10 @@ export class Renderer {
         case 'storm':
           this.banners.push(`嵐が来た！ ${s.storm.omni ? '全方位' : `${DIR_NAME[e.v ?? 0]}から`}（強さ ${s.storm.str.toFixed(1)}）`, '#ff6a4a', 'storm', now, at);
           this.shake.add(8);
+          break;
+        case 'veerwarn':
+          this.banners.push(`風見が回り始めた — あと ${Math.round(TUNE.veerWarn / 10)} 秒で${DIR_NAME[e.v ?? 0]}から！ ${DIR_NAME[e.v ?? 0]}の壁を直せ（R）`, '#ffb04a', 'veerwarn', now, at);
+          this.shake.add(3);
           break;
         case 'veer':
           this.banners.push(`風が回った → ${DIR_NAME[e.v ?? 0]}から`, '#ff8a4a', 'veer', now, at);
@@ -172,6 +176,8 @@ export class Renderer {
           this.banners.push('船に乗り遅れた… 取り残された', '#ff5a4a', 'end', now, at);
           break;
         case 'expstart':
+          this.floats.clear();
+          this.parts.clear();
           this.banners.push(`降下 ${e.v}/${TUNE.exps}`, '#ffffff', 'exp', now, at);
           this.podT = -1;
           break;
@@ -331,17 +337,27 @@ export class Renderer {
     // 予告の矢印（風の来る縁）
     if (st.known && !s.pod.landed) {
       const blink = 0.5 + 0.5 * Math.sin(now / 200);
-      const dirs = st.omni ? [0, 1, 2, 3] : st.active ? [wind] : st.veer ? [st.dir1 as number, st.dir2 as number] : [st.dir1 as number];
+      const d1 = st.dir1 as number;
+      const unknown2 = st.veer && (st.dir2 as number) < 0 && d1 >= 0;
+      const cand = unknown2 ? [(d1 + 1) % 4, (d1 + 3) % 4] : [];
+      const dirs = st.omni ? [0, 1, 2, 3] : st.active ? [wind, ...(st.veer && (st.dir2 as number) >= 0 && st.dir2 !== wind ? [st.dir2 as number] : []), ...cand] : st.veer ? [d1, ...(unknown2 ? cand : [st.dir2 as number])] : [d1];
       for (const d of dirs) {
         if (d < 0) continue;
-        const second = !st.active && st.veer && d === st.dir2;
+        const second = (st.veer && d === st.dir2 && d !== wind) || cand.includes(d);
         for (let k = 1; k < 5; k++) {
           const along = k / 5;
           const ax = d === 1 ? s.W * TS - 18 : d === 3 ? 18 : along * s.W * TS;
           const ay = d === 0 ? HUD + 18 : d === 2 ? HUD + s.H * TS - 18 : HUD + along * s.H * TS;
-          ctx.globalAlpha = second ? 0.5 : 1;
-          drawWindArrow(ctx, ax, ay, 26, d, blink, st.active);
+          ctx.globalAlpha = cand.includes(d) ? 0.3 : second ? 0.5 : 1;
+          drawWindArrow(ctx, ax, ay, 26, d, blink, st.active && !second);
           ctx.globalAlpha = 1;
+          if (cand.includes(d) && k === 2) {
+            ctx.font = 'bold 16px sans-serif';
+            ctx.fillStyle = 'rgba(255,216,74,0.9)';
+            ctx.textAlign = 'center';
+            ctx.fillText('?', ax, ay + 22 * (d === 0 ? 1 : d === 2 ? -1 : 0) + (d === 1 || d === 3 ? -18 : 0));
+            ctx.textAlign = 'left';
+          }
         }
       }
     }
@@ -353,6 +369,73 @@ export class Renderer {
       const spots = [{ x: ip.x, y: ip.y, r: TS * 3.2, power: 0.95, flicker: 0.08 }];
       if (s.pod.landed) spots.push({ x: s.pad.x * TS + TS / 2, y: HUD + s.pad.y * TS + TS / 2, r: TS * 4, power: 0.9, flicker: 0 });
       this.light.draw(ctx, 0, HUD, s.W * TS, s.H * TS, dark, '#0a0e1c', spots.map((q) => ({ ...q, y: q.y - HUD })), now);
+    }
+    // 予告の後〜嵐の間: これから風を受ける面を点線の赤で予告（回る先が分からない間は左右の候補を薄く）
+    if (st.known && !s.pod.landed && !st.omni && (st.dir1 as number) >= 0) {
+      const d1 = st.dir1 as number;
+      const faces: { d: number; a: number }[] = [];
+      if (!st.active) faces.push({ d: d1, a: 0.9 });
+      if (st.veer) {
+        if ((st.dir2 as number) >= 0) {
+          if (st.dir2 !== wind) faces.push({ d: st.dir2 as number, a: st.active ? 1 : 0.7 });
+        } else for (const d of [(d1 + 1) % 4, (d1 + 3) % 4]) faces.push({ d, a: 0.35 });
+      }
+      const pulse = 0.6 + 0.4 * Math.sin(now / 160);
+      ctx.save();
+      ctx.lineWidth = 4;
+      ctx.setLineDash([6, 4]);
+      ctx.lineDashOffset = -(now / 40) % 9;
+      for (let i = 0; i < s.kind.length; i++) {
+        if (s.kind[i] !== T.WALL) continue;
+        const x = i % s.W;
+        const y = (i - x) / s.W;
+        for (const f of faces) {
+          const nx = x + DX[f.d];
+          const ny = y + DY[f.d];
+          const open = nx < 0 || ny < 0 || nx >= s.W || ny >= s.H || (s.kind[ny * s.W + nx] !== T.WALL && s.kind[ny * s.W + nx] !== T.BOULDER && outside[ny * s.W + nx]);
+          if (!open) continue;
+          ctx.strokeStyle = `rgba(255,70,50,${f.a * pulse})`;
+          const px = x * TS;
+          const py = HUD + y * TS;
+          ctx.beginPath();
+          if (f.d === 0) (ctx.moveTo(px + 2, py + 2), ctx.lineTo(px + TS - 2, py + 2));
+          else if (f.d === 2) (ctx.moveTo(px + 2, py + TS - 2), ctx.lineTo(px + TS - 2, py + TS - 2));
+          else if (f.d === 1) (ctx.moveTo(px + TS - 2, py + 2), ctx.lineTo(px + TS - 2, py + TS - 2));
+          else (ctx.moveTo(px + 2, py + 2), ctx.lineTo(px + 2, py + TS - 2));
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+    // 嵐の中: 隣の壁が傷んでいたら「直す」の光（R で直す）
+    if (st.active) {
+      const pp = s.player;
+      const frame = s.upgrades.includes('frame') ? 1.6 : 1;
+      for (let d = 0; d < 4; d++) {
+        const x = pp.x + DX[d];
+        const y = pp.y + DY[d];
+        if (x < 0 || y < 0 || x >= s.W || y >= s.H) continue;
+        const j = y * s.W + x;
+        if (s.kind[j] !== T.WALL) continue;
+        const max = s.mat[j] === 2 ? TUNE.stoneHp * frame : TUNE.woodHp;
+        const r = s.hp[j] / max;
+        const have = s.mat[j] === 2 ? pp.stone : pp.wood;
+        if (r > 0.6) continue;
+        const g = 0.35 + 0.35 * Math.sin(now / 110 + d);
+        ctx.save();
+        ctx.shadowColor = '#7dff8a';
+        ctx.shadowBlur = 14;
+        ctx.shadowColor = have > 0 ? '#7dff8a' : '#ff6a4a';
+        ctx.strokeStyle = have > 0 ? `rgba(125,255,138,${g + 0.2})` : `rgba(255,106,74,${g + 0.2})`;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x * TS + 3, HUD + y * TS + 3, TS - 6, TS - 6);
+        ctx.restore();
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillStyle = have > 0 ? '#d8ffd8' : '#ffd0c8';
+        ctx.textAlign = 'center';
+        ctx.fillText(have > 0 ? 'R' : s.mat[j] === 2 ? '石0' : '木0', x * TS + TS / 2, HUD + y * TS + TS / 2 + 4);
+        ctx.textAlign = 'left';
+      }
     }
     // 晒されている時の赤い縁
     if (st.active && p.exposed) {
@@ -416,13 +499,13 @@ export class Renderer {
       msg = `迎えの船が待っている — 飛び立つまで ${fmt(s.pod.departAt - s.et)}`;
       col = '#9ad8ff';
     } else if (st.active) {
-      msg = `嵐 ${st.omni ? '全方位' : DIR_NAME[st.cur as number] + 'から'}・強さ ${st.str.toFixed(1)}・止むまで ${fmt(st.end - s.et)}`;
+      msg = `嵐 ${st.omni ? '全方位' : DIR_NAME[st.cur as number] + 'から'}・強さ ${st.str.toFixed(1)}・止むまで ${fmt(st.end - s.et)}${st.veer && s.et < st.veerAt ? ((st.dir2 as number) >= 0 ? `　${fmt(st.veerAt - s.et)}後に${DIR_NAME[st.dir2 as number]}へ！` : `　${fmt(st.veerAt - s.et)}後に左右どちらかへ回る`) : ''}`;
       col = '#ff8a6a';
     } else if (st.start >= 0) {
-      msg = `嵐まで ${fmt(st.start - s.et)}　${st.omni ? '全方位' : DIR_NAME[st.dir1 as number] + 'から'}${st.veer ? `→途中で${DIR_NAME[st.dir2 as number]}へ` : ''}`;
+      msg = `嵐まで ${fmt(st.start - s.et)}　${st.omni ? '全方位' : DIR_NAME[st.dir1 as number] + 'から'}${veerTxt(st)}`;
       col = '#ffb04a';
     } else if (st.known) {
-      msg = `予告: ${st.omni ? '全方位' : DIR_NAME[st.dir1 as number] + 'から'}${st.veer ? `→途中で${DIR_NAME[st.dir2 as number]}へ` : ''}　${fmt(st.startMin)}〜${fmt(st.startMax)}　強さ ${st.strKnown ? '' : '約'}${st.str.toFixed(1)}`;
+      msg = `予告: ${st.omni ? '全方位' : DIR_NAME[st.dir1 as number] + 'から'}${veerTxt(st)}　${fmt(st.startMin)}〜${fmt(st.startMax)}　強さ ${st.strKnown ? '' : '約'}${st.str.toFixed(1)}`;
       col = '#ffd84a';
     } else msg = `予告まで ${fmt(st.forecastAt - s.et)}（その間に木と岩を集める）`;
     ctx.font = 'bold 15px sans-serif';
@@ -531,7 +614,7 @@ export class Renderer {
     ctx.fillText(`野営 — 降下 ${s.exp + 1} は${last?.survived ? `生還（結晶 +${last.crystals}）` : last?.cause === 'strand' ? '取り残された' : '嵐に呑まれた'}`, W / 2, HUD + 70);
     ctx.font = '16px sans-serif';
     ctx.fillStyle = '#e6b0ff';
-    ctx.fillText(`蓄え 結晶 ${s.bank}　— 強化を1つ選ぶ（1〜3 / クリック、Enter で買わずに次へ）　次の嵐の強さ 約${((STR[s.exp + 1] ?? STR[STR.length - 1]) * TUNE.strMul).toFixed(1)}`, W / 2, HUD + 102);
+    ctx.fillText(`蓄え 結晶 ${s.bank}　— 強化を1つ選ぶ（1〜3 / クリック、Enter で買わずに次へ）　次の嵐の強さ 約${(strOf(s.exp + 1) * TUNE.strMul).toFixed(1)}`, W / 2, HUD + 102);
     this.cards = [];
     const cw = 250;
     const gap = 24;
@@ -572,4 +655,11 @@ export class Renderer {
     ctx.fillText('買わずに次の降下へ（Enter）', W / 2, this.skipRect.y + 20);
     ctx.textAlign = 'left';
   }
+}
+
+/** 回る向きの字（v2: 回る先は嵐の中の風見の前触れまで分からない） */
+function veerTxt(st: GameState['storm']): string {
+  if (!st.veer) return '';
+  if ((st.dir2 as number) >= 0) return `→途中で${DIR_NAME[st.dir2 as number]}へ`;
+  return '→途中で左右どちらかへ（嵐の中で分かる）';
 }

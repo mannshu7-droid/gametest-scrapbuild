@@ -22,7 +22,7 @@ import {
   type UpgradeId,
 } from './types';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 /** 調整値（simulate の --tune k=v、ブラウザの ?tune=k=v で上書き） */
 export const TUNE = {
@@ -61,7 +61,21 @@ export const TUNE = {
   /** 風向きが途中で90度回る確率 */
   veerP: 0.5,
   /** 嵐が止んでから迎えの船が飛び立つまで（tick） */
-  depart: 250,
+  depart: 150,
+  /** v2: 回る先（左か右）は嵐の中の「風見の前触れ」まで分からない（0 で v1＝予告で分かる） */
+  veerHide: 1,
+  /** v2: 回る何 tick 前に回る先が分かるか */
+  veerWarn: 80,
+  /** ボット: 向きを読まない型の各向きの見積もり（嵐の長さ×この値。全方位の対照では omniK に合わせる） */
+  noreadK: 0.6,
+  /** v2: 当て木で届く壁の列の深さ（1 で v1＝隣の壁だけ） */
+  lineRepair: 1,
+  /** v2: 降下ごとの嵐の強さ（v1 は 1.0・1.4・1.8・2.3・2.8） */
+  s1: 1.8,
+  s2: 2.0,
+  s3: 2.2,
+  s4: 2.5,
+  s5: 2.8,
   /** 対照: 全方位から吹く（各向き omniK 倍） */
   omni: 0,
   omniK: 0.35,
@@ -88,7 +102,7 @@ export const TUNE = {
 };
 
 /** 降下ごとの嵐の強さ */
-export const STR = [1.0, 1.4, 1.8, 2.3, 2.8];
+export const strOf = (e: number): number => [TUNE.s1, TUNE.s2, TUNE.s3, TUNE.s4, TUNE.s5][Math.min(4, e)];
 
 export const UPGRADES: Record<UpgradeId, UpgradeDef> = {
   axe: { id: 'axe', name: '斧の刃', cost: 3, desc: '木・岩・結晶の作業が ×1.6 速い' },
@@ -100,8 +114,43 @@ export const UPGRADES: Record<UpgradeId, UpgradeDef> = {
   kit: { id: 'kit', name: '補修の手', cost: 2, desc: '直す量 ×2（+60）・建てる手間 4→2' },
 };
 
-export function applyPreset(_name: string | null): void {
-  // v0.1.0 は前の版が無い
+const TUNE_V2 = { ...TUNE };
+
+/** --preset v1 で v0.1.0 の規則に戻す（強さの段・回る先が予告で分かる・船の待ち 25 秒） */
+export function applyPreset(name: string | null): void {
+  Object.assign(TUNE, TUNE_V2);
+  if (name === 'v1') {
+    Object.assign(TUNE, { s1: 1.0, s2: 1.4, s3: 1.8, s4: 2.3, s5: 2.8 });
+    TUNE.veerHide = 0;
+    TUNE.lineRepair = 1;
+    TUNE.depart = 250;
+  }
+}
+
+/**
+ * 当て木の先: 自分の隣の壁から向き d へ続く壁の列（TUNE.lineRepair 枚まで）のうち、HP の割合が一番低い壁。
+ * 無ければ -1（v1 は lineRepair=1＝隣の壁だけ）。ボットと描画も使う
+ */
+export function repairTargetOf(s: GameState, d: Dir, frame: boolean): number {
+  const p = s.player;
+  let best = -1;
+  let bestK = 1;
+  let x = p.x;
+  let y = p.y;
+  for (let k = 0; k < Math.max(1, TUNE.lineRepair); k++) {
+    x += DX[d];
+    y += DY[d];
+    if (x < 0 || y < 0 || x >= s.W || y >= s.H) break;
+    const j = y * s.W + x;
+    if (s.kind[j] !== T.WALL) break;
+    const max = s.mat[j] === MAT.STONE ? TUNE.stoneHp * (frame ? 1.6 : 1) : TUNE.woodHp;
+    const r = s.hp[j] / max;
+    if (r < bestK) {
+      bestK = r;
+      best = j;
+    }
+  }
+  return best;
 }
 
 const isOpen = (k: number) => k === T.GRASS || k === T.PAD;
@@ -236,7 +285,7 @@ export class Game {
     s.mat = mat;
     s.pad = pad;
     // 嵐（地図と同じ乱数から＝自分の動きで変わらない）
-    const base = (STR[s.exp] ?? STR[STR.length - 1]) * TUNE.strMul;
+    const base = strOf(s.exp) * TUNE.strMul;
     const str = base * (1 - TUNE.strJit + 2 * TUNE.strJit * r());
     const start = TUNE.stormAt + randInt(r, TUNE.stormJit + 1);
     const dir1 = randInt(r, 4) as Dir;
@@ -293,6 +342,9 @@ export class Game {
       margin: 0,
       exposedTicks: 0,
       t: { gather: 0, crystal: 0, build: 0, walk: 0, idle: 0 },
+      stormBusy: 0,
+      stormRepairs: 0,
+      stormRebuilds: 0,
       str,
       veer,
     };
@@ -356,8 +408,8 @@ export class Game {
       st.startMin = h.winLo;
       st.startMax = h.winHi;
       st.dir1 = h.dir1;
-      st.dir2 = h.dir2;
-      st.veer = h.veer;
+      st.dir2 = h.veer && TUNE.veerHide ? -1 : h.dir2;
+      st.veer = h.veer && !st.omni;
       if (this.has('baro')) {
         st.str = h.str;
         st.strKnown = true;
@@ -375,14 +427,20 @@ export class Game {
       st.active = true;
       st.cur = st.omni ? -1 : h.dir1;
       st.dir1 = h.dir1;
-      st.dir2 = h.dir2;
-      st.veer = h.veer;
+      st.dir2 = h.veer && TUNE.veerHide ? -1 : h.dir2;
+      st.veer = h.veer && !st.omni;
       st.str = h.str;
       st.strKnown = true;
       this.cur.margin = this.sealedBefore >= 0 ? h.start - this.sealedBefore : -1;
       this.ev('storm', s.pad.x, s.pad.y, h.dir1);
     }
+    // 風見の前触れ: 回る veerWarn tick 前に回る先が分かる
+    if (st.active && h.veerAt >= 0 && st.dir2 < 0 && s.et >= h.veerAt - TUNE.veerWarn && !st.omni) {
+      st.dir2 = h.dir2;
+      this.ev('veerwarn', s.pad.x, s.pad.y, h.dir2);
+    }
     if (st.active && h.veerAt >= 0 && s.et === h.veerAt && !st.omni) {
+      st.dir2 = h.dir2;
       st.cur = h.dir2;
       this.ev('veer', s.pad.x, s.pad.y, h.dir2);
     }
@@ -403,6 +461,7 @@ export class Game {
     if (p.busy > 0) {
       p.busy--;
       tt.build++;
+      if (s.storm.active) this.cur.stormBusy++;
       return;
     }
     const tgt = (dir: Dir) => {
@@ -484,6 +543,10 @@ export class Game {
         p.busy = this.has('kit') ? 2 : TUNE.buildTicks;
         p.workAt = -1;
         tt.build++;
+        if (s.storm.active) {
+          this.cur.stormBusy++;
+          this.cur.stormRebuilds++;
+        }
         this.cur.wallsBuilt++;
         s.metrics.wallsBuilt++;
         this.ev('build', x, y, a.mat);
@@ -491,7 +554,8 @@ export class Game {
       }
       case 'repair': {
         p.face = a.dir;
-        const i = tgt(a.dir);
+        // v2: 当て木＝向いている壁の列（外へ lineRepair 枚まで）の一番傷んだ壁を直す
+        const i = repairTargetOf(s, a.dir, this.has('frame'));
         if (i < 0 || s.kind[i] !== T.WALL) return;
         const m = s.mat[i];
         const max = this.wallMax(m);
@@ -508,6 +572,10 @@ export class Game {
         p.busy = TUNE.repairTicks;
         tt.build++;
         this.cur.repairs++;
+        if (s.storm.active) {
+          this.cur.stormBusy++;
+          this.cur.stormRepairs++;
+        }
         this.ev('repair', i % s.W, Math.floor(i / s.W), add);
         return;
       }

@@ -132,6 +132,10 @@ export interface EmitOpts {
 export class Particles {
   private ps: Particle[] = [];
   constructor(public cap = 900) {}
+  /** 2026-12-15（056 v0.2.0）: 場面が変わる時（次の降下・次の波）に前の粒子を消す */
+  clear(): void {
+    this.ps = [];
+  }
   emit(x: number, y: number, o: EmitOpts = {}): void {
     const n = o.count ?? 8;
     const cols = o.colors ?? ['#ffffff'];
@@ -253,6 +257,10 @@ interface Floater {
 }
 export class Floaters {
   private fs: Floater[] = [];
+  /** 2026-12-15（056 v0.2.0）: 場面が変わる時に前の数字を消す（早送りで前の降下の字が残らない） */
+  clear(): void {
+    this.fs = [];
+  }
   add(x: number, y: number, text: string, color = '#fff', size = 14, life = 0.9): void {
     // 同じ所に重なったら少しずらす
     const near = this.fs.filter((f) => Math.abs(f.x - x) < 20 && f.t < 0.3).length;

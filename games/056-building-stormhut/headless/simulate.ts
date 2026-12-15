@@ -7,7 +7,7 @@
  *
  * ブラウザでも同じボットを動かせるように、CLI 部分は typeof process で守る（docs/ai-interface.md）。
  */
-import { Game, TUNE, VERSION, UPGRADES, applyPreset } from '../src/core/game';
+import { Game, TUNE, VERSION, UPGRADES, applyPreset, repairTargetOf } from '../src/core/game';
 import { mulberry32 } from '../src/core/rng';
 import { T, MAT, DX, DY, type Action, type Dir, type GameState, type UpgradeId, type ExpResult } from '../src/core/types';
 
@@ -32,18 +32,26 @@ export interface BotCfg {
   useBoulders: boolean;
   /** 建てない（対照） */
   nohut?: boolean;
+  /** 嵐の中で手を動かさない（対照） */
+  still?: boolean;
   /** 強化の優先順（無ければ買わない） */
   upgrades: UpgradeId[];
+  /** v2: 回る先が分からない時、左右の候補をどれだけ前もって固めるか（0 固めない〜1 両方とも回る先として固める） */
+  hedge?: number;
+  /** v2: 回る先が分からない時に、嵐の中で直す用に余分に持ち込む材料 */
+  veerRes?: number;
 }
 
 export const PERSONAS: BotCfg[] = [
-  { name: 'p01', plan: '結晶を先に欲張り、予告の向きだけ大岩と石で固めてギリギリに閉じる', read: 'dir', safety: 1.05, pess: 0.2, late: 0.5, greed: 'first', margin: 30, reserve: 1, useBoulders: true, upgrades: ['lens', 'axe', 'baro', 'frame', 'kit', 'cloak', 'pack'] },
-  { name: 'p02', plan: '先に厚い小屋を建て、余裕を持って閉じる。結晶は小屋の近くだけ', read: 'dir', safety: 1.3, pess: 1, late: 0, greed: 'after', margin: 200, reserve: 6, useBoulders: true, upgrades: ['frame', 'cloak', 'kit', 'pack', 'baro', 'axe', 'lens'] },
-  { name: 'hint', plan: 'おすすめ: 予告の向きを読み、大岩を背に建ててから結晶へ', read: 'dir', safety: 1.15, pess: 0.6, late: 0.2, greed: 'after', margin: 80, reserve: 3, useBoulders: true, upgrades: ['frame', 'axe', 'baro', 'lens', 'cloak', 'kit', 'pack'] },
-  { name: 'noread', plan: 'hint と同じだが予告の向きを読まない（4方を同じだけ固める＝読みの対照）', read: 'none', safety: 1.15, pess: 0.6, late: 0.2, greed: 'after', margin: 80, reserve: 3, useBoulders: true, upgrades: ['frame', 'axe', 'baro', 'lens', 'cloak', 'kit', 'pack'] },
-  { name: 'noboulder', plan: 'hint と同じだが大岩を使わず発着場の近くに建てる（風よけの対照）', read: 'dir', safety: 1.15, pess: 0.6, late: 0.2, greed: 'after', margin: 80, reserve: 3, useBoulders: false, upgrades: ['frame', 'axe', 'baro', 'lens', 'cloak', 'kit', 'pack'] },
-  { name: 'noup', plan: 'hint と同じだが強化を買わない（持ち帰りの対照）', read: 'dir', safety: 1.15, pess: 0.6, late: 0.2, greed: 'after', margin: 80, reserve: 3, useBoulders: true, upgrades: [] },
-  { name: 'random', plan: 'でたらめな向きを当てにして固める・強化もでたらめ', read: 'guess', safety: 1.15, pess: 0.6, late: 0.2, greed: 'after', margin: 80, reserve: 2, useBoulders: true, upgrades: ['axe', 'frame', 'pack', 'baro', 'cloak', 'lens', 'kit'] },
+  { name: 'p01', hedge: 0, veerRes: 4, plan: '結晶を先に欲張り、予告の向きだけ大岩と石で固めてギリギリに閉じる', read: 'dir', safety: 1.05, pess: 0.2, late: 0.5, greed: 'first', margin: 30, reserve: 1, useBoulders: true, upgrades: ['lens', 'axe', 'baro', 'frame', 'kit', 'cloak', 'pack'] },
+  { name: 'p02', hedge: 0.6, veerRes: 6, plan: '先に厚い小屋を建て、余裕を持って閉じる。結晶は小屋の近くだけ', read: 'dir', safety: 1.3, pess: 1, late: 0, greed: 'after', margin: 200, reserve: 6, useBoulders: true, upgrades: ['frame', 'cloak', 'kit', 'pack', 'baro', 'axe', 'lens'] },
+  { name: 'hint', hedge: 0.35, veerRes: 6, plan: 'おすすめ: 予告の向きを読み、大岩を背に建ててから結晶へ', read: 'dir', safety: 1.15, pess: 0.6, late: 0.2, greed: 'after', margin: 80, reserve: 3, useBoulders: true, upgrades: ['frame', 'axe', 'baro', 'lens', 'cloak', 'kit', 'pack'] },
+  { name: 'noread', hedge: 0.35, veerRes: 6, plan: 'hint と同じだが予告の向きを読まない（4方を同じだけ固める＝読みの対照）', read: 'none', safety: 1.15, pess: 0.6, late: 0.2, greed: 'after', margin: 80, reserve: 3, useBoulders: true, upgrades: ['frame', 'axe', 'baro', 'lens', 'cloak', 'kit', 'pack'] },
+  { name: 'noboulder', hedge: 0.35, veerRes: 6, plan: 'hint と同じだが大岩を使わず発着場の近くに建てる（風よけの対照）', read: 'dir', safety: 1.15, pess: 0.6, late: 0.2, greed: 'after', margin: 80, reserve: 3, useBoulders: false, upgrades: ['frame', 'axe', 'baro', 'lens', 'cloak', 'kit', 'pack'] },
+  { name: 'noup', hedge: 0.35, veerRes: 6, plan: 'hint と同じだが強化を買わない（持ち帰りの対照）', read: 'dir', safety: 1.15, pess: 0.6, late: 0.2, greed: 'after', margin: 80, reserve: 3, useBoulders: true, upgrades: [] },
+  { name: 'random', hedge: 0.35, veerRes: 6, plan: 'でたらめな向きを当てにして固める・強化もでたらめ', read: 'guess', safety: 1.15, pess: 0.6, late: 0.2, greed: 'after', margin: 80, reserve: 2, useBoulders: true, upgrades: ['axe', 'frame', 'pack', 'baro', 'cloak', 'lens', 'kit'] },
+  { name: 'still', plan: 'hint と同じだが嵐の中で手を動かさない（直す・建て直すの値打ちの対照）', read: 'dir', safety: 1.15, pess: 0.6, late: 0.2, greed: 'after', margin: 80, reserve: 3, useBoulders: true, hedge: 0.35, veerRes: 6, still: true, upgrades: ['frame', 'axe', 'baro', 'lens', 'cloak', 'kit', 'pack'] },
+  { name: 'hedge', plan: 'hint と同じだが回る先の候補を両方とも前もって固める（嵐の中で直さずに済ませる説）', read: 'dir', safety: 1.15, pess: 0.6, late: 0.2, greed: 'after', margin: 80, reserve: 3, useBoulders: true, hedge: 1, veerRes: 0, upgrades: ['frame', 'axe', 'baro', 'lens', 'cloak', 'kit', 'pack'] },
   { name: 'nohut', plan: '建てない（結晶だけ拾って嵐の中で待つ＝建築の値打ちの対照）', read: 'dir', safety: 1, pess: 0, late: 0.5, greed: 'first', margin: 0, reserve: 0, useBoulders: false, nohut: true, upgrades: ['lens', 'axe', 'cloak'] },
 ];
 
@@ -130,9 +138,16 @@ export class Bot {
   private winds(s: GameState): { d: number; t: number }[] {
     const st = s.storm;
     const L = TUNE.stormLen;
-    if (this.cfg.read === 'none' || (this.cfg.read === 'dir' && !st.known)) return [0, 1, 2, 3].map((d) => ({ d, t: L * 0.6 }));
+    if (this.cfg.read === 'none' || (this.cfg.read === 'dir' && !st.known)) return [0, 1, 2, 3].map((d) => ({ d, t: L * TUNE.noreadK }));
     if (this.cfg.read === 'guess') return [{ d: this.guessDir, t: L }];
     if (st.omni) return [0, 1, 2, 3].map((d) => ({ d, t: L * TUNE.omniK }));
+    if (st.veer && (st.dir2 as number) < 0) {
+      const h = this.cfg.hedge ?? 0;
+      const d1 = st.dir1 as number;
+      const out = [{ d: d1, t: L * 0.5 }];
+      if (h > 0) out.push({ d: (d1 + 1) % 4, t: L * 0.5 * h }, { d: (d1 + 3) % 4, t: L * 0.5 * h });
+      return out;
+    }
     if (st.veer) return [{ d: st.dir1 as number, t: L * 0.5 }, { d: st.dir2 as number, t: L * 0.5 }];
     return [{ d: st.dir1 as number, t: L }];
   }
@@ -316,12 +331,18 @@ export class Bot {
     const distP = b.dist[pl.P] >= 0 ? b.dist[pl.P] : 10;
     const needW = [...pl.place].filter(([j, m]) => m === 1 && s.kind[j] !== T.WALL).length * TUNE.wallCost;
     const needS = [...pl.place].filter(([j, m]) => m === 2 && s.kind[j] !== T.WALL).length * TUNE.wallCost;
-    const reserveW = Math.ceil(cfg.reserve / 2);
-    const reserveS = cfg.reserve - reserveW;
+    const res = cfg.reserve + (cfg.read === 'dir' && st.known && st.veer && (st.dir2 as number) < 0 ? cfg.veerRes ?? 0 : 0);
+    const reserveW = Math.ceil(res / 2);
+    const reserveS = res - reserveW;
     const lackS = Math.max(0, needS + reserveS - p.stone);
     const lackW = Math.max(0, needW + reserveW - p.wood + Math.max(0, lackS - this.rocksLeft(s) * TUNE.yieldRock));
-    const gatherLeft = (lackS / TUNE.yieldRock) * (TUNE.workRock / speed + 12) + (lackW / TUNE.yieldTree) * (TUNE.workTree / speed + 8);
+    // 急ぎの判定は「建てるのに足りない分」だけで見る（直す用の余りは急ぎでなければ集める）
+    const lackS0 = Math.max(0, needS - p.stone);
+    const lackW0 = Math.max(0, needW - p.wood + Math.max(0, lackS0 - this.rocksLeft(s) * TUNE.yieldRock));
+    const gatherLeft = (lackS0 / TUNE.yieldRock) * (TUNE.workRock / speed + 12) + (lackW0 / TUNE.yieldTree) * (TUNE.workTree / speed + 8);
+    const resLeft = ((lackS - lackS0) / TUNE.yieldRock) * (TUNE.workRock / speed + 12) + ((lackW - lackW0) / TUNE.yieldTree) * (TUNE.workTree / speed + 8);
     const slack = start - s.et - buildLeft - gatherLeft - distP * 2 - cfg.margin;
+    void resLeft;
     const urgent = slack <= 0;
     // 結晶（欲張る型は材料より先に）
     const crystalOk = (t: number) => t + (TUNE.workCrystal / speed) * (s.upgrades.includes('lens') ? 0.8 : 1) + 30 < slack;
@@ -463,7 +484,46 @@ export class Bot {
       if (b.dist[pl.P] > 0) return this.stepTo(s, b, pl.P);
       if (b.dist[pl.P] < 0) return this.digTo(s, pl.P);
     }
-    // 割れた内の壁を建て直す → 一番弱い内の壁を直す
+    if (this.cfg.still) return { type: 'wait' };
+    // 割れた内の壁を建て直す → 風を受けている（これから受ける）内の壁を直す → 一番弱い内の壁を直す
+    const st = s.storm;
+    const threat = new Set<number>();
+    if (st.cur >= 0) threat.add(st.cur as number);
+    if (st.veer && (st.dir2 as number) >= 0) threat.add(st.dir2 as number);
+    const out = outsideAirOf(s);
+    const frame = s.upgrades.includes('frame');
+    const kitAdd = TUNE.repairHp * (s.upgrades.includes('kit') ? 2 : 1);
+    const isOut = (x: number, y: number) => x < 0 || y < 0 || x >= s.W || y >= s.H || (s.kind[y * s.W + x] !== T.WALL && s.kind[y * s.W + x] !== T.BOULDER && out[y * s.W + x] === 1);
+    let hot = -1;
+    let hotK = 2;
+    for (let d = 0; d < 4; d++) {
+      const j = repairTargetOf(s, d as Dir, frame);
+      if (j < 0) continue;
+      const jx = j % s.W;
+      const jy = (j - jx) / s.W;
+      const max = s.mat[j] === MAT.STONE ? TUNE.stoneHp * (frame ? 1.6 : 1) : TUNE.woodHp;
+      const have = s.mat[j] === MAT.STONE ? p.stone : p.wood;
+      if (have <= 0 || s.hp[j] > max - kitAdd * 0.7) continue;
+      // その列のどれかが風（今・これから）を受けているか
+      let exposed = false;
+      for (const w of threat) {
+        let x = p.x;
+        let y = p.y;
+        for (let k = 0; k < Math.max(1, TUNE.lineRepair); k++) {
+          x += DX[d];
+          y += DY[d];
+          if (x < 0 || y < 0 || x >= s.W || y >= s.H || s.kind[y * s.W + x] !== T.WALL) break;
+          if (isOut(x + DX[w], y + DY[w])) exposed = true;
+        }
+      }
+      void jy;
+      if (!exposed) continue;
+      const r = s.hp[j] / max;
+      if (r < hotK) {
+        hotK = r;
+        hot = d;
+      }
+    }
     let worst = -1;
     let worstK = 0.5;
     for (let d = 0; d < 4; d++) {
@@ -485,6 +545,7 @@ export class Bot {
         }
       }
     }
+    if (hot >= 0) return { type: 'repair', dir: hot as Dir };
     if (worst >= 0) return { type: 'repair', dir: worst as Dir };
     return { type: 'wait' };
   }
@@ -508,6 +569,35 @@ export class Bot {
     }
     return { type: 'skip' };
   }
+}
+
+/** 外の空気（ゲームの判定と同じ: 地図の縁から壁と大岩を通らずにつながるマス） */
+export function outsideAirOf(s: GameState): Uint8Array {
+  const W = s.W;
+  const H = s.H;
+  const o = new Uint8Array(W * H);
+  const solid = (k: number) => k === T.WALL || k === T.BOULDER;
+  const q: number[] = [];
+  const seed = (i: number) => {
+    if (!o[i] && !solid(s.kind[i])) {
+      o[i] = 1;
+      q.push(i);
+    }
+  };
+  for (let x = 0; x < W; x++) (seed(x), seed((H - 1) * W + x));
+  for (let y = 0; y < H; y++) (seed(y * W), seed(y * W + W - 1));
+  for (let h = 0; h < q.length; h++) {
+    const i = q[h];
+    const x = i % W;
+    const y = (i - x) / W;
+    for (let d = 0; d < 4; d++) {
+      const nx = x + DX[d];
+      const ny = y + DY[d];
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      seed(ny * W + nx);
+    }
+  }
+  return o;
 }
 
 // ─────────────── 1ラン ───────────────
@@ -568,6 +658,9 @@ export function summarize(name: string, rs: RunResult[]) {
       built: r2(mean(xs.map((x) => x.wallsBuilt))),
       broken: r2(mean(xs.map((x) => x.wallsBroken))),
       repairs: r2(mean(xs.map((x) => x.repairs))),
+      stormBusy: r2(mean(xs.map((x) => x.stormBusy))),
+      stormRepairs: r2(mean(xs.map((x) => x.stormRepairs))),
+      stormRebuilds: r2(mean(xs.map((x) => x.stormRebuilds))),
       margin: r2(mean(xs.map((x) => x.margin))),
       exposed: r2(mean(xs.map((x) => x.exposedTicks))),
       minHp: r2(mean(xs.map((x) => x.minHp))),

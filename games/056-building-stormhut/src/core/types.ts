@@ -49,6 +49,7 @@ export type EvKind =
   | 'warn'
   | 'storm'
   | 'veer'
+  | 'veerwarn'
   | 'calm'
   | 'sealed'
   | 'breach'
@@ -101,7 +102,7 @@ export interface Storm {
   /** 本当の始まり（嵐の前触れ＝始まりの warn tick 前に分かる。それまで -1） */
   start: number;
   end: number;
-  /** 途中で風向きが回るか（予告で分かる）と、回る tick（始まってから分かる） */
+  /** 途中で風向きが回るか（予告で分かる）と、回る tick（前触れで分かる）。v2: 回る先 dir2 は嵐の中の「風見の前触れ」まで -1 */
   veer: boolean;
   veerAt: number;
   dir1: Dir | -1;
@@ -131,6 +132,10 @@ export interface ExpResult {
   exposedTicks: number;
   /** 時間の使い方（tick） */
   t: { gather: number; crystal: number; build: number; walk: number; idle: number };
+  /** v2: 嵐の間に建てる・直す手を動かした tick と回数 */
+  stormBusy: number;
+  stormRepairs: number;
+  stormRebuilds: number;
   str: number;
   veer: boolean;
 }
