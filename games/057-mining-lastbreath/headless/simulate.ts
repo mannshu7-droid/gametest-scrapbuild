@@ -8,7 +8,7 @@
  *
  * ブラウザでも同じボットを動かせるように、CLI 部分は typeof process で守る（docs/ai-interface.md）。
  */
-import { Game, TUNE, VERSION, UPGRADES, applyPreset, oreInfo, hardOf, drainAt, swimCdOf, returnEstOf, priceOf } from '../src/core/game';
+import { Game, TUNE, VERSION, UPGRADES, applyPreset, oreInfo, hardOf, drainAt, swimCdOf, priceOf, effW, estScale, digO2At } from '../src/core/game';
 import { mulberry32, type Rng } from '../src/core/rng';
 import { T, DX, DY, type Action, type Dir, type GameState, type UpgradeId, type DiveResult } from '../src/core/types';
 
@@ -32,47 +32,65 @@ export interface BotCfg {
   random?: boolean;
   /** 強化の優先順（空なら買わない） */
   upgrades: UpgradeId[];
+  /** 落石の前触れを読む: 帰り道に前触れが出ていたら、崩れた時の手間（returnRisk）も帰り分に足す */
+  readFall?: boolean;
 }
 
 export const PERSONAS: BotCfg[] = [
   {
     name: 'hint',
-    plan: 'おすすめ: 帰りの見積もり×1.25＋25 を残して「あと1つ」を決め、満杯なら安い物を捨てて高い物に替える。帰りに足りなければ重くて安い物から捨てる',
+    plan: 'おすすめ: 帰りの見積もり×1.1＋10 と「間に合わない落石」の分を残して「あと1つ」を決め、満杯なら安い物を捨てて高い物に替える。帰りに足りなければ重くて安い物から捨てる',
     ret: 'est',
-    margin: 1.25,
-    buffer: 25,
+    margin: 1.1,
+    buffer: 10,
     fixedFrac: 0,
     swap: true,
     emergencyDrop: true,
     near: 20,
     maxY: 999,
     upgrades: ['pick', 'tank', 'bag', 'fins'],
+    readFall: true,
   },
   {
     name: 'p01',
-    plan: 'P01 野望型: 余裕を削って深く・高く（見積もり×1.05＋5）。袋の強化を先に',
+    plan: 'P01 野望型: 余裕を削って深く・高く（見積もり×1.0＋0）。袋の強化を先に',
     ret: 'est',
-    margin: 1.05,
-    buffer: 5,
+    margin: 1.0,
+    buffer: 0,
     fixedFrac: 0,
     swap: true,
     emergencyDrop: true,
     near: 5,
     maxY: 999,
     upgrades: ['bag', 'pick', 'tank', 'fins'],
+    readFall: true,
   },
   {
     name: 'p02',
-    plan: 'P02 あき型: 慎重（見積もり×1.6＋50）、近くの物から。ボンベを先に',
+    plan: 'P02 あき型: 慎重（見積もり×1.4＋30）、近くの物から。ボンベを先に',
     ret: 'est',
-    margin: 1.6,
-    buffer: 50,
+    margin: 1.4,
+    buffer: 30,
     fixedFrac: 0,
     swap: true,
     emergencyDrop: true,
     near: 60,
     maxY: 999,
     upgrades: ['tank', 'fins', 'bag', 'pick'],
+    readFall: true,
+  },
+  {
+    name: 'noread',
+    plan: '対照: hint と同じだが落石の前触れを読まない（帰り分は今の道の見積もりだけ）',
+    ret: 'est',
+    margin: 1.1,
+    buffer: 10,
+    fixedFrac: 0,
+    swap: true,
+    emergencyDrop: true,
+    near: 20,
+    maxY: 999,
+    upgrades: ['pick', 'tank', 'bag', 'fins'],
   },
   {
     name: 'fixed',
@@ -104,40 +122,43 @@ export const PERSONAS: BotCfg[] = [
     name: 'nochoose',
     plan: '対照: 何でも入れて捨てない（満杯なら帰る）。帰りは hint と同じ見積もり',
     ret: 'est',
-    margin: 1.25,
-    buffer: 25,
+    margin: 1.1,
+    buffer: 10,
     fixedFrac: 0,
     swap: false,
     emergencyDrop: false,
     near: 20,
     maxY: 999,
     upgrades: ['pick', 'tank', 'bag', 'fins'],
+    readFall: true,
   },
   {
     name: 'noup',
     plan: '対照: hint と同じだが強化を買わない',
     ret: 'est',
-    margin: 1.25,
-    buffer: 25,
+    margin: 1.1,
+    buffer: 10,
     fixedFrac: 0,
     swap: true,
     emergencyDrop: true,
     near: 20,
     maxY: 999,
     upgrades: [],
+    readFall: true,
   },
   {
     name: 'shallow',
     plan: '対照: hint と同じだが硬い岩（26行）より深くは狙わない',
     ret: 'est',
-    margin: 1.25,
-    buffer: 25,
+    margin: 1.1,
+    buffer: 10,
     fixedFrac: 0,
     swap: true,
     emergencyDrop: true,
     near: 20,
     maxY: 25,
     upgrades: ['pick', 'tank', 'bag', 'fins'],
+    readFall: true,
   },
   {
     name: 'random',
@@ -213,6 +234,8 @@ export class Bot {
   private randTarget = -1;
   private dist: Float64Array = new Float64Array(0);
   private steps: Int32Array = new Int32Array(0);
+  /** 狙う所から今の所まで、掘った道を泳いで戻る酸素（重さは今のまま） */
+  private back: Float64Array = new Float64Array(0);
   private prev: Int32Array = new Int32Array(0);
   /** 決めたこと（レビュー用の数え上げ） */
   log = { emergencyDrops: 0, swaps: 0 };
@@ -274,9 +297,8 @@ export class Bot {
         if (gain <= 0) continue;
         drop = drop.sort((a, b) => b - a);
       }
-      // 帰りの見積もり（狙う所から: 来た道の長さ＋今の水面までのマス）
-      const retDist = this.steps[j] + Math.max(0, s.surfDist[p.y * W + p.x]);
-      const ret = returnEstOf(retDist, y, w2, fins);
+      // 帰りの見積もり（狙う所から水面までの一番安い道を、入れた後の重さに直す）＋読むなら前触れの分
+      const ret = Math.min(s.surfCost[j], this.back[j] + p.returnEst) * estScale(effW(p.bagW, s.upgrades.bag), effW(w2, s.upgrades.bag), fins) + (this.cfg.readFall ? p.returnRisk : 0);
       if (this.cfg.ret === 'est') {
         if (p.o2 - c - ret * this.cfg.margin - this.cfg.buffer < 0) continue;
       } else {
@@ -287,7 +309,7 @@ export class Bot {
         nRand.push(j);
         continue;
       }
-      const extra = Math.max(0, ret - curRet);
+      const extra = Math.max(0, ret - curRet - (this.cfg.readFall ? p.returnRisk : 0));
       const score = gain / (c + extra + this.cfg.near);
       if (score > bestScore) {
         bestScore = score;
@@ -346,21 +368,19 @@ export class Bot {
     const p = s.player;
     const W = s.W;
     // 帰りに足りない: 重くて安い物から捨てる
-    if (this.cfg.emergencyDrop && p.bag.length && p.o2 < p.returnEst * 1.02) {
+    const need = p.returnEst + (this.cfg.readFall ? p.returnRisk : 0);
+    if (this.cfg.emergencyDrop && p.bag.length && p.o2 < need * 1.02) {
       const order = p.bag.map((b, i) => ({ i, d: b.v / b.w })).sort((a, b) => a.d - b.d);
       this.log.emergencyDrops++;
       return { type: 'drop', slot: order[0].i };
     }
-    const d = s.surfDist[p.y * W + p.x];
-    for (const k of [0, 1, 3, 2] as Dir[]) {
-      const nx = p.x + DX[k];
-      const ny = p.y + DY[k];
-      if (nx < 0 || ny < 0 || nx >= W || ny >= s.H) continue;
-      const j = ny * W + nx;
-      if (s.tiles[j] === T.WATER && s.surfDist[j] >= 0 && s.surfDist[j] < d) return { type: 'move', dir: k };
-    }
-    // 水だけで帰れない（ありえないが）: 上を掘る
-    return { type: 'dig', dir: 0 };
+    // 一番安い帰り道の次のマスへ（岩なら掘る）
+    const nx = s.surfNext[p.y * W + p.x];
+    if (nx < 0) return { type: 'move', dir: 0 };
+    const fx = nx % W;
+    const fy = (nx / W) | 0;
+    const dir = (fx > p.x ? 1 : fx < p.x ? 3 : fy > p.y ? 2 : 0) as Dir;
+    return s.tiles[nx] === T.WATER ? { type: 'move', dir } : { type: 'dig', dir };
   }
 
   /** 今の位置から各マスへ入る酸素（岩は崩す手間込み） */
@@ -369,6 +389,7 @@ export class Bot {
     if (this.dist.length !== N) {
       this.dist = new Float64Array(N);
       this.steps = new Int32Array(N);
+      this.back = new Float64Array(N);
       this.prev = new Int32Array(N);
     }
     const p = s.player;
@@ -379,9 +400,11 @@ export class Bot {
     const src = p.y * W + p.x;
     this.dist[src] = 0;
     this.steps[src] = 0;
+    this.back[src] = 0;
     const h = new Heap();
     h.push(0, src);
-    const cdSwim = swimCdOf(p.bagW, fins);
+    const w = effW(p.bagW, s.upgrades.bag);
+    const cds = [swimCdOf(w, fins, 0), swimCdOf(w, fins, 1), swimCdOf(w, fins, 2), swimCdOf(w, fins, 3)];
     while (h.size) {
       const i = h.pop();
       const di = this.dist[i];
@@ -395,16 +418,16 @@ export class Bot {
         const j = ny * W + nx;
         const t = s.tiles[j];
         if (t === T.BEDROCK) continue;
-        const dr = drainAt(ny, p.bagW);
-        let c = cdSwim * dr;
+        let c = cds[k] * drainAt(ny, w);
         if (t !== T.WATER) {
           const hits = Math.max(1, Math.ceil(hardOf(t) / p.pick) - s.dmg[j]);
-          c += hits * (TUNE.digCd * dr + TUNE.digO2);
+          c += hits * digO2At(y, w);
         }
         const nd = di + c;
         if (nd < this.dist[j]) {
           this.dist[j] = nd;
           this.steps[j] = this.steps[i] + 1;
+          this.back[j] = this.back[i] + cds[(k + 2) % 4] * drainAt(y, w);
           this.prev[j] = i;
           h.push(nd, j);
         }
@@ -434,6 +457,8 @@ export interface RunResult {
   ticks: number;
   emergencyDrops: number;
   swaps: number;
+  dug: number;
+  shafts: number;
 }
 
 export function runOne(cfg: BotCfg, seed: number, maxTicks = 40000): RunResult {
@@ -456,6 +481,8 @@ export function runOne(cfg: BotCfg, seed: number, maxTicks = 40000): RunResult {
     ticks: s.tick,
     emergencyDrops: bot.log.emergencyDrops,
     swaps: bot.log.swaps,
+    dug: s.metrics.dug,
+    shafts: s.metrics.shafts,
   };
 }
 

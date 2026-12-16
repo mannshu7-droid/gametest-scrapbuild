@@ -80,6 +80,9 @@ export interface Ev {
     | 'deepest'
     | 'buy'
     | 'diveStart'
+    | 'fallWarn'
+    | 'fall'
+    | 'fallHit'
     | 'over';
   x: number;
   y: number;
@@ -117,6 +120,23 @@ export interface DiveResult {
   t: { dig: number; down: number; up: number; side: number; idle: number };
   /** 「帰り分を切った」警告が出たか */
   warned: boolean;
+  /** 落石: 前触れの数・崩れた数・帰り道を塞いだ数（浮上を決めた後）・崩れた岩を叩いた回数・当たった数 */
+  falls: number;
+  fallsLanded: number;
+  fallsHome: number;
+  rubbleHits: number;
+  fallHits: number;
+  /** 潜りの中で一番ぎりぎりだった時の「酸素の残り − 帰りの見積もり」（負なら帰り分を切った） */
+  slack: number;
+}
+
+/** 落石の前触れ（t tick 後に (x,y) の水のマスへ岩が崩れ落ちる） */
+export interface Fall {
+  x: number;
+  y: number;
+  t: number;
+  /** 崩れてくる岩の種類 */
+  tile: number;
 }
 
 export interface GameState {
@@ -132,8 +152,16 @@ export interface GameState {
   dmg: number[];
   /** 落ちている鉱石（満杯で置いてきた物）。0 なし */
   loose: number[];
-  /** 水面までの泳ぎのマス数（水のマスだけを通る。届かなければ -1） */
+  /** 水面までの泳ぎのマス数（surfNext をたどった時の歩数。届かなければ -1） */
   surfDist: number[];
+  /** 水面までの帰りに要る酸素（今の袋の重さ・岩は掘る手間込み、一番安い道） */
+  surfCost: number[];
+  /** 水面へ向かう一番安い道の次のマス（-1 は水面・届かない） */
+  surfNext: number[];
+  /** 落石で崩れてきた岩（1）。描き分け用 */
+  rubble: number[];
+  /** 落石の前触れ（砂がこぼれている所） */
+  falls: Fall[];
   phase: 'dive' | 'boat';
   /** 何回目の潜り（0〜） */
   dive: number;
@@ -152,8 +180,12 @@ export interface GameState {
     bagW: number;
     bagCap: number;
     pick: number;
-    /** 帰りに要る酸素の見積もり（今の重さ・今の位置から） */
+    /** 帰りに要る酸素の見積もり（今の重さ・今の位置から・今の道） */
     returnEst: number;
+    /** 前触れの出ている落石のうち、帰り道で自分が通る前に崩れる物を掘り直す酸素（見積もりには入れない） */
+    returnRisk: number;
+    /** 岩の揺れ（叩くと +1、だんだん収まる）。揺れているほど落石の前触れが出やすい */
+    quake: number;
     /** 今の1tickの酸素の減り */
     drain: number;
     /** 潜った（水面から下へ出た） */
@@ -174,5 +206,8 @@ export interface GameState {
     blackouts: number;
     deepest: number;
     perDive: number[];
+    /** 掘って水にしたマスの数（落石を除く）・岩の上面から入った縦坑の口の数 */
+    dug: number;
+    shafts: number;
   };
 }

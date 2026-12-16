@@ -4,7 +4,7 @@
  * 出来事（state.events）を拾って、岩の破片・鉱石のきらめき・泡・数字・揺れ・帯にする。
  */
 import { T, ORE, ORE_NAME, DX, DY, type GameState } from '../core/types';
-import { UPGRADES, TUNE, hardOf, priceOf } from '../core/game';
+import { UPGRADES, TUNE, hardOf, priceOf, effW, estScale, swimCdOf, oreInfo, digO2At } from '../core/game';
 import {
   drawPlayer,
   tileDirt,
@@ -16,6 +16,8 @@ import {
   drawDiverTank,
   oreOverlay,
   drawCracks,
+  drawRubble,
+  drawFallWarn,
   ORE_COLOR,
   type LegendItem,
 } from './sprites';
@@ -129,7 +131,26 @@ export class Renderer {
           this.banners.push(e.v ? `気絶… 袋（¥${e.v}）を失った` : '気絶…（対照: 袋は残る）', '#ff4a4a', 'end', now, at);
           this.shake.add(0.6);
           break;
+        case 'fallWarn':
+          this.floats.add(X, Y - 14, '落石の前触れ！', '#ffd25a', 14, 1.2);
+          this.parts.emit(X, Y - TS / 2, { count: 10, colors: ['#e1c896', '#bfa77a'], speed: [10, 40], angle: Math.PI / 2, spread: 0.6, life: [0.5, 1.0], size: [2, 3], gravity: 120, drag: 1 });
+          this.shake.add(0.1);
+          break;
+        case 'fall': {
+          const base = e.v === T.SAND ? '#c8a76a' : LAYER_BASE[e.v ?? T.STONE] ?? '#777';
+          this.parts.emit(X, Y, { count: 22, colors: [base, '#8a7a60', '#555'], speed: [60, 220], life: [0.5, 1.0], size: [3, 7], gravity: 160, drag: 1.5 });
+          this.parts.emit(X, Y, { count: 10, colors: ['rgba(180,170,150,0.45)'], speed: [10, 50], life: [0.8, 1.6], size: [6, 12], shape: 'circle', gravity: -10, drag: 1 });
+          this.shake.add(0.35);
+          if (e.text === 'path') this.banners.push('帰り道が崩れた！ 掘って抜ける', '#ffb040', 'fall', now, at);
+          break;
+        }
+        case 'fallHit':
+          this.blackT = now;
+          this.floats.add(X, Y - 12, `落石に当たった −${e.v}`, '#ff6b5a', 15, 1.3);
+          this.shake.add(0.5);
+          break;
         case 'sell':
+          this.banners.clear();
           if ((e.v ?? 0) > 0) {
             this.floats.add(cx(Math.floor(s.W / 2)), -TS * 1.2, `+¥${e.v}`, '#ffd84a', 24, 1.8);
             this.parts.emit(cx(Math.floor(s.W / 2)), -TS, { count: 18, colors: ['#ffd84a', '#fff3a0'], speed: [60, 180], angle: -Math.PI / 2, spread: 1.4, life: [0.5, 1.1], size: [3, 5], shape: 'circle', gravity: 260 });
@@ -140,6 +161,7 @@ export class Renderer {
           break;
         case 'diveStart':
           this.parts.clear();
+          this.banners.clear();
           this.banners.push(`${e.v}回目の潜り（全${s.dives}回）`, '#bfe8ff', `dive${e.v}`, now, at);
           break;
         case 'buy':
@@ -243,6 +265,7 @@ export class Renderer {
           ctx.fillRect(X, Y, TS, TS);
         } else tileRock(ctx, X, Y, TS, x, y, LAYER_BASE[t]);
         if (s.ore[i]) oreOverlay(ctx, X, Y, TS, x, y, s.ore[i], now);
+        if (s.rubble[i]) drawRubble(ctx, X, Y, TS, x, y);
         if (s.dmg[i] > 0) drawCracks(ctx, X, Y, TS, clamp01((s.dmg[i] * p.pick) / hardOf(t)), x, y);
         const fl = this.flash.level(`r${x},${y}`, now, 110);
         if (fl > 0) {
@@ -275,35 +298,48 @@ export class Renderer {
     // 船
     drawBoat(ctx, sx((Math.floor(s.W / 2) + 0.5) * TS), surfY, TS, now);
 
-    // 帰り道（水面までの道を点で）
+    // 帰り道（水面までの一番安い道を点で。岩を掘る所は ×）と落石の前触れ
     const ratio = p.returnEst > 0 ? p.o2 / p.returnEst : 99;
+    const lateSet = new Set<number>();
     if (s.phase === 'dive' && p.y > 0) {
       const danger = ratio < 1.3;
-      ctx.fillStyle = danger ? `rgba(255,110,90,${0.55 + 0.35 * Math.sin(now / 120)})` : 'rgba(190,240,255,0.35)';
-      let x = p.x;
-      let y = p.y;
-      for (let k = 0; k < 80 && y > 0; k++) {
-        const d = s.surfDist[y * s.W + x];
-        let moved = false;
-        for (const dd of [0, 1, 3, 2]) {
-          const nx = x + DX[dd];
-          const ny = y + DY[dd];
-          if (nx < 0 || ny < 0 || nx >= s.W || ny >= s.H) continue;
-          const j = ny * s.W + nx;
-          if (s.tiles[j] === T.WATER && s.surfDist[j] >= 0 && s.surfDist[j] < d) {
-            x = nx;
-            y = ny;
-            moved = true;
-            break;
-          }
-        }
-        if (!moved) break;
-        if (k % 1 === 0) {
+      const dotCol = danger ? `rgba(255,110,90,${0.55 + 0.35 * Math.sin(now / 120)})` : 'rgba(190,240,255,0.35)';
+      const w = effW(p.bagW, s.upgrades.bag);
+      let at = p.y * s.W + p.x;
+      let j = s.surfNext[at];
+      let ticks = Math.max(0, p.cd);
+      for (let k = 0; k < 200 && j >= 0; k++) {
+        const x = j % s.W;
+        const y = (j / s.W) | 0;
+        const dy = y - ((at / s.W) | 0);
+        if (s.tiles[j] !== T.WATER) ticks += Math.max(1, Math.ceil(hardOf(s.tiles[j]) / p.pick) - s.dmg[j]) * TUNE.digCd;
+        ticks += swimCdOf(w, s.upgrades.fins, dy < 0 ? 0 : 2);
+        for (const f of s.falls) if (f.y * s.W + f.x === j && f.t <= ticks) lateSet.add(j);
+        if (s.tiles[j] !== T.WATER) {
+          ctx.strokeStyle = 'rgba(255,190,120,0.85)';
+          ctx.lineWidth = 2.5;
+          const X = sx(x * TS + TS / 2);
+          const Y = sy(y * TS + TS / 2);
+          ctx.beginPath();
+          ctx.moveTo(X - 6, Y - 6);
+          ctx.lineTo(X + 6, Y + 6);
+          ctx.moveTo(X + 6, Y - 6);
+          ctx.lineTo(X - 6, Y + 6);
+          ctx.stroke();
+          ctx.lineWidth = 1;
+        } else {
+          ctx.fillStyle = dotCol;
           ctx.beginPath();
           ctx.arc(sx(x * TS + TS / 2), sy(y * TS + TS / 2), danger ? 3.5 : 2.5, 0, Math.PI * 2);
           ctx.fill();
         }
+        at = j;
+        j = s.surfNext[j];
       }
+    }
+    for (const f of s.falls) {
+      const late = lateSet.has(f.y * s.W + f.x);
+      drawFallWarn(ctx, sx(f.x * TS), sy(f.y * TS), TS, clamp01(f.t / (TUNE.fallDelay + TUNE.fallDelayR)), late, now, (f.t / 10).toFixed(1));
     }
 
     // 自分（ダイバー）
@@ -326,6 +362,24 @@ export class Renderer {
     });
     // 泡
     this.bubbleT += dt;
+    const climbing = ip.moving && p.face === 0;
+    if (s.phase === 'dive' && p.y > 0 && climbing && p.y < p.maxDepth - 2) {
+      // 上りの手触り: 水面まで n m と、足元から立ち上る泡
+      ctx.font = 'bold 13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      const lbl = `水面まで ${p.y * M_PER_ROW}m`;
+      ctx.strokeText(lbl, PX, PY + TS * 0.95);
+      ctx.fillStyle = '#bfe8ff';
+      ctx.fillText(lbl, PX, PY + TS * 0.95);
+      ctx.textAlign = 'left';
+      ctx.lineWidth = 1;
+      if (this.bubbleT > 0.12) {
+        this.bubbleT = 0;
+        this.parts.emit(PX + (fxRand() - 0.5) * TS * 0.6, PY + TS * 0.4, { count: 2, colors: ['rgba(220,245,255,0.8)'], speed: [40, 80], angle: Math.PI / 2, spread: 0.4, life: [0.4, 0.8], size: [2, 3], shape: 'ring', gravity: -20, drag: 1 });
+      }
+    }
     if (s.phase === 'dive' && p.y > 0 && this.bubbleT > 0.35) {
       this.bubbleT = 0;
       this.parts.emit(PX + face * 4, PY - TS * 0.35, { count: 1 + (fxRand() < 0.4 ? 1 : 0), colors: ['rgba(220,245,255,0.85)'], speed: [15, 35], angle: -Math.PI / 2, spread: 0.5, life: [0.9, 1.6], size: [2, 4], shape: 'ring', gravity: -40, drag: 0.5 });
@@ -372,6 +426,20 @@ export class Renderer {
     ctx.textBaseline = 'middle';
     const diveN = Math.min(s.dive + 1, s.dives);
     ctx.fillText(`${diveN}/${s.dives}回目　深さ ${p.y * M_PER_ROW}m（最深 ${s.deepest * M_PER_ROW}m）`, 10, 14);
+    // 岩の揺れ（叩くほど揺れ、揺れているほど落石の前触れが出やすい）
+    if (s.phase === 'dive' && TUNE.fallP > 0) {
+      const qk = clamp01(p.quake / 12);
+      const qx = 330;
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillStyle = qk > 0.5 ? '#ffb040' : '#9fb3cc';
+      ctx.fillText('揺れ', qx, 14);
+      ctx.fillStyle = '#1b2a40';
+      ctx.fillRect(qx + 30, 8, 80, 12);
+      ctx.fillStyle = qk > 0.5 ? '#ff9a40' : '#c8b07a';
+      ctx.fillRect(qx + 30 + (qk > 0.5 ? Math.sin(now / 40) * 1.5 : 0), 8, 80 * qk, 12);
+      ctx.strokeStyle = '#4a5f7d';
+      ctx.strokeRect(qx + 30.5, 8.5, 79, 11);
+    }
     ctx.textAlign = 'right';
     ctx.fillStyle = '#ffd84a';
     ctx.fillText(`売上 ¥${s.metrics.earned}　手持ち ¥${s.money}`, Wpx - 10, 14);
@@ -406,6 +474,37 @@ export class Renderer {
       ctx.restore();
       ctx.fillStyle = '#fff';
       ctx.fillRect(bx + bw * est - 1.5, by - 3, 3, bh + 6);
+      // 間に合わない落石の分（橙の区間）
+      if (p.returnRisk > 0) {
+        const rk = clamp01((p.returnEst + p.returnRisk) / p.o2Max);
+        ctx.fillStyle = `rgba(255,170,40,${0.5 + 0.3 * Math.sin(now / 110)})`;
+        ctx.fillRect(bx + bw * est, by + 3, bw * (rk - est), bh - 6);
+      }
+      // 向いている岩の鉱石を取ったら: 帰り分がどこまで伸びるかの点線
+      const fx = p.x + DX[p.face];
+      const fy = p.y + DY[p.face];
+      const fi = fy * s.W + fx;
+      if (fx >= 0 && fy >= 0 && fx < s.W && fy < s.H && s.ore[fi] && s.tiles[fi] !== T.WATER) {
+        const inf = oreInfo(s.ore[fi]);
+        const w0 = effW(p.bagW, s.upgrades.bag);
+        const w1 = effW(Math.min(p.bagCap, p.bagW + inf.w), s.upgrades.bag);
+        const left = Math.max(1, Math.ceil(hardOf(s.tiles[fi]) / p.pick) - s.dmg[fi]);
+        const after = p.returnEst * estScale(w0, w1, s.upgrades.fins) + left * digO2At(p.y, w0);
+        // 取った後の帰り分の位置に点線。崩すまでの酸素を引いた残りが届かなければ赤
+        const ok = p.o2 - left * digO2At(p.y, w0) > after;
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = ok ? 'rgba(255,255,255,0.95)' : 'rgba(255,90,70,0.95)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bx + bw * clamp01(after / p.o2Max), by - 5);
+        ctx.lineTo(bx + bw * clamp01(after / p.o2Max), by + bh + 5);
+        ctx.stroke();
+        ctx.restore();
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillStyle = ok ? '#fff' : '#ff8a7a';
+        ctx.fillText(`${ORE_NAME[s.ore[fi]]}を取ったら${ok ? '' : ' 帰れない'}`, Math.min(bx + bw * clamp01(after / p.o2Max) + 4, bx + bw - 120), by + bh + 11);
+      }
     }
     const wk = clamp01(1 - (now - this.warnT) / 1500);
     if (wk > 0) {
@@ -424,7 +523,7 @@ export class Renderer {
         ? '船の上（酸素は満タンに戻る）'
         : p.y === 0
           ? `酸素 ${Math.round(p.o2)}　下へ潜る`
-          : `酸素 ${Math.round(p.o2)}（約${sec(p.o2)}秒）｜帰り分 ${Math.round(p.returnEst)}${ratio < 1 ? '　足りない！ 捨てて軽く' : ratio < 1.3 ? '　そろそろ帰る' : `　あと ${Math.round(p.o2 - p.returnEst)} 使える`}`;
+          : `酸素 ${Math.round(p.o2)}（約${sec(p.o2)}秒）｜帰り分 ${Math.round(p.returnEst)}${p.returnRisk > 0 ? `＋落石 ${Math.round(p.returnRisk)}` : ''}${ratio < 1 ? '　足りない！ 捨てて軽く' : ratio < 1.3 ? '　そろそろ帰る' : `　あと ${Math.round(p.o2 - p.returnEst)} 使える`}`;
     ctx.fillText(txt, bx + 8, by + bh / 2 + 1);
     ctx.shadowBlur = 0;
     if (ratio < 1 && s.phase === 'dive' && p.y > 0) {
@@ -488,6 +587,8 @@ export class Renderer {
       { label: `銀¥${TUNE.vSilver}/${TUNE.wSilver}`, draw: (c, x, yy, s) => drawOreChunk(c, x + s / 2, yy + s / 2, s * 0.42, ORE_COLOR[2]) },
       { label: `金¥${TUNE.vGold}/${TUNE.wGold}`, draw: (c, x, yy, s) => drawOreChunk(c, x + s / 2, yy + s / 2, s * 0.42, ORE_COLOR[3]) },
       { label: `宝石¥${TUNE.vGem}/${TUNE.wGem}`, draw: (c, x, yy, s) => drawOreChunk(c, x + s / 2, yy + s / 2, s * 0.42, ORE_COLOR[4]) },
+      { label: '崩れ岩', draw: (c, x, yy, s) => { tileRock(c, x, yy, s, 3, 3, LAYER_BASE[T.STONE]); drawRubble(c, x, yy, s, 3, 3); } },
+      { label: '落石の前触れ', draw: (c, x, yy, s) => drawFallWarn(c, x, yy, s, 0.5, false, 0) },
       { label: '帰り道', draw: (c, x, yy, s) => { c.fillStyle = 'rgba(190,240,255,0.8)'; for (let k = 0; k < 3; k++) { c.beginPath(); c.arc(x + 3 + k * (s / 3), yy + s / 2, 2.5, 0, 7); c.fill(); } } },
     ];
     drawLegend(ctx, 6, y + 3, 17, items, this.W - 12);
