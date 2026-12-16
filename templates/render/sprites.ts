@@ -2910,3 +2910,71 @@ export function drawDiverTank(ctx: CanvasRenderingContext2D, cx: number, cy: num
   ctx.restore();
   ctx.lineWidth = 1;
 }
+
+/**
+ * 崩れ落ちてきた岩（落石の瓦礫）を地の上に重ねる（057 v2）。角ばった石が積み重なり、隙間が暗い。
+ * 地（tileRock など）を描いた後に呼ぶ。
+ */
+export function drawRubble(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number): void {
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,8,6,0.45)';
+  ctx.fillRect(x, y, s, s);
+  for (let k = 0; k < 5; k++) {
+    const r = s * (0.16 + 0.1 * hash01(tx, ty, k + 40));
+    const cx = x + s * (0.2 + 0.6 * hash01(tx, ty, k + 50));
+    const cy = y + s * (0.25 + 0.6 * hash01(tx, ty, k + 60));
+    const g = 0.45 + 0.3 * hash01(tx, ty, k + 70);
+    ctx.fillStyle = `rgb(${Math.round(150 * g + 40)},${Math.round(130 * g + 35)},${Math.round(110 * g + 30)})`;
+    ctx.beginPath();
+    for (let a = 0; a < 5; a++) {
+      const ang = (a / 5) * Math.PI * 2 + hash01(tx, ty, k * 7 + a) * 0.8;
+      const rr = r * (0.75 + 0.35 * hash01(tx, ty, k * 11 + a));
+      if (a === 0) ctx.moveTo(cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr);
+      else ctx.lineTo(cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.fillRect(cx - r * 0.4, cy - r * 0.5, r * 0.5, Math.max(1, r * 0.2));
+  }
+  ctx.restore();
+}
+
+/**
+ * 落石の前触れ（057 v2）: 水のマスに点線の枠・上からこぼれる砂粒・残り秒。
+ * k=崩れるまでの残りの割合（1→0）、late=自分が通る前に崩れる（赤）／抜けられる（黄）。
+ */
+export function drawFallWarn(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, k: number, late: boolean, t: number, label = ''): void {
+  ctx.save();
+  const col = late ? '255,80,60' : '255,210,80';
+  const pulse = 0.55 + 0.45 * Math.sin(t / (k < 0.35 ? 70 : 150));
+  ctx.fillStyle = `rgba(${col},${0.12 + 0.18 * (1 - k)})`;
+  ctx.fillRect(x, y, s, s);
+  ctx.setLineDash([5, 4]);
+  ctx.lineDashOffset = -t / 60;
+  ctx.strokeStyle = `rgba(${col},${0.6 + 0.4 * pulse})`;
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(x + 2, y + 2, s - 4, s - 4);
+  ctx.setLineDash([]);
+  // こぼれる砂粒（上の縁から）
+  ctx.fillStyle = 'rgba(225,200,150,0.9)';
+  for (let i = 0; i < 6; i++) {
+    const ph = ((t / (380 + i * 37) + i * 0.17) % 1 + 1) % 1;
+    const gx = x + s * (0.2 + 0.6 * ((i * 0.37) % 1)) + Math.sin(t / 200 + i) * 1.5;
+    ctx.fillRect(gx, y + ph * s, 2, 2 + (1 - k) * 2);
+  }
+  if (label) {
+    ctx.font = `bold ${Math.round(s * 0.38)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.strokeText(label, x + s / 2, y + s / 2);
+    ctx.fillStyle = `rgb(${col})`;
+    ctx.fillText(label, x + s / 2, y + s / 2);
+  }
+  ctx.restore();
+}
