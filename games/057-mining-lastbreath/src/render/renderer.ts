@@ -4,7 +4,7 @@
  * 出来事（state.events）を拾って、岩の破片・鉱石のきらめき・泡・数字・揺れ・帯にする。
  */
 import { T, ORE, ORE_NAME, DX, DY, type GameState } from '../core/types';
-import { UPGRADES, TUNE, hardOf, priceOf, effW, estScale, swimCdOf, oreInfo, digO2At } from '../core/game';
+import { UPGRADES, TUNE, hardOf, hitsFor, priceOf, effW, estScale, swimCdOf, oreInfo, digO2At } from '../core/game';
 import {
   drawPlayer,
   tileDirt,
@@ -128,7 +128,13 @@ export class Renderer {
           break;
         case 'blackout':
           this.blackT = now;
-          this.banners.push(e.v ? `気絶… 袋（¥${e.v}）を失った` : '気絶…（対照: 袋は残る）', '#ff4a4a', 'end', now, at);
+          this.banners.push(
+            (e.v ? `気絶… 袋（¥${e.v}）を失った` : '気絶…（対照: 袋は残る）') + (TUNE.rescue > 0 && !TUNE.blackoutKeep ? `　救助代 −¥${TUNE.rescue}` : ''),
+            '#ff4a4a',
+            'end',
+            now,
+            at,
+          );
           this.shake.add(0.6);
           break;
         case 'fallWarn':
@@ -144,6 +150,10 @@ export class Renderer {
           if (e.text === 'path') this.banners.push('帰り道が崩れた！ 掘って抜ける', '#ffb040', 'fall', now, at);
           break;
         }
+        case 'spill':
+          this.floats.add(X, Y - 12, e.text === 'lost' ? `${ORE_NAME[e.ore ?? 1]}がこぼれて沈んだ −¥${e.v}` : `こぼれた ${ORE_NAME[e.ore ?? 1]}（下で拾える）`, '#ffb0a0', 14, 1.6);
+          this.parts.emit(X, Y, { count: 10, colors: [ORE_COLOR[e.ore ?? 1], '#fff'], speed: [20, 70], life: [0.5, 1.0], size: [2, 4], shape: 'spark', drag: 2 });
+          break;
         case 'fallHit':
           this.blackT = now;
           this.floats.add(X, Y - 12, `落石に当たった −${e.v}`, '#ff6b5a', 15, 1.3);
@@ -161,6 +171,7 @@ export class Renderer {
           break;
         case 'diveStart':
           this.parts.clear();
+          this.floats.clear();
           this.banners.clear();
           this.banners.push(`${e.v}回目の潜り（全${s.dives}回）`, '#bfe8ff', `dive${e.v}`, now, at);
           break;
@@ -301,6 +312,7 @@ export class Renderer {
     // 帰り道（水面までの一番安い道を点で。岩を掘る所は ×）と落石の前触れ
     const ratio = p.returnEst > 0 ? p.o2 / p.returnEst : 99;
     const lateSet = new Set<number>();
+    const pathSet = new Set<number>();
     if (s.phase === 'dive' && p.y > 0) {
       const danger = ratio < 1.3;
       const dotCol = danger ? `rgba(255,110,90,${0.55 + 0.35 * Math.sin(now / 120)})` : 'rgba(190,240,255,0.35)';
@@ -314,6 +326,7 @@ export class Renderer {
         const dy = y - ((at / s.W) | 0);
         if (s.tiles[j] !== T.WATER) ticks += Math.max(1, Math.ceil(hardOf(s.tiles[j]) / p.pick) - s.dmg[j]) * TUNE.digCd;
         ticks += swimCdOf(w, s.upgrades.fins, dy < 0 ? 0 : 2);
+        pathSet.add(j);
         for (const f of s.falls) if (f.y * s.W + f.x === j && f.t <= ticks) lateSet.add(j);
         if (s.tiles[j] !== T.WATER) {
           ctx.strokeStyle = 'rgba(255,190,120,0.85)';
@@ -330,7 +343,8 @@ export class Renderer {
         } else {
           ctx.fillStyle = dotCol;
           ctx.beginPath();
-          ctx.arc(sx(x * TS + TS / 2), sy(y * TS + TS / 2), danger ? 3.5 : 2.5, 0, Math.PI * 2);
+          // 深い所ほど点を大きく（暗い水でも見える）
+          ctx.arc(sx(x * TS + TS / 2), sy(y * TS + TS / 2), (danger ? 3.5 : 2.5) + Math.min(2.5, y / 20), 0, Math.PI * 2);
           ctx.fill();
         }
         at = j;
@@ -339,7 +353,8 @@ export class Renderer {
     }
     for (const f of s.falls) {
       const late = lateSet.has(f.y * s.W + f.x);
-      drawFallWarn(ctx, sx(f.x * TS), sy(f.y * TS), TS, clamp01(f.t / (TUNE.fallDelay + TUNE.fallDelayR)), late, now, (f.t / 10).toFixed(1));
+      const onPath = pathSet.has(f.y * s.W + f.x);
+      drawFallWarn(ctx, sx(f.x * TS), sy(f.y * TS), TS, clamp01(f.t / (TUNE.fallDelay + TUNE.fallDelayR)), late, now, (f.t / 10).toFixed(1), !onPath);
     }
 
     // 自分（ダイバー）
@@ -439,6 +454,13 @@ export class Renderer {
       ctx.fillRect(qx + 30 + (qk > 0.5 ? Math.sin(now / 40) * 1.5 : 0), 8, 80 * qk, 12);
       ctx.strokeStyle = '#4a5f7d';
       ctx.strokeRect(qx + 30.5, 8.5, 79, 11);
+      // 叩くのを止めると収まるまでの目安（揺れが 0.5 を切るまで）
+      if (p.quake > 0.5) {
+        const n = Math.log(0.5 / p.quake) / Math.log(TUNE.quakeDecay);
+        ctx.font = '11px sans-serif';
+        ctx.fillStyle = '#9fb3cc';
+        ctx.fillText(`止めると約${Math.ceil(n / 10)}秒で収まる`, qx + 116, 14);
+      }
     }
     ctx.textAlign = 'right';
     ctx.fillStyle = '#ffd84a';
@@ -604,7 +626,11 @@ export class Renderer {
     ctx.fillStyle = '#ffd84a';
     ctx.font = 'bold 20px sans-serif';
     const r = s.results[s.results.length - 1];
-    ctx.fillText(s.over ? `おしまい　売上の合計 ¥${s.metrics.earned}` : `${s.dive}回目の潜り: ${r?.blackout ? '気絶して袋を失った' : `売上 +¥${r?.earned ?? 0}`}`, Wpx / 2, top + 34);
+    ctx.fillText(
+      s.over ? `おしまい　売上の合計 ¥${s.metrics.earned}` : `${s.dive}回目の潜り: ${r?.blackout ? `気絶して袋を失った${r.earned < 0 ? `（救助代 −¥${-r.earned}）` : ''}` : `売上 +¥${r?.earned ?? 0}`}`,
+      Wpx / 2,
+      top + 34,
+    );
     ctx.font = '14px sans-serif';
     ctx.fillStyle = '#cfe0f5';
     if (r) {
@@ -616,7 +642,7 @@ export class Renderer {
     const bx0 = Wpx / 2 - (s.dives * (bw + 6)) / 2;
     const maxE = Math.max(30, ...s.metrics.perDive);
     s.metrics.perDive.forEach((e, i) => {
-      const h = (e / maxE) * 60;
+      const h = (Math.max(0, e) / maxE) * 60;
       ctx.fillStyle = s.results[i]?.blackout ? '#ff5a4a' : '#ffd84a';
       ctx.fillRect(bx0 + i * (bw + 6), top + 140 - h, bw, Math.max(2, h));
       ctx.fillStyle = '#cfe0f5';
@@ -639,7 +665,7 @@ export class Renderer {
     s.offers.forEach((id, i) => {
       const x = 30 + i * (cw + 10);
       const y = top + 200;
-      const h = 120;
+      const h = 128;
       const lv = s.upgrades[id];
       const pr = priceOf(lv);
       const ok = s.money >= pr;
@@ -655,13 +681,17 @@ export class Renderer {
       ctx.fillText(`${i + 1}. ${UPGRADES[id].name}`, x + cw / 2, y + 26);
       ctx.font = '12px sans-serif';
       ctx.fillText(UPGRADES[id].desc, x + cw / 2, y + 52);
-      ctx.fillText(`段 ${lv} → ${lv + 1}`, x + cw / 2, y + 74);
+      ctx.fillText(`段 ${lv} → ${lv + 1}`, x + cw / 2, y + 72);
+      // 買うと何が変わるか（層が開く飛びを数で見せる）
+      ctx.fillStyle = ok ? '#9fe0ff' : '#778';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText(upgradeJump(s, id), x + cw / 2, y + 92);
       ctx.fillStyle = ok ? '#ffd84a' : '#c66';
       ctx.font = 'bold 14px sans-serif';
-      ctx.fillText(`¥${pr}${ok ? '' : '（足りない）'}`, x + cw / 2, y + 100);
+      ctx.fillText(`¥${pr}${ok ? '' : '（足りない）'}`, x + cw / 2, y + 116);
       this.cards.push({ x, y, w: cw, h, index: i });
     });
-    const sk = { x: Wpx / 2 - 90, y: top + 334, w: 180, h: 34 };
+    const sk = { x: Wpx / 2 - 90, y: top + 340, w: 180, h: 34 };
     ctx.fillStyle = '#33415a';
     ctx.fillRect(sk.x, sk.y, sk.w, sk.h);
     ctx.fillStyle = '#fff';
@@ -691,4 +721,23 @@ export class Renderer {
     ctx.fillText(b.b.text + (b.b.n > 1 ? ` ×${b.b.n}` : ''), 0, 8);
     ctx.restore();
   }
+}
+
+/** 船の上のカード: 買うと何が変わるか（玄武岩 8→4回 など） */
+function upgradeJump(s: GameState, id: string): string {
+  const u = s.upgrades;
+  if (id === 'pick') {
+    const p = 1 + u.pick;
+    return `玄武岩 ${hitsFor(T.BASALT, p)}→${hitsFor(T.BASALT, p + 1)}回・硬い岩 ${hitsFor(T.HARD, p)}→${hitsFor(T.HARD, p + 1)}回`;
+  }
+  if (id === 'tank') {
+    const a = TUNE.o2 + TUNE.o2Tank * u.tank;
+    return `酸素 ${a}→${a + TUNE.o2Tank}（約${Math.round(a / 10)}→${Math.round((a + TUNE.o2Tank) / 10)}秒）`;
+  }
+  if (id === 'bag') {
+    const a = TUNE.bag + TUNE.bagUp * u.bag;
+    return `袋 ${a}→${a + TUNE.bagUp}kg・重さの罰 −${TUNE.bagFloat * (u.bag + 1)}kg`;
+  }
+  const w = TUNE.bag + TUNE.bagUp * u.bag;
+  return `満杯(${w}kg)で1マス ${swimCdOf(effW(w, u.bag), u.fins, 2)}→${swimCdOf(effW(w, u.bag), u.fins + 1, 2)}tick`;
 }

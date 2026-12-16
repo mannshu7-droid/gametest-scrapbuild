@@ -19,7 +19,7 @@ import {
   type Ev,
 } from './types';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 /** 調整値（simulate の --tune と URL の ?tune= で上書きできる） */
 export const TUNE = {
@@ -58,7 +58,7 @@ export const TUNE = {
   /** 1tick の減り = drain × (1 + 深さ×depthK) × (1 + 重さ×weightK) */
   drain: 1,
   depthK: 0.012,
-  weightK: 0.06,
+  weightK: 0.03,
   /** 1回叩くごとに余分に減る */
   digO2: 2,
   /** 1回叩いた後に動けない tick */
@@ -82,14 +82,20 @@ export const TUNE = {
    * 落石（v2）: 叩くと岩が揺れる（揺れ +1、毎 tick ×quakeDecay で収まる）。毎 tick 揺れ×fallP/10000 の確率で、
    * 帰り道（今の所から水面まで）の水のマスに前触れが出て、fallDelay〜+fallDelayR tick 後に周りの岩が fallLen マス崩れ落ちる
    */
-  fallP: 30,
-  quakeDecay: 0.985,
-  fallLen: 3,
+  fallP: 22,
+  quakeDecay: 0.99,
+  fallLen: 6,
   fallDelay: 15,
   fallDelayR: 20,
   fallHurt: 25,
-  /** 落石が起きるのは岩の上面から何行下より深い所か */
-  fallMinY: 7,
+  /** 落石が起きるのは何行目より深い所か */
+  fallMinY: 12,
+  /** 落石（v3）: 崩れ岩は層より何段硬いか（砂→岩、岩→硬い岩…） */
+  rubbleUp: 1,
+  /** 落石（v3）: 真下で当たると袋の上の物がいくつこぼれて沈むか（拾い直せる） */
+  fallSpill: 1,
+  /** 気絶した時の救助の船代（v3、売上から引く） */
+  rescue: 30,
   /** 対照: 気絶しても袋を失わない（帰る判断の対照） */
   blackoutKeep: 0,
   /** 対照: 袋に上限が無い（捨てる判断の対照） */
@@ -105,10 +111,13 @@ export const UPGRADES: Record<UpgradeId, { name: string; desc: string; max: numb
   fins: { name: '長いひれ', desc: '重い袋でも遅くなりにくい', max: 3 },
 };
 
-const TUNE_V2 = { ...TUNE };
-/** --preset v1: v0.1.0 の規則（浮力・浮き・落石なし。帰りの見積もりは v2 の「掘る込みの一番安い道」のまま） */
+const TUNE_V3 = { ...TUNE };
+/** v0.2.0 の規則（崩れ岩は層と同じ硬さ・こぼれない・救助代なし・重さの罰 0.06・落石は浅い所から小さく多く） */
+const V2 = { rubbleUp: 0, fallSpill: 0, fallMinY: 7, quakeDecay: 0.985, weightK: 0.06, rescue: 0, fallP: 30, fallLen: 3 };
+/** --preset v1 | v2: 前の版の規則（v1 は浮力・浮き・落石なし。帰りの見積もりはどちらも v2 の「掘る込みの一番安い道」） */
 export function applyPreset(name: string | null): void {
-  Object.assign(TUNE, TUNE_V2);
+  Object.assign(TUNE, TUNE_V3);
+  if (name === 'v2' || name === 'v1') Object.assign(TUNE, V2);
   if (name === 'v1') Object.assign(TUNE, { upCd: TUNE.swimCd, upWK: 1, bagFloat: 0, fallP: 0, o2: 600, o2Tank: 200 });
 }
 
@@ -452,6 +461,8 @@ export class Game {
       fallsHome: 0,
       rubbleHits: 0,
       fallHits: 0,
+      spilled: 0,
+      spillValue: 0,
       slack: 9999,
     };
     this.ev({ kind: 'diveStart', x: p.x, y: p.y, v: s.dive + 1 });
@@ -472,6 +483,11 @@ export class Game {
       r.blackout = true;
       r.lost = val;
       s.metrics.blackouts++;
+      if (TUNE.rescue > 0) {
+        r.earned = -TUNE.rescue;
+        s.metrics.earned -= TUNE.rescue;
+        s.money = Math.max(0, s.money - TUNE.rescue);
+      }
       this.ev({ kind: 'blackout', x: p.x, y: p.y, v: val });
     } else {
       if (blackout) {
@@ -703,7 +719,7 @@ export class Game {
             break;
           }
         }
-        if (tile >= 0) cand.push({ i: j, tile });
+        if (tile >= 0) cand.push({ i: j, tile: Math.min(T.BASALT, tile + TUNE.rubbleUp) });
       }
       j = s.surfNext[j];
     }
@@ -720,6 +736,44 @@ export class Game {
     }
     this.res.falls++;
     this.ev({ kind: 'fallWarn', x: c.i % W, y: (c.i / W) | 0, v: t });
+  }
+
+  /** 袋の i 番目がこぼれて、真下の水へ沈む（岩か落ちている物に当たるまで、最大4マス） */
+  private spill(slot: number): void {
+    const s = this.s;
+    const p = s.player;
+    const W = s.W;
+    const it = p.bag[slot];
+    p.bag.splice(slot, 1);
+    p.bagW -= it.w;
+    let y = p.y;
+    for (let k = 0; k < 4; k++) {
+      const j = (y + 1) * W + p.x;
+      if (y + 1 >= s.H || s.tiles[j] !== T.WATER || s.loose[j] || s.falls.some((f) => f.x === p.x && f.y === y + 1)) break;
+      y++;
+    }
+    // 自分のいるマスにしか置けない時は、1つ上か横の水を探す（同じマスでは拾えないので）
+    if (y === p.y) {
+      for (const [dx, dy] of [[0, -1], [-1, 0], [1, 0]]) {
+        const j = (p.y + dy) * W + p.x + dx;
+        if (p.y + dy > 0 && s.tiles[j] === T.WATER && !s.loose[j]) {
+          s.loose[j] = it.ore;
+          this.res.spilled++;
+          this.res.spillValue += it.v;
+          this.ev({ kind: 'spill', x: p.x + dx, y: p.y + dy, ore: it.ore, v: it.v });
+          return;
+        }
+      }
+      // 置き場が無い: 沈んで無くなる
+      this.res.spilled++;
+      this.res.spillValue += it.v;
+      this.ev({ kind: 'spill', x: p.x, y: p.y, ore: it.ore, v: it.v, text: 'lost' });
+      return;
+    }
+    s.loose[y * W + p.x] = it.ore;
+    this.res.spilled++;
+    this.res.spillValue += it.v;
+    this.ev({ kind: 'spill', x: p.x, y, ore: it.ore, v: it.v });
   }
 
   private tickFalls(): void {
@@ -740,6 +794,8 @@ export class Game {
         p.cd = Math.max(p.cd, 4);
         this.res.fallHits++;
         this.ev({ kind: 'fallHit', x: f.x, y: f.y, v: TUNE.fallHurt });
+        // 袋の上の物がこぼれて、下の水へ沈む（拾い直せる）
+        for (let k = 0; k < TUNE.fallSpill && p.bag.length; k++) this.spill(p.bag.length - 1);
         continue;
       }
       if (s.tiles[i] !== T.WATER) continue;

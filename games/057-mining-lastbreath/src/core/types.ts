@@ -83,6 +83,7 @@ export interface Ev {
     | 'fallWarn'
     | 'fall'
     | 'fallHit'
+    | 'spill'
     | 'over';
   x: number;
   y: number;
@@ -126,6 +127,9 @@ export interface DiveResult {
   fallsHome: number;
   rubbleHits: number;
   fallHits: number;
+  /** 落石に当たってこぼれた数・値段（v3） */
+  spilled: number;
+  spillValue: number;
   /** 潜りの中で一番ぎりぎりだった時の「酸素の残り − 帰りの見積もり」（負なら帰り分を切った） */
   slack: number;
 }
