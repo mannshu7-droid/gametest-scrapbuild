@@ -2983,3 +2983,227 @@ export function drawFallWarn(ctx: CanvasRenderingContext2D, x: number, y: number
   }
   ctx.restore();
 }
+
+/**
+ * 岩礁の上の小屋（横から見た、058）。壁は面ごとに内→外へ重ねた板（西・東は縦の板、屋根は横の板）で、枚数がそのまま見える。
+ * hut.W/E/R は内→外の HP（最後が一番外）。wind は今の風上の面（'' なし）、warn は予告の面（点線の赤）、veer は回る先（黄色の点滅）。
+ * flash は面ごとの白い光（直した・重ねた）。breach の面は穴が開いて中の灯りが漏れる
+ */
+export interface ReefHutLook {
+  wind?: string;
+  warn?: string;
+  veer?: string;
+  flash?: Record<string, number>;
+  t?: number;
+  lamp?: boolean;
+  /** 板が石積みになる（漆喰の段） */
+  mortar?: number;
+}
+export function drawReefHut(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  waterY: number,
+  s: number,
+  hut: { W: number[]; E: number[]; R: number[]; maxHp: number },
+  look: ReefHutLook = {},
+): { left: number; right: number; top: number; ground: number } {
+  const t = look.t ?? 0;
+  ctx.save();
+  // 岩礁
+  const ground = waterY - s * 0.28;
+  ctx.fillStyle = '#4a3a2c';
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 3.2, waterY + s * 0.45);
+  ctx.quadraticCurveTo(cx - s * 2.6, ground - s * 0.05, cx - s * 1.6, ground);
+  ctx.lineTo(cx + s * 1.6, ground);
+  ctx.quadraticCurveTo(cx + s * 2.6, ground - s * 0.05, cx + s * 3.2, waterY + s * 0.45);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  ctx.fillRect(cx - s * 1.6, ground, s * 3.2, 3);
+  for (let k = 0; k < 7; k++) {
+    ctx.fillStyle = k % 2 ? '#5d4a38' : '#3a2d22';
+    const xx = cx - s * 2.4 + k * s * 0.75 + hash01(k, 3) * 6;
+    ctx.beginPath();
+    ctx.arc(xx, waterY + s * 0.12 + hash01(k, 9) * 6, s * 0.18 + hash01(k, 5) * 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 母屋
+  const cw = s * 2.0;
+  const ch = s * 1.45;
+  const L = cx - cw / 2;
+  const Rr = cx + cw / 2;
+  const top = ground - ch;
+  ctx.fillStyle = '#6b4a2a';
+  ctx.fillRect(L, top, cw, ch);
+  ctx.strokeStyle = '#3a2614';
+  ctx.lineWidth = 1.5;
+  for (let r = 1; r < 5; r++) {
+    ctx.beginPath();
+    ctx.moveTo(L, top + (r * ch) / 5);
+    ctx.lineTo(Rr, top + (r * ch) / 5);
+    ctx.stroke();
+  }
+  // 戸口（潜り口）と窓の灯り
+  ctx.fillStyle = '#1a120a';
+  ctx.fillRect(cx - s * 0.28, ground - s * 0.9, s * 0.56, s * 0.9);
+  const lampK = look.lamp === false ? 0.2 : 0.75 + 0.25 * Math.sin(t / 300);
+  ctx.fillStyle = `rgba(255,200,110,${lampK})`;
+  ctx.fillRect(L + s * 0.18, top + s * 0.3, s * 0.38, s * 0.32);
+  ctx.fillRect(Rr - s * 0.56, top + s * 0.3, s * 0.38, s * 0.32);
+  ctx.strokeStyle = '#2a1a0a';
+  ctx.strokeRect(L + s * 0.18, top + s * 0.3, s * 0.38, s * 0.32);
+  ctx.strokeRect(Rr - s * 0.56, top + s * 0.3, s * 0.38, s * 0.32);
+  const lw = s * 0.22;
+  const rh = s * 0.16;
+  const stone = (look.mortar ?? 0) > 0;
+  const plank = (x: number, y: number, w: number, h: number, hp: number, vertical: boolean, key: string, k: number) => {
+    const frac = Math.max(0, Math.min(1, hp / hut.maxHp));
+    ctx.fillStyle = stone ? (k % 2 ? '#8a8d95' : '#7b7e86') : k % 2 ? '#a7743f' : '#94653a';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = stone ? '#4a4c52' : '#4b2f16';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    // 木目か石の継ぎ目
+    ctx.strokeStyle = stone ? 'rgba(40,40,45,0.6)' : 'rgba(60,35,15,0.5)';
+    ctx.beginPath();
+    if (vertical) for (let yy = y + h / 4; yy < y + h; yy += h / 4) (ctx.moveTo(x + 1, yy), ctx.lineTo(x + w - 1, yy));
+    else for (let xx = x + w / 6; xx < x + w; xx += w / 6) (ctx.moveTo(xx, y + 1), ctx.lineTo(xx, y + h - 1));
+    ctx.stroke();
+    // 割れ目
+    const cracks = frac > 0.75 ? 0 : frac > 0.5 ? 1 : frac > 0.25 ? 2 : 4;
+    ctx.strokeStyle = 'rgba(15,8,3,0.9)';
+    ctx.lineWidth = 1.4;
+    for (let c = 0; c < cracks; c++) {
+      let px = x + w * (0.2 + hash01(k, c, 11) * 0.6);
+      let py = y + h * (0.15 + hash01(c, k, 12) * 0.7);
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      for (let j = 0; j < 2; j++) {
+        px += (hash01(k + j, c, 13) - 0.5) * w * 0.8;
+        py += (hash01(c + j, k, 14) - 0.5) * h * 0.5;
+        ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    const fl = look.flash?.[key] ?? 0;
+    if (fl > 0 && k === -1) {
+      ctx.fillStyle = `rgba(255,255,255,${0.7 * fl})`;
+      ctx.fillRect(x, y, w, h);
+    }
+  };
+  // 西（左）・東（右）の壁: 内→外へ
+  const wl = hut.W.length;
+  const el = hut.E.length;
+  hut.W.forEach((hp, i) => plank(L - (i + 1) * lw, top, lw, ch, hp, true, 'W', i === wl - 1 ? -1 : i));
+  hut.E.forEach((hp, i) => plank(Rr + i * lw, top, lw, ch, hp, true, 'E', i === el - 1 ? -1 : i));
+  // 屋根: 母屋＋両側の壁の幅にかけて、下→上へ
+  const rl = L - wl * lw;
+  const rr = Rr + el * lw;
+  hut.R.forEach((hp, i) => plank(rl - 3, top - (i + 1) * rh, rr - rl + 6, rh, hp, false, 'R', i === hut.R.length - 1 ? -1 : i));
+  const roofTop = top - hut.R.length * rh;
+  // 面の光（重ねた・直した）
+  for (const [f, k] of Object.entries(look.flash ?? {})) {
+    if (k <= 0) continue;
+    ctx.fillStyle = `rgba(255,255,220,${0.55 * k})`;
+    if (f === 'W' && wl) ctx.fillRect(L - wl * lw, top, lw, ch);
+    if (f === 'E' && el) ctx.fillRect(Rr + (el - 1) * lw, top, lw, ch);
+    if (f === 'R' && hut.R.length) ctx.fillRect(rl - 3, roofTop, rr - rl + 6, rh);
+  }
+  // 破られた面: 穴（灯りが漏れる）
+  const hole = (f: string) => {
+    ctx.fillStyle = `rgba(255,190,100,${0.5 + 0.3 * Math.sin(t / 80)})`;
+    if (f === 'W') ctx.fillRect(L - 4, top + ch * 0.2, 6, ch * 0.6);
+    if (f === 'E') ctx.fillRect(Rr - 2, top + ch * 0.2, 6, ch * 0.6);
+    if (f === 'R') ctx.fillRect(L + cw * 0.2, top - 3, cw * 0.6, 6);
+  };
+  if (!wl) hole('W');
+  if (!el) hole('E');
+  if (!hut.R.length) hole('R');
+  // 予告の面（点線の赤）・今の風上（実線の赤）・回る先（黄色の点滅）
+  const edge = (f: string, col: string, dash: boolean, width: number) => {
+    ctx.save();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = width;
+    if (dash) ctx.setLineDash([6, 4]);
+    ctx.lineDashOffset = -t / 40;
+    ctx.beginPath();
+    if (f === 'W') (ctx.moveTo(L - wl * lw - 4, top - 2), ctx.lineTo(L - wl * lw - 4, ground));
+    if (f === 'E') (ctx.moveTo(Rr + el * lw + 4, top - 2), ctx.lineTo(Rr + el * lw + 4, ground));
+    if (f === 'R') (ctx.moveTo(rl - 4, roofTop - 4), ctx.lineTo(rr + 4, roofTop - 4));
+    ctx.stroke();
+    ctx.restore();
+  };
+  if (look.warn && look.warn !== look.wind) {
+    edge(look.warn, 'rgba(0,0,0,0.6)', false, 6);
+    edge(look.warn, '#ff5a4a', true, 3.5);
+  }
+  if (look.wind) {
+    edge(look.wind, 'rgba(0,0,0,0.6)', false, 7);
+    edge(look.wind, `rgba(255,70,50,${0.75 + 0.25 * Math.sin(t / 90)})`, false, 4);
+  }
+  if (look.veer) {
+    const k = 0.5 + 0.5 * Math.sin(t / 110);
+    edge(look.veer, 'rgba(0,0,0,0.5)', false, 6);
+    edge(look.veer, `rgba(255,220,60,${0.5 + 0.5 * k})`, true, 4);
+  }
+  // 風見（屋根の上）
+  const vx = cx;
+  const vy = roofTop - s * 0.1;
+  ctx.strokeStyle = '#2a2a2a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(vx, vy);
+  ctx.lineTo(vx, vy - s * 0.55);
+  ctx.stroke();
+  const ang = look.veer ? t / 70 : look.wind === 'E' ? Math.PI : look.wind === 'W' ? 0 : look.wind === 'R' ? Math.PI / 2 : Math.sin(t / 900) * 0.4;
+  ctx.save();
+  ctx.translate(vx, vy - s * 0.5);
+  ctx.scale(Math.cos(ang) >= 0 ? 1 : -1, 1);
+  ctx.fillStyle = look.veer ? '#ffd84a' : '#d0d4da';
+  ctx.beginPath();
+  ctx.moveTo(s * 0.32, 0);
+  ctx.lineTo(-s * 0.1, -s * 0.12);
+  ctx.lineTo(-s * 0.1, s * 0.12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillRect(-s * 0.32, -2, s * 0.24, 4);
+  ctx.restore();
+  ctx.restore();
+  return { left: L - wl * lw, right: Rr + el * lw, top: roofTop, ground };
+}
+
+/** 嵐の雨・雹（横から）。from は風上 'W' | 'E' | 'R'、k（0〜1）の強さ。描くたびに t で流れる */
+export function drawStormRain(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, from: string, k: number, t: number): void {
+  if (k <= 0) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  const n = Math.floor(30 + 90 * k);
+  const slant = from === 'W' ? 0.9 : from === 'E' ? -0.9 : 0.08;
+  if (from === 'R') {
+    // 雹: 白い粒が真上から
+    ctx.fillStyle = `rgba(235,245,255,${0.5 + 0.4 * k})`;
+    for (let i = 0; i < n; i++) {
+      const px = x + ((hash01(i, 1) * w + t * 0.02 * (i % 3)) % w);
+      const py = y + ((hash01(i, 2) * h + t * (0.45 + 0.2 * hash01(i, 3))) % h);
+      ctx.beginPath();
+      ctx.arc(px, py, 1.6 + hash01(i, 4) * 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    ctx.strokeStyle = `rgba(190,215,240,${0.35 + 0.4 * k})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const sp = 0.5 + 0.3 * hash01(i, 5);
+      const py = y + ((hash01(i, 2) * h + t * sp) % h);
+      const px = x + ((((hash01(i, 1) * w + t * sp * slant) % w) + w) % w);
+      ctx.moveTo(px, py);
+      ctx.lineTo(px + slant * 14, py + 16);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
