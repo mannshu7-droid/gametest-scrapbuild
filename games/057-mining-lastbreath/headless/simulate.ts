@@ -34,6 +34,8 @@ export interface BotCfg {
   upgrades: UpgradeId[];
   /** 落石の前触れを読む: 帰り道に前触れが出ていたら、崩れた時の手間（returnRisk）も帰り分に足す */
   readFall?: boolean;
+  /** 落石を避けて帰る（v3）: 帰り道に前触れが出ていたら、崩れる前に通れない所を岩とみなして別の道（もう1本の縦坑・柔らかい所）を選び、真下では待つ */
+  dodge?: boolean;
 }
 
 export const PERSONAS: BotCfg[] = [
@@ -50,6 +52,7 @@ export const PERSONAS: BotCfg[] = [
     maxY: 999,
     upgrades: ['pick', 'tank', 'bag', 'fins'],
     readFall: true,
+    dodge: true,
   },
   {
     name: 'p01',
@@ -64,6 +67,7 @@ export const PERSONAS: BotCfg[] = [
     maxY: 999,
     upgrades: ['bag', 'pick', 'tank', 'fins'],
     readFall: true,
+    dodge: true,
   },
   {
     name: 'p02',
@@ -78,6 +82,7 @@ export const PERSONAS: BotCfg[] = [
     maxY: 999,
     upgrades: ['tank', 'fins', 'bag', 'pick'],
     readFall: true,
+    dodge: true,
   },
   {
     name: 'noread',
@@ -131,6 +136,7 @@ export const PERSONAS: BotCfg[] = [
     maxY: 999,
     upgrades: ['pick', 'tank', 'bag', 'fins'],
     readFall: true,
+    dodge: true,
   },
   {
     name: 'noup',
@@ -145,6 +151,7 @@ export const PERSONAS: BotCfg[] = [
     maxY: 999,
     upgrades: [],
     readFall: true,
+    dodge: true,
   },
   {
     name: 'shallow',
@@ -159,6 +166,7 @@ export const PERSONAS: BotCfg[] = [
     maxY: 25,
     upgrades: ['pick', 'tank', 'bag', 'fins'],
     readFall: true,
+    dodge: true,
   },
   {
     name: 'random',
@@ -265,6 +273,12 @@ export class Bot {
     let bestScore = 0;
     let bestDrop: number[] = [];
     const curRet = p.returnEst;
+    // 落石の読み（v3）: 避けて帰る型は、前触れを読んだ帰り道の手間と今の見積もりの差だけを足す（間に合わない落石を全部足すと二重になる）
+    let risk = this.cfg.readFall ? p.returnRisk : 0;
+    if (this.cfg.dodge && s.falls.length) {
+      this.awareHome(s);
+      risk = Math.min(risk, Math.max(0, this.awareCost - p.returnEst));
+    }
     const nRand: number[] = [];
     for (let j = 0; j < s.tiles.length; j++) {
       const o = s.ore[j] || s.loose[j];
@@ -298,7 +312,7 @@ export class Bot {
         drop = drop.sort((a, b) => b - a);
       }
       // 帰りの見積もり（狙う所から水面までの一番安い道を、入れた後の重さに直す）＋読むなら前触れの分
-      const ret = Math.min(s.surfCost[j], this.back[j] + p.returnEst) * estScale(effW(p.bagW, s.upgrades.bag), effW(w2, s.upgrades.bag), fins) + (this.cfg.readFall ? p.returnRisk : 0);
+      const ret = Math.min(s.surfCost[j], this.back[j] + p.returnEst) * estScale(effW(p.bagW, s.upgrades.bag), effW(w2, s.upgrades.bag), fins) + risk;
       if (this.cfg.ret === 'est') {
         if (p.o2 - c - ret * this.cfg.margin - this.cfg.buffer < 0) continue;
       } else {
@@ -309,7 +323,7 @@ export class Bot {
         nRand.push(j);
         continue;
       }
-      const extra = Math.max(0, ret - curRet - (this.cfg.readFall ? p.returnRisk : 0));
+      const extra = Math.max(0, ret - curRet - risk);
       const score = gain / (c + extra + this.cfg.near);
       if (score > bestScore) {
         bestScore = score;
@@ -368,11 +382,17 @@ export class Bot {
     const p = s.player;
     const W = s.W;
     // 帰りに足りない: 重くて安い物から捨てる
-    const need = p.returnEst + (this.cfg.readFall ? p.returnRisk : 0);
+    let need = p.returnEst + (this.cfg.readFall ? p.returnRisk : 0);
+    if (this.cfg.dodge && s.falls.length && this.awareHome(s)) need = Math.min(need, this.awareCost);
     if (this.cfg.emergencyDrop && p.bag.length && p.o2 < need * 1.02) {
       const order = p.bag.map((b, i) => ({ i, d: b.v / b.w })).sort((a, b) => a.d - b.d);
       this.log.emergencyDrops++;
       return { type: 'drop', slot: order[0].i };
+    }
+    // 落石を避ける: 前触れを読んで、崩れる前に通れない所を岩とみなした道を選ぶ
+    if (this.cfg.dodge && s.falls.length) {
+      const a = this.awareHome(s);
+      if (a) return a;
     }
     // 一番安い帰り道の次のマスへ（岩なら掘る）
     const nx = s.surfNext[p.y * W + p.x];
@@ -381,6 +401,75 @@ export class Bot {
     const fy = (nx / W) | 0;
     const dir = (fx > p.x ? 1 : fx < p.x ? 3 : fy > p.y ? 2 : 0) as Dir;
     return s.tiles[nx] === T.WATER ? { type: 'move', dir } : { type: 'dig', dir };
+  }
+
+  /** 前触れの時刻を読んだ帰り道（v3）。今の所から水面まで、崩れる前に通れないマスは崩れ岩とみなす */
+  awareCost = 0;
+  private awareHome(s: GameState): Action | null {
+    const p = s.player;
+    const W = s.W;
+    const N = s.tiles.length;
+    const fins = s.upgrades.fins;
+    const w = effW(p.bagW, s.upgrades.bag);
+    const cds = [swimCdOf(w, fins, 0), swimCdOf(w, fins, 1), swimCdOf(w, fins, 2), swimCdOf(w, fins, 3)];
+    const fallAt = new Map<number, { t: number; tile: number }>();
+    for (const f of s.falls) fallAt.set(f.y * W + f.x, f);
+    const cost = new Float64Array(N).fill(Infinity);
+    const tim = new Float64Array(N);
+    const prev = new Int32Array(N).fill(-1);
+    const src = p.y * W + p.x;
+    cost[src] = 0;
+    tim[src] = p.cd;
+    const h = new Heap();
+    h.push(0, src);
+    let goal = -1;
+    while (h.size) {
+      const i = h.pop();
+      const x = i % W;
+      const y = (i / W) | 0;
+      if (y === 0) {
+        goal = i;
+        break;
+      }
+      for (let k = 0; k < 4; k++) {
+        const nx = x + DX[k];
+        const ny = y + DY[k];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= s.H) continue;
+        const j = ny * W + nx;
+        let t = s.tiles[j];
+        if (t === T.BEDROCK) continue;
+        const f = fallAt.get(j);
+        let ticks = cds[k];
+        if (t === T.WATER && f && f.t <= tim[i] + cds[k] + 2) t = f.tile;
+        let c = cds[k] * drainAt(ny, w);
+        if (t !== T.WATER) {
+          const hits = Math.max(1, Math.ceil(hardOf(t) / p.pick) - (s.tiles[j] === t ? s.dmg[j] : 0));
+          c += hits * digO2At(y, w);
+          ticks += hits * TUNE.digCd;
+          // 崩れるのを待ってから掘る
+          if (f && s.tiles[j] === T.WATER) ticks = Math.max(ticks, f.t + hits * TUNE.digCd);
+        }
+        const nd = cost[i] + c;
+        if (nd < cost[j]) {
+          cost[j] = nd;
+          tim[j] = tim[i] + ticks;
+          prev[j] = i;
+          h.push(nd, j);
+        }
+      }
+    }
+    if (goal < 0) return null;
+    this.awareCost = cost[goal];
+    let j = goal;
+    while (prev[j] !== src && prev[j] >= 0) j = prev[j];
+    const fx = j % W;
+    const fy = (j / W) | 0;
+    const dir = (fx > p.x ? 1 : fx < p.x ? 3 : fy > p.y ? 2 : 0) as Dir;
+    if (s.tiles[j] !== T.WATER) return { type: 'dig', dir };
+    // 次のマスがすぐ崩れる: 真下に入らず待つ（崩れてから掘る）
+    const f = fallAt.get(j);
+    if (f && f.t <= cds[dir] + 2) return { type: 'wait' };
+    return { type: 'move', dir };
   }
 
   /** 今の位置から各マスへ入る酸素（岩は崩す手間込み） */

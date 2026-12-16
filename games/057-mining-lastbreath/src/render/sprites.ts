@@ -2947,8 +2947,13 @@ export function drawRubble(ctx: CanvasRenderingContext2D, x: number, y: number, 
  * 落石の前触れ（057 v2）: 水のマスに点線の枠・上からこぼれる砂粒・残り秒。
  * k=崩れるまでの残りの割合（1→0）、late=自分が通る前に崩れる（赤）／抜けられる（黄）。
  */
-export function drawFallWarn(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, k: number, late: boolean, t: number, label = ''): void {
+export function drawFallWarn(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, k: number, late: boolean, t: number, label = '', dim = false): void {
   ctx.save();
+  // 自分の帰り道の外の前触れは薄く（画面が忙しくならないように、2026-12-16 057 v3）
+  if (dim) {
+    ctx.globalAlpha = 0.35;
+    label = '';
+  }
   const col = late ? '255,80,60' : '255,210,80';
   const pulse = 0.55 + 0.45 * Math.sin(t / (k < 0.35 ? 70 : 150));
   ctx.fillStyle = `rgba(${col},${0.12 + 0.18 * (1 - k)})`;
