@@ -1,0 +1,61 @@
+{
+  "strategies": [
+    "hint",
+    "p01",
+    "p02",
+    "noread",
+    "nochoose",
+    "fixed",
+    "full",
+    "noup",
+    "shallow",
+    "random"
+  ],
+  "maxTicks": 40000,
+  "stick": true,
+  "botSeed": true,
+  "actions": [
+    {
+      "label": "掘る",
+      "key": " ",
+      "hold": true,
+      "when": "s.phase === 'dive' && s.player.cd <= 0",
+      "text": "s.phase === 'boat' ? '—' : '掘る（' + ['上','右','下','左'][s.player.face] + '・つるはし ' + s.player.pick + '）'"
+    },
+    {
+      "label": "捨てる",
+      "key": "x",
+      "when": "s.phase === 'dive' && s.player.bag.length > 0",
+      "text": "s.phase === 'boat' ? '—' : (() => { const b = s.player.bag; if (!b.length) return 'X 捨てる（袋は空）'; let i = 0; b.forEach((q, j) => { if (q.v / q.w < b[i].v / b[i].w) i = j; }); return 'X 捨てる（' + ['','銅','銀','金','宝石'][b[i].ore] + ' ' + b[i].w + 'kg ¥' + b[i].v + '）'; })()"
+    }
+  ],
+  "shop": [
+    {
+      "label": "強化 1",
+      "key": "1"
+    },
+    {
+      "label": "強化 2",
+      "key": "2"
+    },
+    {
+      "label": "強化 3",
+      "key": "3"
+    },
+    {
+      "label": "買わずに次へ",
+      "key": "Enter"
+    },
+    {
+      "label": "もう1回（R）",
+      "key": "r"
+    }
+  ],
+  "help": "水面の船から真下の岩場へ潜り、岩を掘って鉱石を袋に入れ、酸素が切れる前に水面へ戻って売る。これを6回。左下の仮想スティックで泳ぎ、岩にぶつかるとそのまま叩いて掘る（「掘る」でも同じ）。袋には重さの上限があり、重いほど泳ぎが遅く酸素を食う。満杯なら「捨てる」で一番安い物（値段÷重さ）を捨てて高い物に入れ替える。【帰る】HUD の「帰り分」は今の所から水面までに要る酸素の見積もり。残りが帰り分を切ると警告。気絶すると袋を全部失い救助代 ¥30。【落石】深い所（12行より下）で叩き続けると岩が揺れ、帰り道に砂がこぼれる前触れ（秒つき、自分の帰り道の上だけ濃い）が出て、数秒後に周りの岩が崩れ落ちて道を塞ぐ。真下で当たると袋の上の物が1つこぼれる。前触れを読んで先に通るか別の縦坑から帰る。【船の上】売上で強化を1つ（「強化 1〜3」か盤面のカードをタップ）: ボンベ・つるはし・袋・ひれ。観戦の hint はおすすめ（帰り分×1.1＋前触れを読んで避ける・満杯なら入れ替える）、p01 は余裕を削って深く、p02 は慎重に近くから、noread は前触れを読まない、nochoose は捨てない、fixed は酸素 45% で帰る、full は満杯まで帰らない、noup は強化なし、shallow は硬い岩より深くへ行かない、random はでたらめ（対照）。",
+  "hud": [
+    "(s.over ? '終わり　売上 ¥' + s.metrics.earned + '　気絶 ' + s.metrics.blackouts + '回　' : s.phase === 'boat' ? '船の上　¥' + s.money + '　強化を1つ選ぶ　' : (s.dive + 1) + '/' + s.dives + '回目の潜り　深さ ' + (s.player.y * 2) + 'm　') + '最深 ' + (s.deepest * 2) + 'm'",
+    "s.phase === 'boat' ? s.offers.map((id, i) => (i + 1) + ': ' + ({tank:'大きいボンベ',pick:'重いつるはし',bag:'浮き付きの袋',fins:'長いひれ'})[id] + ' ' + (s.upgrades[id] + 1) + '段').join('　') : (() => { const p = s.player; const sec = (v) => Math.max(0, Math.round(v / Math.max(0.5, p.drain || 1) / 10)); const r = p.returnEst > 0 ? p.o2 / p.returnEst : 99; return '酸素 ' + Math.round(p.o2) + '（約' + sec(p.o2) + '秒）　帰り分 ' + Math.round(p.returnEst) + (p.returnRisk > 0 ? '＋落石 ' + Math.round(p.returnRisk) : '') + (r < 1 ? '　足りない！ 捨てて軽く' : r < 1.3 ? '　そろそろ帰る' : '　あと ' + Math.round(p.o2 - p.returnEst) + ' 使える'); })()",
+    "s.phase === 'boat' ? '強化: ' + Object.entries(s.upgrades).filter(([k, v]) => v > 0).map(([k, v]) => ({tank:'ボンベ',pick:'つるはし',bag:'袋',fins:'ひれ'})[k] + v).join('・') : (() => { const p = s.player; const sum = p.bag.reduce((a, b) => a + b.v, 0); const f = s.falls.length ? s.falls.reduce((a, b) => Math.min(a, b.t), 1e9) : -1; return '袋 ' + p.bagW + '/' + p.bagCap + 'kg ¥' + sum + (f >= 0 ? '　落石の前触れ ' + s.falls.length + 'か所（' + Math.ceil(f / 10) + '秒）' : p.quake > 3 ? '　岩が揺れている' : ''); })()"
+  ],
+  "search": "海中の岩場に潜って鉱石を掘り、酸素の残りと帰り道の分を相談して、重さの限られた袋に入れる物を選んで浮上する横から見た採掘ゲームのプロトタイプ。6回の潜りを、検証ボットの観戦（×1〜×16）かスティックとボタンのタッチ操作で遊べる。ドット絵の岩・鉱石・ダイバーと大きな字の HUD。"
+}
