@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Storm Dive (058)</title>
+    <style>
+      body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #444; max-width: 100%; touch-action: none; }
+      .help { max-width: 760px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>ストームダイブ（058-flagship-stormdive）</b>: 岩礁の上の小屋から真下の岩場へ潜り、鉱石を掘って<b>酸素が切れる前に持ち帰る</b>（1日ボンベ2本）。持ち帰った ¥ は金庫へ入り、そのまま<b>小屋の壁（西・東・屋根）</b>と強化の通貨になる。
+      毎日嵐が来る: <b>予告（向き・時刻）→前触れ→嵐</b>。嵐は風上の面の一番外の壁から削り、壁が0枚になると<b>金庫が吹き散らされる</b>。嵐の中は小屋で直す。風見が回ると8秒前に知らせる。
+      HUD の上の帯＝酸素（赤い斜線＝帰り分）、下の帯＝嵐まで（白＝帰りの時間・橙＝壁を重ねる時間）。3日（3つの嵐）を越えて、売上 − 壁 − 嵐で失った分 がスコア。<br />
+      潜っている間: WASD/矢印 泳ぐ（岩に向かうと掘る）｜Space/E 叩く｜X 一番安い物を捨てる ｜ 小屋の中: ←/A 西に重ねる・→/D 東・↑/W 屋根・R 直す・↓/S 潜る（下のボタンでも）<br />
+      野営: 1〜3 / クリックで強化（いくつでも）、Enter で出発 ｜ 終わった後 R でもう一度。?seed=N、?tune=storm=0,…
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
