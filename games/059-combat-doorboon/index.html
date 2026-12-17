@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Doorboon (059)</title>
+    <style>
+      body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #444; max-width: 100%; touch-action: none; }
+      .help { max-width: 1040px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>ドアブーン（059-combat-doorboon）</b>: 闘技場の部屋を1つずつ片付けて進む。<b>片付けると上の扉が開き、扉の上に「次の部屋を片付けた時の報酬」が見えている</b>——どの扉へ入るかを選ぶ。
+      強化は4つの属性（雷・炎・氷・風）×4つの枠（斬る・ダッシュ・投げ・体）。<b>同じ枠に別の属性を取ると上書き</b>。2つの属性がどちらも Lv2 以上になると「組み合わせ」が働く。
+      敵の攻撃は必ず赤い予告（扇・輪・線）が満ちてから当たる。ダッシュで抜ける間は無敵。9部屋の後に門番。倒れると最初から（欠片で次のランが少し強くなる）。<br />
+      WASD/矢印: 歩く ｜ J・Space・クリック: 斬る ｜ K・Shift・右クリック: ダッシュ ｜ L・E: 投げ ｜ 1〜3: 3択 ｜ 扉へ歩いて入る ｜ R: もう一度（終わった後）。?seed=N、?tune=doorReveal=0,…
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
