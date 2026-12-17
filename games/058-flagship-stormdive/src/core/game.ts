@@ -24,7 +24,7 @@ import {
   type Ev,
 } from './types';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 /** 調整値（simulate の --tune と URL の ?tune= で上書きできる） */
 export const TUNE = {
@@ -138,6 +138,17 @@ export const TUNE = {
   /** ボンベ2本の後の「素潜り」（短いボンベ）の本数と、酸素の割合 */
   shortTanks: 1,
   shortFrac: 0.5,
+  // ─── v0.3.0（v2 レビューの重大と中） ───
+  /** 予告で見せる到着時刻の幅（tick）。本当の到着はこの幅のどこか（一様）で、前触れ（omenLead 前）で確定する。0 で v2 と同じ（ぴったり分かる） */
+  fcErr: 120,
+  /** 前触れでも残す幅（tick）。前触れが出る時刻もずらす（前触れで確定させない）。0 で前触れで到着がぴったり分かる */
+  omenErr: 100,
+  /** 嵐が海底をかき回して、2日目からの朝に新しい鉱石が出る数（掘った穴の壁・洞窟の壁など水に面した岩に、深いほど多く良い物） */
+  regrow: 6,
+  /** 新しい鉱石が出る一番浅い行 */
+  regrowMinY: 10,
+  /** 嵐に捕まった時（潜っている間に嵐が来た）、荒れた波が袋の物をこの割合（切り上げ）さらう。0 で無し */
+  lateLoss: 0,
 };
 
 export const UPGRADES: Record<UpgradeId, { name: string; desc: string; max: number }> = {
@@ -150,7 +161,8 @@ export const UPGRADES: Record<UpgradeId, { name: string; desc: string; max: numb
 const TUNE_V2 = { ...TUNE };
 /** v1 の調整（比べる用）: 嵐の間も浮上できる・無人でも同じ速さ・素潜りなし・1日目の強さ 1.0 */
 const PRESETS: Record<string, Partial<typeof TUNE>> = {
-  v1: { stormLock: 0, unattendK: 1, shortTanks: 0, rate1: 1.0 },
+  v1: { stormLock: 0, unattendK: 1, shortTanks: 0, rate1: 1.0, fcErr: 0, omenErr: 0, regrow: 0, lateLoss: 0 },
+  v2: { fcErr: 0, omenErr: 0, regrow: 0, lateLoss: 0 },
 };
 export function applyPreset(name: string | null): void {
   Object.assign(TUNE, TUNE_V2, (name && PRESETS[name]) || {});
@@ -260,7 +272,8 @@ export class Game {
         arrive: 0,
         arriveMin: 0,
         arriveMax: 0,
-        fcAt: 0,
+        fcAt: -1,
+        fixed: false,
         dur: TUNE.dur,
         rate: 0,
         dir: '',
@@ -298,6 +311,7 @@ export class Game {
       bought: [],
       results: [],
       storms: [],
+      fresh: [],
       events: [],
       over: false,
       metrics: { score: 0, earned: 0, blackouts: 0, deepest: 0, stormLost: 0, wallSpend: 0, repairSpend: 0, upSpend: 0, rescueSpend: 0, breachTicks: 0, dug: 0 },
@@ -514,12 +528,20 @@ export class Game {
     const veers = r() < TUNE.pVeer;
     const veerAt = veers ? arrive + TUNE.veerMin + Math.floor(r() * (TUNE.veerMax - TUNE.veerMin + 1)) : -1;
     this.secret = { dir, veerTo, veerAt };
+    // 予告の時刻の誤差: 予告が出る時刻を u ずらし、見せる幅の中のどこに本当の到着があるかを読めなくする
+    const u = TUNE.fcErr > 0 ? Math.floor(r() * (TUNE.fcErr + 1)) : 0;
+    this.fcAtReal = arrive - TUNE.fcLead + u - Math.floor(TUNE.fcErr / 2);
+    const v = TUNE.omenErr > 0 ? Math.floor(r() * (TUNE.omenErr + 1)) : 0;
+    this.omenAtReal = arrive - TUNE.omenLead + v - Math.floor(TUNE.omenErr / 2);
+    s.fresh = [];
+    if (d > 0 && TUNE.regrow > 0) this.regrowOre(d);
     Object.assign(st, {
       phase: 'calm',
       arrive: -1,
       arriveMin: arrOf(d),
       arriveMax: arrOf(d) + TUNE.arrR,
-      fcAt: arrive - TUNE.fcLead,
+      fcAt: -1,
+      fixed: false,
       dur: TUNE.dur,
       rate: rateOf(d),
       dir: '',
@@ -534,8 +556,49 @@ export class Game {
     this.ev({ kind: 'dayStart', x: s.hutX, y: 0, v: d + 1 });
   }
 
-  /** 本当の到着時刻（予告が出るまで state には出さない） */
+  /** 本当の到着時刻（前触れが出るまで state には出さない） */
   private arriveReal = 0;
+  /** 予告が出る時刻 */
+  private fcAtReal = 0;
+  /** 前触れが出る時刻 */
+  private omenAtReal = 0;
+
+  /** 嵐が海底をかき回す: 水に面した岩に新しい鉱石（深いほど多く、層に応じた物） */
+  private regrowOre(d: number): void {
+    const s = this.s;
+    const { W, H } = s;
+    const r = mulberry32(this.seed * 31337 + d * 977 + 5);
+    const cand: { i: number; w: number }[] = [];
+    let tot = 0;
+    for (let y = TUNE.regrowMinY; y < H - 1; y++)
+      for (let x = 1; x < W - 1; x++) {
+        const i = y * W + x;
+        const t = s.tiles[i];
+        if (t === T.WATER || t === T.BEDROCK || s.ore[i]) continue;
+        let open = false;
+        for (let k = 0; k < 4; k++) if (s.tiles[(y + DY[k]) * W + x + DX[k]] === T.WATER) open = true;
+        if (!open) continue;
+        const w = 1 + (y - TUNE.regrowMinY) / 10;
+        cand.push({ i, w });
+        tot += w;
+      }
+    const fresh: number[] = [];
+    for (let k = 0; k < TUNE.regrow && cand.length; k++) {
+      let q = r() * tot;
+      let c = 0;
+      while (c < cand.length - 1 && q > cand[c].w) q -= cand[c++].w;
+      const { i, w } = cand.splice(c, 1)[0];
+      tot -= w;
+      const t = s.tiles[i];
+      const z = r();
+      s.ore[i] =
+        t === T.SAND ? ORE.COPPER : t === T.STONE ? (z < 0.4 ? ORE.COPPER : ORE.SILVER) : t === T.HARD ? (z < 0.4 ? ORE.SILVER : ORE.GOLD) : z < 0.4 ? ORE.GOLD : ORE.GEM;
+      fresh.push(i);
+    }
+    s.fresh = fresh;
+    this.dirty = true;
+    if (fresh.length) this.ev({ kind: 'regrow', x: s.hutX, y: 0, v: fresh.length });
+  }
 
   /** 小屋に入る（酸素は満タン） */
   private toBase(): void {
@@ -762,9 +825,14 @@ export class Game {
       }
       return;
     }
-    if (st.phase === 'calm' && t >= A - TUNE.fcLead) {
+    if (st.phase === 'calm' && t >= this.fcAtReal) {
       st.phase = 'forecast';
-      st.arrive = A;
+      st.fcAt = t;
+      // 幅を見せる（本当の到着は幅のどこか）。arrive は幅の真ん中の見込み、前触れで確定
+      st.arriveMin = t + TUNE.fcLead - Math.floor(TUNE.fcErr / 2);
+      st.arriveMax = st.arriveMin + TUNE.fcErr;
+      st.arrive = TUNE.fcErr > 0 ? Math.round((st.arriveMin + st.arriveMax) / 2) : A;
+      st.fixed = TUNE.fcErr <= 0;
       st.dir = TUNE.fcDir ? this.secret.dir : '';
       st.veerCand = FACES.filter((f) => f !== this.secret.dir);
       this.preBuilds = 0;
@@ -772,12 +840,21 @@ export class Game {
       if (s.phase === 'dive') this.res.fcWhileDiving = true;
       this.ev({ kind: 'forecast', x: s.hutX, y: 0, v: A, text: this.secret.dir });
     }
-    if (st.phase === 'forecast' && t >= A - TUNE.omenLead) {
+    if (st.phase === 'forecast' && t >= this.omenAtReal) {
       st.phase = 'omen';
+      // 前触れで幅を狭める（omenErr 0 ならぴったり確定）
+      st.arriveMin = t + TUNE.omenLead - Math.floor(TUNE.omenErr / 2);
+      st.arriveMax = st.arriveMin + TUNE.omenErr;
+      st.arrive = TUNE.omenErr > 0 ? Math.round((st.arriveMin + st.arriveMax) / 2) : A;
+      st.fixed = TUNE.omenErr <= 0;
       this.ev({ kind: 'omen', x: s.hutX, y: 0, text: this.secret.dir });
     }
     if (st.phase === 'omen' && t >= A) {
       st.phase = 'storm';
+      st.arrive = A;
+      st.arriveMin = A;
+      st.arriveMax = A;
+      st.fixed = true;
       st.dir = this.secret.dir;
       const h = s.hut;
       this.lostAcc = 0;
@@ -799,6 +876,16 @@ export class Game {
       if (s.phase === 'dive') {
         this.res.inStorm = true;
         this.ev({ kind: 'late', x: s.player.x, y: s.player.y });
+        const p = s.player;
+        const n = Math.ceil(p.bag.length * TUNE.lateLoss);
+        let lostV = 0;
+        for (let k = 0; k < n && p.bag.length; k++) {
+          const it = p.bag.pop()!;
+          p.bagW -= it.w;
+          lostV += it.v;
+          this.res.spilled++;
+        }
+        if (n > 0) this.ev({ kind: 'washed', x: p.x, y: p.y, v: lostV, text: String(n) });
       }
       this.dirty = true;
       this.ev({ kind: 'stormStart', x: s.hutX, y: 0, text: st.dir });

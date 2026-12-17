@@ -111,6 +111,8 @@ export interface Ev {
     | 'stormEnd'
     | 'late'
     | 'rough'
+    | 'regrow'
+    | 'washed'
     | 'dayStart'
     | 'over';
   x: number;
@@ -190,8 +192,10 @@ export interface Storm {
   arrive: number;
   arriveMin: number;
   arriveMax: number;
-  /** 予告が出る時刻 */
+  /** 予告が出た時刻（出るまで -1） */
   fcAt: number;
+  /** 到着時刻が確定したか（予告の間は arriveMin〜arriveMax のどこか、arrive はその真ん中の見込み。前触れで確定） */
+  fixed: boolean;
   /** 嵐の長さ */
   dur: number;
   /** 強さ（1 tick に削る HP） */
@@ -283,6 +287,8 @@ export interface GameState {
   bought: UpgradeId[];
   results: DiveResult[];
   storms: StormResult[];
+  /** 今日の朝に嵐がかき回して出た新しい鉱石のマス */
+  fresh: number[];
   events: Ev[];
   over: boolean;
   metrics: {
