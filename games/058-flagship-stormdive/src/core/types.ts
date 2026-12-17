@@ -62,7 +62,7 @@ export interface ActionSpecEntry {
 
 export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'wait', params: {}, desc: '何もしない（潜っている間は酸素が減る）' },
-  { type: 'move', params: { dir: '0上 1右 2下 3左' }, desc: '1マス泳ぐ。小屋の中（phase=base）で下（2）を押すと潜る（1日 2 回まで＝ボンベ2本）。袋が重いほど遅い。水圧の鍵（ボンベの段）より深くへは降りられない' },
+  { type: 'move', params: { dir: '0上 1右 2下 3左' }, desc: '1マス泳ぐ。小屋の中（phase=base）で下（2）を押すと潜る（1日 3 回まで＝ボンベ2本＋素潜り1回（酸素半分）。嵐の間は潜れない）。嵐の間は水面が荒れて上がれない（嵐が終わるまで水の中で待つ）。袋が重いほど遅い。水圧の鍵（ボンベの段）より深くへは降りられない' },
   { type: 'dig', params: { dir: '0〜3' }, desc: '隣の岩を1回叩く。硬さ÷つるはしの力の回数で崩れる。鉱石は袋へ。叩くと酸素を余分に使い、岩が揺れる（落石の前触れ）' },
   { type: 'drop', params: { slot: '袋の番号（0〜）' }, desc: '袋の物を1つ捨てる（沈んで無くなる）' },
   { type: 'build', params: { face: 'W|E|R' }, desc: '小屋の中: その面に壁を1枚重ねる（西・東 ¥3・2.5秒、屋根 ¥5・4秒。嵐の中は 2.5 倍かかる）。嵐はその向きの面の一番外の壁から削る' },
@@ -110,6 +110,7 @@ export interface Ev {
     | 'veer'
     | 'stormEnd'
     | 'late'
+    | 'rough'
     | 'dayStart'
     | 'over';
   x: number;
