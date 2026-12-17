@@ -1,0 +1,99 @@
+{
+  "strategies": [
+    "hint",
+    "p01",
+    "p02",
+    "noread",
+    "hedge",
+    "still",
+    "nodeadline",
+    "nowall",
+    "noup",
+    "random"
+  ],
+  "maxTicks": 40000,
+  "stick": true,
+  "botSeed": true,
+  "actions": [
+    {
+      "label": "掘る",
+      "key": " ",
+      "hold": true,
+      "when": "s.phase === 'dive' && s.player.cd <= 0",
+      "text": "'掘る（' + ['上','右','下','左'][s.player.face] + '）'",
+      "show": "s.phase === 'dive'"
+    },
+    {
+      "label": "捨てる",
+      "key": "x",
+      "when": "s.phase === 'dive' && s.player.bag.length > 0",
+      "text": "(() => { const b = s.player.bag; if (!b.length) return 'X 捨てる（袋は空）'; let i = 0; b.forEach((q, j) => { if (q.v / q.w < b[i].v / b[i].w) i = j; }); return 'X 捨てる（' + ['','銅','銀','金','宝石'][b[i].ore] + ' ' + b[i].w + 'kg ¥' + b[i].v + '）'; })()",
+      "show": "s.phase === 'dive'"
+    },
+    {
+      "label": "← 西",
+      "key": "a",
+      "when": "s.phase === 'base' && s.player.cd <= 0 && s.money >= 3",
+      "text": "'← 西 ¥3（' + s.hut.W.length + '枚）'",
+      "show": "s.phase === 'base'"
+    },
+    {
+      "label": "↑ 屋根",
+      "key": "w",
+      "when": "s.phase === 'base' && s.player.cd <= 0 && s.money >= 5",
+      "text": "'↑ 屋根 ¥5（' + s.hut.R.length + '枚）'",
+      "show": "s.phase === 'base'"
+    },
+    {
+      "label": "東 →",
+      "key": "d",
+      "when": "s.phase === 'base' && s.player.cd <= 0 && s.money >= 3",
+      "text": "'東 → ¥3（' + s.hut.E.length + '枚）'",
+      "show": "s.phase === 'base'"
+    },
+    {
+      "label": "直す",
+      "key": "r",
+      "hold": true,
+      "when": "s.phase === 'base' && s.player.cd <= 0",
+      "text": "s.storm.phase === 'storm' && s.phase === 'base' ? 'R 直す！（風上 +10）' : 'R 直す（+10）'",
+      "show": "s.phase === 'base'"
+    },
+    {
+      "label": "潜る",
+      "key": "s",
+      "when": "s.phase === 'base' && s.storm.phase !== 'storm' && s.dive < 3",
+      "text": "s.dive < 2 ? '↓ 潜る（ボンベ 残り' + (2 - s.dive) + '本）' : s.dive < 3 ? '↓ 素潜り（酸素半分）' : '今日はおしまい'",
+      "show": "s.phase === 'base'"
+    }
+  ],
+  "shop": [
+    {
+      "label": "強化 1",
+      "key": "1"
+    },
+    {
+      "label": "強化 2",
+      "key": "2"
+    },
+    {
+      "label": "強化 3",
+      "key": "3"
+    },
+    {
+      "label": "次の朝へ",
+      "key": "Enter"
+    },
+    {
+      "label": "もう1回（R）",
+      "key": "r"
+    }
+  ],
+  "help": "水面の岩礁に小屋が1つ。嵐が来る前に海の底へ潜って鉱石を掘り、酸素の帰り分を残して小屋へ持ち帰って売る（1日にボンベ2本＋素潜り1回、3日）。売上（¥）で小屋の壁を面ごとに重ねる（西・東 ¥3、屋根 ¥5）。【嵐】予告は「n〜m 秒後のどこか」と幅つきで、来る向き（西から・東から・真上から）が分かる。前触れで幅が狭まり、来た時に確定する。風上の面だけ厚くすれば安い。嵐の中は小屋で「直す」（風上）。風見が回る先を指したら、そちらにも重ねる。【遅れ】嵐に遅れると 6 秒は波が高くて上がれず、無人の小屋は ×1.6 の速さで削られ、破られると金庫が吹き散らされる。盤面の上の嵐の帯の白い縦線が「ここで帰り始めれば早く来ても間に合う最後の時刻」。【野営】夜に強化を1つ（耐圧ボンベ・つるはし・袋・漆喰）。2日目と3日目の朝は嵐がかき回した深い海底に新しい鉱石が出る。左下のスティックで泳ぐ（岩にぶつかると掘る）、小屋では下のボタンで重ねる・直す・潜る。観戦: hint はおすすめ（予告の幅の真ん中から 3 秒の余裕で帰る・風上だけ厚く・嵐の中は直す）、p01 は余裕 0 で深く・壁は薄め、p02 は慎重（余裕 10 秒・壁は厚め）、noread は予告の向きを読まず3面に同じ枚数、hedge は3面とも厚く、still は嵐の中で何もしない、nodeadline は嵐の締め切りを見ない、nowall は壁を作らない、noup は強化なし、random はでたらめ（対照）。",
+  "hud": [
+    "(s.over ? '終わり　スコア ¥' + s.metrics.score + '　売上 ¥' + s.metrics.earned + '　' : s.phase === 'camp' ? '野営　金庫 ¥' + Math.floor(s.money) + '　強化を1つ選ぶ　' : Math.min(s.day + 1, s.days) + '/' + s.days + '日目　' + (s.phase === 'dive' ? '深さ ' + (s.player.y * 2) + 'm　' : '小屋の中　') + (s.dive < 2 ? 'ボンベ 残り' + (2 - s.dive) + '本　' : s.dive < 3 ? '素潜り　' : '潜りはおしまい　') + '金庫 ¥' + Math.floor(s.money)) + '　小屋 西' + s.hut.W.length + '・屋根' + s.hut.R.length + '・東' + s.hut.E.length + '枚'",
+    "(() => { const st = s.storm; const W = { W: '西から', E: '東から', R: '真上から（雹）' }; const a = Math.max(0, Math.ceil((st.arriveMin - s.dayT) / 10)); const b = Math.max(0, Math.ceil((st.arriveMax - s.dayT) / 10)); const span = b > a ? a + '〜' + b + '秒後' : a + '秒後'; if (s.phase === 'camp' || s.over) return '嵐: ' + (s.storms.length ? s.storms.map((x) => (x.day + 1) + '日目 ' + (x.breachTicks > 0 ? '破られた −¥' + Math.round(x.lost) : '守った')).join('・') : 'まだ'); if (st.phase === 'calm') return '嵐はまだ予告なし（' + span + 'のどこか）'; if (st.phase === 'forecast' || st.phase === 'omen') { let t = (st.phase === 'omen' ? '前触れ！ ' : '予告 ') + '嵐 ' + (W[st.dir] || '') + ' ' + span + '（強さ ' + st.rate + '）'; if (s.phase === 'dive') { const sp = Math.round((st.arriveMin - s.dayT - s.player.returnTime) / 10); t += sp < 0 ? '　早く来たら間に合わない！' : '　帰りまで余裕 ' + sp + '秒'; } return t; } if (st.phase === 'storm') { const left = Math.ceil((st.arrive + st.dur - s.dayT) / 10); return (s.phase === 'dive' ? '遅れた！ 無人の小屋 ×1.6　' : '嵐の中 ') + (W[st.dir] || '') + '　残り ' + left + '秒' + (st.veerWarned && !st.veered ? '　風見: ' + ({ W: '西', E: '東', R: '屋根' })[st.veerTo] + 'へ回る！' : ''); } return '嵐は過ぎた'; })()",
+    "s.phase === 'camp' ? s.offers.map((id, i) => (i + 1) + ': ' + ({ tank: '耐圧ボンベ', pick: 'つるはし', bag: '袋', mortar: '漆喰' })[id] + ' ' + (s.upgrades[id] + 1) + '段').join('　') : s.phase === 'dive' ? (() => { const p = s.player; const sec = (v) => Math.max(0, Math.round(v / Math.max(0.5, p.drain || 1) / 10)); const r = p.returnEst > 0 ? p.o2 / p.returnEst : 99; return '酸素 ' + Math.round(p.o2) + '（約' + sec(p.o2) + '秒）　帰り分 ' + Math.round(p.returnEst) + (r < 1 ? '　足りない！ 捨てて軽く' : r < 1.3 ? '　そろそろ帰る' : '　あと ' + Math.round(p.o2 - p.returnEst) + ' 使える') + '　袋 ' + p.bagW + '/' + p.bagCap + 'kg'; })() : '強化: ' + (Object.entries(s.upgrades).filter(([k, v]) => v > 0).map(([k, v]) => ({ tank: 'ボンベ', pick: 'つるはし', bag: '袋', mortar: '漆喰' })[k] + v).join('・') || 'なし')"
+  ],
+  "search": "嵐が来る前に海の底へ潜って鉱石を掘り、酸素の帰り分と嵐の予告（幅つき）の2つの時計を読んで小屋へ持ち帰り、風上の面だけ壁を厚くして金庫を守る横から見たゲームのプロトタイプ。3日分を、検証ボットの観戦（×1〜×16）かスティックとボタンのタッチ操作で遊べる。ドット絵の岩・鉱石・ダイバー・岩礁の小屋と大きな字の HUD。"
+}
