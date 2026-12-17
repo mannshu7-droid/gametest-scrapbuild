@@ -41,7 +41,8 @@ const config = {
   strategies: cfg.strategies ?? ['p01', 'p02'],
   maxTicks: cfg.maxTicks ?? 20000,
   // { label, key, hold?: true（押している間だけ）, toggle?: true（押すたびに入/切）,
-  //   when?: 'state を s で読む式'（偽の間はボタンを暗く。2026-12-06 049: 樋は据えられる時だけ明るく）, text?: '式'（ボタンの字を state から作る。¥など） }
+  //   when?: 'state を s で読む式'（偽の間はボタンを暗く。2026-12-06 049: 樋は据えられる時だけ明るく）, text?: '式'（ボタンの字を state から作る。¥など）,
+  //   show?: '式'（2026-12-17 058: 偽の間はボタンを隠す。潜っている間と小屋の中でボタンの組が入れ替わるゲームで、下のパッドが画面の半分を埋めないように） }
   actions: cfg.actions ?? [{ label: '攻撃', key: ' ' }],
   shop: cfg.shop ?? [],
   help: cfg.help ?? '',
@@ -170,13 +171,14 @@ ${safe(botCode)}
   const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
   const actFns = CFG.actions.map((a) => {
     const mk = (e) => { if (!e) return null; try { return new Function('s', 'return (' + e + ');'); } catch { return null; } };
-    return { when: mk(a.when), text: mk(a.text) };
+    return { when: mk(a.when), text: mk(a.text), show: mk(a.show) };
   });
   const actBtns = [];
   function acts(s) {
     actBtns.forEach((b, i) => {
       const f = actFns[i];
       if (!f) return;
+      if (f.show) { let v = true; try { v = !!f.show(s); } catch { v = true; } if (b.hidden === v) b.hidden = !v; }
       if (f.when) { let on = false; try { on = !!f.when(s); } catch { on = false; } b.classList.toggle('off', !on); b.classList.toggle('on', on); }
       if (f.text) { let t = CFG.actions[i].label; try { t = String(f.text(s) ?? t); } catch { /* 字はそのまま */ } if (b.textContent !== t) b.textContent = t; }
     });
