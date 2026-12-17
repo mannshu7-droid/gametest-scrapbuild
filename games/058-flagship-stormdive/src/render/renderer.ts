@@ -4,7 +4,7 @@
  * HUD に2つの時計: 酸素の帯（帰り分の赤い斜線）と、嵐までの帯（帰りの時間＋壁を重ねる時間）。
  */
 import { T, ORE, ORE_NAME, DX, DY, FACES, FACE_NAME, WIND_NAME, type Face, type GameState } from '../core/types';
-import { UPGRADES, TUNE, hardOf, hitsFor, priceOf, effW, estScale, swimCdOf, oreInfo, digO2At, buildCost, buildCd, layerMax, maxRowOf, scoreOf } from '../core/game';
+import { UPGRADES, TUNE, hardOf, hitsFor, priceOf, effW, estScale, swimCdOf, oreInfo, digO2At, buildCost, buildCd, layerMax, maxRowOf, scoreOf, divesPerDay } from '../core/game';
 import {
   drawPlayer,
   tileDirt,
@@ -150,6 +150,10 @@ export class Renderer {
           this.floats.add(X, Y - 12, `捨てた ${ORE_NAME[e.ore ?? 1]} −¥${e.v}`, '#ff9a8a', 13, 1.1);
           this.parts.emit(X, Y + 6, { count: 6, colors: [ORE_COLOR[e.ore ?? 1], '#555'], speed: [20, 60], angle: Math.PI / 2, spread: 0.8, life: [0.6, 1.2], size: [3, 5], gravity: 140, drag: 1 });
           break;
+        case 'rough':
+          this.floats.addMerge(X, Y - 14, `波が高くて上がれない（あと${Math.max(0, Math.ceil((s.storm.arrive + TUNE.stormLock - s.dayT) / 10))}秒）`, '#ffb0a0', 13, 0.8);
+          this.parts.emit(X, Y - TS * 0.6, { count: 4, colors: ['rgba(230,245,255,0.9)'], speed: [40, 120], angle: Math.PI / 2, spread: 1.2, life: [0.2, 0.5], size: [2, 4], shape: 'circle', gravity: 200 });
+          break;
         case 'pressure':
           this.floats.add(X, Y + 18, `水圧で降りられない（耐圧ボンベ ${s.upgrades.tank + 1}段が要る）`, '#9fd8ff', 13, 1.2);
           break;
@@ -199,7 +203,10 @@ export class Renderer {
           this.hammerT = now;
           this.flash.hit(`f${e.text}`, now, 350);
           const f = e.text ?? 'W';
-          this.floats.add(faceX(f), faceY(f) - 14, `+1枚 ${FACE_NAME[f as Face]}（${s.hut[f as Face].length}枚）−¥${e.v}`, '#ffe39a', 14, 1.1);
+          // v0.2.0: 同じ面に続けて重ねたら1つの字に足す（「+3枚 東（5枚）−¥9」）
+          const nowN = s.hut[f as Face].length;
+          const cost = e.v ?? 0;
+          this.floats.addSum(faceX(f), faceY(f) - 14, `b${f}`, 1, '#ffe39a', 14, 1.4, 80, (q) => `+${q}枚 ${FACE_NAME[f as Face]}（${nowN}枚）−¥${q * cost}`);
           this.parts.emit(faceX(f), faceY(f), { count: 10, colors: ['#c89a5a', '#fff2c0'], speed: [40, 140], life: [0.3, 0.7], size: [2, 4], shape: 'spark', drag: 2 });
           this.shake.add(0.05);
           break;
@@ -208,7 +215,7 @@ export class Renderer {
           this.hammerT = now;
           this.flash.hit(`f${e.text}`, now, 250);
           const f = e.text ?? 'W';
-          this.floats.add(faceX(f), faceY(f) - 8, `直した +${e.v}`, '#9af09a', 13, 0.8);
+          this.floats.addSum(faceX(f), faceY(f) - 8, `r${f}`, e.v ?? 0, '#9af09a', 13, 0.9, 80, (q) => `直した +${q}`);
           this.parts.emit(faceX(f), faceY(f), { count: 6, colors: ['#9af09a', '#fff'], speed: [30, 90], life: [0.2, 0.5], size: [2, 3], shape: 'spark', drag: 2 });
           break;
         }
@@ -236,7 +243,8 @@ export class Renderer {
           this.shake.add(0.5);
           break;
         case 'late':
-          this.banners.push('嵐の中に潜っている！ 海が荒れて酸素が速く減る', '#ff4a3a', 'late', now, at);
+          this.banners.push(TUNE.stormLock ? `嵐に遅れた！ ${Math.round(TUNE.stormLock / 10)}秒は波で上がれない・無人の小屋は壁が ${TUNE.unattendK}倍速く飛ぶ` : '嵐の中に潜っている！ 海が荒れて酸素が速く減る', '#ff4a3a', 'late', now, at);
+          this.shake.add(0.4);
           break;
         case 'veerWarn':
           this.banners.push(`風見が回る！ ${Math.round(TUNE.veerWarn / 10)}秒後に${FACE_NAME[(e.text ?? 'W') as Face]}へ`, '#ffe14a', 'veerw', now, at);
@@ -254,7 +262,7 @@ export class Renderer {
           this.parts.clear();
           this.floats.clear();
           this.banners.clear();
-          this.banners.push(`${e.v}日目（全${s.days}日）　ボンベ ${TUNE.tanksPerDay}本`, '#bfe8ff', `day${e.v}`, now, at);
+          this.banners.push(`${e.v}日目（全${s.days}日）　ボンベ ${TUNE.tanksPerDay}本＋素潜り ${TUNE.shortTanks}回`, '#bfe8ff', `day${e.v}`, now, at);
           break;
         case 'buy':
           this.banners.push(`${UPGRADES[e.text as keyof typeof UPGRADES]?.name ?? ''} を買った`, '#ffd84a', 'buy', now, at);
@@ -599,7 +607,7 @@ export class Renderer {
     ctx.fillStyle = '#e8f0ff';
     ctx.textBaseline = 'middle';
     const where = s.phase === 'dive' ? `深さ ${p.y * M_PER_ROW}m` : s.phase === 'camp' ? '野営' : '小屋の中';
-    ctx.fillText(`${Math.min(s.day + 1, s.days)}/${s.days}日目　${where}　ボンベ 残り${Math.max(0, TUNE.tanksPerDay - s.dive)}本`, 10, 13);
+    ctx.fillText(`${Math.min(s.day + 1, s.days)}/${s.days}日目　${where}　${s.dive < TUNE.tanksPerDay ? `ボンベ 残り${TUNE.tanksPerDay - s.dive}本` : s.dive < divesPerDay() ? '素潜り（酸素半分）' : '潜りは今日おしまい'}`, 10, 13);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#ffd84a';
     ctx.fillText(`スコア ¥${scoreOf(s)}　金庫 ¥${Math.floor(s.money)}`, Wpx - 10, 13);
@@ -727,7 +735,15 @@ export class Renderer {
       ctx.fillStyle = '#ff5a4a';
       ctx.fillRect(bx, by, toX(left) - bx, bh);
       const f = st.dir as Face;
-      label = `嵐の中 ${WIND_NAME[f]}（残り${Math.ceil(left / 10)}秒）　${FACE_NAME[f]} ${s.hut[f].length}枚${st.veerWarned && !st.veered ? `　風見: ${Math.ceil((st.veerAt - s.dayT) / 10)}秒後に${FACE_NAME[st.veerTo as Face]}へ回る！` : ''}`;
+      const lockLeft = st.arrive + TUNE.stormLock - s.dayT;
+      if (s.phase === 'dive' && lockLeft > 0) {
+        // 遅れた: 上がれるまでの時間を白で重ねる
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.fillRect(bx, by + 3, toX(lockLeft) - bx, bh - 6);
+      }
+      label = s.phase === 'dive'
+        ? `${lockLeft > 0 ? `遅れた！ 上がれるまで ${Math.ceil(lockLeft / 10)}秒` : '遅れた！ 今なら上がれる'}｜無人の小屋 ×${TUNE.unattendK}｜${FACE_NAME[f]} ${s.hut[f].length}枚・嵐の残り${Math.ceil(left / 10)}秒`
+        : `嵐の中 ${WIND_NAME[f]}（残り${Math.ceil(left / 10)}秒）　${FACE_NAME[f]} ${s.hut[f].length}枚${st.veerWarned && !st.veered ? `　風見: ${Math.ceil((st.veerAt - s.dayT) / 10)}秒後に${FACE_NAME[st.veerTo as Face]}へ回る！` : ''}`;
     } else label = '嵐は過ぎた';
     ctx.strokeStyle = '#9ab';
     ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
@@ -753,12 +769,15 @@ export class Renderer {
     ctx.fillRect(0, y, this.W, BAG_H);
     const st = s.storm;
     const cur = (st.phase === 'storm' ? st.dir : st.dir || '') as Face | '';
-    const defs: { act: BaseButton['act']; label: string; ok: boolean; hot: boolean }[] = [
-      { act: 'W', label: `← 西 ¥${buildCost('W')}（${s.hut.W.length}枚）`, ok: s.money >= buildCost('W'), hot: cur === 'W' || (st.veerWarned && st.veerTo === 'W') },
-      { act: 'R', label: `↑ 屋根 ¥${buildCost('R')}（${s.hut.R.length}枚）`, ok: s.money >= buildCost('R'), hot: cur === 'R' || (st.veerWarned && st.veerTo === 'R') },
-      { act: 'E', label: `→ 東 ¥${buildCost('E')}（${s.hut.E.length}枚）`, ok: s.money >= buildCost('E'), hot: cur === 'E' || (st.veerWarned && st.veerTo === 'E') },
-      { act: 'repair', label: `R 直す${cur ? `（${FACE_NAME[cur]}）` : ''}`, ok: true, hot: st.phase === 'storm' },
-      { act: 'dive', label: `↓ 潜る（残り${Math.max(0, TUNE.tanksPerDay - s.dive)}本）`, ok: s.dive < TUNE.tanksPerDay && st.phase !== 'done', hot: false },
+    // v0.2.0: 嵐の中は重ねるのが遅いので、かかる秒をボタンに出す（直すは +10・1秒）
+    const inStorm = st.phase === 'storm';
+    const sec = (f: Face) => `${Math.round((buildCd(f) * (inStorm ? TUNE.stormBuildK : 1)) / 10 * 10) / 10}秒`;
+    const defs: { act: BaseButton['act']; label: string; sub?: string; ok: boolean; hot: boolean }[] = [
+      { act: 'W', label: `← 西 ¥${buildCost('W')}（${s.hut.W.length}枚）`, sub: inStorm ? `嵐の中 ${sec('W')}` : sec('W'), ok: s.money >= buildCost('W'), hot: cur === 'W' || (st.veerWarned && st.veerTo === 'W') },
+      { act: 'R', label: `↑ 屋根 ¥${buildCost('R')}（${s.hut.R.length}枚）`, sub: inStorm ? `嵐の中 ${sec('R')}` : sec('R'), ok: s.money >= buildCost('R'), hot: cur === 'R' || (st.veerWarned && st.veerTo === 'R') },
+      { act: 'E', label: `→ 東 ¥${buildCost('E')}（${s.hut.E.length}枚）`, sub: inStorm ? `嵐の中 ${sec('E')}` : sec('E'), ok: s.money >= buildCost('E'), hot: cur === 'E' || (st.veerWarned && st.veerTo === 'E') },
+      { act: 'repair', label: `R 直す${cur ? `（${FACE_NAME[cur]}）` : ''}`, sub: `+${TUNE.repairHp}・${TUNE.repairCd / 10}秒`, ok: true, hot: st.phase === 'storm' },
+      { act: 'dive', label: `↓ 潜る（残り${Math.max(0, divesPerDay() - s.dive)}本）`, ok: s.dive < divesPerDay() && st.phase !== 'done' && st.phase !== 'storm', hot: false },
     ];
     const gap = 6;
     const bw = (this.W - gap * (defs.length + 1)) / defs.length;
@@ -776,7 +795,12 @@ export class Renderer {
       ctx.font = 'bold 12px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(d.label, x + bw / 2, yy + h / 2);
+      if (d.sub) {
+        ctx.fillText(d.label, x + bw / 2, yy + h / 2 - 7);
+        ctx.font = '11px sans-serif';
+        ctx.fillStyle = !d.ok ? '#777' : inStorm && d.act !== 'repair' && d.act !== 'dive' ? '#ffc09a' : '#bcd';
+        ctx.fillText(d.sub, x + bw / 2, yy + h / 2 + 8);
+      } else ctx.fillText(d.label, x + bw / 2, yy + h / 2);
       this.baseButtons.push({ x, y: yy, w: bw, h, act: d.act });
     });
     ctx.textAlign = 'left';

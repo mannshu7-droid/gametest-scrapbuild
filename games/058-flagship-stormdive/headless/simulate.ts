@@ -26,6 +26,9 @@ import {
   buildCost,
   faceHp,
   scoreOf,
+  divesPerDay,
+  locked,
+  unlockAt,
 } from '../src/core/game';
 import { mulberry32, type Rng } from '../src/core/rng';
 import { T, DX, DY, FACES, type Action, type Dir, type Face, type GameState, type UpgradeId, type DiveResult, type StormResult } from '../src/core/types';
@@ -316,7 +319,7 @@ export class Bot {
     }
     // 時間があれば潜る（最低 25 秒の潜り）
     const left = this.toStorm(s);
-    if (s.dive < TUNE.tanksPerDay && (!this.cfg.deadline || left - this.buildTicks(s) - this.cfg.dlSafety > this.cfg.minDive)) return { type: 'move', dir: 2 };
+    if (s.dive < divesPerDay() && (!this.cfg.deadline || left - this.buildTicks(s) - this.cfg.dlSafety > this.cfg.minDive)) return { type: 'move', dir: 2 };
     // 時間が無い: 傷んだ壁を直して待つ
     for (const f of FACES) {
       const L = h[f];
@@ -402,7 +405,9 @@ export class Bot {
         drop = drop.sort((a, b) => b - a);
       }
       const sc = estScale(effW(p.bagW, s.upgrades.bag), effW(w2, s.upgrades.bag));
-      const ret = Math.min(s.surfCost[j], this.back[j] + p.returnEst) * sc * (s.storm.phase === 'storm' ? TUNE.stormDrain : 1) + risk;
+      let ret = Math.min(s.surfCost[j], this.back[j] + p.returnEst) * sc * (s.storm.phase === 'storm' ? TUNE.stormDrain : 1) + risk;
+      // 嵐で水面に上がれない間は、その分も待つ（core の returnEst と同じ式）
+      if (locked(s)) ret = Math.max(ret, Math.max(0, unlockAt(s) - s.dayT - this.tdist[j]) * drainAt(1, effW(w2, s.upgrades.bag)) * TUNE.stormDrain + s.surfCost[j] * sc);
       if (!this.cfg.fixedFrac) {
         if (p.o2 - c - ret * this.cfg.margin - this.cfg.buffer < 0) {
           exclO2++;
@@ -654,14 +659,32 @@ export interface RunResult {
   breachTicks: number;
   reasons: string[];
   hut: [number, number, number];
+  /** 時間の内訳（tick）: 潜る・小屋で待つだけ・小屋で重ねる/直す（嵐の前）・嵐の中の小屋 */
+  time: { dive: number; idle: number; work: number; storm: number };
+  /** 日ごとの売上 */
+  dayEarn: number[];
+  /** 嵐の間に水面の下で待たされた tick */
+  locked: number;
 }
 
 export function runOne(cfg: BotCfg, seed: number, maxTicks = 40000): RunResult {
   const g = new Game(seed);
   const bot = new Bot(cfg, seed);
   let n = 0;
+  const time = { dive: 0, idle: 0, work: 0, storm: 0 };
+  let lockedT = 0;
   while (!g.over && n < maxTicks) {
-    g.step(bot.decide(g.peek()));
+    const st = g.peek();
+    const a = bot.decide(st);
+    if (st.phase === 'dive') {
+      time.dive++;
+      if (st.storm.phase === 'storm') lockedT++;
+    } else if (st.phase === 'base') {
+      if (st.storm.phase === 'storm') time.storm++;
+      else if (a.type === 'wait' && st.player.cd <= 0) time.idle++;
+      else time.work++;
+    }
+    g.step(a);
     n++;
   }
   bot.flush();
@@ -685,6 +708,9 @@ export function runOne(cfg: BotCfg, seed: number, maxTicks = 40000): RunResult {
     breachTicks: m.breachTicks,
     reasons: bot.log.reasons,
     hut: [s.hut.W.length, s.hut.E.length, s.hut.R.length],
+    time,
+    dayEarn: Array.from({ length: s.days }, (_, d) => s.results.filter((r) => r.day === d).reduce((a, r) => a + Math.max(0, r.earned), 0)),
+    locked: lockedT,
   };
 }
 
@@ -718,6 +744,9 @@ export function summarize(name: string, rs: RunResult[]) {
     breached: r2(mean(storms.map((x) => (x.breachTicks > 0 ? 1 : 0)))),
     late: r2(mean(storms.map((x) => (x.home ? 0 : 1)))),
     windward: r2(mean(storms.map((x) => x.windward))),
+    idle: r2(mean(rs.map((r) => r.time.idle / Math.max(1, r.time.dive + r.time.idle + r.time.work + r.time.storm)))),
+    dayEarn: [0, 1, 2].map((d) => r2(mean(rs.map((r) => r.dayEarn[d] ?? 0)))),
+    breachDay: [0, 1, 2].map((d) => r2(mean(storms.filter((x) => x.day === d).map((x) => (x.breachTicks > 0 ? 1 : 0))))),
     upgrades: up,
     reasons,
   };

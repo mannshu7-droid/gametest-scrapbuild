@@ -1,7 +1,7 @@
 # ゲームリスト（geme-list）の控え
 
 - 元: https://github.com/mannshu7-droid/geme-list （ユーザーが毎日更新している、Steam 人気作の仕様・詳細設計・横断分析・ペルソナのリポジトリ）
-- この控えの元の版: コミット `cd996cf`（2026-12-15 の日次更新、ペルソナ v0.21 は無変更。Stationeers・Warhammer_Vermintide_2 が加わり64タイトル、どちらも詳細設計あり。Dead_Island_2 に詳細設計が入った）。前の控えは `e6d6535`（2026-12-15 の日次更新、ペルソナ v0.21＝猫の工場回・Founders' Fortune の死体回を分析。Dwarf_Fortress・Dave_the_Diver が加わり62タイトル、どちらも詳細設計あり（数値の多くは不明））。前の控えは `9feae15`（2026-12-14、ペルソナ v0.20・60タイトルは無変更。前の控えは `65cdeb7`＝ペルソナ v0.19。以下は `65cdeb7` の時の説明: ペルソナ v0.19・60タイトル。Sunkenland・Dead Island 2 が加わり、Subnautica: Below Zero の詳細設計が入って詳細設計は57本。REPO・Sunkenland・Dead_Island_2 は仕様.md まで。前の控えは `c63dd65`＝58タイトル）
+- この控えの元の版: コミット `be723ff`（2026-12-17 の日次更新、ペルソナ v0.22＝RAFT の牧場回・骨董修復回を分析: シナリオ後も自分で目標を宣言する・目標が外に無い作品では役を作る・ビフォーアフターの落差だけで長く遊ぶ。66タイトル。表の細部は前の版のまま）。前の控えは `cd996cf`（2026-12-15 の日次更新、ペルソナ v0.21 は無変更。Stationeers・Warhammer_Vermintide_2 が加わり64タイトル、どちらも詳細設計あり。Dead_Island_2 に詳細設計が入った）。前の控えは `e6d6535`（2026-12-15 の日次更新、ペルソナ v0.21＝猫の工場回・Founders' Fortune の死体回を分析。Dwarf_Fortress・Dave_the_Diver が加わり62タイトル、どちらも詳細設計あり（数値の多くは不明））。前の控えは `9feae15`（2026-12-14、ペルソナ v0.20・60タイトルは無変更。前の控えは `65cdeb7`＝ペルソナ v0.19。以下は `65cdeb7` の時の説明: ペルソナ v0.19・60タイトル。Sunkenland・Dead Island 2 が加わり、Subnautica: Below Zero の詳細設計が入って詳細設計は57本。REPO・Sunkenland・Dead_Island_2 は仕様.md まで。前の控えは `c63dd65`＝58タイトル）
 - **ふだんは geme-list を直接読む**（docs/routine.md「マンネリ対策とゲームリストの参照」）。この控えは、ルーチンが geme-list を読めなかった時の予備。
   geme-list を読めた回は、この控えの「元の版」と表を最新に直してよい
 

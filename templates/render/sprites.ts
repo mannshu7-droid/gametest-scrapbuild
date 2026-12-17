@@ -3144,8 +3144,24 @@ export function drawReefHut(
   }
   if (look.veer) {
     const k = 0.5 + 0.5 * Math.sin(t / 110);
-    edge(look.veer, 'rgba(0,0,0,0.5)', false, 6);
-    edge(look.veer, `rgba(255,220,60,${0.5 + 0.5 * k})`, true, 4);
+    // 2026-12-17（058 v0.2.0）: 屋根は横に細長く目立たないので太く、上に下向きの矢印を3つ
+    const wide = look.veer === 'R' ? 3 : 0;
+    edge(look.veer, 'rgba(0,0,0,0.5)', false, 6 + wide);
+    edge(look.veer, `rgba(255,220,60,${0.5 + 0.5 * k})`, true, 4 + wide);
+    if (look.veer === 'R') {
+      ctx.fillStyle = `rgba(255,220,60,${0.6 + 0.4 * k})`;
+      const bob = Math.sin(t / 120) * 3;
+      for (const fx of [0.2, 0.5, 0.8]) {
+        const ax = rl + (rr - rl) * fx;
+        const ay = roofTop - 14 - s * 0.2 + bob;
+        ctx.beginPath();
+        ctx.moveTo(ax - 6, ay - 7);
+        ctx.lineTo(ax + 6, ay - 7);
+        ctx.lineTo(ax, ay + 2);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
   }
   // 風見（屋根の上）
   const vx = cx;
@@ -3156,10 +3172,13 @@ export function drawReefHut(
   ctx.moveTo(vx, vy);
   ctx.lineTo(vx, vy - s * 0.55);
   ctx.stroke();
-  const ang = look.veer ? t / 70 : look.wind === 'E' ? Math.PI : look.wind === 'W' ? 0 : look.wind === 'R' ? Math.PI / 2 : Math.sin(t / 900) * 0.4;
+  // 2026-12-17（058 v0.2.0）: 回る前触れの間は、回る先を指して揺れる（くるくる回すだけだと先が読めない）
+  const vang = (f: string) => (f === 'E' ? Math.PI : f === 'W' ? 0 : Math.PI / 2);
+  const ang = look.veer ? vang(look.veer) + Math.sin(t / 60) * 0.35 : look.wind === 'E' ? Math.PI : look.wind === 'W' ? 0 : look.wind === 'R' ? Math.PI / 2 : Math.sin(t / 900) * 0.4;
   ctx.save();
   ctx.translate(vx, vy - s * 0.5);
-  ctx.scale(Math.cos(ang) >= 0 ? 1 : -1, 1);
+  if (look.veer === 'R') ctx.rotate(Math.PI / 2 + Math.sin(t / 60) * 0.35);
+  else ctx.scale(Math.cos(ang) >= 0 ? 1 : -1, 1);
   ctx.fillStyle = look.veer ? '#ffd84a' : '#d0d4da';
   ctx.beginPath();
   ctx.moveTo(s * 0.32, 0);

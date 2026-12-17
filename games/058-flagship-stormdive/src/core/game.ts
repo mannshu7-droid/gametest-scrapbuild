@@ -24,7 +24,7 @@ import {
   type Ev,
 } from './types';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 /** 調整値（simulate の --tune と URL の ?tune= で上書きできる） */
 export const TUNE = {
@@ -98,7 +98,7 @@ export const TUNE = {
   omenLead: 100,
   dur: 250,
   /** 強さ（1 tick に削る HP） */
-  rate1: 1.0,
+  rate1: 1.25,
   rate2: 1.4,
   rate3: 1.8,
   /** 回る確率・回る時刻（来てから）・風見の前触れ（回る何 tick 前） */
@@ -130,6 +130,14 @@ export const TUNE = {
   startLayers: 1,
   /** 対照: 酸素が減らない */
   o2Inf: 0,
+  // ─── v0.2.0（v1 レビューの重大2つ） ───
+  /** 嵐が来てからこの tick の間は水面が荒れて小屋に上がれない（潜っていたら荒れた海で待つ）。その間は潜れない。0 で v1 と同じ */
+  stormLock: 60,
+  /** 嵐の間に小屋が無人（潜っている）なら、風が壁を削る速さ ×unattendK（誰も押さえていない） */
+  unattendK: 1.6,
+  /** ボンベ2本の後の「素潜り」（短いボンベ）の本数と、酸素の割合 */
+  shortTanks: 1,
+  shortFrac: 0.5,
 };
 
 export const UPGRADES: Record<UpgradeId, { name: string; desc: string; max: number }> = {
@@ -139,10 +147,21 @@ export const UPGRADES: Record<UpgradeId, { name: string; desc: string; max: numb
   mortar: { name: '漆喰', desc: '壁1枚の強さ +35%（今ある壁も）', max: 3 },
 };
 
-const TUNE_V1 = { ...TUNE };
-export function applyPreset(_name: string | null): void {
-  Object.assign(TUNE, TUNE_V1);
+const TUNE_V2 = { ...TUNE };
+/** v1 の調整（比べる用）: 嵐の間も浮上できる・無人でも同じ速さ・素潜りなし・1日目の強さ 1.0 */
+const PRESETS: Record<string, Partial<typeof TUNE>> = {
+  v1: { stormLock: 0, unattendK: 1, shortTanks: 0, rate1: 1.0 },
+};
+export function applyPreset(name: string | null): void {
+  Object.assign(TUNE, TUNE_V2, (name && PRESETS[name]) || {});
 }
+
+/** 1日に潜れる回数（ボンベ＋素潜り） */
+export const divesPerDay = (): number => TUNE.tanksPerDay + TUNE.shortTanks;
+/** 嵐の間で、水面に上がれない（潜れない）か */
+export const locked = (s: GameState): boolean => s.storm.phase === 'storm' && s.dayT - s.storm.arrive < TUNE.stormLock;
+/** 水面に上がれるようになる時刻（日の始まりから） */
+export const unlockAt = (s: GameState): number => s.storm.arrive + Math.min(TUNE.stormLock, TUNE.dur);
 
 export const priceOf = (lv: number): number => [TUNE.price1, TUNE.price2, TUNE.price3][Math.min(2, lv)];
 
@@ -436,7 +455,13 @@ export class Game {
     const p = s.player;
     const i = p.y * s.W + p.x;
     const sd = this.stormMul();
-    p.returnEst = Math.round(s.surfCost[i] * sd * 10) / 10;
+    let est = s.surfCost[i] * sd;
+    if (locked(s) && s.phase === 'dive') {
+      // 嵐が終わるまで水面の下で待つ分（一番浅い所の減り）
+      const rem = Math.max(0, unlockAt(s) - s.dayT);
+      est = Math.max(est, rem * drainAt(1, effW(p.bagW, s.upgrades.bag)) * sd + s.surfCost[i]);
+    }
+    p.returnEst = Math.round(est * 10) / 10;
     p.returnTime = s.surfTime[i] + Math.max(0, p.cd);
     let risk = 0;
     if (s.falls.length) {
@@ -541,6 +566,11 @@ export class Game {
     const s = this.s;
     const p = s.player;
     this.toBase();
+    if (s.dive >= TUNE.tanksPerDay) {
+      // 素潜り（短いボンベ）
+      p.o2Max = Math.round(p.o2Max * TUNE.shortFrac);
+      p.o2 = p.o2Max;
+    }
     s.phase = 'dive';
     s.dt = 0;
     this.headingUp = false;
@@ -709,7 +739,7 @@ export class Game {
         if (this.sr) this.sr.repairs++;
         this.ev({ kind: 'repair', x: s.hutX, y: 0, v: TUNE.repairHp, text: a.face });
       }
-    } else if (a.type === 'move' && a.dir === 2 && s.dive < TUNE.tanksPerDay) {
+    } else if (a.type === 'move' && a.dir === 2 && s.dive < divesPerDay() && !locked(s)) {
       this.startDive();
       // 最初の一歩
       this.diveTick(a);
@@ -790,7 +820,7 @@ export class Game {
     // 風上の面の一番外の壁から削る
     const f = st.dir as Face;
     const L = s.hut[f];
-    let dmg = st.rate;
+    let dmg = st.rate * (s.phase === 'dive' ? TUNE.unattendK : 1);
     while (dmg > 0 && L.length) {
       const top = L[L.length - 1];
       if (top > dmg) {
@@ -839,6 +869,10 @@ export class Game {
       p.face = a.dir;
       if (ny > p.maxRow) {
         this.ev({ kind: 'pressure', x: p.x, y: p.y, v: p.maxRow });
+      } else if (ny === 0 && locked(s)) {
+        // 嵐の間は水面が荒れて上がれない
+        p.cd = 2;
+        this.ev({ kind: 'rough', x: p.x, y: p.y });
       } else if (nx >= 0 && nx < W && ny >= 0 && ny < s.H && s.tiles[ny * W + nx] === T.WATER) {
         p.x = nx;
         p.y = ny;
