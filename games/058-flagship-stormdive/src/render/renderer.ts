@@ -150,6 +150,10 @@ export class Renderer {
           this.floats.add(X, Y - 12, `捨てた ${ORE_NAME[e.ore ?? 1]} −¥${e.v}`, '#ff9a8a', 13, 1.1);
           this.parts.emit(X, Y + 6, { count: 6, colors: [ORE_COLOR[e.ore ?? 1], '#555'], speed: [20, 60], angle: Math.PI / 2, spread: 0.8, life: [0.6, 1.2], size: [3, 5], gravity: 140, drag: 1 });
           break;
+        case 'washed':
+          this.floats.add(X, Y - 18, `波が袋をさらった ${e.text}個 −¥${e.v}`, '#ff8a7a', 15, 1.4);
+          this.parts.emit(X, Y, { count: 10, colors: ['rgba(230,245,255,0.9)', '#ffd84a'], speed: [40, 140], angle: -Math.PI / 2, spread: 2.4, life: [0.4, 0.9], size: [2, 4], shape: 'circle', gravity: 160 });
+          break;
         case 'rough':
           this.floats.addMerge(X, Y - 14, `波が高くて上がれない（あと${Math.max(0, Math.ceil((s.storm.arrive + TUNE.stormLock - s.dayT) / 10))}秒）`, '#ffb0a0', 13, 0.8);
           this.parts.emit(X, Y - TS * 0.6, { count: 4, colors: ['rgba(230,245,255,0.9)'], speed: [40, 120], angle: Math.PI / 2, spread: 1.2, life: [0.2, 0.5], size: [2, 4], shape: 'circle', gravity: 200 });
@@ -231,10 +235,13 @@ export class Renderer {
           this.shake.add(0.6);
           break;
         case 'forecast':
-          this.banners.push(`嵐の予告: ${TUNE.fcDir ? WIND_NAME[(e.text ?? 'W') as Face] : '向きは不明'}・${Math.round(TUNE.fcLead / 10)}秒後（強さ ${s.storm.rate}）`, '#ffd84a', 'fc', now, at);
+          this.banners.push(`嵐の予告: ${TUNE.fcDir ? WIND_NAME[(e.text ?? 'W') as Face] : '向きは不明'}・${TUNE.fcErr ? `${Math.round((s.storm.arriveMin - s.dayT) / 10)}〜${Math.round((s.storm.arriveMax - s.dayT) / 10)}秒後のどこか` : `${Math.round(TUNE.fcLead / 10)}秒後`}（強さ ${s.storm.rate}）`, '#ffd84a', 'fc', now, at);
+          break;
+        case 'regrow':
+          this.banners.push(`嵐が海底をかき回した: 新しい鉱石 ${e.v}個（深い所ほど多い・水色の輪）`, '#8cf0ff', 'regrow', now, at);
           break;
         case 'omen':
-          this.banners.push(`嵐の前触れ（あと ${Math.round(TUNE.omenLead / 10)}秒）`, '#ffb040', 'omen', now, at);
+          this.banners.push(TUNE.omenErr ? `嵐の前触れ（あと ${Math.round((s.storm.arriveMin - s.dayT) / 10)}〜${Math.round((s.storm.arriveMax - s.dayT) / 10)}秒）` : `嵐の前触れ（あと ${Math.round(TUNE.omenLead / 10)}秒）`, '#ffb040', 'omen', now, at);
           this.shake.add(0.1);
           break;
         case 'stormStart':
@@ -350,6 +357,7 @@ export class Renderer {
     // マス
     const y0 = Math.max(0, Math.floor(camY / TS) - 1);
     const y1 = Math.min(s.H - 1, Math.ceil((camY + viewH) / TS) + 1);
+    const freshSet = new Set(s.fresh);
     for (let y = y0; y <= y1; y++)
       for (let x = 0; x < s.W; x++) {
         const i = y * s.W + x;
@@ -366,6 +374,14 @@ export class Renderer {
           ctx.fillRect(X, Y, TS, TS);
         } else tileRock(ctx, X, Y, TS, x, y, LAYER_BASE[t]);
         if (s.ore[i]) oreOverlay(ctx, X, Y, TS, x, y, s.ore[i], now);
+        if (s.ore[i] && freshSet.has(i)) {
+          // 嵐が運んできた新しい鉱石: 脈打つ水色の輪
+          const k = 0.5 + 0.5 * Math.sin(now / 260 + i);
+          ctx.strokeStyle = `rgba(140,240,255,${0.35 + 0.45 * k})`;
+          ctx.lineWidth = 2;
+          ctx.strokeRect(X + 2, Y + 2, TS - 4, TS - 4);
+          ctx.lineWidth = 1;
+        }
         if (s.rubble[i]) drawRubble(ctx, X, Y, TS, x, y);
         if (s.dmg[i] > 0) drawCracks(ctx, X, Y, TS, clamp01((s.dmg[i] * p.pick) / hardOf(t)), x, y);
         const fl = this.flash.level(`r${x},${y}`, now, 110);
@@ -545,7 +561,7 @@ export class Renderer {
     const st = s.storm;
     if (s.phase !== 'dive' || st.phase === 'done' || !TUNE.storm) return 1;
     if (st.phase === 'storm') return 0;
-    const to = (st.phase === 'calm' ? st.arriveMin : st.arrive) - s.dayT;
+    const to = st.arriveMin - s.dayT;
     const need = s.player.returnTime + this.buildNeed(s).ticks;
     return clamp01((to - need) / 300) - (to < need ? 0.01 : 0);
   }
@@ -563,8 +579,10 @@ export class Renderer {
 
   private drawHutInset(s: GameState, now: number): void {
     const ctx = this.ctx;
-    const w = 200;
-    const h = 120;
+    // 遅れた（嵐の中に潜っている）時は小窓を大きく: 自分がいない間に板が飛ぶのを見せる
+    const big = s.storm.phase === 'storm';
+    const w = big ? 300 : 200;
+    const h = big ? 190 : 120;
     const x = this.W - w - 6;
     const y = HUD + 6;
     ctx.save();
@@ -582,7 +600,7 @@ export class Renderer {
     g.addColorStop(1, '#2b6f9a');
     ctx.fillStyle = g;
     ctx.fillRect(x, y, w, h);
-    drawReefHut(ctx, x + w / 2, y + h - 18, 18, s.hut, {
+    drawReefHut(ctx, x + w / 2, y + h - 18, big ? 28 : 18, s.hut, {
       wind: st.phase === 'storm' ? st.dir : '',
       warn: st.phase === 'forecast' || st.phase === 'omen' ? st.dir : '',
       veer: st.veerWarned && !st.veered ? st.veerTo : '',
@@ -593,6 +611,10 @@ export class Renderer {
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 11px sans-serif';
     ctx.fillText(`小屋　西${s.hut.W.length}・屋根${s.hut.R.length}・東${s.hut.E.length}枚`, x + 6, y + 14);
+    if (big) {
+      ctx.fillStyle = '#ffb0a0';
+      ctx.fillText(`無人の小屋: 板が ×${TUNE.unattendK} の速さで飛ぶ`, x + 6, y + 30);
+    }
     ctx.restore();
   }
 
@@ -715,21 +737,51 @@ export class Renderer {
       ctx.restore();
       label = `嵐はまだ予告なし（${Math.max(0, Math.round(a / 10))}〜${Math.max(0, Math.round(b / 10))}秒後のどこか。予告は来る${Math.round(TUNE.fcLead / 10)}秒前）`;
     } else if (st.phase === 'forecast' || st.phase === 'omen') {
-      const to = st.arrive - s.dayT;
+      // 早ければ来る時刻（to）まで塗り、来るかもしれない幅（to〜toMax）を斜線で
+      const to = st.arriveMin - s.dayT;
+      const toMax = st.arriveMax - s.dayT;
       ctx.fillStyle = st.phase === 'omen' ? '#ff9a40' : '#e0b040';
       ctx.fillRect(bx, by, toX(to) - bx, bh);
+      if (toMax > to) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(toX(to), by, toX(toMax) - toX(to), bh);
+        ctx.clip();
+        ctx.fillStyle = st.phase === 'omen' ? 'rgba(255,154,64,0.35)' : 'rgba(224,176,64,0.3)';
+        ctx.fillRect(toX(to), by, toX(toMax) - toX(to), bh);
+        ctx.strokeStyle = 'rgba(255,230,160,0.6)';
+        for (let x = toX(to) - bh; x < toX(toMax); x += 7) {
+          ctx.beginPath();
+          ctx.moveTo(x, by + bh);
+          ctx.lineTo(x + bh, by);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      const span = toMax > to ? `${Math.max(0, Math.ceil(to / 10))}〜${Math.max(0, Math.ceil(toMax / 10))}秒` : `${Math.max(0, Math.ceil(to / 10))}秒`;
       const bn = this.buildNeed(s);
       if (s.phase === 'dive') {
-        // 帰りの時間（白）＋壁を重ねる時間（橙）を右端から
+        // 帰りの時間（白）＋壁を重ねる時間（橙）を「早ければ来る時刻」から左へ
         const r = p.returnTime;
         const need = r + bn.ticks;
         ctx.fillStyle = 'rgba(255,255,255,0.35)';
         ctx.fillRect(toX(Math.max(0, to - r)), by + 3, toX(to) - toX(Math.max(0, to - r)), bh - 6);
         ctx.fillStyle = 'rgba(255,120,60,0.6)';
         ctx.fillRect(toX(Math.max(0, to - need)), by + 3, toX(Math.max(0, to - r)) - toX(Math.max(0, to - need)), bh - 6);
+        // 間に合う最後の時刻（ここで帰り始めれば、早く来ても間に合う）の縦線
+        const lx = toX(Math.max(0, to - need));
+        const pulse = 0.6 + 0.4 * Math.sin(now / 180);
+        ctx.fillStyle = to - need <= 30 ? `rgba(255,80,60,${pulse})` : '#ffffff';
+        ctx.fillRect(lx - 1.5, by - 4, 3, bh + 8);
+        ctx.beginPath();
+        ctx.moveTo(lx - 5, by - 8);
+        ctx.lineTo(lx + 5, by - 8);
+        ctx.lineTo(lx, by - 2);
+        ctx.closePath();
+        ctx.fill();
         const spare = Math.round((to - need) / 10);
-        label = `嵐 ${WIND_NAME[st.dir as Face] ?? ''} あと${Math.ceil(to / 10)}秒｜帰り ${Math.ceil(r / 10)}秒＋壁 ${Math.ceil(bn.ticks / 10)}秒${spare < 0 ? '　間に合わない！' : `　あと ${spare}秒 掘れる`}`;
-      } else label = `嵐 ${WIND_NAME[st.dir as Face] ?? '（向きは不明）'} あと${Math.ceil(to / 10)}秒（強さ ${st.rate}）${bn.n ? `　風上の目安 ${bn.n}枚（今 ${s.hut[bn.face as Face]?.length ?? 0}枚）` : ''}`;
+        label = `嵐 ${WIND_NAME[st.dir as Face] ?? ''} ${span}後｜帰り ${Math.ceil(r / 10)}秒＋壁 ${Math.ceil(bn.ticks / 10)}秒${spare < 0 ? '　早く来たら間に合わない！' : `　最後の線まで ${spare}秒`}`;
+      } else label = `嵐 ${WIND_NAME[st.dir as Face] ?? '（向きは不明）'} ${span}後のどこか（強さ ${st.rate}）${bn.n ? `　風上の目安 ${bn.n}枚（今 ${s.hut[bn.face as Face]?.length ?? 0}枚）` : ''}`;
     } else if (st.phase === 'storm') {
       const left = st.arrive + st.dur - s.dayT;
       ctx.fillStyle = '#ff5a4a';
@@ -880,11 +932,16 @@ export class Renderer {
     // 日ごとの売上（潜りごと）と嵐の損
     const m = s.metrics;
     ctx.fillText(`売上 ¥${m.earned} − 壁 ¥${m.wallSpend} − 嵐 ¥${Math.round(m.stormLost)} − 救助 ¥${m.rescueSpend} ＝ スコア ¥${scoreOf(s)}　（強化に使った ¥${m.upSpend} は引かない）`, Wpx / 2, top + 78);
+    if (!s.over && TUNE.regrow > 0) {
+      ctx.fillStyle = '#8cf0ff';
+      ctx.fillText(`次の朝: 嵐がかき回した海底に新しい鉱石 ${TUNE.regrow}個（掘った穴の壁に、深い所ほど多く良い物）`, Wpx / 2, top + 98);
+      ctx.fillStyle = '#cfe0f5';
+    }
     const bw = 30;
     const bx0 = Wpx / 2 - (s.results.length * (bw + 6)) / 2;
     const maxE = Math.max(30, ...s.results.map((q) => q.earned));
     s.results.forEach((q, i) => {
-      const h = (Math.max(0, q.earned) / maxE) * 50;
+      const h = (Math.max(0, q.earned) / maxE) * 36;
       ctx.fillStyle = q.blackout ? '#ff5a4a' : q.inStorm ? '#ff9a40' : '#ffd84a';
       ctx.fillRect(bx0 + i * (bw + 6), top + 140 - h, bw, Math.max(2, h));
       ctx.fillStyle = '#cfe0f5';
