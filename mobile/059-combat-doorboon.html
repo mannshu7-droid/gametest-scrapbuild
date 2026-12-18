@@ -1,0 +1,2282 @@
+<title>Doorboon (059)</title>
+<meta name="claude:search" content="見下ろしの小さな闘技場を1部屋ずつ片付け、扉の上に見える次の部屋の報酬（4属性の強化・泉・鍛錬）を読んで進む道を選び、4枠の3択で上書きしながら組み合わせをそろえて、慣れる門番を倒すアクションのプロトタイプ。検証ボットの観戦（×1〜×16）かスティックとボタンのタッチ操作で遊べる。人の形の自分・雑兵・射手・重兵・呪い師・門番・柱と棘の床と、大きな字の HUD。">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+[hidden] { display: none !important; }
+/* 1画面のアプリ: 上に盤面（横幅いっぱい）、下に観戦／操作の切り替えパネル。ゲーム画面に合わせて暗い1色の世界にする */
+:root {
+  --ground: #0e1116; --panel: #171c24; --line: #2a3340; --ink: #e3e7ee; --muted: #8b96a8;
+  --accent: #5fc4d6; --warn: #e0a84a;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--sans); -webkit-tap-highlight-color: transparent;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 8px;
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bar h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+.ver { color: var(--muted); font: 12px var(--mono); }
+#stage { width: 100%; max-width: 960px; align-self: center; }
+#game { display: block; width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; background: #000; }
+.status { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.status b { color: var(--ink); font-weight: 600; }
+.hud { font: 600 16px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.hud div { min-height: 1.5em; overflow-wrap: anywhere; }
+.acts button.off { opacity: 0.4; filter: grayscale(0.8); }
+.acts button.on { border-color: #6fb6ff; box-shadow: 0 0 0 2px rgba(111,182,255,0.45); }
+.tabs { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
+.tabs button { border: 0; border-radius: 0; background: transparent; }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: #062026; }
+button, select, input { font: 14px var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 40px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+input[type=number] { width: 6.5em; font-family: var(--mono); }
+.panel { display: flex; flex-direction: column; gap: 10px; }
+.pad { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 4px; }
+.dpad button { padding: 0; font-size: 20px; min-height: 0; }
+.dpad .c { visibility: hidden; }
+.stick { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--line); background: radial-gradient(circle, var(--panel) 0 55%, transparent 56%); position: relative; touch-action: none; }
+.stick .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); opacity: .85; transition: transform 60ms ease-out; pointer-events: none; }
+.stick.on .knob { transition: none; }
+/* 052: スティック型は操作パッドを画面の下に固定する（縦画面で盤面とスティックを同時に見る） */
+.pad.float { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); }
+.pad.float .stick { width: 120px; height: 120px; }
+.pad.float .stick .knob { left: 35px; top: 35px; }
+.pad.float .acts button { min-height: 36px; padding: 6px 10px; }
+body.padspace { padding-bottom: 180px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
+.acts button { min-width: 64px; }
+.shop { display: flex; flex-wrap: wrap; gap: 6px; }
+.shop button { padding: 6px 10px; min-height: 36px; font-size: 13px; }
+.down { background: var(--accent) !important; color: #062026 !important; }
+.help { color: var(--muted); font-size: 12px; line-height: 1.6; max-width: 65ch; }
+.note { color: var(--warn); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<div class="bar"><h1>Doorboon (059)</h1><span class="ver">v0.3.0</span></div>
+<div id="stage"><canvas id="game"></canvas></div>
+<div class="hud" id="hud" hidden></div>
+<div class="status" id="status">読み込み中…</div>
+<div class="bar">
+  <div class="tabs" role="group" aria-label="モード">
+    <button id="tabWatch" aria-pressed="true">ボット観戦</button>
+    <button id="tabPlay" aria-pressed="false">自分で操作</button>
+  </div>
+  <label class="ver" for="seed">シード</label><input id="seed" type="number" min="1" value="501">
+  <button id="reset">最初から</button>
+</div>
+<section class="panel" id="watch">
+  <div class="bar">
+    <label class="ver" for="strategy">戦略</label><select id="strategy"></select>
+    <button id="playpause">▶ 再生</button>
+    <span class="ver">速度</span>
+    <span class="bar" id="speeds"></span>
+  </div>
+  <p class="help">検証ボットが遊ぶ様子を見ます。p01＝野望型、p02＝あき型のペルソナを真似たボットです。同じシードと戦略なら毎回同じ展開になります（ヘッドレスの simulate と一致）。</p>
+</section>
+<section class="panel" id="play" hidden>
+  <div class="pad">
+    <div class="dpad" id="dpad">
+      <span class="c"></span><button data-key="ArrowUp" aria-label="上">▲</button><span class="c"></span>
+      <button data-key="ArrowLeft" aria-label="左">◀</button><span class="c"></span><button data-key="ArrowRight" aria-label="右">▶</button>
+      <span class="c"></span><button data-key="ArrowDown" aria-label="下">▼</button><span class="c"></span>
+    </div>
+    <div class="stick" id="stick" hidden aria-label="仮想スティック"><div class="knob" id="knob"></div></div>
+    <div class="acts" id="acts"></div>
+  </div>
+  <div class="shop" id="shop"></div>
+  <p class="help" id="help"></p>
+  <p class="note">タッチ操作は動作確認用の仮のボタンです（キーボードがあればそのままキーでも遊べます）。</p>
+</section>
+<script type="module">
+(function(){const t=document.createElement("link").relList;if(t&&t.supports&&t.supports("modulepreload"))return;for(const a of document.querySelectorAll('link[rel="modulepreload"]'))e(a);new MutationObserver(a=>{for(const r of a)if(r.type==="childList")for(const o of r.addedNodes)o.tagName==="LINK"&&o.rel==="modulepreload"&&e(o)}).observe(document,{childList:!0,subtree:!0});function s(a){const r={};return a.integrity&&(r.integrity=a.integrity),a.referrerPolicy&&(r.referrerPolicy=a.referrerPolicy),a.crossOrigin==="use-credentials"?r.credentials="include":a.crossOrigin==="anonymous"?r.credentials="omit":r.credentials="same-origin",r}function e(a){if(a.ep)return;a.ep=!0;const r=s(a);fetch(a.href,r)}})();function Ie(i){let t=i>>>0;return function(){t|=0,t=t+1831565813|0;let s=Math.imul(t^t>>>15,1|t);return s=s+Math.imul(s^s>>>7,61|s)^s,((s^s>>>14)>>>0)/4294967296}}function C(i,t){return Math.floor(i()*t)}const b=16,w=12,be=["thunder","fire","ice","wind"],D={thunder:"雷",fire:"炎",ice:"氷",wind:"風"},V=["attack","dash","cast","body"],F={attack:"斬る",dash:"ダッシュ",cast:"投げ",body:"体"},E=[{id:"thunder+ice",a:"thunder",b:"ice",ja:"凍雷",desc:"冷えた・凍った敵に雷が2倍"},{id:"fire+wind",a:"fire",b:"wind",ja:"火の旋風",desc:"燃える敵を飛ばすと、落ちた所の周りに火が移る"},{id:"ice+wind",a:"ice",b:"wind",ja:"砕氷",desc:"凍った敵を柱・壁・棘へ飛ばすと砕ける（大ダメージ＋周り）"},{id:"thunder+fire",a:"thunder",b:"fire",ja:"過熱",desc:"雷が火をつけ、燃える敵に落ちると小さく爆ぜる"},{id:"thunder+wind",a:"thunder",b:"wind",ja:"嵐",desc:"飛ばした敵が落ちた所に雷"},{id:"fire+ice",a:"fire",b:"ice",ja:"蒸気",desc:"燃える敵を凍らせると蒸気で爆ぜる"}],q={grunt:"雑兵",archer:"射手",brute:"重兵",caster:"呪い師",boss:"門番"},We=[{type:"wait",params:{},desc:"何もしない（1tick）"},{type:"move",params:{dx:"-1〜1",dy:"-1〜1"},desc:"歩く（4.5マス/秒）。扉が開いたら扉へ歩いて入る＝次の部屋を選ぶ"},{type:"attack",params:{dx:"向き（省略で今の向き）",dy:""},desc:"斬る（前方120°・1.5マス、0.4秒ごと、3段目は1.5倍）。斬りの枠の属性が乗る"},{type:"dash",params:{dx:"向き",dy:""},desc:"ダッシュ（3マス、通り抜ける間は無敵、1.2秒で1回分戻る）。ダッシュの枠の属性が乗る"},{type:"cast",params:{dx:"向き",dy:""},desc:"投げ（飛ぶ玉、3秒ごと）。投げの枠の属性が乗る"},{type:"pick",params:{i:"0〜2"},desc:"片付けた後の3択から1つ取る（同じ枠は上書き）"}];function de(i){const t={thunder:0,fire:0,ice:0,wind:0};for(const s of V){const e=i[s];e&&(t[e.elem]+=e.lv)}return t}function ge(i,t){const s=de(i);return E.filter(e=>s[e.a]>=t&&s[e.b]>=t).map(e=>e.id)}const m={doorReveal:1,dashOn:1,duoOn:1,duoNeed:2,tellMul:1,hpMul:.9,dmgMul:1,playerHp:90,eliteP:.3,door3P:.35,rooms:9,bossHp:3200,iceBody:0,iceSlow:.7,heal:.1,forge:.05,healMiss:.4,boonK:2.2,lvStep:.8,lv3Form:1,duoK:2,hpGrow:.2,earlyWaves:2,earlyMin:7,bossRage:.6,bossCasters:2,metaVigor:4,metaCost:1.5,frozenMul:1.6,iceBodyK:.25,bossDmg:3,bossRings:3,iceDmg:0,fireK:2,windK:2.4,thunderK:2,bossCd:.5,bossRageTell:.65,doorsEarly:1,duoRes:.35,bossAdapt:.7,bossAdaptT:20,iceAdapt:40,metaCap:99,frozenT:1},Le={...m};function Ee(){Object.assign(m,Le)}function He(i){Ee(),i&&(i==="v1"&&Object.assign(m,ve,Be),i==="v2"&&Object.assign(m,ve))}const ve={bossHp:2200,duoRes:0,bossAdapt:0,metaCap:99,frozenT:1},Be={hpMul:1,iceSlow:.7,healMiss:0,heal:.25,forge:.1,boonK:1,lvStep:.6,lv3Form:0,duoK:1,hpGrow:.09,earlyWaves:1,earlyMin:0,bossHp:900,bossRage:.5,bossCasters:0,metaVigor:6,metaCost:1,doorsEarly:0,frozenMul:1.6,iceBodyK:.25,fireK:1,windK:1,thunderK:1,bossCd:1,bossRageTell:.8,iceDmg:0,bossDmg:1,bossRings:0},S=i=>1+m.lvStep*(i-1),I=i=>!!i&&m.lv3Form>0&&i.lv>=3;function Oe(i){const t=m.metaCost;return{vigor:Math.round((6+i.vigor*4)*t),edge:Math.round((8+i.edge*5)*t),revive:i.revive?1e9:Math.round(20*t)}}function Ke(i,t){for(;;){const s=Oe(i);i.vigor>=m.metaCap&&(s.vigor=1e9),i.edge>=m.metaCap&&(s.edge=1e9);const e=Math.min(s.vigor,s.edge,s.revive);if(e>=1e9||t<e)return t;t-=e,e===s.revive?i.revive=1:e===s.vigor?i.vigor++:i.edge++}}const P=Math.hypot,ke=46,we=10,Me=8,_={grunt:{hp:44,speed:.2,reach:1.15,wind:7,rec:8,dmg:8,cd:6},archer:{hp:32,speed:.17,reach:0,wind:9,rec:6,dmg:7,cd:22},brute:{hp:120,speed:.12,reach:1.7,wind:12,rec:14,dmg:15,cd:10},caster:{hp:36,speed:.15,reach:0,wind:13,rec:4,dmg:11,cd:34},boss:{hp:900,speed:.19,reach:0,wind:10,rec:10,dmg:16,cd:8}},k={speed:.45,reach:1.55,arc:Math.PI/3,atk:12,atkCd:4,dashDist:3,dashTicks:2,dashCd:12,castDmg:16,castCd:30,castSpeed:.9,r:.32};class ue{constructor(t,s={vigor:0,edge:0,revive:0}){this.nextId=1,this.killTimes=[],this.dist=[],this.seed=t,this.rng=Ie(t*7919+13);const e=m.playerHp+s.vigor*m.metaVigor;this.s={seed:t,tick:0,phase:"fight",room:0,elite:!1,boss:!1,reward:null,wave:0,waves:0,roomT:0,tiles:[],spike:{phase:0,period:ke,warn:we,up:Me,cycle:0},player:{x:8,y:10,fx:0,fy:-1,hp:e,maxHp:e,atkCd:0,swingT:0,combo:0,comboT:0,atkBuf:0,bufX:0,bufY:-1,dashCd:0,charges:1,maxCharges:1,dashT:0,dvx:0,dvy:0,iframes:0,castCd:0,hurtT:0,hitCount:0,revives:s.revive>0?1:0,power:1+s.edge*.08},slots:{attack:null,dash:null,cast:null,body:null},duos:[],enemies:[],hazards:[],shots:[],fires:[],doors:[],nextDoors:[],offers:[],spawnMarks:[],meta:{...s},shardsRun:0,events:[],over:!1,metrics:{cleared:0,win:!1,room:1,ticks:0,roomTicks:[],roomDmg:[],kills:0,dmgTaken:0,dmgDealt:0,elemDmg:0,dmgBy:{},hitsTaken:0,dodges:0,dashes:0,casts:0,boons:0,overwrites:0,duos:[],firstDuo:-1,duoProcs:0,multiKills:0,firstMulti:-1,elites:0,heals:0,forges:0,shards:0,build:"",diedRoom:0,hurtBy:{},interrupts:0,bossHpLeft:0,revived:!1,doorLog:[]}},this.enterRoom({x:8,reward:"boon",elem:be[C(this.rng,4)],elite:!1,boss:!1})}getState(){return JSON.parse(JSON.stringify(this.s))}peek(){return this.s}get over(){return this.s.over}solid(t,s){return t<1||s<1||t>b-2||s>w-2?!0:this.s.tiles[s][t]===1}solidAt(t,s){return this.solid(Math.floor(t),Math.floor(s))}free(t,s,e){return!this.solidAt(t-e,s-e)&&!this.solidAt(t+e,s-e)&&!this.solidAt(t-e,s+e)&&!this.solidAt(t+e,s+e)}moveBody(t,s,e,a){let r=!1;const o=Math.max(1,Math.ceil(Math.max(Math.abs(s),Math.abs(e))/.2));for(let n=0;n<o;n++){const l=t.x+s/o;this.free(l,t.y,a)?t.x=l:r=!0;const f=t.y+e/o;this.free(t.x,f,a)?t.y=f:r=!0}return r}los(t,s,e,a){const r=P(e-t,a-s),o=Math.ceil(r/.25);for(let n=1;n<o;n++){const l=n/o;if(this.solidAt(t+(e-t)*l,s+(a-s)*l))return!1}return!0}spikeUp(){const t=this.s.spike;return t.phase>=t.period-t.up}onSpike(t,s){const e=Math.floor(t),a=Math.floor(s);return e>=0&&a>=0&&e<b&&a<w&&this.s.tiles[a][e]===2}buildDist(){const t=this.s.player,s=new Array(b*w).fill(1e9),e=Math.floor(t.x),a=Math.floor(t.y),r=[a*b+e];s[a*b+e]=0;for(let o=0;o<r.length;o++){const n=r[o],l=n%b,f=(n-l)/b;for(let h=-1;h<=1;h++)for(let d=-1;d<=1;d++){if(!d&&!h)continue;const c=l+d,p=f+h;if(this.solid(c,p)||d&&h&&(this.solid(l+d,f)||this.solid(l,f+h)))continue;const y=s[n]+(d&&h?1.41:1);y<s[p*b+c]-1e-6&&(s[p*b+c]=y,r.push(p*b+c))}}this.dist=s}pathDir(t,s=!1){const e=this.s.player,a=Math.floor(t.x),r=Math.floor(t.y);if(!s&&this.los(t.x,t.y,e.x,e.y)){const h=P(e.x-t.x,e.y-t.y)||1;return{x:(e.x-t.x)/h,y:(e.y-t.y)/h}}let o=this.dist[r*b+a]??1e9,n=0,l=0;for(let h=-1;h<=1;h++)for(let d=-1;d<=1;d++){if(!d&&!h)continue;const c=a+d,p=r+h;if(this.solid(c,p)||d&&h&&(this.solid(a+d,r)||this.solid(a,r+h)))continue;const y=this.dist[p*b+c];(s?y>o&&y<1e8:y<o)&&(o=y,n=c+.5-t.x,l=p+.5-t.y)}const f=P(n,l);return f>0?{x:n/f,y:l/f}:{x:0,y:0}}genRoom(t){const s=this.s;for(let e=0;e<50;e++){const a=[];for(let h=0;h<w;h++)a.push(new Array(b).fill(0));const r=t?2:2+C(this.rng,3);for(let h=0;h<r;h++){const d=this.rng()<.5,c=1+C(this.rng,2),p=2+C(this.rng,b-5),y=3+C(this.rng,w-6);for(let g=0;g<c;g++){const v=d?p+g:p,T=d?y:y+g;v>0&&v<b-1&&T>2&&T<w-2&&(a[T][v]=1)}}const o=t?4:Math.min(7,2+Math.floor(s.room/2));for(let h=0;h<o;h++){const d=1+C(this.rng,b-2),c=2+C(this.rng,w-4);a[c][d]===0&&(a[c][d]=2),this.rng()<.5&&d+1<b-1&&a[c][d+1]===0&&(a[c][d+1]=2)}for(let h=9;h<=10;h++)for(let d=7;d<=8;d++)a[h][d]=0;for(let h=1;h<b-1;h++)a[1][h]===2&&(a[1][h]=0);s.tiles=a;const n=new Set([10*b+8]),l=[10*b+8];for(let h=0;h<l.length;h++){const d=l[h],c=d%b,p=(d-c)/b;for(const[y,g]of[[1,0],[-1,0],[0,1],[0,-1]]){const v=(p+g)*b+c+y;!this.solid(c+y,p+g)&&!n.has(v)&&(n.add(v),l.push(v))}}let f=0;for(let h=1;h<w-1;h++)for(let d=1;d<b-1;d++)a[h][d]!==1&&f++;if(n.size===f)return}}enterRoom(t){const s=this.s,e=s.metrics;s.room++,e.room=s.room,s.boss=t.boss,s.elite=t.elite;let a=t.boss?null:{kind:t.reward,elem:t.elem};a&&!m.doorReveal&&s.room>1&&(a=this.rollReward()),s.reward=a,s.room>1&&e.doorLog.push(t.boss?"boss":`${t.reward}${t.elem?":"+t.elem:""}${t.elite?"!":""}`),t.elite&&e.elites++,this.genRoom(t.boss),s.enemies=[],s.hazards=[],s.shots=[],s.fires=[],s.doors=[],s.nextDoors=[],s.offers=[],s.spawnMarks=[],s.phase="fight",s.roomT=0,s.spike.phase=C(this.rng,ke-we-Me);const r=s.player;r.x=8,r.y=10,r.fx=0,r.fy=-1,r.dashT=0,r.iframes=6,s.wave=0,s.waves=t.boss?1:s.room<=2?m.earlyWaves:2,e.roomDmg.push(0),this.ev({k:"enter",x:r.x,y:r.y,v:s.room,text:t.boss?"門番":t.elite?"強い部屋":""}),this.planWave(),m.doorsEarly&&!t.boss&&(s.nextDoors=this.rollDoors())}rollReward(){const t=this.rng();return t<.55?{kind:"boon",elem:be[C(this.rng,4)]}:t<.72?{kind:"heal",elem:null}:t<.88?{kind:"forge",elem:null}:{kind:"shards",elem:null}}planWave(){const t=this.s,s=t.room,e=[];if(t.boss)e.push("boss");else{const r=Math.max(s<=2?m.earlyMin:0,4+Math.floor(s/2))+(t.wave===1?1:0);for(let o=0;o<r;o++){const n=this.rng();s>=2&&n<.22?e.push("archer"):s>=3&&n<.36?e.push("caster"):s>=4&&n<.5?e.push("brute"):e.push("grunt")}s===1&&t.wave===0&&(e[0]="grunt"),t.elite&&e.push("brute")}const a=t.player;for(const r of e){let o=8,n=4;for(let l=0;l<40&&(o=1.5+C(this.rng,b-2),n=1.5+C(this.rng,w-3),r==="boss"&&(o=8,n=4),!(!(this.solidAt(o,n)||this.onSpike(o,n))&&!(P(o-a.x,n-a.y)<4.5)));l++);t.spawnMarks.push({x:o,y:n,kind:r,t:9})}t.wave++,t.wave>1&&this.ev({k:"wave",x:8,y:6,v:t.wave})}spawn(t,s,e){const a=this.s,r=a.room,o=_[t].hp*(t==="boss"?m.bossHp/900:1+m.hpGrow*(r-1)),n=Math.round(o*m.hpMul*(a.elite?1.25:1)),l={id:this.nextId++,kind:t,x:s,y:e,hp:n,maxHp:n,state:"move",t:0,ax:0,ay:1,cd:6+C(this.rng,10),burn:0,burnDps:0,chill:0,chillT:0,frozen:0,pvx:0,pvy:0,pt:0,pburn:!1,elite:a.elite,seq:0,spikeHit:-1,hz:0,resist:null,adapt:{}};return a.enemies.push(l),this.ev({k:"spawn",x:s,y:e,id:l.id,text:t}),l}ev(t){this.s.events.push(t)}step(t={type:"wait"}){const s=this.s;if(!s.over){if(s.events=[],s.tick++,s.metrics.ticks=s.tick,s.phase==="pick"){t.type==="pick"&&s.offers[t.i]&&this.takeOffer(s.offers[t.i]);return}if(s.roomT++,this.buildDist(),this.playerAct(t),this.playerUpdate(),s.phase==="doors"){this.checkDoors(),this.updateFires();return}this.updateSpawns(),this.updateSpikes(),this.updateEnemies(),this.updateHazards(),this.updateShots(),this.updateFires(),this.reap(),this.checkWave(),s.player.hp<=0&&this.playerDown()}}playerAct(t){const s=this.s,e=s.player;if(e.dashT>0)return;const a=(r,o)=>{const n=P(r,o);return n>1e-6?{x:r/n,y:o/n}:null};if(t.type==="move"){const r=a(t.dx,t.dy);r&&(e.fx=r.x,e.fy=r.y,(e.swingT<=0||s.phase!=="fight")&&this.moveBody(e,r.x*k.speed,r.y*k.speed,k.r))}else if(t.type==="attack"){const r=a(t.dx??e.fx,t.dy??e.fy)??{x:e.fx,y:e.fy};e.atkBuf=3,e.bufX=r.x,e.bufY=r.y}else if(t.type==="dash"){const r=a(t.dx,t.dy)??{x:e.fx,y:e.fy};m.dashOn&&e.charges>0&&s.phase==="fight"?this.startDash(r.x,r.y):s.phase==="doors"&&this.moveBody(e,r.x*k.speed,r.y*k.speed,k.r)}else if(t.type==="cast"){const r=a(t.dx,t.dy)??{x:e.fx,y:e.fy};e.castCd<=0&&s.phase==="fight"&&this.cast(r.x,r.y)}e.atkBuf>0&&e.atkCd<=0&&s.phase==="fight"&&(e.fx=e.bufX,e.fy=e.bufY,e.atkBuf=0,this.swing())}playerUpdate(){var a;const t=this.s,s=t.player;s.atkCd>0&&s.atkCd--,s.atkBuf>0&&s.atkBuf--,s.swingT>0&&s.swingT--,s.comboT>0?s.comboT--:s.combo=0,s.castCd>0&&s.castCd--,s.iframes>0&&s.iframes--,s.hurtT>0&&s.hurtT--;const e=((a=t.slots.body)==null?void 0:a.elem)==="wind"?t.slots.body.lv:0;s.maxCharges=e?m.lv3Form&&e>=3?3:2:1,s.charges<s.maxCharges&&(s.dashCd--,s.dashCd<=0&&(s.charges++,s.dashCd=this.dashCdLen())),s.dashT>0&&(this.moveBody(s,s.dvx,s.dvy,k.r),s.dashT--,s.dashT===0&&this.dashEnd())}dashCdLen(){var s;const t=((s=this.s.slots.body)==null?void 0:s.elem)==="wind"?this.s.slots.body.lv:0;return Math.round(k.dashCd*(t?.75-.1*(t-1):1))}startDash(t,s){var l;const e=this.s,a=e.player;a.charges--,a.dashCd<=0&&(a.dashCd=this.dashCdLen());const r=((l=e.slots.body)==null?void 0:l.elem)==="wind"?1:0,o=k.dashDist+r;a.dashT=k.dashTicks,a.dvx=t*o/k.dashTicks,a.dvy=s*o/k.dashTicks,a.fx=t,a.fy=s,a.iframes=Math.max(a.iframes,k.dashTicks+1),e.metrics.dashes++,this.ev({k:"dash",x:a.x,y:a.y,x2:a.x+t*o,y2:a.y+s*o});const n=e.slots.dash;if((n==null?void 0:n.elem)==="ice"){const f=I(n)?2.8:2.2;for(const h of this.near(a.x,a.y,f))m.iceDmg&&this.damage(h,6*m.iceDmg*S(n.lv),"ice",!0),this.chill(h,I(n)?4:2,n.lv);this.ev({k:"nova",x:a.x,y:a.y,v:f})}if((n==null?void 0:n.elem)==="fire"){const f=I(n)?4:2;for(let h=0;h<=f;h++)e.fires.push({x:a.x+t*o*h/f,y:a.y+s*o*h/f,t:I(n)?35:25,lv:n.lv})}}dashEnd(){const t=this.s,s=t.player,e=t.slots.dash;if(e){if(e.elem==="thunder"){const a=this.near(s.x,s.y,I(e)?3.4:2.6).slice(0,I(e)?5:3);for(const r of a)this.bolt(r,12*S(e.lv),s.x,s.y)}else if(e.elem==="wind"){const a=I(e)?3.2:2.2;this.ev({k:"gust",x:s.x,y:s.y,v:a});for(const r of this.near(s.x,s.y,a)){const o=P(r.x-s.x,r.y-s.y)||1;this.push(r,(r.x-s.x)/o,(r.y-s.y)/o,1.8+.4*(e.lv-1),e.lv),this.damage(r,4*S(e.lv),"wind",!0)}}}}swing(){const t=this.s,s=t.player;s.atkCd=k.atkCd,s.swingT=3,s.combo=s.comboT>0?s.combo+1:1,s.comboT=9;const e=s.combo%3===0,a=t.slots.attack;let r=!1;this.ev({k:"swing",x:s.x,y:s.y,x2:s.fx,y2:s.fy,v:e?1:0});for(const o of[...t.enemies]){if(o.hp<=0)continue;const n=o.x-s.x,l=o.y-s.y,f=P(n,l),h=o.kind==="boss"?.9:o.kind==="brute"?.5:.35;if(f>k.reach+h||f>.4&&(n*s.fx+l*s.fy)/f<Math.cos(k.arc))continue;r=!0;let d=k.atk*(e?1.5:1);if(o.frozen>0&&(a==null?void 0:a.elem)==="ice"&&(d*=m.frozenMul+.2*(a.lv-1)),this.damage(o,d,null,!1),a)if(a.elem==="thunder"){const p=this.near(o.x,o.y,3.5).filter(y=>y!==o).slice(0,I(a)?4:2);for(const y of p)this.bolt(y,10*S(a.lv),o.x,o.y)}else a.elem==="fire"?this.ignite(o,a.lv):a.elem==="ice"?(m.iceDmg&&this.damage(o,5*m.iceDmg*S(a.lv),"ice",!0),this.chill(o,1,a.lv)):a.elem==="wind"&&this.push(o,s.fx,s.fy,1.3+.3*(a.lv-1)+(e?.6:0),a.lv);else e&&this.push(o,s.fx,s.fy,.5,0);const c=t.slots.body;(c==null?void 0:c.elem)==="thunder"&&(s.hitCount++,s.hitCount%(I(c)?2:4)===0&&this.bolt(o,16*S(c.lv),o.x,o.y-3))}r||(s.combo=Math.max(0,s.combo-1))}cast(t,s){const e=this.s,a=e.player;a.castCd=k.castCd;const r=e.slots.cast;if(e.metrics.casts++,(r==null?void 0:r.elem)==="wind"){this.ev({k:"gust",x:a.x+t*2,y:a.y+s*2,v:3,x2:t,y2:s});for(const o of e.enemies){const n=o.x-a.x,l=o.y-a.y,f=n*t+l*s,h=Math.abs(n*s-l*t);f>0&&f<5&&h<(I(r)?2:1.2)&&(this.damage(o,8*S(r.lv),"wind",!0),this.push(o,t,s,2.6+.5*(r.lv-1),r.lv))}return}e.shots.push({id:this.nextId++,x:a.x+t*.5,y:a.y+s*.5,vx:t*k.castSpeed,vy:s*k.castSpeed,dmg:k.castDmg,owner:"player",life:12,elem:(r==null?void 0:r.elem)??null,lv:(r==null?void 0:r.lv)??0}),this.ev({k:"cast",x:a.x,y:a.y,x2:t,y2:s})}near(t,s,e){return this.s.enemies.filter(a=>a.hp>0&&P(a.x-t,a.y-s)<=e).sort((a,r)=>P(a.x-t,a.y-s)-P(r.x-t,r.y-s))}hasDuo(t){return m.duoOn>0&&this.s.duos.includes(t)}duoProc(t,s,e){this.s.metrics.duoProcs++,this.ev({k:"duo",x:s,y:e,text:E.find(a=>a.id===t).ja})}damage(t,s,e,a,r=!1){if(t.hp<=0)return;const o=this.s;let n=s*o.player.power*(a?m.boonK*(e==="fire"?m.fireK:e==="wind"?m.windK:e==="thunder"?m.thunderK:1):1);const l=o.slots.body;(l==null?void 0:l.elem)==="fire"&&t.burn>0&&(n*=1+.4*S(l.lv)),(l==null?void 0:l.elem)==="ice"&&(t.chill>0||t.frozen>0)&&(n*=1+m.iceBodyK*S(l.lv)),a&&e&&m.duoOn>0&&m.duoRes>0&&o.duos.some(d=>d.includes(e))&&(n*=1+m.duoRes);const f=a&&e?e:"plain";t.kind==="boss"&&m.bossAdapt>0&&(t.resist===f&&(n*=1-m.bossAdapt),t.adapt[f]=(t.adapt[f]??0)+n),n=Math.round(n),t.hp-=n,o.metrics.dmgDealt+=n,a&&(o.metrics.elemDmg+=n);const h=r?"duo":f;o.metrics.dmgBy[h]=(o.metrics.dmgBy[h]??0)+n,this.ev({k:"hit",x:t.x,y:t.y,v:n,id:t.id,text:e??""})}bolt(t,s,e,a){let r=s;if(this.hasDuo("thunder+ice")&&(t.chill>0||t.frozen>0)&&(r*=1+m.duoK,this.duoProc("thunder+ice",t.x,t.y)),this.ev({k:"bolt",x:t.x,y:t.y,x2:e,y2:a}),this.hasDuo("thunder+fire")){if(t.burn>0){this.duoProc("thunder+fire",t.x,t.y),this.ev({k:"blast",x:t.x,y:t.y,v:1.3});for(const o of this.near(t.x,t.y,1.3+.3*(m.duoK-1)))o!==t&&this.damage(o,8*m.duoK,"fire",!0,!0)}this.ignite(t,1)}this.damage(t,r,"thunder",!0)}ignite(t,s){if(t.hp<=0)return;const e=t.burn<=0;t.burn=30,t.burnDps=Math.max(t.burnDps,13*S(s)),e&&this.ev({k:"ignite",x:t.x,y:t.y,id:t.id})}chill(t,s,e){if(t.hp<=0)return;if(t.frozen>0){t.frozen=Math.max(t.frozen,6);return}t.kind==="boss"&&m.bossAdapt>0&&(t.adapt.ice=(t.adapt.ice??0)+m.iceAdapt*s,t.resist==="ice"&&(s*=1-m.bossAdapt)),t.chill+=s,t.chillT=20;const a=(t.kind==="boss"?7:4)-(m.lv3Form&&e>=3?2:0);if(t.chill>=a&&(t.chill=0,t.frozen=Math.round((t.kind==="boss"?8:12+4*(e-1))*m.frozenT),this.ev({k:"freeze",x:t.x,y:t.y,id:t.id}),this.hasDuo("fire+ice")&&t.burn>0)){t.burn=0,this.duoProc("fire+ice",t.x,t.y),this.ev({k:"steam",x:t.x,y:t.y,v:1.6});for(const r of this.near(t.x,t.y,1.6))this.damage(r,(r===t?26:12)*m.duoK,"fire",!0,!0)}}interrupt(t){(t.state==="windup"||t.state==="charge")&&(t.hz&&(this.s.hazards=this.s.hazards.filter(s=>s.id!==t.hz)),t.hz=0,t.state="recover",t.t=6,this.s.metrics.interrupts++,this.ev({k:"interrupt",x:t.x,y:t.y,id:t.id}))}push(t,s,e,a,r){if(t.hp<=0)return;const o=t.kind==="boss"?.15:t.kind==="brute"?.35:1,n=a*o;n<.2||(t.pt=3,t.pvx=s*n/3,t.pvy=e*n/3,t.pburn=t.burn>0,t.plv=r,t.kind!=="brute"&&t.kind!=="boss"&&this.interrupt(t))}updateSpawns(){const t=this.s;for(const s of t.spawnMarks)s.t--;for(const s of t.spawnMarks.filter(e=>e.t<=0))this.spawn(s.kind,s.x,s.y);t.spawnMarks=t.spawnMarks.filter(s=>s.t>0)}updateSpikes(){const t=this.s,s=t.spike;if(s.phase=(s.phase+1)%s.period,s.phase===0&&s.cycle++,!this.spikeUp())return;const e=t.player;this.onSpike(e.x,e.y)&&this.hurt(8,"spike");for(const a of t.enemies)a.hp>0&&a.kind!=="boss"&&this.onSpike(a.x,a.y)&&a.spikeHit!==s.cycle&&(a.spikeHit=s.cycle,this.ev({k:"spike",x:a.x,y:a.y}),this.damage(a,18,null,!1),this.hasDuo("ice+wind")&&a.frozen>0&&this.shatter(a))}shatter(t){this.duoProc("ice+wind",t.x,t.y),t.frozen=0,this.ev({k:"shatter",x:t.x,y:t.y,v:1.5});for(const s of this.near(t.x,t.y,1.5))this.damage(s,(s===t?40:15)*m.duoK,"ice",!0,!0)}updateEnemies(){var r;const t=this.s,s=t.player,e=((r=t.slots.body)==null?void 0:r.elem)==="ice"?t.slots.body.lv:0,a=m.tellMul*(e?1+m.iceBody*(.15+.1*(e-1)):1);for(const o of t.enemies){if(o.hp<=0)continue;if(o.kind==="boss"&&this.bossAdaptTick(o),o.burn>0&&(o.burn--,o.burn%5===0&&this.damage(o,o.burnDps/2,"fire",!0),o.burn<=0&&(o.burnDps=0)),o.chillT>0&&--o.chillT===0&&(o.chill=0),o.pt>0){const c=this.moveBody(o,o.pvx,o.pvy,.33);o.pt--;const p=o.plv??1;if(c&&p>0&&(o.pt=0,this.ev({k:"slam",x:o.x,y:o.y}),this.hasDuo("ice+wind")&&o.frozen>0?this.shatter(o):this.damage(o,22*S(p),"wind",!0),m.lv3Form&&p>=3))for(const y of this.near(o.x,o.y,1.4))y!==o&&this.damage(y,11*S(p),"wind",!0);if(o.pt===0&&p>0){if(this.hasDuo("fire+wind")&&o.pburn){this.duoProc("fire+wind",o.x,o.y);for(const y of this.near(o.x,o.y,1.6))this.ignite(y,m.duoK>1?2:1)}this.hasDuo("thunder+wind")&&(this.duoProc("thunder+wind",o.x,o.y),this.bolt(o,6*m.duoK*S(p),o.x,o.y-3))}continue}if(o.frozen>0){o.frozen--;continue}o.cd>0&&o.cd--;const n=o.chill>0?e?m.iceSlow-.15:m.iceSlow:1,l=_[o.kind],f=s.x-o.x,h=s.y-o.y,d=P(f,h)||1;if(o.state==="spawn"||o.state==="move")if(o.state="move",o.kind==="grunt"||o.kind==="brute"){if(d<=l.reach&&o.cd<=0){const c=Math.round(l.wind*a);o.state="windup",o.t=c,o.ax=f/d,o.ay=h/d;const p=this.addHazard(o.kind==="grunt"?"arc":"ring",o.id,o.x,o.y,o.ax,o.ay,o.kind==="grunt"?1.6:2.1,o.kind==="grunt"?.95:0,c,l.dmg,"hit");o.hz=p.id}else if(d>l.reach*.8){const c=this.pathDir(o);this.moveBody(o,c.x*l.speed*n,c.y*l.speed*n,.33)}}else if(o.kind==="archer"){const c=this.los(o.x,o.y,s.x,s.y);if(c&&o.cd<=0&&d<9){const p=Math.round(l.wind*a);o.state="windup",o.t=p,o.ax=f/d,o.ay=h/d;const y=this.addHazard("line",o.id,o.x,o.y,o.ax,o.ay,this.rayLen(o.x,o.y,o.ax,o.ay,10),.45,p,l.dmg,"arrow");o.hz=y.id}else{const p=d<3.5?this.pathDir(o,!0):!c||d>6.5?this.pathDir(o):{x:0,y:0};this.moveBody(o,p.x*l.speed*n,p.y*l.speed*n,.33)}}else if(o.kind==="caster")if(o.cd<=0&&d<10){const c=Math.round(l.wind*a);o.state="windup",o.t=4;const p=this.addHazard("ring",o.id,s.x,s.y,0,0,1.3,0,c,l.dmg,"hit");p.src=-o.id,o.cd=l.cd}else{const c=d<4?this.pathDir(o,!0):d>7?this.pathDir(o):{x:0,y:0};this.moveBody(o,c.x*l.speed*n,c.y*l.speed*n,.33)}else o.kind==="boss"&&this.bossThink(o,d,f,h,a,n);else if(o.state==="windup")o.t--,o.t<=0&&(o.state="recover",o.t=Math.round(l.rec),o.cd=l.cd,o.hz=0,o.kind==="boss"&&(o.t=o.hp<o.maxHp*m.bossRage?7:10));else if(o.state==="charge"){const c=this.moveBody(o,o.ax*1.1,o.ay*1.1,.8);P(s.x-o.x,s.y-o.y)<1.1&&this.hurt(Math.round(_.boss.dmg*m.dmgMul*m.bossDmg),"boss-charge"),o.t--,(c||o.t<=0)&&(o.state="recover",o.t=c?16:10,c&&this.ev({k:"slam",x:o.x,y:o.y}))}else o.state==="recover"&&(o.t--,o.t<=0&&(o.state="move"))}}bossAdaptTick(t){if(m.bossAdapt<=0||this.s.tick%m.bossAdaptT!==0)return;let s=null,e=0;for(const[a,r]of Object.entries(t.adapt))r>e&&([s,e]=[a,r]);s&&s!==t.resist&&this.ev({k:"resist",x:t.x,y:t.y,text:s,id:t.id}),t.resist=s,t.adapt={}}bossThink(t,s,e,a,r,o){const n=this.s,l=n.player;if(t.cd>0){const c=s>3?this.pathDir(t):{x:0,y:0};this.moveBody(t,c.x*_.boss.speed*o,c.y*_.boss.speed*o,.8);return}const f=t.hp<t.maxHp*m.bossRage,h=r*(f?m.bossRageTell:1),d=t.seq%4;if(t.seq++,d===0||d===2){const c=Math.round(10*h);t.state="windup",t.t=c,t.ax=e/s,t.ay=a/s;const p=this.addHazard("line",t.id,t.x,t.y,t.ax,t.ay,this.rayLen(t.x,t.y,t.ax,t.ay,12),1.6,c,0,"charge");t.hz=p.id,t.cd=Math.round(4*m.bossCd)}else if(d===1){const c=Math.round(12*h);t.state="windup",t.t=5;const p=(f?4:3)+m.bossRings;for(let y=0;y<p;y++){const g=y===0?0:(this.rng()-.5)*5,v=y===0?0:(this.rng()-.5)*4,T=this.addHazard("ring",-t.id,l.x+g,l.y+v,0,0,1.5,0,c+y*3,12*m.bossDmg,"hit");T.src=-t.id}t.cd=Math.round(14*m.bossCd)}else{const c=f?3:2;for(let p=0;p<c;p++){let y=3,g=3;for(let v=0;v<20&&(y=1.5+C(this.rng,b-2),g=1.5+C(this.rng,w-3),!(!this.solidAt(y,g)&&P(y-l.x,g-l.y)>4));v++);n.spawnMarks.push({x:y,y:g,kind:f&&p<m.bossCasters?"caster":"grunt",t:9})}t.state="recover",t.t=8,t.cd=Math.round(16*m.bossCd)}}rayLen(t,s,e,a,r){for(let o=.25;o<=r;o+=.25)if(this.solidAt(t+e*o,s+a*o))return o;return r}addHazard(t,s,e,a,r,o,n,l,f,h,d){const c={id:this.nextId++,kind:t,src:s,x:e,y:a,ax:r,ay:o,r:n,w:l,t:f,total:f,dmg:Math.round(h*m.dmgMul),fire:d,wasIn:!1};return c.wasIn=ie(c,this.s.player.x,this.s.player.y,.25),this.s.hazards.push(c),c}updateHazards(){const t=this.s,s=t.player,e=[];for(const a of t.hazards)if(!(a.src>0&&!t.enemies.some(r=>r.id===a.src&&r.hp>0))){if(a.src>0&&t.enemies.some(r=>r.id===a.src&&r.frozen>0)){e.push(a);continue}if(a.t--,a.t>0){e.push(a);continue}if(a.fire==="arrow")t.shots.push({id:this.nextId++,x:a.x+a.ax*.5,y:a.y+a.ay*.5,vx:a.ax*.75,vy:a.ay*.75,dmg:a.dmg,owner:"enemy",life:16,elem:null,lv:0});else if(a.fire==="charge"){const r=t.enemies.find(o=>o.id===a.src);r&&(r.state="charge",r.t=Math.ceil(a.r/1.1))}else{if(ie(a,s.x,s.y,0)&&s.iframes<=0?this.hurt(a.dmg,a.kind==="ring"?a.src<0?"ring":"brute":"grunt"):(a.wasIn||ie(a,s.x,s.y,.9))&&(t.metrics.dodges++,this.ev({k:"dodge",x:s.x,y:s.y})),a.kind==="ring"&&a.src<0)for(const o of this.near(a.x,a.y,a.r))o.kind!=="boss"&&o.kind!=="caster"&&this.damage(o,10,null,!1);this.ev({k:"slam",x:a.x,y:a.y,v:a.kind==="ring"?a.r:0})}}t.hazards=e}updateShots(){const t=this.s,s=t.player,e=[];for(const a of t.shots){if(a.x+=a.vx,a.y+=a.vy,a.life--,this.solidAt(a.x,a.y)||a.life<=0){a.owner==="player"&&a.elem==="fire"&&this.fireball(a);continue}if(a.owner==="enemy"){if(P(s.x-a.x,s.y-a.y)<.45&&s.iframes<=0){this.hurt(a.dmg,"archer");continue}e.push(a)}else{const r=t.enemies.find(o=>o.hp>0&&P(o.x-a.x,o.y-a.y)<(o.kind==="boss"?1:.55));if(!r){e.push(a);continue}if(this.damage(r,a.dmg,a.elem,!1),a.elem==="thunder"){const o=this.near(r.x,r.y,4).filter(n=>n!==r).slice(0,m.lv3Form&&a.lv>=3?5:3);for(const n of o)this.bolt(n,10*S(a.lv),r.x,r.y);this.bolt(r,6*S(a.lv),r.x,r.y-2)}else if(a.elem==="fire")this.fireball(a);else if(a.elem==="ice")if(m.iceDmg&&this.damage(r,10*m.iceDmg*S(a.lv),"ice",!0),m.lv3Form&&a.lv>=3){this.ev({k:"nova",x:r.x,y:r.y,v:1.6});for(const o of this.near(r.x,r.y,1.6))this.chill(o,4,a.lv)}else this.chill(r,4,a.lv)}}t.shots=e}fireball(t){const s=m.lv3Form&&t.lv>=3?2.6:1.8;this.ev({k:"blast",x:t.x,y:t.y,v:s});for(const e of this.near(t.x,t.y,s))this.damage(e,12*S(t.lv),"fire",!0),this.ignite(e,t.lv)}updateFires(){const t=this.s;for(const s of t.fires)if(s.t--,t.tick%3===0)for(const e of this.near(s.x,s.y,.9))this.ignite(e,s.lv);t.fires=t.fires.filter(s=>s.t>0)}reap(){const t=this.s,s=t.metrics,e=t.slots.attack,a=(e==null?void 0:e.elem)==="fire"&&I(e);for(const o of t.enemies)if(!(o.hp>0)){if(a&&o.burn>0){this.ev({k:"blast",x:o.x,y:o.y,v:1.8});for(const n of this.near(o.x,o.y,1.8))this.ignite(n,e.lv)}s.kills++,this.killTimes.push(t.tick),this.ev({k:"kill",x:o.x,y:o.y,id:o.id,text:o.kind}),o.kind==="boss"&&(s.bossHpLeft=0)}t.enemies=t.enemies.filter(o=>o.hp>0),this.killTimes=this.killTimes.filter(o=>t.tick-o<10),this.killTimes.length>=3&&(s.multiKills++,s.firstMulti<0&&(s.firstMulti=t.tick),this.killTimes=[]);const r=t.enemies.find(o=>o.kind==="boss");r&&(s.bossHpLeft=r.hp/r.maxHp)}hurt(t,s){const e=this.s,a=e.player;if(a.iframes>0||a.dashT>0)return;const r=Math.round(t*1);a.hp-=r,a.iframes=6,a.hurtT=4,e.metrics.dmgTaken+=r,e.metrics.hitsTaken++,e.metrics.roomDmg[e.metrics.roomDmg.length-1]+=r,e.metrics.hurtBy[s]=(e.metrics.hurtBy[s]??0)+r,this.ev({k:"hurt",x:a.x,y:a.y,v:r,text:s})}playerDown(){const t=this.s,s=t.player;if(s.revives>0){s.revives--,s.hp=Math.round(s.maxHp*.4),s.iframes=15,t.metrics.revived=!0,this.ev({k:"revive",x:s.x,y:s.y});return}s.hp=0,t.over=!0,t.phase="over",t.metrics.diedRoom=t.room,this.finish()}finish(){const t=this.s;t.metrics.build=V.map(s=>t.slots[s]?`${s}:${t.slots[s].elem}${t.slots[s].lv}`:`${s}:-`).join(" "),t.metrics.shards=t.shardsRun}checkWave(){const t=this.s;if(!(t.phase!=="fight"||t.enemies.length||t.spawnMarks.length)){if(t.wave<t.waves){this.planWave();return}this.clearRoom()}}clearRoom(){const t=this.s,s=t.metrics;if(s.cleared++,s.roomTicks.push(t.roomT),t.hazards=[],t.shots=[],t.shardsRun+=1,this.ev({k:"clear",x:8,y:6,v:t.room}),t.boss){s.win=!0,t.shardsRun+=10,t.over=!0,t.phase="over",this.finish();return}const e=t.reward,a=t.player,r=t.elite?1:0;if((e==null?void 0:e.kind)==="boon"&&e.elem){t.offers=this.makeOffers(e.elem,r),t.phase="pick",this.makeDoors();return}if((e==null?void 0:e.kind)==="heal"){const o=Ce(a.hp,a.maxHp,r>0),n=Math.min(o,a.maxHp-a.hp);a.hp+=n,s.heals++,this.ev({k:"heal",x:a.x,y:a.y,v:n})}else if((e==null?void 0:e.kind)==="forge")a.power+=m.forge*(r?1.6:1),s.forges++,this.ev({k:"forge",x:a.x,y:a.y,v:Math.round(m.forge*(r?1.6:1)*100)});else if((e==null?void 0:e.kind)==="shards"){const o=4*(r?2:1);t.shardsRun+=o,this.ev({k:"shards",x:a.x,y:a.y,v:o})}this.makeDoors(),t.phase="doors"}makeOffers(t,s){const e=this.s,a=[...V];for(let r=a.length-1;r>0;r--){const o=C(this.rng,r+1);[a[r],a[o]]=[a[o],a[r]]}return a.slice(0,3).map(r=>{const o=e.slots[r],n=Math.min(3,((o==null?void 0:o.elem)===t?o.lv+1:1)+s),l={...e.slots,[r]:{elem:t,lv:n}},f=ge(l,m.duoNeed).find(h=>!e.duos.includes(h))??null;return{slot:r,elem:t,lv:n,prev:o?{...o}:null,newDuo:f}})}takeOffer(t){const s=this.s,e=s.metrics;s.slots[t.slot]&&s.slots[t.slot].elem!==t.elem&&e.overwrites++,s.slots[t.slot]={elem:t.elem,lv:t.lv},e.boons++;const a=s.duos;s.duos=ge(s.slots,m.duoNeed),e.duos=[...s.duos];const r=s.duos.filter(o=>!a.includes(o));r.length&&e.firstDuo<0&&m.duoOn&&(e.firstDuo=s.tick),this.ev({k:"pick",x:s.player.x,y:s.player.y,text:`${t.slot}:${t.elem}${t.lv}`});for(const o of r)this.ev({k:"duo",x:s.player.x,y:s.player.y-1,text:"組み合わせ "+E.find(n=>n.id===o).ja,v:1});s.offers=[],s.phase="doors"}makeDoors(){const t=this.s;t.doors=t.nextDoors.length?t.nextDoors:this.rollDoors(),t.nextDoors=[];for(const s of t.doors)t.tiles[1][s.x]=0}rollDoors(){const t=this.s;if(t.room>=m.rooms)return[{x:8,reward:"boon",elem:null,elite:!1,boss:!0}];const e=(this.rng()<m.door3P?3:2)===3?[3,8,12]:[5,11],a=new Set;return e.map(r=>{let o=this.rollReward();for(let l=0;l<6&&a.has(o.kind+o.elem);l++)o=this.rollReward();a.add(o.kind+o.elem);const n=t.room>=1&&this.rng()<m.eliteP;return{x:r,reward:o.kind,elem:o.elem,elite:n,boss:!1}})}checkDoors(){const t=this.s,s=t.player;if(!(s.y>1.75)){for(const e of t.doors)if(Math.abs(s.x-(e.x+.5))<.9){this.enterRoom(e);return}}}}function Ce(i,t,s){const e=(t*m.heal+Math.max(0,t-i)*m.healMiss)*(s?1.6:1);return Math.min(Math.round(e),Math.max(0,t-i))}function ie(i,t,s,e){const a=t-i.x,r=s-i.y;if(i.kind==="ring")return P(a,r)<=i.r+e;if(i.kind==="arc"){const l=P(a,r);return l>i.r+e?!1:l<.5?!0:(a*i.ax+r*i.ay)/l>=Math.cos(i.w+e*.5)}const o=a*i.ax+r*i.ay,n=Math.abs(a*i.ay-r*i.ax);return o>=-.3&&o<=i.r+.3&&n<=i.w+e}function K(i,t,s=0){let e=i*374761393+t*668265263+s*1442695041|0;return e=Math.imul(e^e>>>13,1274126177),e^=e>>>16,(e>>>0)/4294967296}function N(i,t){const s=parseInt(i.slice(1),16),e=a=>Math.max(0,Math.min(255,Math.round(t>=0?a+(255-a)*t:a*(1+t))));return`rgb(${e(s>>16&255)},${e(s>>8&255)},${e(s&255)})`}function U(i,t){return t>0?N(i,Math.min(1,t)):i}function oe(i,t,s,e,a=.35){i.save(),i.fillStyle=`rgba(0,0,0,${a})`,i.beginPath(),i.ellipse(t,s,e/2,e/7,0,0,Math.PI*2),i.fill(),i.restore()}function Fe(i,t,s,e,a,r){i.fillStyle="#1c1a18",i.fillRect(t,s,e,e),i.fillStyle="#2a2622";for(let o=0;o<3;o++){const n=t+K(a,r,o)*(e-3),l=s+K(a,r,o+9)*(e-3);i.fillRect(n,l,2,2)}}function ae(i,t,s,e,a,r,o="#707070"){i.fillStyle=o,i.fillRect(t,s,e,e),i.strokeStyle=N(o,-.45),i.lineWidth=1;const n=e/2,l=(r+a)%2?e*.5:e*.25;if(i.beginPath(),i.moveTo(t,s+n+.5),i.lineTo(t+e,s+n+.5),i.moveTo(t+l+.5,s),i.lineTo(t+l+.5,s+n),i.moveTo(t+(l+e*.5)%e+.5,s+n),i.lineTo(t+(l+e*.5)%e+.5,s+e),i.stroke(),i.fillStyle=N(o,.25),i.fillRect(t,s,e,1.5),i.fillRect(t,s,1.5,e),i.fillStyle=N(o,-.5),i.fillRect(t,s+e-1.5,e,1.5),i.fillRect(t+e-1.5,s,1.5,e),K(a,r,77)<.4){i.strokeStyle=N(o,-.55),i.beginPath();const f=t+e*(.3+.4*K(a,r,5));i.moveTo(f,s+3),i.lineTo(f+e*.12,s+e*.3),i.lineTo(f-e*.05,s+e*.42),i.stroke()}}function le(i,t,s,e,a={}){const r=a.face??1,o=e/10,n=a.walk??0,l=n*Math.PI*2,f=n>0?Math.sin(l):0,h=n>0?-Math.abs(Math.sin(l))*o*.9:a.idle!==void 0?Math.sin(a.idle/420)*o*.25:0,d=(a.squash??0)+(a.idle!==void 0&&n===0?Math.sin(a.idle/420)*.02:0),c=a.flash??0;i.save(),a.glow&&(i.fillStyle=a.glow,i.beginPath(),i.arc(t,s,e*.62,0,Math.PI*2),i.fill());const p=s+o*4.6;i.translate(t,p+h),i.scale(1-d*.5,1+d),i.translate(-t,-p),i.lineJoin="round",i.lineCap="round";const y=a.swing??0,g=y>0?y<.35?-(y/.35)*1.1:-1.1+(y-.35)/.65*2.3:n>0?f*.15:0;if(i.save(),i.translate(t+r*o*1.6,s+o*.2),i.rotate(r*g),i.translate(-(t+r*o*1.6),-(s+o*.2)),i.strokeStyle="#8a5a2b",i.lineWidth=Math.max(1.5,o*.8),i.beginPath(),i.moveTo(t+r*o*2,s+o*1.5),i.lineTo(t+r*o*4.2,s-o*2.5),i.stroke(),(a.tool??"pick")==="pick")i.strokeStyle=U("#d8dde3",c),i.lineWidth=Math.max(1.5,o*.9),i.beginPath(),i.moveTo(t+r*o*2.6,s-o*3.6),i.quadraticCurveTo(t+r*o*4.4,s-o*3.4,t+r*o*5.6,s-o*1.6),i.stroke();else if(a.tool==="gun"){const v=y>0?(1-y)*o*.8:0;i.fillStyle="#2a2f36",i.strokeStyle="#c9d2dc",i.lineWidth=1,i.beginPath(),i.rect(Math.min(t+r*o*2.4,t+r*(o*7-v)),s-o*3.2-v*.4,Math.abs(o*4.6-v),o*1.3),i.fill(),i.stroke(),i.fillStyle="#5a4630",i.fillRect(Math.min(t+r*o*1.2,t+r*o*2.6),s-o*2.6,o*1.4,o*1.6)}else i.strokeStyle="#e8eef5",i.lineWidth=Math.max(1.5,o*.9),i.beginPath(),i.moveTo(t+r*o*4.2,s-o*2.5),i.lineTo(t+r*o*5.4,s-o*5),i.stroke();if(y>.35&&y<.9&&(i.strokeStyle="rgba(255,255,255,0.35)",i.lineWidth=o*1.2,i.beginPath(),i.arc(t+r*o*1.6,s+o*.2,o*5.2,r>0?-1.9:Math.PI+1.9-1.4,r>0?-1.9+1.4:Math.PI+1.9),i.stroke()),i.restore(),i.strokeStyle="#2b2f3a",i.lineWidth=Math.max(1.5,o*1.1),i.beginPath(),i.moveTo(t-o*1,s+o*2),i.lineTo(t-o*1.3+f*o*1.4,s+o*4.6-Math.max(0,f)*o*.6),i.moveTo(t+o*1,s+o*2),i.lineTo(t+o*1.3-f*o*1.4,s+o*4.6-Math.max(0,-f)*o*.6),i.stroke(),i.fillStyle=U(a.body??"#2f7fd8",c),i.strokeStyle="#ffffff",i.lineWidth=Math.max(1,o*.5),i.beginPath(),i.moveTo(t-o*2.2,s+o*2.4),i.lineTo(t-o*1.8,s-o*1.2),i.lineTo(t+o*1.8,s-o*1.2),i.lineTo(t+o*2.2,s+o*2.4),i.closePath(),i.fill(),i.stroke(),i.fillStyle=U("#f2c9a0",c),i.beginPath(),i.arc(t,s-o*2.8,o*1.9,0,Math.PI*2),i.fill(),i.stroke(),i.fillStyle=U("#f1c40f",c),i.beginPath(),i.arc(t,s-o*3.1,o*2.05,Math.PI,0),i.closePath(),i.fill(),(a.lamp??!0)&&(i.fillStyle="#fffbe0",i.beginPath(),i.arc(t+r*o*1.2,s-o*4.1,o*.6,0,Math.PI*2),i.fill()),i.fillStyle="#1a1a1a",c>.3){i.strokeStyle="#1a1a1a",i.lineWidth=Math.max(1,o*.4);for(const v of[t+r*o*.4,t+r*o*1.3])i.beginPath(),i.moveTo(v-o*.35,s-o*2.8),i.lineTo(v+o*.35,s-o*2.4),i.moveTo(v-o*.35,s-o*2),i.lineTo(v+o*.35,s-o*2.4),i.stroke()}else{const T=a.idle!==void 0&&a.idle%3100<110?o*.15:o*.8;i.fillRect(t+r*o*.4-o*.35,s-o*2.7+(o*.8-T)/2,o*.7,T),i.fillRect(t+r*o*1.3-o*.35,s-o*2.7+(o*.8-T)/2,o*.7,T)}i.restore()}function X(i,t,s,e,a,r,o=-1,n={}){const l=e/10;i.save();{const d=n.bob??0,c=d>0?-Math.abs(Math.sin(d*Math.PI*2))*l*.8:0,p=o*((n.lunge??0)*l*2.2-(n.windup??0)*l*1.2),y=s+l*4.6,g=(n.squash??0)+(d>0?Math.sin(d*Math.PI*4)*.05:0);i.translate(t+p,y+c),i.rotate(-o*(n.windup??0)*.25),i.scale(1-g*.5,1+g),i.translate(-t,-y),n.flash&&(r=U(r,n.flash))}i.lineJoin="round";const f=N(r,-.55);if(i.strokeStyle=f,i.lineWidth=Math.max(1,l*.6),i.beginPath(),i.moveTo(t-l*1.6,s+l*2.6),i.lineTo(t-l*2,s+l*4.6),i.moveTo(t+l*1.6,s+l*2.6),i.lineTo(t+l*2,s+l*4.6),i.stroke(),i.fillStyle=r,a==="brute"){i.strokeStyle="#6b4219",i.lineWidth=Math.max(2,l*1.3),i.beginPath(),i.moveTo(t+o*l*3.4,s+l*1.5),i.lineTo(t+o*l*5.2,s-l*3.5),i.stroke(),i.strokeStyle=f,i.lineWidth=Math.max(1,l*.6),i.beginPath(),i.roundRect(t-l*3.6,s-l*3.6,l*7.2,l*6.6,l*1.6),i.fill(),i.stroke(),i.fillStyle="#efe6d0";for(const d of[-1,1])i.beginPath(),i.moveTo(t+d*l*2.2,s-l*3.4),i.lineTo(t+d*l*3.4,s-l*5.6),i.lineTo(t+d*l*1.2,s-l*3.6),i.closePath(),i.fill()}else if(a==="runner"){i.beginPath(),i.moveTo(t-o*l*3.4,s+l*1.2);for(let d=0;d<=6;d++){const c=Math.PI+d/6*Math.PI,p=d%2?l*3.4:l*2.4;i.lineTo(t+Math.cos(c)*p,s-l*.2+Math.sin(c)*p)}i.lineTo(t+o*l*3.4,s+l*1.2),i.lineTo(t,s+l*2.8),i.closePath(),i.fill(),i.stroke()}else if(a==="archer")i.strokeStyle="#c8a06a",i.lineWidth=Math.max(1.2,l*.6),i.beginPath(),i.arc(t+o*l*2.8,s-l*.5,l*3.2,-Math.PI/2.2,Math.PI/2.2,o<0),i.stroke(),i.strokeStyle=f,i.lineWidth=Math.max(1,l*.6),i.beginPath(),i.moveTo(t,s-l*5),i.lineTo(t+l*2.8,s+l*2.8),i.lineTo(t-l*2.8,s+l*2.8),i.closePath(),i.fill(),i.stroke();else{i.beginPath(),i.arc(t,s,l*3.3,0,Math.PI*2),i.fill(),i.stroke(),i.fillStyle="#efe6d0";for(const d of[-1,1])i.beginPath(),i.moveTo(t+d*l*1.4,s-l*2.8),i.lineTo(t+d*l*2.4,s-l*4.8),i.lineTo(t+d*l*.4,s-l*3.2),i.closePath(),i.fill()}const h=a==="archer"?s-l*1:s-l*1.2;for(const d of[-1,1]){const c=t+d*l*1.2+o*l*.4;i.fillStyle="#fff6d6",i.beginPath(),i.arc(c,h,l*.9,0,Math.PI*2),i.fill(),i.fillStyle="#111",i.beginPath(),i.arc(c+o*l*.3,h+l*.1,l*.45,0,Math.PI*2),i.fill(),i.strokeStyle="#111",i.lineWidth=Math.max(1,l*.45),i.beginPath(),i.moveTo(c-l*.9,h-l*1-d*l*.3),i.lineTo(c+l*.9,h-l*1+d*l*.3),i.stroke()}a!=="archer"&&(i.fillStyle="#2a0c0c",i.fillRect(t-l*1.4,s+l*.6,l*2.8,l*.9),i.fillStyle="#fff",i.beginPath(),i.moveTo(t-l*1.1,s+l*.6),i.lineTo(t-l*.7,s+l*1.4),i.lineTo(t-l*.3,s+l*.6),i.moveTo(t+l*.3,s+l*.6),i.lineTo(t+l*.7,s+l*1.4),i.lineTo(t+l*1.1,s+l*.6),i.fill()),i.restore()}function je(i,t,s,e,a,r=1/0){i.save(),i.font=`${Math.max(10,Math.round(e*.62))}px sans-serif`,i.textBaseline="middle";let o=t,n=s;for(const l of a){const f=e+4+i.measureText(l.label).width+10;o+f-t>r&&o>t&&(o=t,n+=e+4),l.draw(i,o,n,e),i.fillStyle="#cfd6e0",i.fillText(l.label,o+e+4,n+e/2),o+=f}return i.restore(),n+e-s}const $=i=>i<0?0:i>1?1:i,Q=(i,t,s)=>i+(t-i)*s,Ne=i=>1-Math.pow(1-$(i),3),xe=i=>-(Math.cos(Math.PI*$(i))-1)/2,ce=i=>{const e=$(i);return 1+2.70158*Math.pow(e-1,3)+1.70158*Math.pow(e-1,2)};let re=1234567;function ze(){return re=re*1664525+1013904223>>>0,re/4294967296}const W=(i,t)=>i+(t-i)*ze();class qe{constructor(t=100,s=2.5){this.dur=t,this.jump=s,this.m=new Map}get(t,s,e,a){let r=this.m.get(t);if(r||(r={fx:s,fy:e,tx:s,ty:e,t0:a,moving:-1e9,face:1},this.m.set(t,r)),r.tx!==s||r.ty!==e){const l=$((a-r.t0)/this.dur),f=Q(r.fx,r.tx,l),h=Q(r.fy,r.ty,l),d=Math.abs(s-f)>this.jump||Math.abs(e-h)>this.jump;s!==r.tx&&(r.face=s>r.tx?1:-1),r.fx=d?s:f,r.fy=d?e:h,r.tx=s,r.ty=e,r.t0=a,r.moving=a}const o=xe((a-r.t0)/this.dur),n=a-r.moving<this.dur*1.6;return{x:Q(r.fx,r.tx,o),y:Q(r.fy,r.ty,o),walk:n?(a-r.moving)/(this.dur*2)%1:0,moving:n,face:r.face}}keep(t){const s=new Set(t);for(const e of this.m.keys())s.has(e)||this.m.delete(e)}}class _e{constructor(t=900){this.cap=t,this.ps=[]}clear(){this.ps=[]}emit(t,s,e={}){const a=e.count??8,r=e.colors??["#ffffff"];for(let o=0;o<a;o++){this.ps.length>=this.cap&&this.ps.shift();const n=e.angle!==void 0?e.angle+W(-(e.spread??Math.PI),e.spread??Math.PI):W(0,Math.PI*2),l=W(...e.speed??[40,160]),f=W(...e.life??[.3,.7]),h=e.jitter??0;this.ps.push({x:t+W(-h,h),y:s+W(-h,h),vx:Math.cos(n)*l,vy:Math.sin(n)*l,life:f,max:f,size:W(...e.size??[2,4]),color:r[Math.floor(ze()*r.length)],shape:e.shape??"square",g:e.gravity??420,drag:e.drag??1.5,spin:W(-8,8),rot:W(0,Math.PI),floor:e.floor??null})}}update(t){for(const s of this.ps){s.life-=t,s.vy+=s.g*t;const e=Math.exp(-s.drag*t);s.vx*=e,s.vy*=e,s.x+=s.vx*t,s.y+=s.vy*t,s.rot+=s.spin*t,s.floor!==null&&s.y>s.floor&&(s.y=s.floor,s.vy*=-.35,s.vx*=.6,s.spin*=.5)}this.ps=this.ps.filter(s=>s.life>0)}draw(t,s,e=0){t.save();for(const a of this.ps){const r=$(a.life/a.max),o=a.x-s,n=a.y-e;switch(t.globalAlpha=a.shape==="smoke"?r*.45:Math.min(1,r*1.6),t.fillStyle=a.color,t.strokeStyle=a.color,a.shape){case"circle":t.beginPath(),t.arc(o,n,a.size*(.5+.5*r),0,Math.PI*2),t.fill();break;case"smoke":t.beginPath(),t.arc(o,n,a.size*(1.8-r),0,Math.PI*2),t.fill();break;case"ring":t.lineWidth=Math.max(1,a.size*.4*r),t.beginPath(),t.arc(o,n,a.size*(1+(1-r)*4),0,Math.PI*2),t.stroke();break;case"spark":{t.lineWidth=Math.max(1,a.size*.5),t.lineCap="round",t.beginPath(),t.moveTo(o,n),t.lineTo(o-a.vx*.04,n-a.vy*.04),t.stroke();break}case"drop":t.lineWidth=1.2,t.beginPath(),t.moveTo(o,n),t.lineTo(o-a.vx*.025,n-a.vy*.025),t.stroke();break;default:t.translate(o,n),t.rotate(a.rot),t.fillRect(-a.size/2,-a.size/2,a.size,a.size),t.setTransform(1,0,0,1,0,0)}}t.restore()}get count(){return this.ps.length}}class Ge{constructor(){this.fs=[],this.avoid=null}clear(){this.fs=[]}add(t,s,e,a="#fff",r=14,o=.9){const n=this.fs.filter(l=>Math.abs(l.x-t)<20&&l.t<.3).length;this.fs.push({x:t+n*6,y:s-n*10,text:e,color:a,t:0,max:o,size:r}),this.fs.length>60&&this.fs.shift()}addMerge(t,s,e,a="#fff",r=14,o=.9,n=70){const l=this.fs.find(f=>f.base===e&&f.t<f.max*.6&&Math.abs(f.x-t)<n&&Math.abs(f.y-s)<n);if(!l){this.add(t,s,e,a,r,o);const f=this.fs[this.fs.length-1];f.base=e,f.n=1;return}l.n=(l.n??1)+1,l.text=`${e} ×${l.n}`,l.size=Math.min(r*1.8,r+l.n*.6),l.t=Math.min(l.t,l.max*.2)}addSum(t,s,e,a,r="#fff",o=12,n=.7,l=60,f=h=>`${Math.round(h)}`){const h="sum:"+e,d=this.fs.find(c=>c.base===h&&c.t<c.max*.6&&Math.abs(c.x-t)<l&&Math.abs(c.y-s)<l);if(!d){this.add(t,s,f(a),r,o,n);const c=this.fs[this.fs.length-1];c.base=h,c.sum=a,c.n=1,c.fmt=f;return}d.sum=(d.sum??0)+a,d.n=(d.n??1)+1,d.text=(d.fmt??f)(d.sum),d.size=Math.min(o*1.9,o+Math.sqrt(d.n)*1.2),d.t=Math.min(d.t,d.max*.2)}update(t){for(const s of this.fs)s.t+=t;this.fs=this.fs.filter(s=>s.t<s.max)}draw(t,s,e=0){t.save(),t.textAlign="center";let a=0;const r=[];for(const o of this.fs){const n=o.t/o.max,l=n<.18?ce(n/.18):1,f=Ne(n)*26;let h=o.y-e-f;const d=this.avoid;d&&h>d.y0-o.size*.4&&h-o.size<d.y1&&(h=d.y1+o.size+2+a,a+=o.size+4),t.font=`bold ${Math.round(o.size*(.6+.4*l))}px sans-serif`;const c=t.measureText(o.text).width/2+2,p=o.x-s;for(let y=0;y<5;y++){const g=r.find(v=>p+c>v.x0&&p-c<v.x1&&h>v.y0&&h-o.size<v.y1);if(!g)break;h=g.y0-1}d&&h>d.y0-o.size*.4&&h-o.size<d.y1&&(h=d.y1+o.size+2+a,a+=o.size+4),r.push({x0:p-c,x1:p+c,y0:h-o.size,y1:h+1}),t.globalAlpha=n>.7?1-(n-.7)/.3:1,t.lineWidth=3,t.strokeStyle="rgba(0,0,0,0.8)",t.strokeText(o.text,o.x-s,h),t.fillStyle=o.color,t.fillText(o.text,o.x-s,h)}t.restore()}}class Ue{constructor(){this.trauma=0}add(t){this.trauma=Math.min(1,this.trauma+t)}update(t){this.trauma=Math.max(0,this.trauma-t*1.6)}offset(t,s=10){const e=this.trauma*this.trauma*s;return{x:e*Math.sin(t*.061+1.3)*Math.cos(t*.023),y:e*Math.sin(t*.047+.4)*Math.cos(t*.031+2)}}}class Je{constructor(){this.m=new Map}hit(t,s,e=120){this.m.set(t,s+e)}level(t,s,e=120){const a=this.m.get(t);if(a===void 0)return 0;const r=a-s;return r<=0?(this.m.delete(t),0):$(r/e)}}class Ve{constructor(t=.5){this.scale=t,this.cv=null}draw(t,s,e,a,r,o,n,l,f){if(o<=.01)return;const h=this.scale,d=Math.max(1,Math.round(a*h)),c=Math.max(1,Math.round(r*h));(!this.cv||this.cv.width!==d||this.cv.height!==c)&&(this.cv=Object.assign(document.createElement("canvas"),{width:d,height:c}));const p=this.cv.getContext("2d");p.globalCompositeOperation="source-over",p.clearRect(0,0,d,c),p.fillStyle=n,p.globalAlpha=o,p.fillRect(0,0,d,c),p.globalAlpha=1,p.globalCompositeOperation="destination-out";for(const y of l){const g=y.flicker?1+Math.sin(f*.013+y.x)*y.flicker*.5+Math.sin(f*.031+y.y)*y.flicker*.5:1,v=y.r*g*h,T=y.x*h,Y=y.y*h;if(!Number.isFinite(T)||!Number.isFinite(Y)||!Number.isFinite(v)||v<=0)continue;const se=p.createRadialGradient(T,Y,v*.15,T,Y,v);se.addColorStop(0,`rgba(0,0,0,${y.power??1})`),se.addColorStop(1,"rgba(0,0,0,0)"),p.fillStyle=se,p.fillRect(T-v,Y-v,v*2,v*2)}p.globalCompositeOperation="source-over",t.drawImage(this.cv,s,e,a,r)}}function Ye(i){let t=performance.now(),s=0;const e=a=>{var o;const r=Math.min(.1,(a-t)/1e3);if(t=a,!((o=i.paused)!=null&&o.call(i))){s+=r*1e3;let n=0;for(;s>=i.tickMs&&n<(i.maxCatchUp??5);)i.step(),s-=i.tickMs,n++;n>=(i.maxCatchUp??5)&&(s=0)}i.draw(r,a),requestAnimationFrame(e)};requestAnimationFrame(e)}function Xe(i,t,s,e,a,r="#ffd84a"){i.save();const o=i.createRadialGradient(t,s-e*.45,2,t,s-e*.45,e*.9);o.addColorStop(0,"rgba(255,240,200,0.35)"),o.addColorStop(1,"rgba(255,240,200,0)"),i.fillStyle=o,i.fillRect(t-e,s-e*1.4,e*2,e*1.6),i.strokeStyle="rgba(255,230,150,0.85)",i.lineWidth=2,i.beginPath(),i.ellipse(t,s-1,e*.42,e*.13,0,0,Math.PI*2),i.stroke();const n=s-e-14+Math.sin(a/180)*2;i.fillStyle=r,i.strokeStyle="#000",i.lineWidth=1.5,i.beginPath(),i.moveTo(t-6,n-7),i.lineTo(t+6,n-7),i.lineTo(t,n),i.closePath(),i.fill(),i.stroke(),i.restore()}class Qe{constructor(){this.cur=null,this.wait=[]}push(t,s,e=t,a=0,r=a){if(this.cur&&this.cur.key===e&&e!==t){this.cur.n++,this.cur.text=t,this.cur.t0=Math.max(this.cur.t0,a-300);return}const o=this.wait.find(n=>n.key===e&&e!==t);if(o){o.n++,o.text=t,o.at=r;return}this.wait.push({text:t,color:s,key:e,n:1,t0:0,at:r}),this.wait.length>6&&this.wait.shift()}get(t,s=2200,e=0,a=t){if(e>0&&this.wait.length>1){const o=this.wait[this.wait.length-1];this.wait=this.wait.filter(n=>n===o||n.key==="end"||a-(n.at??a)<=e)}const r=this.wait.length>2?s*.55:s;return this.cur&&t-this.cur.t0>=r&&(this.cur=null),!this.cur&&this.wait.length&&(this.cur=this.wait.shift(),this.cur.t0=t),this.cur?{b:this.cur,k:(t-this.cur.t0)/r}:null}clear(){this.cur=null,this.wait=[]}}const u=48,R=0,M=46,j=1040,ne=46+12*48+80,Ze=b*u+10,z={thunder:"#ffe14a",fire:"#ff7a33",ice:"#8fe3ff",wind:"#8cf5a8"},Z={grunt:{size:40,color:"#b4503c"},archer:{size:38,color:"#5c7a3a"},brute:{size:58,color:"#7a4a8c"},caster:{size:40,color:"#5a4aa8"},boss:{size:96,color:"#8c2f2f"}};function O(i,t,s,e,a,r=!1){i.save(),i.globalAlpha=r?.4:1;const o=t+e/2,n=s+e/2,l=a?z[a]:"#9aa4b0";i.fillStyle="rgba(10,12,20,0.75)",i.beginPath(),i.arc(o,n,e*.48,0,Math.PI*2),i.fill(),i.strokeStyle=l,i.lineWidth=Math.max(1.5,e*.06),i.stroke(),i.fillStyle=l,i.strokeStyle=l;const f=e/10;if(a==="thunder")i.beginPath(),i.moveTo(o+f*1.2,n-f*3.8),i.lineTo(o-f*1.8,n+f*.5),i.lineTo(o+f*.2,n+f*.5),i.lineTo(o-f*1.2,n+f*3.8),i.lineTo(o+f*2,n-f*.8),i.lineTo(o,n-f*.8),i.closePath(),i.fill();else if(a==="fire")i.beginPath(),i.moveTo(o,n-f*3.8),i.quadraticCurveTo(o+f*3.6,n,o+f*1.6,n+f*3.2),i.quadraticCurveTo(o,n+f*4,o-f*1.6,n+f*3.2),i.quadraticCurveTo(o-f*3.4,n-f*.4,o,n-f*3.8),i.fill(),i.fillStyle="#ffe28a",i.beginPath(),i.ellipse(o,n+f*1.6,f*1.1,f*1.6,0,0,Math.PI*2),i.fill();else if(a==="ice"){i.lineWidth=f*.8,i.lineCap="round";for(let h=0;h<3;h++){const d=h*Math.PI/3;i.beginPath(),i.moveTo(o-Math.cos(d)*f*3.6,n-Math.sin(d)*f*3.6),i.lineTo(o+Math.cos(d)*f*3.6,n+Math.sin(d)*f*3.6),i.stroke()}}else if(a==="wind"){i.lineWidth=f*.8,i.lineCap="round";for(let h=0;h<3;h++){i.beginPath();const d=n-f*2+h*f*2;i.moveTo(o-f*3.2,d),i.bezierCurveTo(o-f,d-f*1.2,o+f,d+f*1.2,o+f*3.2-h*f,d),i.stroke()}}else i.font=`bold ${Math.round(e*.5)}px sans-serif`,i.textAlign="center",i.textBaseline="middle",i.fillText("—",o,n);i.restore()}function L(i,t,s,e,a,r){if(a.boss){i.save(),i.fillStyle="#2a0a0a",i.beginPath(),i.arc(t+e/2,s+e/2,e*.48,0,Math.PI*2),i.fill(),i.strokeStyle="#ff4a4a",i.lineWidth=2,i.stroke(),i.fillStyle="#ff6a5a";const f=t+e/2,h=s+e/2;i.beginPath(),i.moveTo(f-e*.3,h+e*.2),i.lineTo(f-e*.36,h-e*.3),i.lineTo(f-e*.12,h-e*.08),i.lineTo(f+e*.12,h-e*.08),i.lineTo(f+e*.36,h-e*.3),i.lineTo(f+e*.3,h+e*.2),i.closePath(),i.fill(),i.restore();return}if(a.reward==="boon")return O(i,t,s,e,a.elem);i.save();const o=t+e/2,n=s+e/2;i.fillStyle="rgba(10,12,20,0.75)",i.beginPath(),i.arc(o,n,e*.48,0,Math.PI*2),i.fill();const l=e/10;if(a.reward==="heal")i.strokeStyle="#ff7aa8",i.lineWidth=2,i.stroke(),i.fillStyle="#ff5a8a",i.beginPath(),i.moveTo(o,n+l*3.2),i.bezierCurveTo(o-l*5,n-l*.5,o-l*2,n-l*4.2,o,n-l*1.6),i.bezierCurveTo(o+l*2,n-l*4.2,o+l*5,n-l*.5,o,n+l*3.2),i.fill();else if(a.reward==="forge")i.strokeStyle="#ffb35a",i.lineWidth=2,i.stroke(),i.fillStyle="#c0c6d0",i.fillRect(o-l*3.2,n+l*.6,l*6.4,l*1.6),i.fillRect(o-l*1.2,n+l*2.2,l*2.4,l*1.4),i.save(),i.translate(o+l*.6,n-l*1.2),i.rotate(-.6+Math.sin(r/200)*.15),i.fillStyle="#8a5a2a",i.fillRect(-l*.4,-l*.2,l*.8,l*3.4),i.fillStyle="#e0e4ea",i.fillRect(-l*1.6,-l*1.4,l*3.2,l*1.4),i.restore();else if(a.reward==="shards"){i.strokeStyle="#c89aff",i.lineWidth=2,i.stroke(),i.fillStyle="#b07aff";for(let f=0;f<3;f++){const h=(f-1)*l*2.2,d=f===1?-l*1:l*.6;i.beginPath(),i.moveTo(o+h,n+d-l*2.4),i.lineTo(o+h+l*1.1,n+d),i.lineTo(o+h,n+d+l*2.4),i.lineTo(o+h-l*1.1,n+d),i.closePath(),i.fill()}}i.restore()}function Te(i,t,s,e,a,r,o){const n=e/10,l=Math.sin(a/260)*n*.6;i.save(),i.translate(t,s+l),i.fillStyle=r>0?"#fff":"#3c2f6e",i.strokeStyle="#120a24",i.lineWidth=1.5,i.beginPath(),i.moveTo(0,-n*4.6),i.quadraticCurveTo(n*3.2,-n*2,n*3.4,n*3.6),i.lineTo(n*1.4,n*2.8),i.lineTo(0,n*3.8),i.lineTo(-n*1.4,n*2.8),i.lineTo(-n*3.4,n*3.6),i.quadraticCurveTo(-n*3.2,-n*2,0,-n*4.6),i.fill(),i.stroke(),i.fillStyle="#0c0818",i.beginPath(),i.ellipse(0,-n*2.2,n*1.4,n*1.1,0,0,Math.PI*2),i.fill(),i.fillStyle="#e0a0ff",i.fillRect(-n*.8,-n*2.4,n*.5,n*.4),i.fillRect(n*.3,-n*2.4,n*.5,n*.4);const f=i.createRadialGradient(n*3,-n*.6,1,n*3,-n*.6,n*(1.6+o*1.2));f.addColorStop(0,"#ffffff"),f.addColorStop(.4,"#c88aff"),f.addColorStop(1,"rgba(160,80,255,0)"),i.fillStyle=f,i.beginPath(),i.arc(n*3,-n*.6,n*(1.6+o*1.2),0,Math.PI*2),i.fill(),i.restore()}function Se(i,t,s,e,a,r,o,n,l){const f=e/10;i.save(),i.translate(t,s),i.scale(l,1),i.rotate(-o*.15),n&&(i.fillStyle=`rgba(255,60,40,${.18+.08*Math.sin(a/120)})`,i.beginPath(),i.arc(0,0,f*6,0,Math.PI*2),i.fill());const h=r>0?"#fff":"#5a2424";i.fillStyle=h,i.strokeStyle="#1a0808",i.lineWidth=2,i.beginPath(),i.moveTo(-f*3,-f*2),i.lineTo(f*3,-f*2),i.lineTo(f*2.4,f*3),i.lineTo(-f*2.4,f*3),i.closePath(),i.fill(),i.stroke(),i.fillStyle=r>0?"#fff":"#3a1414";for(const d of[-1,1])i.beginPath(),i.moveTo(d*f*2.4,-f*2.2),i.lineTo(d*f*4.4,-f*3.6),i.lineTo(d*f*3.6,-f*1),i.closePath(),i.fill(),i.stroke();i.fillStyle=r>0?"#fff":"#2a2a30",i.beginPath(),i.arc(0,-f*3.2,f*1.6,0,Math.PI*2),i.fill(),i.stroke(),i.fillStyle="#d8d0b8";for(const d of[-1,1])i.beginPath(),i.moveTo(d*f*1.2,-f*4.2),i.quadraticCurveTo(d*f*3,-f*5.4,d*f*2.6,-f*6.4),i.lineTo(d*f*.6,-f*4.6),i.closePath(),i.fill();i.fillStyle=n?"#ff3a2a":"#ffb04a",i.fillRect(-f*.9,-f*3.4,f*.6,f*.4),i.fillRect(f*.3,-f*3.4,f*.6,f*.4),i.save(),i.translate(f*2.8,-f*.2),i.rotate(.5-o*1.4),i.fillStyle="#c8ccd4",i.fillRect(-f*.4,-f*6,f*.8,f*6),i.fillStyle="#6a4a2a",i.fillRect(-f*1.1,-f*.2,f*2.2,f*.5),i.restore(),i.fillStyle=r>0?"#fff":"#2a1010",i.fillRect(-f*1.8,f*3,f*1.2,f*1.6),i.fillRect(f*.6,f*3,f*1.2,f*1.6),i.restore()}function Pe(i,t,s,e,a,r){i.save(),i.fillStyle="#3a3036",i.fillRect(t+2,s+2,e-4,e-4),i.strokeStyle=a==="warn"?`rgba(255,80,60,${.5+.5*r})`:"#241c22",i.lineWidth=a==="warn"?3:1.5,i.strokeRect(t+3,s+3,e-6,e-6);for(let o=0;o<3;o++)for(let n=0;n<3;n++){const l=t+e*(.22+n*.28),f=s+e*(.26+o*.28);a==="up"?(i.fillStyle="#d8dce4",i.beginPath(),i.moveTo(l-e*.08,f+e*.08),i.lineTo(l,f-e*.14),i.lineTo(l+e*.08,f+e*.08),i.closePath(),i.fill(),i.strokeStyle="#6a6e78",i.lineWidth=1,i.stroke()):(i.fillStyle=a==="warn"?"#a04030":"#140e12",i.beginPath(),i.arc(l,f,e*.05,0,Math.PI*2),i.fill(),a==="warn"&&(i.fillStyle="#c8ccd4",i.fillRect(l-1,f-e*.06*r,2,e*.06*r)))}i.restore()}function fe(i,t,s,e,a,r,o){if(i.save(),i.fillStyle="#4a4248",i.fillRect(t-e*.15,s,e*1.3,e),i.fillStyle=a?r!=null&&r.boss?"#3a0808":"#1a2440":"#14101a",i.beginPath(),i.moveTo(t+e*.12,s+e),i.lineTo(t+e*.12,s+e*.42),i.arc(t+e/2,s+e*.42,e*.38,Math.PI,0),i.lineTo(t+e*.88,s+e),i.closePath(),i.fill(),a){const n=i.createLinearGradient(0,s+e,0,s);n.addColorStop(0,r!=null&&r.boss?"rgba(255,60,40,0.6)":"rgba(120,180,255,0.55)"),n.addColorStop(1,"rgba(0,0,0,0)"),i.fillStyle=n,i.globalAlpha=.7+.3*Math.sin(o/300),i.fill(),i.globalAlpha=1}else{i.strokeStyle="#6a6470",i.lineWidth=2;for(let n=1;n<4;n++)i.beginPath(),i.moveTo(t+e*(.12+n*.19),s+e*.15),i.lineTo(t+e*(.12+n*.19),s+e),i.stroke()}i.strokeStyle="#7a7078",i.lineWidth=2,i.beginPath(),i.arc(t+e/2,s+e*.42,e*.42,Math.PI,0),i.stroke(),i.restore()}function ee(i,t,s,e){i.save(),i.fillStyle="#f0e8d8",i.strokeStyle="#000",i.lineWidth=1.5,i.beginPath(),i.arc(t,s-e*.15,e,0,Math.PI*2),i.fill(),i.stroke(),i.fillRect(t-e*.55,s+e*.5,e*1.1,e*.55),i.fillStyle="#000",i.beginPath(),i.arc(t-e*.38,s-e*.15,e*.26,0,Math.PI*2),i.arc(t+e*.38,s-e*.15,e*.26,0,Math.PI*2),i.fill(),i.restore()}class et{constructor(t){this.interp=new qe(100),this.ps=new _e(900),this.fl=new Ge,this.shake=new Ue,this.flash=new Je,this.light=new Ve(.5),this.banners=new Qe,this.bolts=[],this.rings=[],this.duoAt=new Map,this.ghosts=[],this.slashes=[],this.lastRoom=-1,this.hurtT=0,this.lastTick=-1,this.cards=[],this.hover=null,t.width=j,t.height=ne,this.ctx=t.getContext("2d")}reset(){this.banners.clear(),this.ps.clear(),this.fl.clear(),this.lastRoom=-1,this.lastTick=-1,this.bolts=[],this.rings=[]}toWorld(t,s){return{x:(t-R)/u,y:(s-M)/u}}consume(t){var a,r,o;if(t.tick===this.lastTick)return;this.lastTick=t.tick;const s=performance.now(),e=t.tick*100;t.room!==this.lastRoom&&(this.lastRoom=t.room,this.ps.clear(),this.fl.clear(),this.bolts=[],this.rings=[]);for(const n of t.events){const l=n.x*u,f=n.y*u;switch(n.k){case"hit":{const h=n.text==="thunder"?z.thunder:n.text==="fire"?z.fire:n.text==="ice"?z.ice:n.text==="wind"?z.wind:"#ffffff";this.fl.addSum(l,f-22,"hit"+(n.text??""),n.v??0,h,13,.7,50),this.ps.emit(l,f,{count:5,colors:[h,"#ffffff"],speed:[60,160],life:[.15,.3],size:[2,3],shape:"spark"}),n.id&&this.flash.hit(n.id,s,110);break}case"kill":this.ps.emit(l,f,{count:18,colors:["#3a1a1a","#8a2a2a","#d8c8b0"],speed:[80,240],life:[.3,.7],size:[2,5],gravity:300,drag:2}),this.ps.emit(l,f,{count:1,colors:["rgba(255,255,255,0.5)"],speed:[0,0],life:[.3,.3],size:[26,26],shape:"ring"}),this.shake.add(n.text==="boss"?.9:.12),n.text==="boss"&&this.banners.push("門番を倒した！","#ffd84a","boss",s,e);break;case"hurt":this.fl.add(l,f-30,`-${n.v}`,"#ff5a5a",18,1),this.shake.add(.45),this.hurtT=s,this.flash.hit("p",s,160),this.ps.emit(l,f,{count:12,colors:["#ff4a4a","#ffffff"],speed:[80,200],life:[.2,.45],size:[2,4]});break;case"swing":this.slashes.push({x:l,y:f,fx:n.x2??0,fy:n.y2??1,t:s,big:n.v===1});break;case"dash":for(let h=0;h<4;h++)this.ghosts.push({x:l+(n.x2*u-l)*h/4,y:f+(n.y2*u-f)*h/4,t:s+h*20,fx:Math.sign((n.x2??n.x)-n.x)||1});this.ps.emit(l,f+10,{count:8,colors:["#c8c0b0","#8a8278"],speed:[30,90],life:[.3,.5],size:[3,6],shape:"smoke"});break;case"bolt":this.bolts.push({x:(n.x2??n.x)*u,y:(n.y2??n.y)*u,x2:l,y2:f,t:s}),this.ps.emit(l,f,{count:8,colors:["#fff6a0","#ffe14a"],speed:[80,220],life:[.12,.3],size:[2,3],shape:"spark"}),this.shake.add(.06);break;case"ignite":this.ps.emit(l,f,{count:10,colors:["#ff7a33","#ffd24a","#ff3a1a"],speed:[30,110],angle:-Math.PI/2,spread:1.2,life:[.3,.6],size:[2,5]});break;case"resist":this.fl.addMerge(l,f-70,`慣れた: ${te[n.text??""]??n.text} ×${(1-m.bossAdapt).toFixed(1)}`,J[n.text??""]??"#fff",18,1.2,60),this.rings.push({x:l,y:f,r:1.4*u,t:s,color:J[n.text??""]??"#fff",max:200});break;case"freeze":this.fl.add(l,f-34,"凍った",z.ice,13,.8),this.ps.emit(l,f,{count:12,colors:["#dff6ff","#8fe3ff"],speed:[40,140],life:[.3,.6],size:[2,4],shape:"square"});break;case"shatter":this.fl.add(l,f-40,"砕けた！","#dff6ff",18,1.1),this.ps.emit(l,f,{count:30,colors:["#ffffff","#8fe3ff","#bdf0ff"],speed:[120,320],life:[.3,.8],size:[3,7],shape:"square",gravity:200}),this.shake.add(.4);break;case"slam":n.v&&n.v>0&&this.rings.push({x:l,y:f,r:n.v*u,t:s,color:"#ff8a5a",max:260}),this.ps.emit(l,f,{count:10,colors:["#9a8a7a","#5a524a"],speed:[60,180],life:[.3,.6],size:[3,6],gravity:200}),this.shake.add(n.v?.25:.15);break;case"steam":this.fl.add(l,f-40,"蒸気！","#ffffff",16,1),this.ps.emit(l,f,{count:24,colors:["rgba(255,255,255,0.8)","rgba(220,230,240,0.6)"],speed:[40,140],life:[.5,1],size:[8,16],shape:"smoke"}),this.shake.add(.3);break;case"blast":this.rings.push({x:l,y:f,r:(n.v??1.5)*u,t:s,color:"#ff9a3a",max:300}),this.ps.emit(l,f,{count:20,colors:["#ffd24a","#ff7a33","#5a2a1a"],speed:[80,260],life:[.25,.6],size:[3,6]}),this.shake.add(.22);break;case"gust":this.rings.push({x:l,y:f,r:(n.v??2)*u,t:s,color:"#8cf5a8",max:300}),this.ps.emit(l,f,{count:16,colors:["#dfffe8","#8cf5a8"],speed:[120,260],life:[.2,.45],size:[2,4],shape:"spark"});break;case"nova":this.rings.push({x:l,y:f,r:(n.v??2)*u,t:s,color:"#8fe3ff",max:300});break;case"duo":if(n.v===1)for(const h of E)(a=n.text)!=null&&a.endsWith(h.ja)&&this.duoAt.set(h.ja,s);if(n.v===1)this.banners.push(`${n.text}！ ${((r=E.find(h=>{var d;return(d=n.text)==null?void 0:d.endsWith(h.ja)}))==null?void 0:r.desc)??""}`,"#ffd84a","duo"+n.text,s,e);else{const h=s-(this.duoAt.get(n.text??"")??-1e9)<8e3;this.fl.addMerge(l,f-52,n.text??"","#ffd84a",h?26:20,1,90),h&&this.rings.push({x:l,y:f,r:1.2*u,t:s,color:"#ffd84a",max:260})}break;case"interrupt":this.fl.add(l,f-36,"止めた","#8cf5a8",12,.7);break;case"dodge":this.fl.addMerge(l,f-40,"かわした","#9ad8ff",12,.7,60);break;case"spike":this.ps.emit(l,f,{count:8,colors:["#d8dce4","#ff5a5a"],speed:[60,140],life:[.2,.4],size:[2,3],shape:"spark"});break;case"cast":this.ps.emit(l,f,{count:6,colors:["#ffffff"],speed:[40,100],life:[.15,.3],size:[2,3]});break;case"clear":this.banners.push(t.boss?"門番を倒した——ラン成功！":`部屋 ${n.v} を片付けた！`,"#6cff9a","clear",s,e),this.ps.emit(8*u,6*u,{count:40,colors:["#ffd84a","#ffffff","#6cff9a"],speed:[100,300],life:[.5,1.1],size:[2,5],gravity:120});break;case"enter":this.banners.push(n.text==="門番"?"最後の部屋——門番":`部屋 ${n.v} / ${m.rooms+1}${n.text?"（"+n.text+"）":""}`,n.text==="門番"?"#ff6a5a":n.text?"#ffb070":"#cfe0ff","enter",s,e);break;case"wave":this.banners.push("次の波が来る","#ffb070","wave",s,e);break;case"heal":this.fl.add(l,f-34,`+${n.v} HP`,"#ff7aa8",18,1.2),this.banners.push(`泉: HP +${n.v}`,"#ff7aa8","reward",s,e);break;case"forge":this.banners.push(`鍛錬: 攻撃 +${n.v}%`,"#ffb35a","reward",s,e);break;case"shards":this.banners.push(`欠片 +${n.v}（次のランへ持ち越す）`,"#c89aff","reward",s,e);break;case"pick":{const[h,d]=(n.text??"").split(":"),c=d==null?void 0:d.replace(/\d/,""),p=Number(d==null?void 0:d.slice(-1));m.lv3Form&&p>=3&&((o=he[h])!=null&&o[c])?this.banners.push(`Lv3 で形が変わる！ ${F[h]}: ${he[h][c]}`,z[c]??"#fff","pick",s,e):this.banners.push(`${F[h]} ← ${D[c]} Lv${p}`,z[c]??"#fff","pick",s,e);break}case"revive":this.banners.push("再起！ HP 40% で立ち上がる","#ffd84a","revive",s,e);break}}t.over&&this.banners.push(t.metrics.win?"ラン成功！":`倒れた…… 部屋 ${t.room} まで`,t.metrics.win?"#6cff9a":"#ff6a6a","end",s,e)}draw(t,s,e){const a=this.ctx;this.ps.update(e),this.fl.update(e),this.shake.update(e),a.fillStyle="#0d0b12",a.fillRect(0,0,j,ne);const r=this.shake.offset(s,9);a.save(),a.translate(R+r.x,M+r.y),this.drawRoom(t,s),this.drawHazards(t,s),this.drawFires(t,s),this.drawActors(t,s),this.drawShots(t,s),this.drawFx(s),this.ps.draw(a,0,0);const o=this.interp.get("p",t.player.x*u,t.player.y*u,s),n=[{x:o.x,y:o.y,r:230,power:.9},{x:1.5*u,y:1.2*u,r:140,flicker:.3},{x:14.5*u,y:1.2*u,r:140,flicker:.3},{x:1.5*u,y:10.8*u,r:120,flicker:.3},{x:14.5*u,y:10.8*u,r:120,flicker:.3}];for(const h of t.fires)n.push({x:h.x*u,y:h.y*u,r:70,flicker:.5});for(const h of this.bolts)s-h.t<120&&n.push({x:h.x2,y:h.y2,r:160});for(const h of t.doors)n.push({x:(h.x+.5)*u,y:.8*u,r:110,power:.8});this.light.draw(a,0,0,b*u,w*u,t.boss?.3:.18,"#0a0818",n,s),this.fl.draw(a,0,0),a.restore();const l=$(1-(s-this.hurtT)/400);if(l>0){const h=a.createRadialGradient(R+b*u/2,M+w*u/2,180,R+b*u/2,M+w*u/2,470);h.addColorStop(0,"rgba(255,0,0,0)"),h.addColorStop(1,`rgba(220,20,20,${.45*l})`),a.fillStyle=h,a.fillRect(R,M,b*u,w*u)}t.player.hp/t.player.maxHp<.3&&!t.over&&(a.strokeStyle=`rgba(255,40,40,${.35+.25*Math.sin(s/180)})`,a.lineWidth=6,a.strokeRect(R+3,M+3,b*u-6,w*u-6)),this.drawTop(t),this.drawPanel(t,s),this.drawLegendBar();const f=this.banners.get(s,2e3,4e3,t.tick*100);if(f){const h=f.k,d=h<.15?ce(h/.15):1,c=h>.8?(1-h)/.2:1;a.save(),a.globalAlpha=c,a.fillStyle="rgba(0,0,0,0.6)";const p=M+(t.player.y<6?400:120);a.fillRect(R,p,b*u,52),a.font=`bold ${Math.round(24*d)}px sans-serif`,a.textAlign="center",a.textBaseline="middle",a.lineWidth=4,a.strokeStyle="#000";const y=f.b.n>1?`${f.b.text} ×${f.b.n}`:f.b.text;a.strokeText(y,R+b*u/2,p+26),a.fillStyle=f.b.color,a.fillText(y,R+b*u/2,p+26),a.restore()}t.phase==="pick"?this.drawPick(t,s):this.cards=[],t.over&&this.drawEnd(t)}drawRoom(t,s){var h,d;const e=this.ctx,a=t.spike,r=a.phase>=a.period-a.up-a.warn&&a.phase<a.period-a.up,o=a.phase>=a.period-a.up,n=r?(a.phase-(a.period-a.up-a.warn))/a.warn:0;for(let c=0;c<w;c++)for(let p=0;p<b;p++){const y=p*u,g=c*u;if(p===0||c===0||p===b-1||c===w-1){ae(e,y,g,u,p,c,"#4a4450");continue}Fe(e,y,g,u,p,c),e.fillStyle=(p+c)%2?"rgba(200,170,120,0.22)":"rgba(200,170,120,0.16)",e.fillRect(y,g,u,u),e.strokeStyle="rgba(0,0,0,0.25)",e.strokeRect(y+.5,g+.5,u-1,u-1),K(p,c,3)<.12&&(e.fillStyle="rgba(0,0,0,0.12)",e.fillRect(y+6,g+6,u-12,u-12));const T=(h=t.tiles[c])==null?void 0:h[p];T===1?(oe(e,y+u/2,g+u+2,u*.9,.4),ae(e,y,g,u,p,c,"#7a7280"),e.fillStyle="rgba(255,255,255,0.08)",e.fillRect(y+3,g+3,u-6,6)):T===2&&Pe(e,y,g,u,o?"up":r?"warn":"down",n)}for(const[c,p]of[[1.5,.6],[14.5,.6]]){const y=c*u,g=p*u;e.fillStyle="#5a3a1a",e.fillRect(y-3,g,6,14),e.fillStyle=`rgba(255,${150+Math.sin(s/90+c)*40},40,0.9)`,e.beginPath(),e.ellipse(y,g-2,6,10+Math.sin(s/70+c)*2,0,0,Math.PI*2),e.fill()}const l=t.phase==="doors",f=t.doors.length?t.doors:[];if(!f.length&&((d=t.nextDoors)!=null&&d.length))for(const c of t.nextDoors)fe(e,c.x*u,0,u,!1,null,s),e.save(),e.globalAlpha=.5+.08*Math.sin(s/400+c.x),L(e,c.x*u+10,u*1.1,u-20,c,s),c.elite&&ee(e,c.x*u+u-6,u*1.15,7),e.restore();else if(!f.length)for(const c of[5,11])fe(e,c*u,0,u,!1,null,s);for(const c of f){fe(e,c.x*u,0,u,l,c,s);const p=Math.sin(s/300+c.x)*3;if(L(e,c.x*u+6,u*1.05+p,u-12,c,s),c.elite&&ee(e,c.x*u+u-4,u*1.1+p,8),l){e.save(),e.font="bold 12px sans-serif",e.textAlign="center",e.fillStyle="#000";const y=c.boss?"門番":c.reward==="boon"&&c.elem?D[c.elem]:c.reward==="heal"?"泉":c.reward==="forge"?"鍛錬":"欠片";e.fillRect(c.x*u-8,u*2.05+p,u+16,16),e.fillStyle=c.elite?"#ffb070":"#e8eef8",e.fillText(y+(c.elite?"・強":""),c.x*u+u/2,u*2.05+p+12),e.restore()}}for(const c of t.spawnMarks){const p=1-c.t/9;e.save(),e.translate(c.x*u,c.y*u),e.rotate(s/200),e.strokeStyle=c.kind==="boss"?"#ff4a4a":"#c88aff",e.lineWidth=3,e.globalAlpha=.5+.5*p,e.beginPath(),e.arc(0,0,8+p*(c.kind==="boss"?40:16),0,Math.PI*1.5),e.stroke(),e.restore()}}drawHazards(t,s){const e=this.ctx;for(const a of t.hazards){const r=1-a.t/a.total;e.save();const o=a.x*u,n=a.y*u,l=a.t<=2,f=Math.round(200*$(a.t/12)),h=l?"#ff3a3a":`rgb(255,${60+f},${40+Math.round(f*.2)})`;if(a.kind==="ring")e.fillStyle=`rgba(255,${l?40:90},60,${.12+.18*r})`,e.beginPath(),e.arc(o,n,a.r*u,0,Math.PI*2),e.fill(),e.strokeStyle=h,e.lineWidth=2,e.setLineDash(a.src<0?[6,4]:[]),e.stroke(),e.setLineDash([]),e.fillStyle=`rgba(255,60,40,${.35+.2*r})`,e.beginPath(),e.arc(o,n,a.r*u*r,0,Math.PI*2),e.fill(),a.src<0&&(e.fillStyle="rgba(160,80,255,0.8)",e.beginPath(),e.arc(o,n-(1-r)*80,6+r*4,0,Math.PI*2),e.fill());else if(a.kind==="arc"){const d=Math.atan2(a.ay,a.ax);e.fillStyle=`rgba(255,${l?40:100},60,${.15+.2*r})`,e.beginPath(),e.moveTo(o,n),e.arc(o,n,a.r*u,d-a.w,d+a.w),e.closePath(),e.fill(),e.strokeStyle=h,e.lineWidth=2,e.stroke(),e.fillStyle=`rgba(255,60,40,${.4})`,e.beginPath(),e.moveTo(o,n),e.arc(o,n,a.r*u*r,d-a.w,d+a.w),e.closePath(),e.fill()}else{const d=Math.atan2(a.ay,a.ax);e.translate(o,n),e.rotate(d);const c=a.w*u;if(a.fire==="arrow")e.strokeStyle=`rgba(255,${l?60:200},80,${.4+.5*r})`,e.lineWidth=2,e.setLineDash([8,6]),e.beginPath(),e.moveTo(0,0),e.lineTo(a.r*u,0),e.stroke(),e.setLineDash([]);else{e.fillStyle=`rgba(255,60,40,${.12+.25*r})`,e.fillRect(0,-c,a.r*u,c*2),e.strokeStyle=h,e.lineWidth=2,e.strokeRect(0,-c,a.r*u,c*2),e.fillStyle="rgba(255,200,180,0.6)";for(let p=1;p<a.r;p+=1.5){const y=p*u+s/6%(1.5*u);y>a.r*u||(e.beginPath(),e.moveTo(y,-c*.5),e.lineTo(y+12,0),e.lineTo(y,c*.5),e.fill())}}}if(e.restore(),a.fire==="hit"&&a.t<=10&&a.t>0){e.save(),e.font=`bold ${l?16:13}px sans-serif`,e.textAlign="center",e.lineWidth=3,e.strokeStyle="rgba(0,0,0,0.75)",e.fillStyle=h;const d=a.kind==="arc"?o+a.ax*a.r*u*.55:o,c=(a.kind==="arc"?n+a.ay*a.r*u*.55:n)+5,p=(a.t/10).toFixed(1);e.strokeText(p,d,c),e.fillText(p,d,c),e.restore()}}}drawFires(t,s){const e=this.ctx;for(const a of t.fires){const r=a.x*u,o=a.y*u,n=$(a.t/8);e.save(),e.globalAlpha=n;for(let l=0;l<3;l++){const f=Math.sin(s/90+l*2+a.x)*6;e.fillStyle=l===0?"#ff5a1a":l===1?"#ffa03a":"#ffe07a",e.beginPath(),e.ellipse(r+f,o-l*4,12-l*3,14-l*3+Math.sin(s/60+l)*2,0,0,Math.PI*2),e.fill()}e.restore()}}drawActors(t,s){const e=this.ctx,a=[],r=["p"];for(const l of t.enemies){r.push(l.id);const f=this.interp.get(l.id,l.x*u,l.y*u,s),h=Z[l.kind];a.push({y:f.y,f:()=>{const d=this.flash.level(l.id,s,110),c=t.player.x>=l.x?1:-1;oe(e,f.x,f.y+h.size*.42,h.size*.7);const p=l.state==="windup"?1-l.t/Math.max(1,12):0;if(l.kind==="boss"?(Se(e,f.x,f.y-10,h.size,s,d,l.state==="windup"?1:0,l.hp<l.maxHp*m.bossRage,c),l.resist&&tt(e,f.x,f.y-10,h.size,l.resist,s)):l.kind==="caster"?Te(e,f.x,f.y-4,h.size,s+l.id*100,d,l.state==="windup"?1:0):X(e,f.x,f.y-4,h.size,l.kind==="brute"?"brute":l.kind==="archer"?"archer":"grunt",h.color,c,{bob:f.moving?f.walk:(s/900+l.id*.3)%1,flash:d,windup:l.state==="windup"?$(p+.3):0,lunge:l.state==="recover"&&l.t>4?1:0,squash:l.pt>0?-.2:0}),l.burn>0&&Math.random()<.35&&this.ps.emit(f.x+(Math.random()-.5)*16,f.y-8,{count:1,colors:["#ff7a33","#ffd24a"],speed:[20,60],angle:-Math.PI/2,spread:.6,life:[.3,.5],size:[2,4]}),l.frozen>0){e.save(),e.fillStyle="rgba(170,230,255,0.45)",e.strokeStyle="#dff6ff",e.lineWidth=2;const y=h.size*.5;e.beginPath(),e.moveTo(f.x-y,f.y+y*.6),e.lineTo(f.x-y*.8,f.y-y),e.lineTo(f.x+y*.2,f.y-y*1.2),e.lineTo(f.x+y,f.y-y*.5),e.lineTo(f.x+y*.8,f.y+y*.6),e.closePath(),e.fill(),e.stroke(),e.restore()}else if(l.chill>0){e.save(),e.fillStyle="rgba(143,227,255,0.25)",e.beginPath(),e.arc(f.x,f.y-4,h.size*.45,0,Math.PI*2),e.fill(),e.restore();for(let y=0;y<l.chill;y++)e.fillStyle=z.ice,e.fillRect(f.x-10+y*7,f.y-h.size*.6-12,5,5)}if(l.hp<l.maxHp||l.elite){const y=l.kind==="boss"?0:h.size*.9;y&&(e.fillStyle="#000",e.fillRect(f.x-y/2-1,f.y-h.size*.6-3,y+2,6),e.fillStyle=l.elite?"#ffb070":"#ff5a5a",e.fillRect(f.x-y/2,f.y-h.size*.6-2,y*Math.max(0,l.hp)/l.maxHp,4))}l.elite&&ee(e,f.x+h.size*.45,f.y-h.size*.6,6)}})}const o=t.player,n=this.interp.get("p",o.x*u,o.y*u,s);a.push({y:n.y,f:()=>{oe(e,n.x,n.y+16,26),(o.dashT>0||o.iframes>0)&&(e.globalAlpha=o.dashT>0?.55:.75+.25*Math.sin(s/40));const l=$(o.swingT/3);le(e,n.x,n.y-6,40,{face:o.fx>=0?1:-1,body:"#3a7ad0",tool:"sword",walk:n.moving?n.walk:0,swing:l>0?1-l:0,flash:this.flash.level("p",s,160),idle:s,glow:o.charges>0&&m.dashOn?"rgba(140,220,255,0.18)":null}),e.globalAlpha=1,Xe(e,n.x,n.y+18,u*.75,s,"#9ad8ff")}}),this.interp.keep(r),this.ghosts=this.ghosts.filter(l=>s-l.t<220);for(const l of this.ghosts){const f=$(1-(s-l.t)/220);f<=0||f>1||(e.save(),e.globalAlpha=f*.4,le(e,l.x,l.y-6,40,{face:l.fx,body:"#9ad8ff",tool:"sword"}),e.restore())}a.sort((l,f)=>l.y-f.y);for(const l of a)l.f();if(this.hover&&t.phase==="fight"){const l=this.toWorld(this.hover.x,this.hover.y);e.save(),e.strokeStyle="rgba(154,216,255,0.35)",e.setLineDash([4,6]),e.beginPath(),e.moveTo(n.x,n.y),e.lineTo(l.x*u,l.y*u),e.stroke(),e.restore()}}drawShots(t,s){const e=this.ctx;for(const a of t.shots){const r=a.x*u,o=a.y*u;if(e.save(),a.owner==="enemy"){const n=Math.atan2(a.vy,a.vx);e.translate(r,o),e.rotate(n),e.strokeStyle="#e8d8b0",e.lineWidth=2.5,e.beginPath(),e.moveTo(-14,0),e.lineTo(8,0),e.stroke(),e.fillStyle="#c8ccd4",e.beginPath(),e.moveTo(12,0),e.lineTo(6,-4),e.lineTo(6,4),e.fill(),e.fillStyle="#ff5a5a",e.fillRect(-15,-3,4,6)}else{const n=a.elem?z[a.elem]:"#e8eef8",l=e.createRadialGradient(r,o,1,r,o,14);l.addColorStop(0,"#ffffff"),l.addColorStop(.4,n),l.addColorStop(1,"rgba(0,0,0,0)"),e.fillStyle=l,e.beginPath(),e.arc(r,o,14,0,Math.PI*2),e.fill(),Math.random()<.6&&this.ps.emit(r,o,{count:1,colors:[n],speed:[10,30],life:[.2,.35],size:[2,4]})}e.restore()}}drawFx(t){const s=this.ctx;this.slashes=this.slashes.filter(e=>t-e.t<180);for(const e of this.slashes){const a=$((t-e.t)/180),r=Math.atan2(e.fy,e.fx);s.save(),s.globalAlpha=1-a,s.strokeStyle=e.big?"#ffe9a0":"#ffffff",s.lineWidth=e.big?7:4,s.lineCap="round",s.beginPath();const o=k.reach*u*(.8+.2*a);s.arc(e.x,e.y,o,r-k.arc*(1-a*.3),r-k.arc+k.arc*2*Math.min(1,a*2.5)),s.stroke(),s.restore()}this.bolts=this.bolts.filter(e=>t-e.t<160);for(const e of this.bolts){const a=$((t-e.t)/160);s.save(),s.globalAlpha=1-a,s.strokeStyle="#fff6a0",s.lineWidth=3,s.shadowColor="#ffe14a",s.shadowBlur=10,s.beginPath(),s.moveTo(e.x,e.y);const r=6;for(let o=1;o<r;o++){const n=o/r,l=(K(o,Math.floor(e.t),1)-.5)*18,f=(K(o,Math.floor(e.t),2)-.5)*18;s.lineTo(e.x+(e.x2-e.x)*n+l,e.y+(e.y2-e.y)*n+f)}s.lineTo(e.x2,e.y2),s.stroke(),s.restore()}this.rings=this.rings.filter(e=>t-e.t<e.max);for(const e of this.rings){const a=$((t-e.t)/e.max);s.save(),s.globalAlpha=1-a,s.strokeStyle=e.color,s.lineWidth=4*(1-a)+1,s.beginPath(),s.arc(e.x,e.y,e.r*(.4+.6*a),0,Math.PI*2),s.stroke(),s.restore()}}drawTop(t){const s=this.ctx,e=t.player;s.save(),s.fillStyle="#16121e",s.fillRect(0,0,j,M),s.font="bold 18px sans-serif",s.textBaseline="middle",s.fillStyle=t.boss?"#ff6a5a":"#e8eef8",s.fillText(`部屋 ${t.room} / ${m.rooms+1}${t.boss?" 門番":t.elite?" 強":""}`,12,23);const a=180;s.fillStyle="#000",s.fillRect(a,12,260,22);const r=Math.max(0,e.hp)/e.maxHp;s.fillStyle=r<.3?"#ff3a3a":r<.6?"#ffb04a":"#5ad06a",s.fillRect(a+2,14,256*r,18),s.fillStyle="#fff",s.font="bold 14px sans-serif",s.fillText(`HP ${Math.max(0,Math.round(e.hp))} / ${e.maxHp}${e.revives?"  再起1":""}`,a+8,23),s.font="14px sans-serif";let o=460;for(let l=0;l<e.maxCharges;l++)s.fillStyle=l<e.charges?"#9ad8ff":"#2a3440",s.beginPath(),s.moveTo(o+l*18,14),s.lineTo(o+l*18+12,23),s.lineTo(o+l*18,32),s.fill();s.fillStyle="#cfd6e0",s.fillText("ダッシュ",o+e.maxCharges*18+4,23),o=580,s.fillStyle=e.castCd<=0?"#e8eef8":"#6a7480",s.fillText(e.castCd<=0?"投げ 可":`投げ ${(e.castCd/10).toFixed(1)}秒`,o,23),s.fillStyle="#ffb35a",s.fillText(`攻撃 ×${e.power.toFixed(2)}`,690,23),s.fillStyle="#c89aff",s.fillText(`欠片 ${t.shardsRun}`,800,23);const n=t.enemies.length+t.spawnMarks.length;s.fillStyle="#ffb070",s.fillText(t.phase==="fight"?`敵 ${n}  波 ${t.wave}/${t.waves}`:t.phase==="doors"?"扉を選ぶ（上の扉へ歩く）":t.phase==="pick"?"3択から1つ":"",880,23),s.restore()}drawPanel(t,s){var n;const e=this.ctx,a=Ze;e.save(),e.fillStyle="#16121e",e.fillRect(a-6,M,j-a+6,w*u),e.font="bold 15px sans-serif",e.fillStyle="#e8eef8",e.textBaseline="middle",e.fillText("枠（同じ枠は上書き）",a,M+16);let r=M+34;for(const l of V){const f=t.slots[l];e.fillStyle="rgba(255,255,255,0.05)",e.fillRect(a,r,250,44),O(e,a+4,r+4,36,(f==null?void 0:f.elem)??null,!f),e.fillStyle="#cfd6e0",e.font="bold 14px sans-serif",e.fillText(F[l],a+48,r+14),e.font="12px sans-serif",e.fillStyle=f?z[f.elem]:"#6a7480",e.fillText(f?G(e,`${D[f.elem]} Lv${f.lv}  ${Re[l][f.elem]}`,200):"（空き）",a+48,r+32),r+=50}const o=de(t.slots);e.font="bold 15px sans-serif",e.fillStyle="#e8eef8",e.fillText(`組み合わせ（両方 Lv${m.duoNeed} 以上）`,a,r+10),r+=26,e.font="12px sans-serif";for(const l of E){const f=t.duos.includes(l.id),h=Math.min(o[l.a],m.duoNeed),d=Math.min(o[l.b],m.duoNeed);e.fillStyle=f?m.duoOn?"#ffd84a":"#8a8060":h+d>0?"#9aa4b0":"#4a5260";const c=f?"★":"・";e.fillText(`${c}${l.ja} ${D[l.a]}${h}/${m.duoNeed}+${D[l.b]}${d}/${m.duoNeed}`,a,r),f&&(e.fillStyle="#c8b870",e.fillText(G(e,l.desc,236),a+12,r+15),r+=15),r+=17}if(r+=6,e.font="bold 15px sans-serif",e.fillStyle="#e8eef8",e.fillText(t.phase==="doors"||t.phase==="pick"?"次の扉（その部屋を片付けた報酬）":t.boss?"門番":"この部屋を片付けた報酬",a,r),r+=22,e.font="13px sans-serif",t.phase==="doors"||t.phase==="pick")for(const l of t.doors){L(e,a,r-11,22,l,s),e.fillStyle=l.elite?"#ffb070":"#cfd6e0";const f=l.boss?`門番 HP ${Math.round(m.bossHp*m.hpMul)}・突進/落ちる輪/呼ぶ`:l.reward==="boon"&&l.elem?`強化: ${D[l.elem]}`:l.reward==="heal"?`泉: HP +${Ce(t.player.hp,t.player.maxHp,l.elite)}`:l.reward==="forge"?`鍛錬: 攻撃 +${Math.round(m.forge*(l.elite?1.6:1)*100)}%`:`欠片 +${l.elite?8:4}`;if(e.fillText(G(e,f+(l.elite?"（強い部屋・報酬+1段）":""),222),a+28,r),r+=26,l.boss){if(e.font="12px sans-serif",e.fillStyle="#ff9a8a",e.fillText(`HP ${Math.round(m.bossRage*100)}% で怒り（速く・呪い師を呼ぶ）`,a+10,r),r+=17,m.bossAdapt>0){e.fillStyle="#ffd0a0",e.fillText(G(e,`一番多く受けた属性に慣れる（×${(1-m.bossAdapt).toFixed(1)}）`,240),a+10,r),r+=17;const h=de(t.slots),d=Object.keys(h).filter(c=>h[c]>0).length;e.fillStyle=d>=2?"#8cf5a8":"#ff6a5a",e.fillText(d>=2?`今の属性 ${d} 種＝慣れを替えて通せる`:"今の属性 1 種以下＝慣れると通りにくい",a+10,r),r+=17}e.font="13px sans-serif"}}else if(t.reward){if(L(e,a,r-11,22,{reward:t.reward.kind,elem:t.reward.elem},s),e.fillStyle="#cfd6e0",e.fillText(t.reward.kind==="boon"&&t.reward.elem?`強化: ${D[t.reward.elem]}（3択）`:t.reward.kind==="heal"?"泉":t.reward.kind==="forge"?"鍛錬":"欠片",a+28,r),r+=26,(n=t.nextDoors)!=null&&n.length){e.font="bold 13px sans-serif",e.fillStyle="#9aa4b8",e.fillText("その先の扉（片付けると開く）",a,r),r+=20,e.font="12px sans-serif";for(const l of t.nextDoors){e.save(),e.globalAlpha=.75,L(e,a+4,r-9,16,l,s),e.restore(),e.fillStyle=l.elite?"#d8a070":"#a8b0c0";const f=l.reward==="boon"&&l.elem?`強化: ${D[l.elem]}`:l.reward==="heal"?"泉":l.reward==="forge"?"鍛錬":"欠片";e.fillText(f+(l.elite?"（強い部屋）":""),a+26,r),r+=19}}}else if(t.boss){const l=t.enemies.find(f=>f.kind==="boss");l&&(e.fillStyle="#000",e.fillRect(a,r-8,250,16),e.fillStyle=l.hp<l.maxHp*m.bossRage?"#ff3a2a":"#c84a3a",e.fillRect(a+2,r-6,246*l.hp/l.maxHp,12),e.fillStyle="#fff",e.font="11px sans-serif",e.fillText(`門番 ${Math.max(0,l.hp)} / ${l.maxHp}${l.hp<l.maxHp*m.bossRage?" 怒り":""}`,a+6,r),l.resist&&(e.font="bold 13px sans-serif",e.fillStyle=J[l.resist]??"#fff",e.fillText(`慣れ: ${te[l.resist]??l.resist} ×${(1-m.bossAdapt).toFixed(1)}——別の属性で叩く`,a,r+20)))}e.restore()}drawLegendBar(){const t=this.ctx,s=M+w*u+6;t.save(),t.fillStyle="#100e16",t.fillRect(0,s-6,j,ne-s+6),je(t,10,s,26,[{label:"自分",draw:(e,a,r,o)=>le(e,a+o/2,r+o/2,o*.9,{body:"#3a7ad0",tool:"sword"})},{label:q.grunt,draw:(e,a,r,o)=>X(e,a+o/2,r+o/2,o*.9,"grunt",Z.grunt.color)},{label:q.archer,draw:(e,a,r,o)=>X(e,a+o/2,r+o/2,o*.9,"archer",Z.archer.color)},{label:q.brute,draw:(e,a,r,o)=>X(e,a+o/2,r+o/2,o,"brute",Z.brute.color)},{label:q.caster,draw:(e,a,r,o)=>Te(e,a+o/2,r+o/2,o*.9,0,0,0)},{label:q.boss,draw:(e,a,r,o)=>Se(e,a+o/2,r+o/2+2,o*.9,0,0,0,!1,1)},{label:"柱",draw:(e,a,r,o)=>ae(e,a,r,o,1,1,"#7a7280")},{label:"棘（光ると出る）",draw:(e,a,r,o)=>Pe(e,a,r,o,"warn",.6)},{label:"予告（満ちたら当たる）",draw:(e,a,r,o)=>{e.fillStyle="rgba(255,90,60,0.35)",e.beginPath(),e.arc(a+o/2,r+o/2,o/2,0,Math.PI*2),e.fill(),e.strokeStyle="#ff8a5a",e.stroke()}},{label:"強い部屋",draw:(e,a,r,o)=>ee(e,a+o/2,r+o/2,o*.35)},{label:"雷",draw:(e,a,r,o)=>O(e,a,r,o,"thunder")},{label:"炎",draw:(e,a,r,o)=>O(e,a,r,o,"fire")},{label:"氷",draw:(e,a,r,o)=>O(e,a,r,o,"ice")},{label:"風",draw:(e,a,r,o)=>O(e,a,r,o,"wind")},{label:"泉",draw:(e,a,r,o)=>L(e,a,r,o,{reward:"heal",elem:null},0)},{label:"鍛錬",draw:(e,a,r,o)=>L(e,a,r,o,{reward:"forge",elem:null},0)},{label:"欠片",draw:(e,a,r,o)=>L(e,a,r,o,{reward:"shards",elem:null},0)}],j-20),t.restore()}drawPick(t,s){var f;const e=this.ctx;e.save(),e.fillStyle="rgba(0,0,0,0.6)",e.fillRect(R,M,b*u,w*u);const a=(f=t.offers[0])==null?void 0:f.elem;e.font="bold 22px sans-serif",e.textAlign="center",e.fillStyle=a?z[a]:"#fff",e.fillText(`${a?D[a]:""}の強化——1つ選ぶ（1〜3キー / タップ）`,R+b*u/2,M+70),this.cards=[];const r=220,o=250,n=24,l=R+(b*u-(r*3+n*2))/2;t.offers.forEach((h,d)=>{const c=l+d*(r+n),p=M+110,y=ce($(s%1e5/300));e.save(),e.translate(c+r/2,p+o/2),e.scale(y,y),e.translate(-r/2,-o/2),e.fillStyle="#1e1a28",e.fillRect(0,0,r,o),e.strokeStyle=h.newDuo?"#ffd84a":z[h.elem],e.lineWidth=h.newDuo?4:2,e.strokeRect(0,0,r,o),O(e,r/2-30,14,60,h.elem),e.textAlign="center",e.fillStyle="#fff",e.font="bold 18px sans-serif",e.fillText(`${d+1}. ${F[h.slot]} ← ${D[h.elem]} Lv${h.lv}`,r/2,96),e.font="13px sans-serif",e.fillStyle="#cfd6e0",st(e,Re[h.slot][h.elem],r/2,122,r-20,17);const g=m.lv3Form?he[h.slot][h.elem]:"";g&&(e.font=h.lv>=3?"bold 12px sans-serif":"11px sans-serif",e.fillStyle=h.lv>=3?z[h.elem]:"#7a8494",e.fillText(G(e,`${h.lv>=3?"★Lv3 の形: ":"Lv3 で: "}${g}`,r-14),r/2,176)),e.font="bold 13px sans-serif",h.prev&&h.prev.elem!==h.elem?(e.fillStyle="#ff8a6a",e.fillText(`上書き: ${D[h.prev.elem]} Lv${h.prev.lv} を捨てる`,r/2,196)):h.prev?(e.fillStyle="#6cff9a",e.fillText(`段が上がる Lv${h.prev.lv} → Lv${h.lv}`,r/2,196)):(e.fillStyle="#9ad8ff",e.fillText("空きの枠に入る",r/2,196)),h.newDuo&&(e.fillStyle="#ffd84a",e.fillText(`★組み合わせ「${E.find(v=>v.id===h.newDuo).ja}」がそろう`,r/2,222)),e.restore(),this.cards.push({x:c,y:p,w:r,h:o,index:d})}),e.restore()}drawEnd(t){const s=this.ctx,e=t.metrics;s.save(),s.fillStyle="rgba(8,6,14,0.9)",s.fillRect(R+60,M+90,b*u-120,400),s.textAlign="center",s.font="bold 30px sans-serif",s.fillStyle=e.win?"#6cff9a":"#ff6a6a",s.fillText(e.win?"ラン成功！":`倒れた——部屋 ${t.room} / ${m.rooms+1}`,R+b*u/2,M+130),s.font="16px sans-serif",s.fillStyle="#e8eef8";const a=[`片付けた部屋 ${e.cleared}　撃破 ${e.kills}　かわした ${e.dodges}　受けたダメージ ${e.dmgTaken}`,`枠: ${V.map(f=>t.slots[f]?`${F[f]}=${D[t.slots[f].elem]}${t.slots[f].lv}`:`${F[f]}=—`).join("  ")}`,`組み合わせ: ${t.duos.length?t.duos.map(f=>E.find(h=>h.id===f).ja).join("・"):"なし"}（働いた ${e.duoProcs} 回）`,`属性のダメージ ${Math.round(100*e.elemDmg/Math.max(1,e.dmgDealt))}%　欠片 +${t.shardsRun}（次のランの強化へ）`,"R でもう一度（欠片は持ち越す）"];a.forEach((f,h)=>s.fillText(f,R+b*u/2,M+165+h*28));const r=Object.entries(e.dmgBy??{}).sort((f,h)=>h[1]-f[1]),o=Math.max(1,r.reduce((f,h)=>f+h[1],0)),n=R+120;let l=M+165+a.length*28;s.font="bold 14px sans-serif",s.textAlign="left",s.fillStyle="#e8eef8",s.fillText("与えたダメージの内訳",n,l),l+=10;for(const[f,h]of r.slice(0,6)){const d=(b*u-400)*h/o;s.fillStyle="rgba(255,255,255,0.08)",s.fillRect(n+110,l,b*u-400,14),s.fillStyle=J[f]??"#ffd84a",s.fillRect(n+110,l,d,14),s.fillStyle="#cfd6e0",s.font="12px sans-serif",s.fillText(f==="duo"?"組み合わせ":te[f]??f,n,l+11),s.fillText(`${Math.round(100*h/o)}%（${h}）`,n+116+d,l+11),l+=19}s.restore()}}const te={thunder:"雷",fire:"炎",ice:"氷（冷え）",wind:"風",plain:"素の斬り",duo:"組み合わせ"},J={...z,plain:"#d8d8e0",duo:"#ffd84a"};function tt(i,t,s,e,a,r){const o=J[a]??"#fff";i.save(),i.strokeStyle=o,i.globalAlpha=.55+.25*Math.sin(r/180),i.lineWidth=3;const n=e*.78;i.beginPath();for(let l=0;l<=6;l++){const f=l*Math.PI/3+r/1500,h=t+Math.cos(f)*n,d=s+Math.sin(f)*n*.85;l===0?i.moveTo(h,d):i.lineTo(h,d)}i.stroke(),i.globalAlpha=1,i.font="bold 12px sans-serif",i.textAlign="center",i.fillStyle="#000",i.fillRect(t-34,s-e*.95-9,68,16),i.fillStyle=o,i.fillText(`慣れ ${te[a]??a}`,t,s-e*.95+3),i.restore()}const he={attack:{thunder:"跳ぶ雷が2体→4体",fire:"燃えた敵が倒れると爆ぜて周りに火",ice:"冷え2回で凍る（4→2）",wind:"ぶつけた周りにも衝撃"},dash:{thunder:"雷が3体→5体・広く",fire:"火の跡が長く残る",ice:"冷気が広く2倍冷やす",wind:"突風が広い"},cast:{thunder:"跳ぶ雷が3体→5体",fire:"爆ぜる輪が広い",ice:"当たった周りも凍らせる",wind:"押し出す帯が太い"},body:{thunder:"雷が4回→2回ごと",fire:"",ice:"",wind:"ダッシュ2回→3回"}},Re={attack:{thunder:"当てると近くの2体へ雷が跳ぶ",fire:"当てると燃やす（3秒）",ice:"当てると冷やす。4回で凍り、凍った敵へ斬り×1.6",wind:"当てると吹き飛ばす。柱・壁にぶつけると大ダメージ"},dash:{thunder:"止まった所のまわり3体に雷",fire:"通り道に火を残す",ice:"出だしに冷気（まわりを冷やす）",wind:"止まった所で突風（まわりを吹き飛ばす）"},cast:{thunder:"当たると3体へ雷が跳ぶ",fire:"当たると爆ぜて燃やす",ice:"当たると凍らせる",wind:"前の帯の敵をまとめて押し出す"},body:{thunder:"4回当てるごとに雷が落ちる",fire:"燃えている敵へ与えるダメージ +40%",ice:"冷えた・凍った敵へ +25%、冷えた敵はもっと遅い",wind:"ダッシュ2回・戻りが速い・1マス長い"}};function G(i,t,s){if(i.measureText(t).width<=s)return t;let e=t;for(;e.length>1&&i.measureText(e+"…").width>s;)e=e.slice(0,-1);return e+"…"}function st(i,t,s,e,a,r){let o="",n=e;for(const l of t)i.measureText(o+l).width>a&&o?(i.fillText(o,s,n),o=l,n+=r):o+=l;o&&i.fillText(o,s,n)}class it{constructor(){this.pressed=new Set,this.tapped=new Set,this.queued=[],this.edge=[],this.aim=null,window.addEventListener("keydown",t=>{const s=t.key.toLowerCase();if(!t.repeat){(s==="j"||s===" ")&&this.edge.push("attack"),(s==="k"||s==="shift")&&this.edge.push("dash"),(s==="l"||s==="e")&&this.edge.push("cast");const e=t.code.startsWith("Digit")?Number(t.code.slice(5)):NaN;e>=1&&e<=3&&this.queued.push({type:"pick",i:e-1})}this.pressed.add(s),this.tapped.add(s),["arrowup","arrowdown","arrowleft","arrowright"," "].includes(s)&&t.preventDefault()}),window.addEventListener("keyup",t=>this.pressed.delete(t.key.toLowerCase())),window.addEventListener("blur",()=>this.pressed.clear())}push(t){this.queued.push(t)}poll(t){const s=h=>h.some(d=>this.pressed.has(d)||this.tapped.has(d)),e=(s(["d","arrowright"])?1:0)-(s(["a","arrowleft"])?1:0),a=(s(["s","arrowdown"])?1:0)-(s(["w","arrowup"])?1:0);let r={type:"wait"};const o=this.queued.shift(),n=this.edge.shift(),l=t.player,f=()=>this.aim?{x:this.aim.x-l.x,y:this.aim.y-l.y}:e||a?{x:e,y:a}:{x:l.fx,y:l.fy};if(o)r=o;else if(n==="attack"){const h=f();r={type:"attack",dx:h.x,dy:h.y}}else if(n==="dash")r={type:"dash",dx:e||a?e:l.fx,dy:e||a?a:l.fy};else if(n==="cast"){const h=f();r={type:"cast",dx:h.x,dy:h.y}}else(e||a)&&(r={type:"move",dx:e,dy:a});return this.tapped.clear(),r}}function ot(i){return{version:1,takeControl:()=>i.setAiControlled(!0),release:()=>i.setAiControlled(!1),reset(t){return i.setGame(new ue(t)),i.getGame().getState()},getState:()=>i.getGame().getState(),step(t){return i.getGame().step(t??{type:"wait"}),i.afterStep(),i.getGame().getState()},run(t){const s=i.getGame();for(const e of t)if(s.step(e),i.afterStep(),s.over)break;return s.getState()},getActionSpec:()=>We}}const at=100,pe=new URLSearchParams(location.search);He(pe.get("preset"));for(const i of(pe.get("tune")??"").split(",").filter(Boolean)){const[t,s]=i.split("=");t in m&&(m[t]=Number(s))}const H=document.getElementById("game"),B=new et(H),x=new it,ye={vigor:0,edge:0,revive:0};let $e=0,A=new ue(Number(pe.get("seed")??1),{...ye}),me=!1;const De=()=>B.consume(A.peek());window.__AIP__=ot({getGame:()=>A,setGame:i=>{A=i,B.reset()},afterStep:De,setAiControlled:i=>me=i});function lt(){$e=Ke(ye,$e+A.peek().shardsRun)}window.addEventListener("keydown",i=>{i.key.toLowerCase()==="r"&&A.over&&!me&&(lt(),A=new ue(A.seed+1,{...ye}),B.reset())});const Ae=i=>{const t=H.getBoundingClientRect(),s=(i.clientX-t.left)/t.width*H.width,e=(i.clientY-t.top)/t.height*H.height;return{px:s,py:e,w:B.toWorld(s,e)}};H.addEventListener("pointermove",i=>{const t=Ae(i);B.hover={x:t.px,y:t.py},x.aim=t.w});H.addEventListener("pointerleave",()=>{B.hover=null,x.aim=null});H.addEventListener("pointerdown",i=>{const t=Ae(i),s=A.peek();if(s.phase==="pick"){for(const a of B.cards)t.px>=a.x&&t.px<=a.x+a.w&&t.py>=a.y&&t.py<=a.y+a.h&&x.push({type:"pick",i:a.index});return}const e=s.player;i.button===2?x.push({type:"dash",dx:t.w.x-e.x,dy:t.w.y-e.y}):x.push({type:"attack",dx:t.w.x-e.x,dy:t.w.y-e.y})});H.addEventListener("contextmenu",i=>i.preventDefault());Ye({tickMs:at,paused:()=>me||A.over,step:()=>{const i=A.peek(),t=x.poll(i);i.phase==="pick"&&t.type!=="pick"||(A.step(t),De())},draw:(i,t)=>B.draw(A.peek(),t,i)});
+
+</script>
+<script>
+"use strict";
+var __BOTLIB__ = (() => {
+  var __create = Object.create;
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __getProtoOf = Object.getPrototypeOf;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {
+    get: (a, b) => (typeof require !== "undefined" ? require : a)[b]
+  }) : x)(function(x) {
+    if (typeof require !== "undefined") return require.apply(this, arguments);
+    throw Error('Dynamic require of "' + x + '" is not supported');
+  });
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+    // If the importer is in node compatibility mode or this is not an ESM
+    // file that has been converted to a CommonJS file using a Babel-
+    // compatible transform (i.e. "__esModule" has not been set), then set
+    // "default" to the CommonJS "module.exports" for node compatibility.
+    isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+    mod
+  ));
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // headless/simulate.ts
+  var simulate_exports = {};
+  __export(simulate_exports, {
+    Bot: () => Bot,
+    ELEMS: () => ELEMS,
+    Game: () => Game,
+    STRATEGIES: () => STRATEGIES,
+    TUNE: () => TUNE,
+    applyPreset: () => applyPreset,
+    runOne: () => runOne,
+    runSeries: () => runSeries,
+    summarize: () => summarize
+  });
+
+  // src/core/rng.ts
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = a + 1831565813 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function randInt(rng, n) {
+    return Math.floor(rng() * n);
+  }
+
+  // src/core/types.ts
+  var W = 16;
+  var H = 12;
+  var ELEMS = ["thunder", "fire", "ice", "wind"];
+  var SLOTS = ["attack", "dash", "cast", "body"];
+  var DUOS = [
+    { id: "thunder+ice", a: "thunder", b: "ice", ja: "\u51CD\u96F7", desc: "\u51B7\u3048\u305F\u30FB\u51CD\u3063\u305F\u6575\u306B\u96F7\u304C2\u500D" },
+    { id: "fire+wind", a: "fire", b: "wind", ja: "\u706B\u306E\u65CB\u98A8", desc: "\u71C3\u3048\u308B\u6575\u3092\u98DB\u3070\u3059\u3068\u3001\u843D\u3061\u305F\u6240\u306E\u5468\u308A\u306B\u706B\u304C\u79FB\u308B" },
+    { id: "ice+wind", a: "ice", b: "wind", ja: "\u7815\u6C37", desc: "\u51CD\u3063\u305F\u6575\u3092\u67F1\u30FB\u58C1\u30FB\u68D8\u3078\u98DB\u3070\u3059\u3068\u7815\u3051\u308B\uFF08\u5927\u30C0\u30E1\u30FC\u30B8\uFF0B\u5468\u308A\uFF09" },
+    { id: "thunder+fire", a: "thunder", b: "fire", ja: "\u904E\u71B1", desc: "\u96F7\u304C\u706B\u3092\u3064\u3051\u3001\u71C3\u3048\u308B\u6575\u306B\u843D\u3061\u308B\u3068\u5C0F\u3055\u304F\u7206\u305C\u308B" },
+    { id: "thunder+wind", a: "thunder", b: "wind", ja: "\u5D50", desc: "\u98DB\u3070\u3057\u305F\u6575\u304C\u843D\u3061\u305F\u6240\u306B\u96F7" },
+    { id: "fire+ice", a: "fire", b: "ice", ja: "\u84B8\u6C17", desc: "\u71C3\u3048\u308B\u6575\u3092\u51CD\u3089\u305B\u308B\u3068\u84B8\u6C17\u3067\u7206\u305C\u308B" }
+  ];
+  function elemLevels(slots) {
+    const out = { thunder: 0, fire: 0, ice: 0, wind: 0 };
+    for (const k of SLOTS) {
+      const b = slots[k];
+      if (b) out[b.elem] += b.lv;
+    }
+    return out;
+  }
+  function activeDuos(slots, need) {
+    const lv = elemLevels(slots);
+    return DUOS.filter((d) => lv[d.a] >= need && lv[d.b] >= need).map((d) => d.id);
+  }
+
+  // src/core/game.ts
+  var TUNE = {
+    /** 1: 扉の報酬は見えた通り。0: 入った時に振り直す（扉を読む値打ちの対照＝0 になる形） */
+    doorReveal: 1,
+    /** 1: ダッシュあり。0: ダッシュ無し（避ける腕の対照） */
+    dashOn: 1,
+    /** 1: 組み合わせあり。0: 2属性がそろっても何も起きない（組み合わせの対照） */
+    duoOn: 1,
+    /** 組み合わせに要る段（両方の属性の段の合計がこれ以上） */
+    duoNeed: 2,
+    /** 予告の長さの倍率（0.5 で短く＝読みにくい） */
+    tellMul: 1,
+    /** 敵の HP・攻撃の倍率 */
+    hpMul: 0.9,
+    dmgMul: 1,
+    /** 自分の HP */
+    playerHp: 90,
+    /** 強い部屋の出やすさ（2部屋目から） */
+    eliteP: 0.3,
+    /** 扉が3つになる確率（それ以外は2つ） */
+    door3P: 0.35,
+    /** 門番の前の部屋の数 */
+    rooms: 9,
+    /** 門番の HP */
+    bossHp: 3200,
+    /** 氷の体で予告を延ばす強さ（v0.1.0 の初版は 1。一択になったので 0 にして、氷の体は「冷えた敵へ +25%」に替えた） */
+    iceBody: 0,
+    iceSlow: 0.7,
+    /** 泉の回復（最大 HP の割合） */
+    heal: 0.1,
+    /** 鍛錬の攻撃 + */
+    forge: 0.05,
+    // ── v0.2.0 で足したつまみ（既定は v0.2.0 の規則。`--preset v1` で v0.1.0 に戻る） ──
+    /** 泉: 減っている HP のこの割合も戻す（HP が少ない時だけ大きい） */
+    healMiss: 0.4,
+    /** 属性のダメージ（雷・炎・氷・風・組み合わせ）の倍率 */
+    boonK: 2.2,
+    /** 段ごとの効き目の伸び（効き目 ×(1＋lvStep×(Lv−1))） */
+    lvStep: 0.8,
+    /** 1: Lv3 で形が変わる（跳ぶ数・範囲・凍るまでの回数） */
+    lv3Form: 1,
+    /** 組み合わせのダメージの倍率 */
+    duoK: 2,
+    /** 敵の HP の深さの伸び（×(1＋hpGrow×(d−1))） */
+    hpGrow: 0.2,
+    /** 1・2部屋目の波の数と1波の最低の数 */
+    earlyWaves: 2,
+    earlyMin: 7,
+    /** 門番: 怒りの HP の割合・怒りで呪い師を呼ぶ */
+    bossRage: 0.6,
+    bossCasters: 2,
+    /** 持ち越し: 体力 1段の HP、値段の倍率 */
+    metaVigor: 4,
+    metaCost: 1.5,
+    /** 氷: 凍った敵への斬りの倍率・氷の体の + */
+    frozenMul: 1.6,
+    iceBodyK: 0.25,
+    /** 門番の攻撃の倍率・輪の追加の数 */
+    bossDmg: 3,
+    bossRings: 3,
+    /** 氷の冷気そのもののダメージ（斬る 5・ダッシュ 6・投げ 10、×段） */
+    iceDmg: 0,
+    /** 属性ごとのダメージの倍率（雷は跳ぶので素で強い） */
+    fireK: 2,
+    windK: 2.4,
+    thunderK: 2,
+    /** 門番: 行動の間の倍率（小さいほど速い）・怒りの予告の倍率 */
+    bossCd: 0.5,
+    bossRageTell: 0.65,
+    /** 1: 次の部屋の扉（報酬）を入った時に決めて、戦っている間も薄く見せる */
+    doorsEarly: 1,
+    // ── v0.3.0 で足したつまみ（`--preset v2` で v0.2.0 に戻る） ──
+    /** 共鳴: そろった組み合わせの2属性のダメージ +（組み合わせが働く機会に頼らない値打ち） */
+    duoRes: 0.35,
+    /** 門番の慣れ: 一番多く受けた属性（素の斬りを含む）を ×(1−bossAdapt) で受ける。0 で無し */
+    bossAdapt: 0.7,
+    /** 門番が慣れる属性を選び直す間（tick） */
+    bossAdaptT: 20,
+    /** 門番の慣れで、冷え 1 を何ダメージ分と数えるか */
+    iceAdapt: 40,
+    /** 持ち越しの体力・鋭さの上限（段） */
+    metaCap: 99,
+    /** 凍る時間の倍率 */
+    frozenT: 1
+  };
+  var TUNE_DEFAULT = { ...TUNE };
+  function resetTune() {
+    Object.assign(TUNE, TUNE_DEFAULT);
+  }
+  function applyPreset(name) {
+    resetTune();
+    if (!name) return;
+    if (name === "v1") Object.assign(TUNE, V2, V1);
+    if (name === "v2") Object.assign(TUNE, V2);
+  }
+  var V2 = { bossHp: 2200, duoRes: 0, bossAdapt: 0, metaCap: 99, frozenT: 1 };
+  var V1 = {
+    hpMul: 1,
+    iceSlow: 0.7,
+    healMiss: 0,
+    heal: 0.25,
+    forge: 0.1,
+    boonK: 1,
+    lvStep: 0.6,
+    lv3Form: 0,
+    duoK: 1,
+    hpGrow: 0.09,
+    earlyWaves: 1,
+    earlyMin: 0,
+    bossHp: 900,
+    bossRage: 0.5,
+    bossCasters: 0,
+    metaVigor: 6,
+    metaCost: 1,
+    doorsEarly: 0,
+    frozenMul: 1.6,
+    iceBodyK: 0.25,
+    fireK: 1,
+    windK: 1,
+    thunderK: 1,
+    bossCd: 1,
+    bossRageTell: 0.8,
+    iceDmg: 0,
+    bossDmg: 1,
+    bossRings: 0
+  };
+  var lvK = (lv) => 1 + TUNE.lvStep * (lv - 1);
+  var l3 = (b) => !!b && TUNE.lv3Form > 0 && b.lv >= 3;
+  function metaCosts(meta) {
+    const k = TUNE.metaCost;
+    return { vigor: Math.round((6 + meta.vigor * 4) * k), edge: Math.round((8 + meta.edge * 5) * k), revive: meta.revive ? 1e9 : Math.round(20 * k) };
+  }
+  function buyMeta(meta, bank) {
+    for (; ; ) {
+      const c = metaCosts(meta);
+      if (meta.vigor >= TUNE.metaCap) c.vigor = 1e9;
+      if (meta.edge >= TUNE.metaCap) c.edge = 1e9;
+      const m = Math.min(c.vigor, c.edge, c.revive);
+      if (m >= 1e9 || bank < m) return bank;
+      bank -= m;
+      if (m === c.revive) meta.revive = 1;
+      else if (m === c.vigor) meta.vigor++;
+      else meta.edge++;
+    }
+  }
+  var hyp = Math.hypot;
+  var SPIKE_PERIOD = 46;
+  var SPIKE_WARN = 10;
+  var SPIKE_UP = 8;
+  var EN = {
+    grunt: { hp: 44, speed: 0.2, reach: 1.15, wind: 7, rec: 8, dmg: 8, cd: 6 },
+    archer: { hp: 32, speed: 0.17, reach: 0, wind: 9, rec: 6, dmg: 7, cd: 22 },
+    brute: { hp: 120, speed: 0.12, reach: 1.7, wind: 12, rec: 14, dmg: 15, cd: 10 },
+    caster: { hp: 36, speed: 0.15, reach: 0, wind: 13, rec: 4, dmg: 11, cd: 34 },
+    boss: { hp: 900, speed: 0.19, reach: 0, wind: 10, rec: 10, dmg: 16, cd: 8 }
+  };
+  var PLAYER = {
+    speed: 0.45,
+    reach: 1.55,
+    arc: Math.PI / 3,
+    // 半角 60°
+    atk: 12,
+    atkCd: 4,
+    dashDist: 3,
+    dashTicks: 2,
+    dashCd: 12,
+    castDmg: 16,
+    castCd: 30,
+    castSpeed: 0.9,
+    r: 0.32
+  };
+  var Game = class {
+    constructor(seed, meta = { vigor: 0, edge: 0, revive: 0 }) {
+      this.nextId = 1;
+      this.killTimes = [];
+      /** 自分のマスからの距離（BFS、8方向・角は抜けない）。敵の道案内に使う */
+      this.dist = [];
+      this.seed = seed;
+      this.rng = mulberry32(seed * 7919 + 13);
+      const maxHp = TUNE.playerHp + meta.vigor * TUNE.metaVigor;
+      this.s = {
+        seed,
+        tick: 0,
+        phase: "fight",
+        room: 0,
+        elite: false,
+        boss: false,
+        reward: null,
+        wave: 0,
+        waves: 0,
+        roomT: 0,
+        tiles: [],
+        spike: { phase: 0, period: SPIKE_PERIOD, warn: SPIKE_WARN, up: SPIKE_UP, cycle: 0 },
+        player: {
+          x: 8,
+          y: 10,
+          fx: 0,
+          fy: -1,
+          hp: maxHp,
+          maxHp,
+          atkCd: 0,
+          swingT: 0,
+          combo: 0,
+          comboT: 0,
+          atkBuf: 0,
+          bufX: 0,
+          bufY: -1,
+          dashCd: 0,
+          charges: 1,
+          maxCharges: 1,
+          dashT: 0,
+          dvx: 0,
+          dvy: 0,
+          iframes: 0,
+          castCd: 0,
+          hurtT: 0,
+          hitCount: 0,
+          revives: meta.revive > 0 ? 1 : 0,
+          power: 1 + meta.edge * 0.08
+        },
+        slots: { attack: null, dash: null, cast: null, body: null },
+        duos: [],
+        enemies: [],
+        hazards: [],
+        shots: [],
+        fires: [],
+        doors: [],
+        nextDoors: [],
+        offers: [],
+        spawnMarks: [],
+        meta: { ...meta },
+        shardsRun: 0,
+        events: [],
+        over: false,
+        metrics: {
+          cleared: 0,
+          win: false,
+          room: 1,
+          ticks: 0,
+          roomTicks: [],
+          roomDmg: [],
+          kills: 0,
+          dmgTaken: 0,
+          dmgDealt: 0,
+          elemDmg: 0,
+          dmgBy: {},
+          hitsTaken: 0,
+          dodges: 0,
+          dashes: 0,
+          casts: 0,
+          boons: 0,
+          overwrites: 0,
+          duos: [],
+          firstDuo: -1,
+          duoProcs: 0,
+          multiKills: 0,
+          firstMulti: -1,
+          elites: 0,
+          heals: 0,
+          forges: 0,
+          shards: 0,
+          build: "",
+          diedRoom: 0,
+          hurtBy: {},
+          interrupts: 0,
+          bossHpLeft: 0,
+          revived: false,
+          doorLog: []
+        }
+      };
+      this.enterRoom({ x: 8, reward: "boon", elem: ELEMS[randInt(this.rng, 4)], elite: false, boss: false });
+    }
+    getState() {
+      return JSON.parse(JSON.stringify(this.s));
+    }
+    /** 描画用（コピーしない。書き換えないこと） */
+    peek() {
+      return this.s;
+    }
+    get over() {
+      return this.s.over;
+    }
+    // ───────────── 地形 ─────────────
+    solid(tx, ty) {
+      if (tx < 1 || ty < 1 || tx > W - 2 || ty > H - 2) return true;
+      return this.s.tiles[ty][tx] === 1;
+    }
+    solidAt(x, y) {
+      return this.solid(Math.floor(x), Math.floor(y));
+    }
+    free(x, y, r) {
+      return !this.solidAt(x - r, y - r) && !this.solidAt(x + r, y - r) && !this.solidAt(x - r, y + r) && !this.solidAt(x + r, y + r);
+    }
+    /** 軸ごとに動かす。ぶつかったら true */
+    moveBody(o, dx, dy, r) {
+      let hit = false;
+      const n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 0.2));
+      for (let i = 0; i < n; i++) {
+        const nx = o.x + dx / n;
+        if (this.free(nx, o.y, r)) o.x = nx;
+        else hit = true;
+        const ny = o.y + dy / n;
+        if (this.free(o.x, ny, r)) o.y = ny;
+        else hit = true;
+      }
+      return hit;
+    }
+    los(x0, y0, x1, y1) {
+      const d = hyp(x1 - x0, y1 - y0);
+      const n = Math.ceil(d / 0.25);
+      for (let i = 1; i < n; i++) {
+        const t = i / n;
+        if (this.solidAt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)) return false;
+      }
+      return true;
+    }
+    spikeUp() {
+      const sp = this.s.spike;
+      return sp.phase >= sp.period - sp.up;
+    }
+    onSpike(x, y) {
+      const tx = Math.floor(x);
+      const ty = Math.floor(y);
+      return tx >= 0 && ty >= 0 && tx < W && ty < H && this.s.tiles[ty][tx] === 2;
+    }
+    buildDist() {
+      const p = this.s.player;
+      const d = new Array(W * H).fill(1e9);
+      const sx = Math.floor(p.x);
+      const sy = Math.floor(p.y);
+      const q = [sy * W + sx];
+      d[sy * W + sx] = 0;
+      for (let qi = 0; qi < q.length; qi++) {
+        const c = q[qi];
+        const cx = c % W;
+        const cy = (c - cx) / W;
+        for (let oy = -1; oy <= 1; oy++)
+          for (let ox = -1; ox <= 1; ox++) {
+            if (!ox && !oy) continue;
+            const nx = cx + ox;
+            const ny = cy + oy;
+            if (this.solid(nx, ny)) continue;
+            if (ox && oy && (this.solid(cx + ox, cy) || this.solid(cx, cy + oy))) continue;
+            const v = d[c] + (ox && oy ? 1.41 : 1);
+            if (v < d[ny * W + nx] - 1e-6) {
+              d[ny * W + nx] = v;
+              q.push(ny * W + nx);
+            }
+          }
+      }
+      this.dist = d;
+    }
+    /** 自分へ近づく（away で離れる）次の向き */
+    pathDir(e, away = false) {
+      const p = this.s.player;
+      const tx = Math.floor(e.x);
+      const ty = Math.floor(e.y);
+      if (!away && this.los(e.x, e.y, p.x, p.y)) {
+        const d2 = hyp(p.x - e.x, p.y - e.y) || 1;
+        return { x: (p.x - e.x) / d2, y: (p.y - e.y) / d2 };
+      }
+      let best = this.dist[ty * W + tx] ?? 1e9;
+      let bx = 0;
+      let by = 0;
+      for (let oy = -1; oy <= 1; oy++)
+        for (let ox = -1; ox <= 1; ox++) {
+          if (!ox && !oy) continue;
+          const nx = tx + ox;
+          const ny = ty + oy;
+          if (this.solid(nx, ny)) continue;
+          if (ox && oy && (this.solid(tx + ox, ty) || this.solid(tx, ty + oy))) continue;
+          const v = this.dist[ny * W + nx];
+          if (away ? v > best && v < 1e8 : v < best) {
+            best = v;
+            bx = nx + 0.5 - e.x;
+            by = ny + 0.5 - e.y;
+          }
+        }
+      const d = hyp(bx, by);
+      return d > 0 ? { x: bx / d, y: by / d } : { x: 0, y: 0 };
+    }
+    // ───────────── 部屋 ─────────────
+    genRoom(boss) {
+      const s = this.s;
+      for (let tries = 0; tries < 50; tries++) {
+        const t = [];
+        for (let y = 0; y < H; y++) t.push(new Array(W).fill(0));
+        const npil = boss ? 2 : 2 + randInt(this.rng, 3);
+        for (let i = 0; i < npil; i++) {
+          const horiz = this.rng() < 0.5;
+          const len = 1 + randInt(this.rng, 2);
+          const x = 2 + randInt(this.rng, W - 5);
+          const y = 3 + randInt(this.rng, H - 6);
+          for (let k = 0; k < len; k++) {
+            const px = horiz ? x + k : x;
+            const py = horiz ? y : y + k;
+            if (px > 0 && px < W - 1 && py > 2 && py < H - 2) t[py][px] = 1;
+          }
+        }
+        const nsp = boss ? 4 : Math.min(7, 2 + Math.floor(s.room / 2));
+        for (let i = 0; i < nsp; i++) {
+          const x = 1 + randInt(this.rng, W - 2);
+          const y = 2 + randInt(this.rng, H - 4);
+          if (t[y][x] === 0) t[y][x] = 2;
+          if (this.rng() < 0.5 && x + 1 < W - 1 && t[y][x + 1] === 0) t[y][x + 1] = 2;
+        }
+        for (let y = 9; y <= 10; y++) for (let x = 7; x <= 8; x++) t[y][x] = 0;
+        for (let x = 1; x < W - 1; x++) if (t[1][x] === 2) t[1][x] = 0;
+        s.tiles = t;
+        const seen = /* @__PURE__ */ new Set([10 * W + 8]);
+        const q = [10 * W + 8];
+        for (let qi = 0; qi < q.length; qi++) {
+          const c = q[qi];
+          const cx = c % W;
+          const cy = (c - cx) / W;
+          for (const [ox, oy] of [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1]
+          ]) {
+            const n = (cy + oy) * W + cx + ox;
+            if (!this.solid(cx + ox, cy + oy) && !seen.has(n)) {
+              seen.add(n);
+              q.push(n);
+            }
+          }
+        }
+        let floor = 0;
+        for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) if (t[y][x] !== 1) floor++;
+        if (seen.size === floor) return;
+      }
+    }
+    enterRoom(door) {
+      const s = this.s;
+      const m = s.metrics;
+      s.room++;
+      m.room = s.room;
+      s.boss = door.boss;
+      s.elite = door.elite;
+      let reward = door.boss ? null : { kind: door.reward, elem: door.elem };
+      if (reward && !TUNE.doorReveal && s.room > 1) reward = this.rollReward();
+      s.reward = reward;
+      if (s.room > 1) m.doorLog.push(door.boss ? "boss" : `${door.reward}${door.elem ? ":" + door.elem : ""}${door.elite ? "!" : ""}`);
+      if (door.elite) m.elites++;
+      this.genRoom(door.boss);
+      s.enemies = [];
+      s.hazards = [];
+      s.shots = [];
+      s.fires = [];
+      s.doors = [];
+      s.nextDoors = [];
+      s.offers = [];
+      s.spawnMarks = [];
+      s.phase = "fight";
+      s.roomT = 0;
+      s.spike.phase = randInt(this.rng, SPIKE_PERIOD - SPIKE_WARN - SPIKE_UP);
+      const p = s.player;
+      p.x = 8;
+      p.y = 10;
+      p.fx = 0;
+      p.fy = -1;
+      p.dashT = 0;
+      p.iframes = 6;
+      s.wave = 0;
+      s.waves = door.boss ? 1 : s.room <= 2 ? TUNE.earlyWaves : 2;
+      m.roomDmg.push(0);
+      this.ev({ k: "enter", x: p.x, y: p.y, v: s.room, text: door.boss ? "\u9580\u756A" : door.elite ? "\u5F37\u3044\u90E8\u5C4B" : "" });
+      this.planWave();
+      if (TUNE.doorsEarly && !door.boss) s.nextDoors = this.rollDoors();
+    }
+    rollReward() {
+      const r = this.rng();
+      if (r < 0.55) return { kind: "boon", elem: ELEMS[randInt(this.rng, 4)] };
+      if (r < 0.72) return { kind: "heal", elem: null };
+      if (r < 0.88) return { kind: "forge", elem: null };
+      return { kind: "shards", elem: null };
+    }
+    /** 次の波の顔ぶれを決めて、出る所に予告を置く（0.9秒後に出る） */
+    planWave() {
+      const s = this.s;
+      const d = s.room;
+      const kinds = [];
+      if (s.boss) {
+        kinds.push("boss");
+      } else {
+        const n = Math.max(d <= 2 ? TUNE.earlyMin : 0, 4 + Math.floor(d / 2)) + (s.wave === 1 ? 1 : 0);
+        for (let i = 0; i < n; i++) {
+          const r = this.rng();
+          if (d >= 2 && r < 0.22) kinds.push("archer");
+          else if (d >= 3 && r < 0.36) kinds.push("caster");
+          else if (d >= 4 && r < 0.5) kinds.push("brute");
+          else kinds.push("grunt");
+        }
+        if (d === 1 && s.wave === 0) kinds[0] = "grunt";
+        if (s.elite) kinds.push("brute");
+      }
+      const p = s.player;
+      for (const k of kinds) {
+        let x = 8;
+        let y = 4;
+        for (let t = 0; t < 40; t++) {
+          x = 1.5 + randInt(this.rng, W - 2);
+          y = 1.5 + randInt(this.rng, H - 3);
+          if (k === "boss") {
+            x = 8;
+            y = 4;
+          }
+          if (this.solidAt(x, y) || this.onSpike(x, y)) continue;
+          if (hyp(x - p.x, y - p.y) < 4.5) continue;
+          break;
+        }
+        s.spawnMarks.push({ x, y, kind: k, t: 9 });
+      }
+      s.wave++;
+      if (s.wave > 1) this.ev({ k: "wave", x: 8, y: 6, v: s.wave });
+    }
+    spawn(kind, x, y) {
+      const s = this.s;
+      const d = s.room;
+      const base = EN[kind].hp * (kind === "boss" ? TUNE.bossHp / 900 : 1 + TUNE.hpGrow * (d - 1));
+      const hp = Math.round(base * TUNE.hpMul * (s.elite ? 1.25 : 1));
+      const e = {
+        id: this.nextId++,
+        kind,
+        x,
+        y,
+        hp,
+        maxHp: hp,
+        state: "move",
+        t: 0,
+        ax: 0,
+        ay: 1,
+        cd: 6 + randInt(this.rng, 10),
+        burn: 0,
+        burnDps: 0,
+        chill: 0,
+        chillT: 0,
+        frozen: 0,
+        pvx: 0,
+        pvy: 0,
+        pt: 0,
+        pburn: false,
+        elite: s.elite,
+        seq: 0,
+        spikeHit: -1,
+        hz: 0,
+        resist: null,
+        adapt: {}
+      };
+      s.enemies.push(e);
+      this.ev({ k: "spawn", x, y, id: e.id, text: kind });
+      return e;
+    }
+    // ───────────── 出来事 ─────────────
+    ev(e) {
+      this.s.events.push(e);
+    }
+    // ───────────── 1tick ─────────────
+    step(a = { type: "wait" }) {
+      const s = this.s;
+      if (s.over) return;
+      s.events = [];
+      s.tick++;
+      s.metrics.ticks = s.tick;
+      if (s.phase === "pick") {
+        if (a.type === "pick" && s.offers[a.i]) this.takeOffer(s.offers[a.i]);
+        return;
+      }
+      s.roomT++;
+      this.buildDist();
+      this.playerAct(a);
+      this.playerUpdate();
+      if (s.phase === "doors") {
+        this.checkDoors();
+        this.updateFires();
+        return;
+      }
+      this.updateSpawns();
+      this.updateSpikes();
+      this.updateEnemies();
+      this.updateHazards();
+      this.updateShots();
+      this.updateFires();
+      this.reap();
+      this.checkWave();
+      if (s.player.hp <= 0) this.playerDown();
+    }
+    playerAct(a) {
+      const s = this.s;
+      const p = s.player;
+      if (p.dashT > 0) return;
+      const norm = (dx, dy) => {
+        const d = hyp(dx, dy);
+        return d > 1e-6 ? { x: dx / d, y: dy / d } : null;
+      };
+      if (a.type === "move") {
+        const d = norm(a.dx, a.dy);
+        if (d) {
+          p.fx = d.x;
+          p.fy = d.y;
+          if (p.swingT <= 0 || s.phase !== "fight") this.moveBody(p, d.x * PLAYER.speed, d.y * PLAYER.speed, PLAYER.r);
+        }
+      } else if (a.type === "attack") {
+        const d = norm(a.dx ?? p.fx, a.dy ?? p.fy) ?? { x: p.fx, y: p.fy };
+        p.atkBuf = 3;
+        p.bufX = d.x;
+        p.bufY = d.y;
+      } else if (a.type === "dash") {
+        const d = norm(a.dx, a.dy) ?? { x: p.fx, y: p.fy };
+        if (TUNE.dashOn && p.charges > 0 && s.phase === "fight") this.startDash(d.x, d.y);
+        else if (s.phase === "doors") this.moveBody(p, d.x * PLAYER.speed, d.y * PLAYER.speed, PLAYER.r);
+      } else if (a.type === "cast") {
+        const d = norm(a.dx, a.dy) ?? { x: p.fx, y: p.fy };
+        if (p.castCd <= 0 && s.phase === "fight") this.cast(d.x, d.y);
+      }
+      if (p.atkBuf > 0 && p.atkCd <= 0 && s.phase === "fight") {
+        p.fx = p.bufX;
+        p.fy = p.bufY;
+        p.atkBuf = 0;
+        this.swing();
+      }
+    }
+    playerUpdate() {
+      const s = this.s;
+      const p = s.player;
+      if (p.atkCd > 0) p.atkCd--;
+      if (p.atkBuf > 0) p.atkBuf--;
+      if (p.swingT > 0) p.swingT--;
+      if (p.comboT > 0) p.comboT--;
+      else p.combo = 0;
+      if (p.castCd > 0) p.castCd--;
+      if (p.iframes > 0) p.iframes--;
+      if (p.hurtT > 0) p.hurtT--;
+      const windBody = s.slots.body?.elem === "wind" ? s.slots.body.lv : 0;
+      p.maxCharges = windBody ? TUNE.lv3Form && windBody >= 3 ? 3 : 2 : 1;
+      if (p.charges < p.maxCharges) {
+        p.dashCd--;
+        if (p.dashCd <= 0) {
+          p.charges++;
+          p.dashCd = this.dashCdLen();
+        }
+      }
+      if (p.dashT > 0) {
+        this.moveBody(p, p.dvx, p.dvy, PLAYER.r);
+        p.dashT--;
+        if (p.dashT === 0) this.dashEnd();
+      }
+    }
+    dashCdLen() {
+      const wb = this.s.slots.body?.elem === "wind" ? this.s.slots.body.lv : 0;
+      return Math.round(PLAYER.dashCd * (wb ? 0.75 - 0.1 * (wb - 1) : 1));
+    }
+    startDash(dx, dy) {
+      const s = this.s;
+      const p = s.player;
+      p.charges--;
+      if (p.dashCd <= 0) p.dashCd = this.dashCdLen();
+      const wb = s.slots.body?.elem === "wind" ? 1 : 0;
+      const dist = PLAYER.dashDist + wb;
+      p.dashT = PLAYER.dashTicks;
+      p.dvx = dx * dist / PLAYER.dashTicks;
+      p.dvy = dy * dist / PLAYER.dashTicks;
+      p.fx = dx;
+      p.fy = dy;
+      p.iframes = Math.max(p.iframes, PLAYER.dashTicks + 1);
+      s.metrics.dashes++;
+      this.ev({ k: "dash", x: p.x, y: p.y, x2: p.x + dx * dist, y2: p.y + dy * dist });
+      const b = s.slots.dash;
+      if (b?.elem === "ice") {
+        const nr = l3(b) ? 2.8 : 2.2;
+        for (const e of this.near(p.x, p.y, nr)) {
+          if (TUNE.iceDmg) this.damage(e, 6 * TUNE.iceDmg * lvK(b.lv), "ice", true);
+          this.chill(e, l3(b) ? 4 : 2, b.lv);
+        }
+        this.ev({ k: "nova", x: p.x, y: p.y, v: nr });
+      }
+      if (b?.elem === "fire") {
+        const nf = l3(b) ? 4 : 2;
+        for (let i = 0; i <= nf; i++) s.fires.push({ x: p.x + dx * dist * i / nf, y: p.y + dy * dist * i / nf, t: l3(b) ? 35 : 25, lv: b.lv });
+      }
+    }
+    dashEnd() {
+      const s = this.s;
+      const p = s.player;
+      const b = s.slots.dash;
+      if (!b) return;
+      if (b.elem === "thunder") {
+        const ts = this.near(p.x, p.y, l3(b) ? 3.4 : 2.6).slice(0, l3(b) ? 5 : 3);
+        for (const e of ts) this.bolt(e, 12 * lvK(b.lv), p.x, p.y);
+      } else if (b.elem === "wind") {
+        const gr = l3(b) ? 3.2 : 2.2;
+        this.ev({ k: "gust", x: p.x, y: p.y, v: gr });
+        for (const e of this.near(p.x, p.y, gr)) {
+          const d = hyp(e.x - p.x, e.y - p.y) || 1;
+          this.push(e, (e.x - p.x) / d, (e.y - p.y) / d, 1.8 + 0.4 * (b.lv - 1), b.lv);
+          this.damage(e, 4 * lvK(b.lv), "wind", true);
+        }
+      }
+    }
+    swing() {
+      const s = this.s;
+      const p = s.player;
+      p.atkCd = PLAYER.atkCd;
+      p.swingT = 3;
+      p.combo = p.comboT > 0 ? p.combo + 1 : 1;
+      p.comboT = 9;
+      const third = p.combo % 3 === 0;
+      const b = s.slots.attack;
+      let any = false;
+      this.ev({ k: "swing", x: p.x, y: p.y, x2: p.fx, y2: p.fy, v: third ? 1 : 0 });
+      for (const e of [...s.enemies]) {
+        if (e.hp <= 0) continue;
+        const dx = e.x - p.x;
+        const dy = e.y - p.y;
+        const d = hyp(dx, dy);
+        const er = e.kind === "boss" ? 0.9 : e.kind === "brute" ? 0.5 : 0.35;
+        if (d > PLAYER.reach + er) continue;
+        if (d > 0.4) {
+          const cos = (dx * p.fx + dy * p.fy) / d;
+          if (cos < Math.cos(PLAYER.arc)) continue;
+        }
+        any = true;
+        let dmg = PLAYER.atk * (third ? 1.5 : 1);
+        if (e.frozen > 0 && b?.elem === "ice") dmg *= TUNE.frozenMul + 0.2 * (b.lv - 1);
+        this.damage(e, dmg, null, false);
+        if (b) {
+          if (b.elem === "thunder") {
+            const others = this.near(e.x, e.y, 3.5).filter((o) => o !== e).slice(0, l3(b) ? 4 : 2);
+            for (const o of others) this.bolt(o, 10 * lvK(b.lv), e.x, e.y);
+          } else if (b.elem === "fire") this.ignite(e, b.lv);
+          else if (b.elem === "ice") {
+            if (TUNE.iceDmg) this.damage(e, 5 * TUNE.iceDmg * lvK(b.lv), "ice", true);
+            this.chill(e, 1, b.lv);
+          } else if (b.elem === "wind") this.push(e, p.fx, p.fy, 1.3 + 0.3 * (b.lv - 1) + (third ? 0.6 : 0), b.lv);
+        } else if (third) {
+          this.push(e, p.fx, p.fy, 0.5, 0);
+        }
+        const body = s.slots.body;
+        if (body?.elem === "thunder") {
+          p.hitCount++;
+          if (p.hitCount % (l3(body) ? 2 : 4) === 0) this.bolt(e, 16 * lvK(body.lv), e.x, e.y - 3);
+        }
+      }
+      if (!any) p.combo = Math.max(0, p.combo - 1);
+    }
+    cast(dx, dy) {
+      const s = this.s;
+      const p = s.player;
+      p.castCd = PLAYER.castCd;
+      const b = s.slots.cast;
+      s.metrics.casts++;
+      if (b?.elem === "wind") {
+        this.ev({ k: "gust", x: p.x + dx * 2, y: p.y + dy * 2, v: 3, x2: dx, y2: dy });
+        for (const e of s.enemies) {
+          const rx = e.x - p.x;
+          const ry = e.y - p.y;
+          const along = rx * dx + ry * dy;
+          const side = Math.abs(rx * dy - ry * dx);
+          if (along > 0 && along < 5 && side < (l3(b) ? 2 : 1.2)) {
+            this.damage(e, 8 * lvK(b.lv), "wind", true);
+            this.push(e, dx, dy, 2.6 + 0.5 * (b.lv - 1), b.lv);
+          }
+        }
+        return;
+      }
+      s.shots.push({
+        id: this.nextId++,
+        x: p.x + dx * 0.5,
+        y: p.y + dy * 0.5,
+        vx: dx * PLAYER.castSpeed,
+        vy: dy * PLAYER.castSpeed,
+        dmg: PLAYER.castDmg,
+        owner: "player",
+        life: 12,
+        elem: b?.elem ?? null,
+        lv: b?.lv ?? 0
+      });
+      this.ev({ k: "cast", x: p.x, y: p.y, x2: dx, y2: dy });
+    }
+    // ───────────── ダメージと属性 ─────────────
+    near(x, y, r) {
+      return this.s.enemies.filter((e) => e.hp > 0 && hyp(e.x - x, e.y - y) <= r).sort((a, b) => hyp(a.x - x, a.y - y) - hyp(b.x - x, b.y - y));
+    }
+    hasDuo(d) {
+      return TUNE.duoOn > 0 && this.s.duos.includes(d);
+    }
+    duoProc(d, x, y) {
+      this.s.metrics.duoProcs++;
+      this.ev({ k: "duo", x, y, text: DUOS.find((q) => q.id === d).ja });
+    }
+    /** elem が null なら素の斬り。elemSrc は属性のダメージとして数える */
+    damage(e, amount, elem, elemSrc, duo = false) {
+      if (e.hp <= 0) return;
+      const s = this.s;
+      let dmg = amount * s.player.power * (elemSrc ? TUNE.boonK * (elem === "fire" ? TUNE.fireK : elem === "wind" ? TUNE.windK : elem === "thunder" ? TUNE.thunderK : 1) : 1);
+      const body = s.slots.body;
+      if (body?.elem === "fire" && e.burn > 0) dmg *= 1 + 0.4 * lvK(body.lv);
+      if (body?.elem === "ice" && (e.chill > 0 || e.frozen > 0)) dmg *= 1 + TUNE.iceBodyK * lvK(body.lv);
+      if (elemSrc && elem && TUNE.duoOn > 0 && TUNE.duoRes > 0 && s.duos.some((d) => d.includes(elem))) dmg *= 1 + TUNE.duoRes;
+      const key = elemSrc && elem ? elem : "plain";
+      if (e.kind === "boss" && TUNE.bossAdapt > 0) {
+        if (e.resist === key) dmg *= 1 - TUNE.bossAdapt;
+        e.adapt[key] = (e.adapt[key] ?? 0) + dmg;
+      }
+      dmg = Math.round(dmg);
+      e.hp -= dmg;
+      s.metrics.dmgDealt += dmg;
+      if (elemSrc) s.metrics.elemDmg += dmg;
+      const by = duo ? "duo" : key;
+      s.metrics.dmgBy[by] = (s.metrics.dmgBy[by] ?? 0) + dmg;
+      this.ev({ k: "hit", x: e.x, y: e.y, v: dmg, id: e.id, text: elem ?? "" });
+    }
+    bolt(e, amount, fx, fy) {
+      let dmg = amount;
+      if (this.hasDuo("thunder+ice") && (e.chill > 0 || e.frozen > 0)) {
+        dmg *= 1 + TUNE.duoK;
+        this.duoProc("thunder+ice", e.x, e.y);
+      }
+      this.ev({ k: "bolt", x: e.x, y: e.y, x2: fx, y2: fy });
+      if (this.hasDuo("thunder+fire")) {
+        if (e.burn > 0) {
+          this.duoProc("thunder+fire", e.x, e.y);
+          this.ev({ k: "blast", x: e.x, y: e.y, v: 1.3 });
+          for (const o of this.near(e.x, e.y, 1.3 + 0.3 * (TUNE.duoK - 1))) if (o !== e) this.damage(o, 8 * TUNE.duoK, "fire", true, true);
+        }
+        this.ignite(e, 1);
+      }
+      this.damage(e, dmg, "thunder", true);
+    }
+    ignite(e, lv) {
+      if (e.hp <= 0) return;
+      const fresh = e.burn <= 0;
+      e.burn = 30;
+      e.burnDps = Math.max(e.burnDps, 13 * lvK(lv));
+      if (fresh) this.ev({ k: "ignite", x: e.x, y: e.y, id: e.id });
+    }
+    chill(e, n, lv) {
+      if (e.hp <= 0) return;
+      if (e.frozen > 0) {
+        e.frozen = Math.max(e.frozen, 6);
+        return;
+      }
+      if (e.kind === "boss" && TUNE.bossAdapt > 0) {
+        e.adapt.ice = (e.adapt.ice ?? 0) + TUNE.iceAdapt * n;
+        if (e.resist === "ice") n *= 1 - TUNE.bossAdapt;
+      }
+      e.chill += n;
+      e.chillT = 20;
+      const need = (e.kind === "boss" ? 7 : 4) - (TUNE.lv3Form && lv >= 3 ? 2 : 0);
+      if (e.chill >= need) {
+        e.chill = 0;
+        e.frozen = Math.round((e.kind === "boss" ? 8 : 12 + 4 * (lv - 1)) * TUNE.frozenT);
+        this.ev({ k: "freeze", x: e.x, y: e.y, id: e.id });
+        if (this.hasDuo("fire+ice") && e.burn > 0) {
+          e.burn = 0;
+          this.duoProc("fire+ice", e.x, e.y);
+          this.ev({ k: "steam", x: e.x, y: e.y, v: 1.6 });
+          for (const o of this.near(e.x, e.y, 1.6)) this.damage(o, (o === e ? 26 : 12) * TUNE.duoK, "fire", true, true);
+        }
+      }
+    }
+    /** 振りかぶりを止める（凍る・飛ばされる） */
+    interrupt(e) {
+      if (e.state === "windup" || e.state === "charge") {
+        if (e.hz) this.s.hazards = this.s.hazards.filter((h) => h.id !== e.hz);
+        e.hz = 0;
+        e.state = "recover";
+        e.t = 6;
+        this.s.metrics.interrupts++;
+        this.ev({ k: "interrupt", x: e.x, y: e.y, id: e.id });
+      }
+    }
+    push(e, dx, dy, dist, lv) {
+      if (e.hp <= 0) return;
+      const k = e.kind === "boss" ? 0.15 : e.kind === "brute" ? 0.35 : 1;
+      const dd = dist * k;
+      if (dd < 0.2) return;
+      e.pt = 3;
+      e.pvx = dx * dd / 3;
+      e.pvy = dy * dd / 3;
+      e.pburn = e.burn > 0;
+      e.plv = lv;
+      if (e.kind !== "brute" && e.kind !== "boss") this.interrupt(e);
+    }
+    // ───────────── 敵 ─────────────
+    updateSpawns() {
+      const s = this.s;
+      for (const m of s.spawnMarks) m.t--;
+      for (const m of s.spawnMarks.filter((q) => q.t <= 0)) this.spawn(m.kind, m.x, m.y);
+      s.spawnMarks = s.spawnMarks.filter((q) => q.t > 0);
+    }
+    updateSpikes() {
+      const s = this.s;
+      const sp = s.spike;
+      sp.phase = (sp.phase + 1) % sp.period;
+      if (sp.phase === 0) sp.cycle++;
+      if (!this.spikeUp()) return;
+      const p = s.player;
+      if (this.onSpike(p.x, p.y)) this.hurt(8, "spike");
+      for (const e of s.enemies) {
+        if (e.hp > 0 && e.kind !== "boss" && this.onSpike(e.x, e.y) && e.spikeHit !== sp.cycle) {
+          e.spikeHit = sp.cycle;
+          this.ev({ k: "spike", x: e.x, y: e.y });
+          this.damage(e, 18, null, false);
+          if (this.hasDuo("ice+wind") && e.frozen > 0) this.shatter(e);
+        }
+      }
+    }
+    shatter(e) {
+      this.duoProc("ice+wind", e.x, e.y);
+      e.frozen = 0;
+      this.ev({ k: "shatter", x: e.x, y: e.y, v: 1.5 });
+      for (const o of this.near(e.x, e.y, 1.5)) this.damage(o, (o === e ? 40 : 15) * TUNE.duoK, "ice", true, true);
+    }
+    updateEnemies() {
+      const s = this.s;
+      const p = s.player;
+      const frostBody = s.slots.body?.elem === "ice" ? s.slots.body.lv : 0;
+      const tellK = TUNE.tellMul * (frostBody ? 1 + TUNE.iceBody * (0.15 + 0.1 * (frostBody - 1)) : 1);
+      for (const e of s.enemies) {
+        if (e.hp <= 0) continue;
+        if (e.kind === "boss") this.bossAdaptTick(e);
+        if (e.burn > 0) {
+          e.burn--;
+          if (e.burn % 5 === 0) this.damage(e, e.burnDps / 2, "fire", true);
+          if (e.burn <= 0) e.burnDps = 0;
+        }
+        if (e.chillT > 0 && --e.chillT === 0) e.chill = 0;
+        if (e.pt > 0) {
+          const hit = this.moveBody(e, e.pvx, e.pvy, 0.33);
+          e.pt--;
+          const lv = e.plv ?? 1;
+          if (hit && lv > 0) {
+            e.pt = 0;
+            this.ev({ k: "slam", x: e.x, y: e.y });
+            if (this.hasDuo("ice+wind") && e.frozen > 0) this.shatter(e);
+            else this.damage(e, 22 * lvK(lv), "wind", true);
+            if (TUNE.lv3Form && lv >= 3) {
+              for (const o of this.near(e.x, e.y, 1.4)) if (o !== e) this.damage(o, 11 * lvK(lv), "wind", true);
+            }
+          }
+          if (e.pt === 0 && lv > 0) {
+            if (this.hasDuo("fire+wind") && e.pburn) {
+              this.duoProc("fire+wind", e.x, e.y);
+              for (const o of this.near(e.x, e.y, 1.6)) this.ignite(o, TUNE.duoK > 1 ? 2 : 1);
+            }
+            if (this.hasDuo("thunder+wind")) {
+              this.duoProc("thunder+wind", e.x, e.y);
+              this.bolt(e, 6 * TUNE.duoK * lvK(lv), e.x, e.y - 3);
+            }
+          }
+          continue;
+        }
+        if (e.frozen > 0) {
+          e.frozen--;
+          continue;
+        }
+        if (e.cd > 0) e.cd--;
+        const slow = e.chill > 0 ? frostBody ? TUNE.iceSlow - 0.15 : TUNE.iceSlow : 1;
+        const def = EN[e.kind];
+        const dx = p.x - e.x;
+        const dy = p.y - e.y;
+        const d = hyp(dx, dy) || 1;
+        if (e.state === "spawn" || e.state === "move") {
+          e.state = "move";
+          if (e.kind === "grunt" || e.kind === "brute") {
+            if (d <= def.reach && e.cd <= 0) {
+              const wind = Math.round(def.wind * tellK);
+              e.state = "windup";
+              e.t = wind;
+              e.ax = dx / d;
+              e.ay = dy / d;
+              const h = this.addHazard(e.kind === "grunt" ? "arc" : "ring", e.id, e.x, e.y, e.ax, e.ay, e.kind === "grunt" ? 1.6 : 2.1, e.kind === "grunt" ? 0.95 : 0, wind, def.dmg, "hit");
+              e.hz = h.id;
+            } else if (d > def.reach * 0.8) {
+              const v = this.pathDir(e);
+              this.moveBody(e, v.x * def.speed * slow, v.y * def.speed * slow, 0.33);
+            }
+          } else if (e.kind === "archer") {
+            const see = this.los(e.x, e.y, p.x, p.y);
+            if (see && e.cd <= 0 && d < 9) {
+              const wind = Math.round(def.wind * tellK);
+              e.state = "windup";
+              e.t = wind;
+              e.ax = dx / d;
+              e.ay = dy / d;
+              const h = this.addHazard("line", e.id, e.x, e.y, e.ax, e.ay, this.rayLen(e.x, e.y, e.ax, e.ay, 10), 0.45, wind, def.dmg, "arrow");
+              e.hz = h.id;
+            } else {
+              const v = d < 3.5 ? this.pathDir(e, true) : !see || d > 6.5 ? this.pathDir(e) : { x: 0, y: 0 };
+              this.moveBody(e, v.x * def.speed * slow, v.y * def.speed * slow, 0.33);
+            }
+          } else if (e.kind === "caster") {
+            if (e.cd <= 0 && d < 10) {
+              const wind = Math.round(def.wind * tellK);
+              e.state = "windup";
+              e.t = 4;
+              const h = this.addHazard("ring", e.id, p.x, p.y, 0, 0, 1.3, 0, wind, def.dmg, "hit");
+              h.src = -e.id;
+              e.cd = def.cd;
+            } else {
+              const v = d < 4 ? this.pathDir(e, true) : d > 7 ? this.pathDir(e) : { x: 0, y: 0 };
+              this.moveBody(e, v.x * def.speed * slow, v.y * def.speed * slow, 0.33);
+            }
+          } else if (e.kind === "boss") {
+            this.bossThink(e, d, dx, dy, tellK, slow);
+          }
+        } else if (e.state === "windup") {
+          e.t--;
+          if (e.t <= 0) {
+            e.state = "recover";
+            e.t = Math.round(def.rec);
+            e.cd = def.cd;
+            e.hz = 0;
+            if (e.kind === "boss") {
+              e.t = e.hp < e.maxHp * TUNE.bossRage ? 7 : 10;
+            }
+          }
+        } else if (e.state === "charge") {
+          const hit = this.moveBody(e, e.ax * 1.1, e.ay * 1.1, 0.8);
+          if (hyp(p.x - e.x, p.y - e.y) < 1.1) this.hurt(Math.round(EN.boss.dmg * TUNE.dmgMul * TUNE.bossDmg), "boss-charge");
+          e.t--;
+          if (hit || e.t <= 0) {
+            e.state = "recover";
+            e.t = hit ? 16 : 10;
+            if (hit) this.ev({ k: "slam", x: e.x, y: e.y });
+          }
+        } else if (e.state === "recover") {
+          e.t--;
+          if (e.t <= 0) e.state = "move";
+        }
+      }
+    }
+    /** 門番の慣れ: 決まった間ごとに、一番多く受けた属性へ鎧を替える（属性を混ぜたビルドほど通る） */
+    bossAdaptTick(e) {
+      if (TUNE.bossAdapt <= 0 || this.s.tick % TUNE.bossAdaptT !== 0) return;
+      let best = null;
+      let bv = 0;
+      for (const [k, v] of Object.entries(e.adapt)) if (v > bv) [best, bv] = [k, v];
+      if (best && best !== e.resist) this.ev({ k: "resist", x: e.x, y: e.y, text: best, id: e.id });
+      e.resist = best;
+      e.adapt = {};
+    }
+    bossThink(e, d, dx, dy, tellK, slow) {
+      const s = this.s;
+      const p = s.player;
+      if (e.cd > 0) {
+        const v = d > 3 ? this.pathDir(e) : { x: 0, y: 0 };
+        this.moveBody(e, v.x * EN.boss.speed * slow, v.y * EN.boss.speed * slow, 0.8);
+        return;
+      }
+      const rage = e.hp < e.maxHp * TUNE.bossRage;
+      const kK = tellK * (rage ? TUNE.bossRageTell : 1);
+      const act = e.seq % 4;
+      e.seq++;
+      if (act === 0 || act === 2) {
+        const wind = Math.round(10 * kK);
+        e.state = "windup";
+        e.t = wind;
+        e.ax = dx / d;
+        e.ay = dy / d;
+        const h = this.addHazard("line", e.id, e.x, e.y, e.ax, e.ay, this.rayLen(e.x, e.y, e.ax, e.ay, 12), 1.6, wind, 0, "charge");
+        e.hz = h.id;
+        e.cd = Math.round(4 * TUNE.bossCd);
+      } else if (act === 1) {
+        const wind = Math.round(12 * kK);
+        e.state = "windup";
+        e.t = 5;
+        const n = (rage ? 4 : 3) + TUNE.bossRings;
+        for (let i = 0; i < n; i++) {
+          const ox = i === 0 ? 0 : (this.rng() - 0.5) * 5;
+          const oy = i === 0 ? 0 : (this.rng() - 0.5) * 4;
+          const h = this.addHazard("ring", -e.id, p.x + ox, p.y + oy, 0, 0, 1.5, 0, wind + i * 3, 12 * TUNE.bossDmg, "hit");
+          h.src = -e.id;
+        }
+        e.cd = Math.round(14 * TUNE.bossCd);
+      } else {
+        const n = rage ? 3 : 2;
+        for (let i = 0; i < n; i++) {
+          let x = 3;
+          let y = 3;
+          for (let t = 0; t < 20; t++) {
+            x = 1.5 + randInt(this.rng, W - 2);
+            y = 1.5 + randInt(this.rng, H - 3);
+            if (!this.solidAt(x, y) && hyp(x - p.x, y - p.y) > 4) break;
+          }
+          s.spawnMarks.push({ x, y, kind: rage && i < TUNE.bossCasters ? "caster" : "grunt", t: 9 });
+        }
+        e.state = "recover";
+        e.t = 8;
+        e.cd = Math.round(16 * TUNE.bossCd);
+      }
+    }
+    rayLen(x, y, ax, ay, max) {
+      for (let t = 0.25; t <= max; t += 0.25) if (this.solidAt(x + ax * t, y + ay * t)) return t;
+      return max;
+    }
+    addHazard(kind, src, x, y, ax, ay, r, w, t, dmg, fire) {
+      const h = { id: this.nextId++, kind, src, x, y, ax, ay, r, w, t, total: t, dmg: Math.round(dmg * TUNE.dmgMul), fire, wasIn: false };
+      h.wasIn = inHazard(h, this.s.player.x, this.s.player.y, 0.25);
+      this.s.hazards.push(h);
+      return h;
+    }
+    updateHazards() {
+      const s = this.s;
+      const p = s.player;
+      const keep = [];
+      for (const h of s.hazards) {
+        if (h.src > 0 && !s.enemies.some((e) => e.id === h.src && e.hp > 0)) continue;
+        if (h.src > 0 && s.enemies.some((e) => e.id === h.src && e.frozen > 0)) {
+          keep.push(h);
+          continue;
+        }
+        h.t--;
+        if (h.t > 0) {
+          keep.push(h);
+          continue;
+        }
+        if (h.fire === "arrow") {
+          s.shots.push({ id: this.nextId++, x: h.x + h.ax * 0.5, y: h.y + h.ay * 0.5, vx: h.ax * 0.75, vy: h.ay * 0.75, dmg: h.dmg, owner: "enemy", life: 16, elem: null, lv: 0 });
+        } else if (h.fire === "charge") {
+          const e = s.enemies.find((q) => q.id === h.src);
+          if (e) {
+            e.state = "charge";
+            e.t = Math.ceil(h.r / 1.1);
+          }
+        } else {
+          const inside = inHazard(h, p.x, p.y, 0);
+          if (inside && p.iframes <= 0) this.hurt(h.dmg, h.kind === "ring" ? h.src < 0 ? "ring" : "brute" : "grunt");
+          else if (h.wasIn || inHazard(h, p.x, p.y, 0.9)) {
+            s.metrics.dodges++;
+            this.ev({ k: "dodge", x: p.x, y: p.y });
+          }
+          if (h.kind === "ring" && h.src < 0) {
+            for (const e of this.near(h.x, h.y, h.r)) if (e.kind !== "boss" && e.kind !== "caster") this.damage(e, 10, null, false);
+          }
+          this.ev({ k: "slam", x: h.x, y: h.y, v: h.kind === "ring" ? h.r : 0 });
+        }
+      }
+      s.hazards = keep;
+    }
+    updateShots() {
+      const s = this.s;
+      const p = s.player;
+      const keep = [];
+      for (const sh of s.shots) {
+        sh.x += sh.vx;
+        sh.y += sh.vy;
+        sh.life--;
+        if (this.solidAt(sh.x, sh.y) || sh.life <= 0) {
+          if (sh.owner === "player" && sh.elem === "fire") this.fireball(sh);
+          continue;
+        }
+        if (sh.owner === "enemy") {
+          if (hyp(p.x - sh.x, p.y - sh.y) < 0.45) {
+            if (p.iframes <= 0) {
+              this.hurt(sh.dmg, "archer");
+              continue;
+            }
+          }
+          keep.push(sh);
+        } else {
+          const e = s.enemies.find((q) => q.hp > 0 && hyp(q.x - sh.x, q.y - sh.y) < (q.kind === "boss" ? 1 : 0.55));
+          if (!e) {
+            keep.push(sh);
+            continue;
+          }
+          this.damage(e, sh.dmg, sh.elem, false);
+          if (sh.elem === "thunder") {
+            const ts = this.near(e.x, e.y, 4).filter((o) => o !== e).slice(0, TUNE.lv3Form && sh.lv >= 3 ? 5 : 3);
+            for (const o of ts) this.bolt(o, 10 * lvK(sh.lv), e.x, e.y);
+            this.bolt(e, 6 * lvK(sh.lv), e.x, e.y - 2);
+          } else if (sh.elem === "fire") this.fireball(sh);
+          else if (sh.elem === "ice") {
+            if (TUNE.iceDmg) this.damage(e, 10 * TUNE.iceDmg * lvK(sh.lv), "ice", true);
+            if (TUNE.lv3Form && sh.lv >= 3) {
+              this.ev({ k: "nova", x: e.x, y: e.y, v: 1.6 });
+              for (const o of this.near(e.x, e.y, 1.6)) this.chill(o, 4, sh.lv);
+            } else this.chill(e, 4, sh.lv);
+          }
+        }
+      }
+      s.shots = keep;
+    }
+    fireball(sh) {
+      const r = TUNE.lv3Form && sh.lv >= 3 ? 2.6 : 1.8;
+      this.ev({ k: "blast", x: sh.x, y: sh.y, v: r });
+      for (const e of this.near(sh.x, sh.y, r)) {
+        this.damage(e, 12 * lvK(sh.lv), "fire", true);
+        this.ignite(e, sh.lv);
+      }
+    }
+    updateFires() {
+      const s = this.s;
+      for (const f of s.fires) {
+        f.t--;
+        if (s.tick % 3 === 0) for (const e of this.near(f.x, f.y, 0.9)) this.ignite(e, f.lv);
+      }
+      s.fires = s.fires.filter((f) => f.t > 0);
+    }
+    reap() {
+      const s = this.s;
+      const m = s.metrics;
+      const fa = s.slots.attack;
+      const pop = fa?.elem === "fire" && l3(fa);
+      for (const e of s.enemies) {
+        if (e.hp > 0) continue;
+        if (pop && e.burn > 0) {
+          this.ev({ k: "blast", x: e.x, y: e.y, v: 1.8 });
+          for (const o of this.near(e.x, e.y, 1.8)) this.ignite(o, fa.lv);
+        }
+        m.kills++;
+        this.killTimes.push(s.tick);
+        this.ev({ k: "kill", x: e.x, y: e.y, id: e.id, text: e.kind });
+        if (e.kind === "boss") m.bossHpLeft = 0;
+      }
+      s.enemies = s.enemies.filter((e) => e.hp > 0);
+      this.killTimes = this.killTimes.filter((t) => s.tick - t < 10);
+      if (this.killTimes.length >= 3) {
+        m.multiKills++;
+        if (m.firstMulti < 0) m.firstMulti = s.tick;
+        this.killTimes = [];
+      }
+      const boss = s.enemies.find((e) => e.kind === "boss");
+      if (boss) m.bossHpLeft = boss.hp / boss.maxHp;
+    }
+    hurt(dmg, by) {
+      const s = this.s;
+      const p = s.player;
+      if (p.iframes > 0 || p.dashT > 0) return;
+      const d = Math.round(dmg * (by === "spike" ? 1 : 1));
+      p.hp -= d;
+      p.iframes = 6;
+      p.hurtT = 4;
+      s.metrics.dmgTaken += d;
+      s.metrics.hitsTaken++;
+      s.metrics.roomDmg[s.metrics.roomDmg.length - 1] += d;
+      s.metrics.hurtBy[by] = (s.metrics.hurtBy[by] ?? 0) + d;
+      this.ev({ k: "hurt", x: p.x, y: p.y, v: d, text: by });
+    }
+    playerDown() {
+      const s = this.s;
+      const p = s.player;
+      if (p.revives > 0) {
+        p.revives--;
+        p.hp = Math.round(p.maxHp * 0.4);
+        p.iframes = 15;
+        s.metrics.revived = true;
+        this.ev({ k: "revive", x: p.x, y: p.y });
+        return;
+      }
+      p.hp = 0;
+      s.over = true;
+      s.phase = "over";
+      s.metrics.diedRoom = s.room;
+      this.finish();
+    }
+    finish() {
+      const s = this.s;
+      s.metrics.build = SLOTS.map((k) => s.slots[k] ? `${k}:${s.slots[k].elem}${s.slots[k].lv}` : `${k}:-`).join(" ");
+      s.metrics.shards = s.shardsRun;
+    }
+    checkWave() {
+      const s = this.s;
+      if (s.phase !== "fight" || s.enemies.length || s.spawnMarks.length) return;
+      if (s.wave < s.waves) {
+        this.planWave();
+        return;
+      }
+      this.clearRoom();
+    }
+    clearRoom() {
+      const s = this.s;
+      const m = s.metrics;
+      m.cleared++;
+      m.roomTicks.push(s.roomT);
+      s.hazards = [];
+      s.shots = [];
+      s.shardsRun += 1;
+      this.ev({ k: "clear", x: 8, y: 6, v: s.room });
+      if (s.boss) {
+        m.win = true;
+        s.shardsRun += 10;
+        s.over = true;
+        s.phase = "over";
+        this.finish();
+        return;
+      }
+      const r = s.reward;
+      const p = s.player;
+      const eK = s.elite ? 1 : 0;
+      if (r?.kind === "boon" && r.elem) {
+        s.offers = this.makeOffers(r.elem, eK);
+        s.phase = "pick";
+        this.makeDoors();
+        return;
+      }
+      if (r?.kind === "heal") {
+        const v = healAmount(p.hp, p.maxHp, eK > 0);
+        const got = Math.min(v, p.maxHp - p.hp);
+        p.hp += got;
+        m.heals++;
+        this.ev({ k: "heal", x: p.x, y: p.y, v: got });
+      } else if (r?.kind === "forge") {
+        p.power += TUNE.forge * (eK ? 1.6 : 1);
+        m.forges++;
+        this.ev({ k: "forge", x: p.x, y: p.y, v: Math.round(TUNE.forge * (eK ? 1.6 : 1) * 100) });
+      } else if (r?.kind === "shards") {
+        const v = 4 * (eK ? 2 : 1);
+        s.shardsRun += v;
+        this.ev({ k: "shards", x: p.x, y: p.y, v });
+      }
+      this.makeDoors();
+      s.phase = "doors";
+    }
+    makeOffers(elem, eliteK) {
+      const s = this.s;
+      const order = [...SLOTS];
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = randInt(this.rng, i + 1);
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      return order.slice(0, 3).map((slot) => {
+        const prev = s.slots[slot];
+        const lv = Math.min(3, (prev?.elem === elem ? prev.lv + 1 : 1) + eliteK);
+        const after = { ...s.slots, [slot]: { elem, lv } };
+        const newDuo = activeDuos(after, TUNE.duoNeed).find((d) => !s.duos.includes(d)) ?? null;
+        return { slot, elem, lv, prev: prev ? { ...prev } : null, newDuo };
+      });
+    }
+    takeOffer(o) {
+      const s = this.s;
+      const m = s.metrics;
+      if (s.slots[o.slot] && s.slots[o.slot].elem !== o.elem) m.overwrites++;
+      s.slots[o.slot] = { elem: o.elem, lv: o.lv };
+      m.boons++;
+      const before = s.duos;
+      s.duos = activeDuos(s.slots, TUNE.duoNeed);
+      m.duos = [...s.duos];
+      const fresh = s.duos.filter((d) => !before.includes(d));
+      if (fresh.length && m.firstDuo < 0 && TUNE.duoOn) m.firstDuo = s.tick;
+      this.ev({ k: "pick", x: s.player.x, y: s.player.y, text: `${o.slot}:${o.elem}${o.lv}` });
+      for (const d of fresh) this.ev({ k: "duo", x: s.player.x, y: s.player.y - 1, text: "\u7D44\u307F\u5408\u308F\u305B " + DUOS.find((q) => q.id === d).ja, v: 1 });
+      s.offers = [];
+      s.phase = "doors";
+    }
+    makeDoors() {
+      const s = this.s;
+      s.doors = s.nextDoors.length ? s.nextDoors : this.rollDoors();
+      s.nextDoors = [];
+      for (const d of s.doors) s.tiles[1][d.x] = 0;
+    }
+    rollDoors() {
+      const s = this.s;
+      if (s.room >= TUNE.rooms) return [{ x: 8, reward: "boon", elem: null, elite: false, boss: true }];
+      const n = this.rng() < TUNE.door3P ? 3 : 2;
+      const xs = n === 3 ? [3, 8, 12] : [5, 11];
+      const used = /* @__PURE__ */ new Set();
+      return xs.map((x) => {
+        let r = this.rollReward();
+        for (let t = 0; t < 6 && used.has(r.kind + r.elem); t++) r = this.rollReward();
+        used.add(r.kind + r.elem);
+        const elite = s.room >= 1 && this.rng() < TUNE.eliteP;
+        return { x, reward: r.kind, elem: r.elem, elite, boss: false };
+      });
+    }
+    checkDoors() {
+      const s = this.s;
+      const p = s.player;
+      if (p.y > 1.75) return;
+      for (const d of s.doors) {
+        if (Math.abs(p.x - (d.x + 0.5)) < 0.9) {
+          this.enterRoom(d);
+          return;
+        }
+      }
+    }
+  };
+  function healAmount(hp, maxHp, elite) {
+    const v = (maxHp * TUNE.heal + Math.max(0, maxHp - hp) * TUNE.healMiss) * (elite ? 1.6 : 1);
+    return Math.min(Math.round(v), Math.max(0, maxHp - hp));
+  }
+  function inHazard(h, x, y, slack) {
+    const dx = x - h.x;
+    const dy = y - h.y;
+    if (h.kind === "ring") return hyp(dx, dy) <= h.r + slack;
+    if (h.kind === "arc") {
+      const d = hyp(dx, dy);
+      if (d > h.r + slack) return false;
+      if (d < 0.5) return true;
+      return (dx * h.ax + dy * h.ay) / d >= Math.cos(h.w + slack * 0.5);
+    }
+    const along = dx * h.ax + dy * h.ay;
+    const side = Math.abs(dx * h.ay - dy * h.ax);
+    return along >= -0.3 && along <= h.r + 0.3 && side <= h.w + slack;
+  }
+
+  // headless/simulate.ts
+  var STRATEGIES = [
+    "hint",
+    // おすすめ: 扉を読む（HP で泉・組み合わせを狙う・余裕があれば強い部屋）、予告を見て避ける・ダッシュ
+    "p01",
+    // 組み合わせ狙い・強い部屋に入る・泉は瀕死の時だけ
+    "p02",
+    // 慎重: 泉を早めに・強い部屋を避ける・早めに避ける
+    "nolook",
+    // 扉を見ない（いつも左の扉。3択の読みは hint と同じ）
+    "skullonly",
+    // 扉の髑髏（強い部屋）だけ読む。報酬の絵は見ない
+    "random",
+    // 扉も3択もでたらめ
+    "nodash",
+    // hint からダッシュを抜く（歩いて避ける）
+    "noread",
+    // 予告を見ない（避けない）
+    "noboon",
+    // 強化の扉を選ばない（泉・鍛錬・欠片だけ）
+    "only-thunder",
+    "only-fire",
+    "only-ice",
+    "only-wind"
+  ];
+  var DEF = {
+    hint: {},
+    p01: { healAt: 0.3, eliteAt: 0.4 },
+    p02: { healAt: 0.65, eliteAt: 0.92, react: 6 }
+  };
+  var hyp2 = Math.hypot;
+  var DIRS = [];
+  for (let i = 0; i < 16; i++) DIRS.push([Math.cos(i * Math.PI / 8), Math.sin(i * Math.PI / 8)]);
+  function brng(seed) {
+    let a = seed * 2654435761 >>> 0;
+    return () => {
+      a = a + 1831565813 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  var Bot = class {
+    constructor(strat, seed = 1, over = {}) {
+      this.door = -1;
+      this.room = -1;
+      this.strat = strat;
+      this.o = { react: 4, healAt: 0.45, eliteAt: 0.7, useCast: 1, lag: 3, miss: 0.15, ...DEF[strat] ?? {}, ...over };
+      this.r = brng(seed + 99);
+    }
+    onlyElem() {
+      return this.strat.startsWith("only-") ? this.strat.slice(5) : null;
+    }
+    decide(s) {
+      if (s.phase === "pick") return { type: "pick", i: this.pick(s) };
+      if (s.phase === "doors") return this.goDoor(s);
+      return this.fight(s);
+    }
+    // ───────── 3択 ─────────
+    pick(s) {
+      if (this.strat === "random") return Math.floor(this.r() * s.offers.length);
+      const only = this.onlyElem();
+      let best = 0;
+      let bv = -1e9;
+      s.offers.forEach((o, i) => {
+        const v = this.offerValue(s, o, only);
+        if (v > bv) {
+          bv = v;
+          best = i;
+        }
+      });
+      return best;
+    }
+    offerValue(_s, o, only) {
+      const w = { attack: 1, cast: 0.55, dash: 0.7, body: 0.8 };
+      let v = w[o.slot] * o.lv;
+      if (!o.prev) v += 0.3;
+      else if (o.prev.elem === o.elem) v += 0.6;
+      else v -= o.prev.lv * 0.6;
+      if (o.newDuo) v += this.strat === "p01" ? 1.6 : 1;
+      if (only && o.prev?.elem === only) v -= 5;
+      return v;
+    }
+    // ───────── 扉 ─────────
+    doorValue(s, d) {
+      const p = s.player;
+      const hp = p.hp / p.maxHp;
+      const only = this.onlyElem();
+      let v = 0;
+      if (d.boss) return 0;
+      if (d.reward === "heal") v = healAmount(p.hp, p.maxHp, d.elite) / p.maxHp * 160 + (hp > this.o.healAt ? -30 : 30);
+      else if (d.reward === "forge") v = 320 * TUNE.forge;
+      else if (d.reward === "shards") v = 12;
+      else if (d.reward === "boon" && d.elem) {
+        if (this.strat === "noboon") v = -100;
+        else if (only) v = d.elem === only ? 90 : -50;
+        else {
+          v = 40;
+          const lv = elemLevels(s.slots);
+          const empty = SLOTS.filter((k) => !s.slots[k]).length;
+          if (lv[d.elem] > 0) v += 12;
+          const plus = { ...s.slots, body: s.slots.body };
+          const best = SLOTS.map((k) => {
+            const b = plus[k];
+            return { ...plus, [k]: { elem: d.elem, lv: b?.elem === d.elem ? b.lv + 1 : 1 } };
+          });
+          if (best.some((sl) => activeDuos(sl, TUNE.duoNeed).some((q) => !s.duos.includes(q)))) v += this.strat === "p01" ? 35 : 22;
+          else if (lv[d.elem] === 1) v += 10;
+          v += empty * 4;
+        }
+      }
+      if (d.elite) v += hp >= this.o.eliteAt ? 18 : -45;
+      return v;
+    }
+    chooseDoor(s) {
+      if (s.doors.length === 1) return 0;
+      if (this.strat === "nolook") return 0;
+      if (this.strat === "skullonly") {
+        const hp = s.player.hp / s.player.maxHp;
+        const ok = s.doors.map((d) => d.elite ? hp >= this.o.eliteAt ? 1 : -1 : 0);
+        const best2 = Math.max(...ok);
+        return ok.indexOf(best2);
+      }
+      if (this.strat === "random") return Math.floor(this.r() * s.doors.length);
+      let best = 0;
+      let bv = -1e9;
+      s.doors.forEach((d, i) => {
+        const v = this.doorValue(s, d);
+        if (v > bv) {
+          bv = v;
+          best = i;
+        }
+      });
+      return best;
+    }
+    goDoor(s) {
+      if (this.room !== s.room || this.door < 0 || this.door >= s.doors.length) {
+        this.room = s.room;
+        this.door = this.chooseDoor(s);
+      }
+      const d = s.doors[this.door];
+      return this.walkTo(s, d.x + 0.5, 0.9, false);
+    }
+    // ───────── 歩く（BFS） ─────────
+    walkTo(s, tx, ty, avoidSpikes) {
+      const p = s.player;
+      const solid = (x, y) => y === 0 && s.doors.some((d) => d.x === x) ? false : x < 1 || y < 1 || x > W - 2 || y > H - 2 || s.tiles[y][x] === 1;
+      const bad = (x, y) => solid(x, y) || avoidSpikes && s.tiles[y][x] === 2 && spikeDanger(s);
+      const gx = Math.floor(tx);
+      const gy = Math.floor(ty);
+      const sx = Math.floor(p.x);
+      const sy = Math.floor(p.y);
+      if (gx === sx && gy === sy || this.losFree(s, p.x, p.y, tx, ty, avoidSpikes)) {
+        const dx = tx - p.x;
+        const dy = ty - p.y;
+        return hyp2(dx, dy) < 0.05 ? { type: "wait" } : { type: "move", dx, dy };
+      }
+      const dist = new Array(W * H).fill(1e9);
+      const q = [gy * W + gx];
+      dist[gy * W + gx] = 0;
+      for (let qi = 0; qi < q.length; qi++) {
+        const c = q[qi];
+        const cx = c % W;
+        const cy = (c - cx) / W;
+        for (let oy = -1; oy <= 1; oy++)
+          for (let ox = -1; ox <= 1; ox++) {
+            if (!ox && !oy) continue;
+            const nx = cx + ox;
+            const ny = cy + oy;
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H || bad(nx, ny)) continue;
+            if (ox && oy && (bad(cx + ox, cy) || bad(cx, cy + oy))) continue;
+            const v = dist[c] + (ox && oy ? 1.41 : 1);
+            if (v < dist[ny * W + nx] - 1e-6) {
+              dist[ny * W + nx] = v;
+              q.push(ny * W + nx);
+            }
+          }
+      }
+      let best = dist[sy * W + sx];
+      let bx = gx + 0.5;
+      let by = gy + 0.5;
+      for (let oy = -1; oy <= 1; oy++)
+        for (let ox = -1; ox <= 1; ox++) {
+          const nx = sx + ox;
+          const ny = sy + oy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          if (ox && oy && (bad(sx + ox, sy) || bad(sx, sy + oy))) continue;
+          const v = dist[ny * W + nx];
+          if (v < best) {
+            best = v;
+            bx = nx + 0.5;
+            by = ny + 0.5;
+          }
+        }
+      return { type: "move", dx: bx - p.x, dy: by - p.y };
+    }
+    losFree(s, x0, y0, x1, y1, avoidSpikes) {
+      const d = hyp2(x1 - x0, y1 - y0);
+      const n = Math.ceil(d / 0.2);
+      for (let i = 1; i <= n; i++) {
+        const t = i / n;
+        for (const [ox, oy] of [
+          [0.3, 0.3],
+          [-0.3, 0.3],
+          [0.3, -0.3],
+          [-0.3, -0.3]
+        ]) {
+          const x = Math.floor(x0 + (x1 - x0) * t + ox);
+          const y = Math.floor(y0 + (y1 - y0) * t + oy);
+          if (y === 0 && s.doors.some((q) => q.x === x)) continue;
+          if (x < 1 || y < 1 || x > W - 2 || y > H - 2 || s.tiles[y][x] === 1) return false;
+          if (avoidSpikes && s.tiles[y][x] === 2 && spikeDanger(s)) return false;
+        }
+      }
+      return true;
+    }
+    // ───────── 戦う ─────────
+    /** (x,y) に居ると何 tick 後に当たるか（当たらないなら 99） */
+    threat(s, x, y, within, slack = 0.15) {
+      let t = 99;
+      for (const h of s.hazards) {
+        if (h.total - h.t < this.o.lag) continue;
+        if (hash01(h.id, s.seed) < this.o.miss) continue;
+        if (h.fire === "arrow") {
+          if (h.t <= within && inHazard(h, x, y, slack + 0.1)) {
+            const along = (x - h.x) * h.ax + (y - h.y) * h.ay;
+            t = Math.min(t, h.t + Math.max(0, Math.floor(along / 0.75)));
+          }
+          continue;
+        }
+        if (h.fire === "charge") {
+          if (h.t <= within + 2 && inHazard(h, x, y, slack + 0.3)) t = Math.min(t, h.t);
+          continue;
+        }
+        if (h.t <= within && inHazard(h, x, y, slack)) t = Math.min(t, h.t);
+      }
+      for (const sh of s.shots) {
+        if (sh.owner !== "enemy") continue;
+        if (hash01(sh.id, s.seed + 7) < this.o.miss) continue;
+        for (let k = 0; k <= within; k++) {
+          if (hyp2(sh.x + sh.vx * k - x, sh.y + sh.vy * k - y) < 0.6 + slack) {
+            t = Math.min(t, k);
+            break;
+          }
+        }
+      }
+      for (const e of s.enemies) if (e.state === "charge" && hyp2(e.x - x, e.y - y) < 1.8) t = Math.min(t, 0);
+      if (s.tiles[Math.floor(y)]?.[Math.floor(x)] === 2 && spikeDanger(s)) t = Math.min(t, 2);
+      return t;
+    }
+    fight(s) {
+      const p = s.player;
+      const dodge = this.strat !== "noread";
+      const canDash = this.strat !== "nodash" && p.charges > 0 && p.dashT <= 0;
+      const react = this.o.react;
+      if (dodge && p.dashT <= 0) {
+        const t = this.threat(s, p.x, p.y, react);
+        if (t < 99) {
+          const walk = this.escape(s, PLAYER.speed * Math.max(1, t), react);
+          if (walk && (t >= 2 || !canDash)) return { type: "move", dx: walk[0], dy: walk[1] };
+          if (canDash) {
+            const dd = this.escape(s, PLAYER.dashDist, react + 2, true);
+            if (dd) return { type: "dash", dx: dd[0], dy: dd[1] };
+          }
+          if (walk) return { type: "move", dx: walk[0], dy: walk[1] };
+        }
+      }
+      const live = s.enemies.filter((e) => e.state !== "spawn");
+      if (!live.length) {
+        if (s.spawnMarks.length) {
+          const m = s.spawnMarks[0];
+          const d2 = hyp2(m.x - p.x, m.y - p.y);
+          if (d2 > 3) return this.walkTo(s, m.x, m.y, true);
+        }
+        return { type: "wait" };
+      }
+      let tgt = live[0];
+      let tv = 1e9;
+      for (const e of live) {
+        let v = hyp2(e.x - p.x, e.y - p.y);
+        if (e.kind === "archer" || e.kind === "caster") v -= 1.5;
+        if (e.frozen > 0) v -= 1;
+        if (e.kind === "boss" && live.length > 1) v += 2;
+        if (v < tv) {
+          tv = v;
+          tgt = e;
+        }
+      }
+      const dx = tgt.x - p.x;
+      const dy = tgt.y - p.y;
+      const d = hyp2(dx, dy);
+      const er = tgt.kind === "boss" ? 0.9 : tgt.kind === "brute" ? 0.5 : 0.35;
+      if (this.o.useCast && p.castCd <= 0 && d < 7 && d > 1.2 && this.losFree(s, p.x, p.y, tgt.x, tgt.y, false) && this.strat !== "random") {
+        return { type: "cast", dx, dy };
+      }
+      if (this.strat === "random" && p.castCd <= 0 && this.r() < 0.05) return { type: "cast", dx, dy };
+      if (d <= PLAYER.reach + er - 0.15) {
+        return { type: "attack", dx, dy };
+      }
+      const a = this.walkTo(s, tgt.x, tgt.y, true);
+      if (dodge && a.type === "move") {
+        const m = hyp2(a.dx, a.dy) || 1;
+        const nx = p.x + a.dx / m * PLAYER.speed;
+        const ny = p.y + a.dy / m * PLAYER.speed;
+        if (this.threat(s, nx, ny, react + 2) < 99) return { type: "wait" };
+      }
+      return a;
+    }
+    /** 距離 dist 動いた先が安全な向き（敵から離れすぎない・壁にぶつからない） */
+    escape(s, dist, within, dash = false) {
+      const p = s.player;
+      let best = null;
+      let bv = -1e9;
+      for (const [dx, dy] of DIRS) {
+        let x = p.x;
+        let y = p.y;
+        const n = Math.ceil(dist / 0.2);
+        for (let i = 0; i < n; i++) {
+          const nx = x + dx * dist / n;
+          const ny = y + dy * dist / n;
+          if (!freeAt(s, nx, y)) break;
+          x = nx;
+          if (!freeAt(s, x, ny)) break;
+          y = ny;
+        }
+        const moved = hyp2(x - p.x, y - p.y);
+        if (moved < dist * 0.5) continue;
+        const t = this.threat(s, x, y, within + 2, 0.3);
+        let v = t < 99 ? -100 + t : 0;
+        for (const e of s.enemies) {
+          const de = hyp2(e.x - x, e.y - y);
+          if (de < 1.2) v -= 6;
+        }
+        v += moved * 0.5;
+        if (!dash) v -= Math.abs(hyp2(8 - x, 6 - y) - 2) * 0.2;
+        if (v > bv) {
+          bv = v;
+          best = [dx, dy];
+        }
+      }
+      return bv > -50 ? best : null;
+    }
+  };
+  function hash01(a, b) {
+    let h = Math.imul(a ^ 2654435769, 2246822507) ^ Math.imul(b + 1663821227, 3266489909);
+    h ^= h >>> 13;
+    h = Math.imul(h, 668265263);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967296;
+  }
+  function spikeDanger(s) {
+    const sp = s.spike;
+    return sp.phase >= sp.period - sp.up - sp.warn + 2 || sp.phase < 1;
+  }
+  function freeAt(s, x, y) {
+    const r = 0.32;
+    for (const [ox, oy] of [
+      [r, r],
+      [-r, r],
+      [r, -r],
+      [-r, -r]
+    ]) {
+      const tx = Math.floor(x + ox);
+      const ty = Math.floor(y + oy);
+      if (tx < 1 || ty < 1 || tx > W - 2 || ty > H - 2 || s.tiles[ty][tx] === 1) return false;
+    }
+    return true;
+  }
+  function runOne(seed, strat, over = {}, meta, maxTicks = 3e4) {
+    const g = new Game(seed, meta);
+    const bot = new Bot(strat, seed, over);
+    let n = 0;
+    while (!g.over && n < maxTicks) {
+      g.step(bot.decide(g.peek()));
+      n++;
+    }
+    const s = g.peek();
+    const m = s.metrics;
+    const elems = [...new Set(SLOTS.map((k) => s.slots[k]?.elem).filter(Boolean))].sort().join("+");
+    return {
+      seed,
+      strat,
+      win: m.win,
+      cleared: m.cleared,
+      ticks: m.ticks,
+      roomTicks: m.roomTicks,
+      roomDmg: m.roomDmg,
+      kills: m.kills,
+      dmgTaken: m.dmgTaken,
+      dmgDealt: m.dmgDealt,
+      elemDmg: m.elemDmg,
+      hitsTaken: m.hitsTaken,
+      dodges: m.dodges,
+      dashes: m.dashes,
+      casts: m.casts,
+      boons: m.boons,
+      overwrites: m.overwrites,
+      duos: m.duos,
+      firstDuo: m.firstDuo,
+      duoProcs: m.duoProcs,
+      multiKills: m.multiKills,
+      firstMulti: m.firstMulti,
+      elites: m.elites,
+      heals: m.heals,
+      forges: m.forges,
+      shards: m.shards || s.shardsRun,
+      build: m.build || SLOTS.map((k) => s.slots[k] ? `${k}:${s.slots[k].elem}${s.slots[k].lv}` : `${k}:-`).join(" "),
+      elems,
+      diedRoom: m.diedRoom,
+      hurtBy: m.hurtBy,
+      interrupts: m.interrupts,
+      bossHpLeft: m.bossHpLeft,
+      doorLog: m.doorLog
+    };
+  }
+  function runSeries(seed, strat, n, over = {}) {
+    const meta = { vigor: 0, edge: 0, revive: 0 };
+    let bank = 0;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const r = runOne(seed * 1e3 + i, strat, over, { ...meta });
+      out.push(r);
+      bank = buyMeta(meta, bank + r.shards);
+    }
+    return out;
+  }
+  var mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  var se = (a) => {
+    if (a.length < 2) return 0;
+    const m = mean(a);
+    return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / (a.length - 1) / a.length);
+  };
+  function summarize(rs) {
+    const by = (f) => rs.map(f);
+    const builds = /* @__PURE__ */ new Map();
+    for (const r of rs) builds.set(r.elems, (builds.get(r.elems) ?? 0) + 1);
+    const top = [...builds.entries()].sort((a, b) => b[1] - a[1]);
+    const roomT = rs.flatMap((r) => r.roomTicks.slice(0, 9)).map((t) => t / 10);
+    return {
+      n: rs.length,
+      win: mean(by((r) => r.win ? 1 : 0)),
+      winSe: se(by((r) => r.win ? 1 : 0)),
+      cleared: mean(by((r) => r.cleared)),
+      clearedSe: se(by((r) => r.cleared)),
+      minutes: mean(by((r) => r.ticks / 600)),
+      roomSec: mean(roomT),
+      dmgTaken: mean(by((r) => r.dmgTaken)),
+      hits: mean(by((r) => r.hitsTaken)),
+      dodges: mean(by((r) => r.dodges)),
+      dashes: mean(by((r) => r.dashes)),
+      elemShare: mean(by((r) => r.elemDmg / Math.max(1, r.dmgDealt))),
+      duoRuns: mean(by((r) => r.duos.length ? 1 : 0)),
+      duoProcs: mean(by((r) => r.duoProcs)),
+      firstDuoSec: mean(rs.filter((r) => r.firstDuo >= 0).map((r) => r.firstDuo / 10)),
+      multi: mean(by((r) => r.multiKills)),
+      firstMultiSec: mean(rs.filter((r) => r.firstMulti >= 0).map((r) => r.firstMulti / 10)),
+      overwrites: mean(by((r) => r.overwrites)),
+      elites: mean(by((r) => r.elites)),
+      heals: mean(by((r) => r.heals)),
+      interrupts: mean(by((r) => r.interrupts)),
+      builds: builds.size,
+      topBuild: top[0] ? `${top[0][0]} ${(top[0][1] / rs.length).toFixed(2)}` : "",
+      died: Object.fromEntries([...Array(11).keys()].slice(1).map((k) => [k, rs.filter((r) => r.diedRoom === k).length]).filter((x) => x[1] > 0)),
+      hurtBy: Object.fromEntries(
+        [...new Set(rs.flatMap((r) => Object.keys(r.hurtBy)))].map((k) => [k, +mean(rs.map((r) => r.hurtBy[k] ?? 0)).toFixed(1)])
+      )
+    };
+  }
+  function parseRange(v) {
+    const out = [];
+    for (const part of v.split(",")) {
+      const [a, b] = part.split("-").map(Number);
+      if (b === void 0 || isNaN(b)) out.push(a);
+      else for (let i = a; i <= b; i++) out.push(i);
+    }
+    return out;
+  }
+  function main(argv) {
+    const arg = (k, d = "") => {
+      const i = argv.indexOf("--" + k);
+      return i >= 0 ? argv[i + 1] : d;
+    };
+    applyPreset(arg("preset") || null);
+    for (const kv of arg("tune").split(",").filter(Boolean)) {
+      const [k, v] = kv.split("=");
+      if (!(k in TUNE)) throw new Error("unknown tune " + k);
+      TUNE[k] = Number(v);
+    }
+    const bo = {};
+    for (const kv of arg("bot").split(",").filter(Boolean)) {
+      const [k, v] = kv.split("=");
+      bo[k] = Number(v);
+    }
+    const seeds = parseRange(arg("seeds", "1-20"));
+    const strats = arg("strategies", "hint,p01,p02,nolook,random,nodash,noread").split(",");
+    const series = Number(arg("series", "0"));
+    const out = {};
+    const raw = {};
+    const t0 = Date.now();
+    for (const st of strats) {
+      if (series > 0) {
+        const all = seeds.map((sd) => runSeries(sd, st, series, bo));
+        const perRun = [...Array(series).keys()].map((i) => summarize(all.map((a) => a[i])));
+        out[st] = perRun.map((q, i) => ({ run: i + 1, win: +q.win.toFixed(3), cleared: +q.cleared.toFixed(2) }));
+        raw[st] = all.flat();
+        continue;
+      }
+      const rs = seeds.map((sd) => runOne(sd, st, bo));
+      raw[st] = rs;
+      out[st] = summarize(rs);
+    }
+    const res = { seeds: `${seeds[0]}-${seeds[seeds.length - 1]}`, tune: arg("tune"), bot: arg("bot"), ms: Date.now() - t0, results: out };
+    const j = arg("json");
+    if (j) {
+      import("node:fs").then((fs) => fs.writeFileSync(j, JSON.stringify({ ...res, raw }, null, 0)));
+    }
+    console.log(JSON.stringify(res, null, 1));
+  }
+  if (typeof process !== "undefined" && process?.argv && /simulate/.test(process.argv[1] ?? "")) main(process.argv.slice(2));
+  return __toCommonJS(simulate_exports);
+})();
+
+</script>
+<script>
+(() => {
+  const CFG = {"name":"059-combat-doorboon","title":"Doorboon (059)","version":"0.3.0","strategies":["hint","p01","p02","skullonly","nolook","only-thunder","only-fire","only-ice","only-wind","noboon","nodash","random"],"maxTicks":30000,"actions":[{"label":"斬る","key":" ","hold":true,"when":"s.phase === 'fight' || s.phase === 'doors'","text":"(() => { const b = s.slots.attack; return '斬る' + (b ? '（' + ({ thunder: '雷', fire: '炎', ice: '氷', wind: '風' })[b.elem] + b.lv + '）' : ''); })()","show":"s.phase !== 'pick'"},{"label":"ダッシュ","key":"k","when":"s.player.charges > 0","text":"(() => { const b = s.slots.dash; return 'ダッシュ ' + '●'.repeat(s.player.charges) + '○'.repeat(Math.max(0, s.player.maxCharges - s.player.charges)) + (b ? '（' + ({ thunder: '雷', fire: '炎', ice: '氷', wind: '風' })[b.elem] + b.lv + '）' : ''); })()","show":"s.phase !== 'pick'"},{"label":"投げ","key":"l","when":"s.player.castCd <= 0","text":"(() => { const b = s.slots.cast; return s.player.castCd > 0 ? '投げ ' + (s.player.castCd / 10).toFixed(1) + '秒' : '投げ' + (b ? '（' + ({ thunder: '雷', fire: '炎', ice: '氷', wind: '風' })[b.elem] + b.lv + '）' : ''); })()","show":"s.phase !== 'pick'"},{"label":"1","key":"1","text":"(() => { const o = s.offers[0]; if (!o) return '1'; const E = { thunder: '雷', fire: '炎', ice: '氷', wind: '風' }; const S = { attack: '斬る', dash: 'ダッシュ', cast: '投げ', body: '体' }; return '1: ' + S[o.slot] + 'に' + E[o.elem] + ' Lv' + o.lv + (o.prev ? '（' + E[o.prev.elem] + o.prev.lv + 'を上書き）' : '') + (o.newDuo ? ' ★組' : ''); })()","show":"s.phase === 'pick' && s.offers.length > 0"},{"label":"2","key":"2","text":"(() => { const o = s.offers[1]; if (!o) return '2'; const E = { thunder: '雷', fire: '炎', ice: '氷', wind: '風' }; const S = { attack: '斬る', dash: 'ダッシュ', cast: '投げ', body: '体' }; return '2: ' + S[o.slot] + 'に' + E[o.elem] + ' Lv' + o.lv + (o.prev ? '（' + E[o.prev.elem] + o.prev.lv + 'を上書き）' : '') + (o.newDuo ? ' ★組' : ''); })()","show":"s.phase === 'pick' && s.offers.length > 1"},{"label":"3","key":"3","text":"(() => { const o = s.offers[2]; if (!o) return '3'; const E = { thunder: '雷', fire: '炎', ice: '氷', wind: '風' }; const S = { attack: '斬る', dash: 'ダッシュ', cast: '投げ', body: '体' }; return '3: ' + S[o.slot] + 'に' + E[o.elem] + ' Lv' + o.lv + (o.prev ? '（' + E[o.prev.elem] + o.prev.lv + 'を上書き）' : '') + (o.newDuo ? ' ★組' : ''); })()","show":"s.phase === 'pick' && s.offers.length > 2"}],"shop":[{"label":"もう1回（R）","key":"r"}],"help":"見下ろしの小さな闘技場を1部屋ずつ片付けて進む（9部屋＋門番）。左下のスティックで歩き、「斬る」（3段目は 1.5 倍）・「ダッシュ」（通り抜ける間は無敵）・「投げ」で戦う。敵の攻撃は全部予告が出る（扇・輪・点線・落ちる輪・突進の帯。色が黄→赤、1秒を切ると秒）。部屋を片付けると上の壁の扉が開き、扉の上に次の部屋の報酬（雷・炎・氷・風の強化／泉＝回復／鍛錬＝攻撃+／欠片＝持ち越し）が見える。髑髏の扉は強い部屋（敵が多いが報酬が一段上）。扉までスティックで歩けば入る。強化は3択（1・2・3）で、斬る・ダッシュ・投げ・体の4枠のどれかに入り、同じ枠は上書き。2属性が Lv2 以上でそろうと組み合わせ（6通り）が働き、その2属性は +35%。Lv3 で形が変わる。門番は2秒ごとに一番多く受けた属性に慣れて ×0.3 で受ける（頭上の六角）ので、混ぜたビルドほど通る。死ぬと最初から（欠片だけ持ち越す）。観戦: hint はおすすめ（扉を読む・予告を見て避ける）、p01 は組み合わせ狙い・強い部屋に入る、p02 は慎重（泉を早め）、skullonly は髑髏だけ読む、nolook は扉を見ない、only-○ はその属性だけ、noboon は強化を取らない、nodash はダッシュなし、random はでたらめ（対照）。","hud":["(() => { const m = s.metrics; if (s.over) return (m.win ? '勝ち！ 門番を倒した' : '負け（' + m.diedRoom + '部屋目）') + '　撃破 ' + m.kills + '　被ダメ ' + m.dmgTaken; return (s.boss ? '門番の部屋' : s.room + '/9 部屋目' + (s.elite ? '（強い部屋）' : '')) + '　HP ' + Math.ceil(s.player.hp) + '/' + s.player.maxHp + (s.phase === 'fight' ? '　波 ' + s.wave + '/' + s.waves + '　敵 ' + s.enemies.length : ''); })()","(() => { const E = { thunder: '雷', fire: '炎', ice: '氷', wind: '風' }; const S = { attack: '斬', dash: '走', cast: '投', body: '体' }; const t = ['attack', 'dash', 'cast', 'body'].map((k) => S[k] + ':' + (s.slots[k] ? E[s.slots[k].elem] + s.slots[k].lv : '－')).join(' '); const D = { 'thunder+ice': '凍雷', 'fire+wind': '火の旋風', 'ice+wind': '砕氷', 'thunder+fire': '過熱', 'thunder+wind': '嵐', 'fire+ice': '蒸気' }; return t + (s.duos.length ? '　組: ' + s.duos.map((d) => D[d] || d).join('・') : ''); })()","(() => { const E = { thunder: '雷', fire: '炎', ice: '氷', wind: '風' }; const R = { boon: '強化', heal: '泉', forge: '鍛錬', shards: '欠片' }; if (s.phase === 'pick') return '強化を1つ選ぶ（同じ枠は上書き）'; const b = s.enemies.find((e) => e.kind === 'boss'); if (b) return '門番 HP ' + Math.max(0, Math.ceil(b.hp)) + '/' + b.maxHp + (b.resist ? '　慣れ: ' + (E[b.resist] || '素の斬り') + '（×0.3）→ 別の属性で' : '　まだ慣れていない'); const ds = s.phase === 'doors' ? s.doors : s.nextDoors; if (!ds || !ds.length) return ''; return (s.phase === 'doors' ? '扉: ' : 'その先の扉: ') + ds.map((d) => d.boss ? '門番' : (d.elem ? E[d.elem] : '') + R[d.reward] + (d.elite ? '☠' : '')).join(' / '); })()"],"stick":true,"hasBot":true,"botSeed":true};
+  const $ = (id) => document.getElementById(id);
+  // 055: 数字キーは code（Digit1 など）も付ける（e.code で数字を読むゲームがある）
+  const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, code: /^[0-9]$/.test(k) ? 'Digit' + k : k === ' ' ? 'Space' : k === 'Enter' ? 'Enter' : '', bubbles: true }));
+  let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null, realRate = 0;
+
+  function aip() { return window.__AIP__; }
+  const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
+  const actFns = CFG.actions.map((a) => {
+    const mk = (e) => { if (!e) return null; try { return new Function('s', 'return (' + e + ');'); } catch { return null; } };
+    return { when: mk(a.when), text: mk(a.text), show: mk(a.show) };
+  });
+  const actBtns = [];
+  function acts(s) {
+    actBtns.forEach((b, i) => {
+      const f = actFns[i];
+      if (!f) return;
+      if (f.show) { let v = true; try { v = !!f.show(s); } catch { v = true; } if (b.hidden === v) b.hidden = !v; }
+      if (f.when) { let on = false; try { on = !!f.when(s); } catch { on = false; } b.classList.toggle('off', !on); b.classList.toggle('on', on); }
+      if (f.text) { let t = CFG.actions[i].label; try { t = String(f.text(s) ?? t); } catch { /* 字はそのまま */ } if (b.textContent !== t) b.textContent = t; }
+    });
+  }
+  function hud(s) {
+    if (!hudFns.length) return;
+    const box = $('hud');
+    box.hidden = false;
+    while (box.children.length < hudFns.length) box.appendChild(document.createElement('div'));
+    hudFns.forEach((f, i) => { let t = ''; try { t = String(f(s) ?? ''); } catch { t = ''; } if (box.children[i].textContent !== t) box.children[i].textContent = t; });
+  }
+  function status(s) {
+    if (!s) return;
+    hud(s);
+    acts(s);
+    const m = s.metrics || {}, p = s.player || {};
+    const parts = ['tick <b>' + s.tick + '</b>'];
+    if (m.score !== undefined) parts.push('score <b>' + Math.round(m.score) + '</b>');
+    if (p.hp !== undefined) parts.push('HP <b>' + Math.round(p.hp) + '</b>');
+    if (m.moneyEarned !== undefined) parts.push('稼ぎ <b>' + Math.round(m.moneyEarned) + '</b>');
+    if (m.rescues !== undefined) parts.push('救助 <b>' + m.rescues + '</b>');
+    if (mode === 'watch' && running) parts.push('実速 ×' + realRate.toFixed(1));
+    if (s.over) parts.push('<b>終了</b>');
+    else if (mode === 'watch' && s.tick >= CFG.maxTicks) parts.push('<b>' + CFG.maxTicks + 'tickで終了</b>');
+    $('status').innerHTML = parts.join('　');
+  }
+  function seed() { return Math.max(1, Number($('seed').value) || 1); }
+  function reset() {
+    state = aip().reset(seed());
+    // Bot の作り方はゲームで違う: 名前を渡す型（036など）と、PERSONAS／STRATEGIES の要素を渡す型（027〜037の戦闘・046 の採掘など）
+    // 046: PERSONAS に無い戦略（banker・prep など）は STRATEGIES の設定（BotConfig）から探す
+    // 050: STRATEGIES が名前→設定のオブジェクト（配列でない）のゲームもある。その時は名前の文字列で Bot を作る
+    const asList = (v) => (Array.isArray(v) ? v : []);
+    const pool = CFG.hasBot ? [...asList(__BOTLIB__.PERSONAS), ...asList(__BOTLIB__.STRATEGIES)] : [];
+    const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
+    // 055: botSeed=true のゲームは Bot の第2引数にシードを渡す（random の型がヘッドレスと同じ持ち込みを引く。054 final の残り#8）
+    bot = CFG.hasBot ? (CFG.botSeed ? new __BOTLIB__.Bot(per ?? $('strategy').value, seed()) : new __BOTLIB__.Bot(per ?? $('strategy').value)) : null;
+    status(state);
+  }
+  function setRunning(on) { running = on && !!bot; $('playpause').textContent = running ? '⏸ 一時停止' : '▶ 再生'; last = performance.now(); acc = 0; }
+  function frame(now) {
+    if (mode === 'watch' && running && state) {
+      acc += Math.min(250, now - last) / 100 * speed;
+      const t0 = performance.now();
+      // 049: 1フレームの step は 7ms まで（×16 でも描画の 60fps を保つ。追いつけない分は捨て、実際の速さを出す）
+      let n = 0;
+      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide(state)); acc -= 1; n++; }
+      realRate = realRate * 0.95 + (n / Math.max(1, now - last) * 100) * 0.05;
+      if (acc > 2 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
+      if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
+      status(state);
+    } else if (mode === 'play') {
+      status(aip().getState());
+    }
+    last = now;
+    requestAnimationFrame(frame);
+  }
+  function setMode(m) {
+    mode = m;
+    $('tabWatch').setAttribute('aria-pressed', String(m === 'watch'));
+    $('tabPlay').setAttribute('aria-pressed', String(m === 'play'));
+    $('watch').hidden = m !== 'watch';
+    $('play').hidden = m !== 'play';
+    document.body.classList.toggle('padspace', m === 'play' && CFG.stick);
+    if (m === 'watch') { aip().takeControl(); } else { setRunning(false); aip().release(); }
+  }
+  function holdButton(btn, k) {
+    const down = (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; btn.classList.add('down'); key('keydown', k); };
+    const up = (e) => { e.preventDefault(); if (!btn.classList.contains('down')) return; btn.classList.remove('down'); key('keyup', k); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  }
+  function tapButton(btn, k) {
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; key('keydown', k); setTimeout(() => key('keyup', k), 120); });
+  }
+  function toggleButton(btn, k) {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const on = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', String(on));
+      key(on ? 'keydown' : 'keyup', k);
+    });
+  }
+  // 仮想スティック: 中心から 14px 以上離れたら 8方向に量子化し、必要な矢印キーだけ押し続ける（離すと全部離す）
+  function setupStick() {
+    $('dpad').hidden = true;
+    $('dpad').parentElement.classList.add('float');
+    const el = $('stick'), knob = $('knob');
+    el.hidden = false;
+    const held = new Set();
+    const R = 40;
+    const set = (want) => {
+      for (const k of [...held]) if (!want.has(k)) { held.delete(k); key('keyup', k); }
+      for (const k of want) if (!held.has(k)) { held.add(k); key('keydown', k); }
+    };
+    const move = (e) => {
+      const r = el.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
+      knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      const want = new Set();
+      if (d >= 14) {
+        const oct = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+        const ux = Math.round(Math.cos(oct * Math.PI / 4)), uy = Math.round(Math.sin(oct * Math.PI / 4));
+        if (ux > 0) want.add('ArrowRight'); if (ux < 0) want.add('ArrowLeft');
+        if (uy > 0) want.add('ArrowDown'); if (uy < 0) want.add('ArrowUp');
+      }
+      set(want);
+    };
+    const end = (e) => { e.preventDefault(); el.classList.remove('on'); knob.style.transform = ''; set(new Set()); };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); move(e); });
+    el.addEventListener('pointermove', (e) => { if (el.classList.contains('on')) { e.preventDefault(); move(e); } });
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+  function build() {
+    for (const s of CFG.strategies) { const o = document.createElement('option'); o.value = o.textContent = s; $('strategy').appendChild(o); }
+    for (const v of [1, 4, 16]) {
+      const b = document.createElement('button'); b.textContent = '×' + v; b.setAttribute('aria-pressed', String(v === speed));
+      b.onclick = () => { speed = v; for (const x of $('speeds').children) x.setAttribute('aria-pressed', String(x === b)); };
+      $('speeds').appendChild(b);
+    }
+    for (const b of $('dpad').querySelectorAll('button')) holdButton(b, b.dataset.key);
+    if (CFG.stick) setupStick();
+    for (const a of CFG.actions) {
+      const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
+      (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
+    }
+    for (const a of CFG.shop) { const b = document.createElement('button'); b.textContent = a.label; $('shop').appendChild(b); tapButton(b, a.key); }
+    $('help').textContent = CFG.help;
+    if (!CFG.hasBot) { $('tabWatch').disabled = true; }
+    $('playpause').onclick = () => setRunning(!running);
+    $('reset').onclick = () => { reset(); if (mode === 'watch') setRunning(false); };
+    $('strategy').onchange = () => { reset(); setRunning(false); };
+    $('tabWatch').onclick = () => setMode('watch');
+    $('tabPlay').onclick = () => { setMode('play'); reset(); };
+  }
+  function start() {
+    if (!window.__AIP__) return setTimeout(start, 30);
+    build();
+    setMode(CFG.hasBot ? 'watch' : 'play');
+    reset();
+    requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
+  }
+  start();
+})();
+</script>
