@@ -23,7 +23,7 @@ let botCode = '';
 if (existsSync(join(gameDir, 'headless', 'simulate.ts'))) {
   const botOut = join(out, 'bot.js');
   execSync(
-    `npx esbuild headless/simulate.ts --bundle --format=iife --global-name=__BOTLIB__ --platform=browser --outfile="${botOut}"`,
+    `npx esbuild headless/simulate.ts --bundle --format=iife --global-name=__BOTLIB__ --platform=browser --external:node:fs --outfile="${botOut}"`,
     { cwd: gameDir, stdio: 'ignore' },
   );
   botCode = readFileSync(botOut, 'utf-8');

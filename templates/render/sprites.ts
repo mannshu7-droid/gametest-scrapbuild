@@ -3226,3 +3226,173 @@ export function drawStormRain(ctx: CanvasRenderingContext2D, x: number, y: numbe
   }
   ctx.restore();
 }
+
+// ───────── 059-combat-doorboon で足した絵（2026-12-18 サイクル65 final で templates へ戻した）─────────
+// 呪い師（浮かぶローブと紫の玉）・門番（角の兜と大剣、怒りで赤）・棘の床（下がる／予告で赤く光る／上がる）・強い部屋の髑髏
+
+
+/** 呪い師: 浮かぶローブと手の上の紫の玉（055/056 には無い新しい敵の絵） */
+export function drawCaster(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, t: number, flash: number, cast: number): void {
+  const u = s / 10;
+  const bob = Math.sin(t / 260) * u * 0.6;
+  ctx.save();
+  ctx.translate(cx, cy + bob);
+  ctx.fillStyle = flash > 0 ? '#fff' : '#3c2f6e';
+  ctx.strokeStyle = '#120a24';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(0, -u * 4.6);
+  ctx.quadraticCurveTo(u * 3.2, -u * 2, u * 3.4, u * 3.6);
+  ctx.lineTo(u * 1.4, u * 2.8);
+  ctx.lineTo(0, u * 3.8);
+  ctx.lineTo(-u * 1.4, u * 2.8);
+  ctx.lineTo(-u * 3.4, u * 3.6);
+  ctx.quadraticCurveTo(-u * 3.2, -u * 2, 0, -u * 4.6);
+  ctx.fill();
+  ctx.stroke();
+  // 顔の闇と目
+  ctx.fillStyle = '#0c0818';
+  ctx.beginPath();
+  ctx.ellipse(0, -u * 2.2, u * 1.4, u * 1.1, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e0a0ff';
+  ctx.fillRect(-u * 0.8, -u * 2.4, u * 0.5, u * 0.4);
+  ctx.fillRect(u * 0.3, -u * 2.4, u * 0.5, u * 0.4);
+  // 玉
+  const g = ctx.createRadialGradient(u * 3, -u * 0.6, 1, u * 3, -u * 0.6, u * (1.6 + cast * 1.2));
+  g.addColorStop(0, '#ffffff');
+  g.addColorStop(0.4, '#c88aff');
+  g.addColorStop(1, 'rgba(160,80,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(u * 3, -u * 0.6, u * (1.6 + cast * 1.2), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** 門番: 大きな鎧の怪物（角の兜・大剣・肩の棘）。rage で赤く光る */
+export function drawBoss(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, t: number, flash: number, windup: number, rage: boolean, face: number): void {
+  const u = s / 10;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(face, 1);
+  ctx.rotate(-windup * 0.15);
+  if (rage) {
+    ctx.fillStyle = `rgba(255,60,40,${0.18 + 0.08 * Math.sin(t / 120)})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, u * 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const body = flash > 0 ? '#fff' : '#5a2424';
+  ctx.fillStyle = body;
+  ctx.strokeStyle = '#1a0808';
+  ctx.lineWidth = 2;
+  // 胴
+  ctx.beginPath();
+  ctx.moveTo(-u * 3, -u * 2);
+  ctx.lineTo(u * 3, -u * 2);
+  ctx.lineTo(u * 2.4, u * 3);
+  ctx.lineTo(-u * 2.4, u * 3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // 肩の棘
+  ctx.fillStyle = flash > 0 ? '#fff' : '#3a1414';
+  for (const sx of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(sx * u * 2.4, -u * 2.2);
+    ctx.lineTo(sx * u * 4.4, -u * 3.6);
+    ctx.lineTo(sx * u * 3.6, -u * 1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  // 兜と角
+  ctx.fillStyle = flash > 0 ? '#fff' : '#2a2a30';
+  ctx.beginPath();
+  ctx.arc(0, -u * 3.2, u * 1.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#d8d0b8';
+  for (const sx of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(sx * u * 1.2, -u * 4.2);
+    ctx.quadraticCurveTo(sx * u * 3, -u * 5.4, sx * u * 2.6, -u * 6.4);
+    ctx.lineTo(sx * u * 0.6, -u * 4.6);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.fillStyle = rage ? '#ff3a2a' : '#ffb04a';
+  ctx.fillRect(-u * 0.9, -u * 3.4, u * 0.6, u * 0.4);
+  ctx.fillRect(u * 0.3, -u * 3.4, u * 0.6, u * 0.4);
+  // 大剣
+  ctx.save();
+  ctx.translate(u * 2.8, -u * 0.2);
+  ctx.rotate(0.5 - windup * 1.4);
+  ctx.fillStyle = '#c8ccd4';
+  ctx.fillRect(-u * 0.4, -u * 6, u * 0.8, u * 6);
+  ctx.fillStyle = '#6a4a2a';
+  ctx.fillRect(-u * 1.1, -u * 0.2, u * 2.2, u * 0.5);
+  ctx.restore();
+  // 足
+  ctx.fillStyle = flash > 0 ? '#fff' : '#2a1010';
+  ctx.fillRect(-u * 1.8, u * 3, u * 1.2, u * 1.6);
+  ctx.fillRect(u * 0.6, u * 3, u * 1.2, u * 1.6);
+  ctx.restore();
+}
+
+/** 棘の床: 下がっている時は穴の並び、予告で赤く光り先が覗く、上がると鋭い棘 */
+export function drawSpikeTile(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, state: 'down' | 'warn' | 'up', k: number): void {
+  ctx.save();
+  ctx.fillStyle = '#3a3036';
+  ctx.fillRect(x + 2, y + 2, s - 4, s - 4);
+  ctx.strokeStyle = state === 'warn' ? `rgba(255,80,60,${0.5 + 0.5 * k})` : '#241c22';
+  ctx.lineWidth = state === 'warn' ? 3 : 1.5;
+  ctx.strokeRect(x + 3, y + 3, s - 6, s - 6);
+  for (let iy = 0; iy < 3; iy++)
+    for (let ix = 0; ix < 3; ix++) {
+      const px = x + s * (0.22 + ix * 0.28);
+      const py = y + s * (0.26 + iy * 0.28);
+      if (state === 'up') {
+        ctx.fillStyle = '#d8dce4';
+        ctx.beginPath();
+        ctx.moveTo(px - s * 0.08, py + s * 0.08);
+        ctx.lineTo(px, py - s * 0.14);
+        ctx.lineTo(px + s * 0.08, py + s * 0.08);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#6a6e78';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = state === 'warn' ? '#a04030' : '#140e12';
+        ctx.beginPath();
+        ctx.arc(px, py, s * 0.05, 0, Math.PI * 2);
+        ctx.fill();
+        if (state === 'warn') {
+          ctx.fillStyle = '#c8ccd4';
+          ctx.fillRect(px - 1, py - s * 0.06 * k, 2, s * 0.06 * k);
+        }
+      }
+    }
+  ctx.restore();
+}
+
+/** 強い部屋の印の髑髏 */
+export function drawSkull(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+  ctx.save();
+  ctx.fillStyle = '#f0e8d8';
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy - r * 0.15, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillRect(cx - r * 0.55, cy + r * 0.5, r * 1.1, r * 0.55);
+  ctx.fillStyle = '#000';
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.38, cy - r * 0.15, r * 0.26, 0, Math.PI * 2);
+  ctx.arc(cx + r * 0.38, cy - r * 0.15, r * 0.26, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}

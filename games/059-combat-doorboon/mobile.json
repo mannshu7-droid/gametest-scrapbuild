@@ -1,0 +1,58 @@
+{
+  "strategies": ["hint", "p01", "p02", "skullonly", "nolook", "only-thunder", "only-fire", "only-ice", "only-wind", "noboon", "nodash", "random"],
+  "maxTicks": 30000,
+  "stick": true,
+  "botSeed": true,
+  "actions": [
+    {
+      "label": "斬る",
+      "key": " ",
+      "hold": true,
+      "when": "s.phase === 'fight' || s.phase === 'doors'",
+      "text": "(() => { const b = s.slots.attack; return '斬る' + (b ? '（' + ({ thunder: '雷', fire: '炎', ice: '氷', wind: '風' })[b.elem] + b.lv + '）' : ''); })()",
+      "show": "s.phase !== 'pick'"
+    },
+    {
+      "label": "ダッシュ",
+      "key": "k",
+      "when": "s.player.charges > 0",
+      "text": "(() => { const b = s.slots.dash; return 'ダッシュ ' + '●'.repeat(s.player.charges) + '○'.repeat(Math.max(0, s.player.maxCharges - s.player.charges)) + (b ? '（' + ({ thunder: '雷', fire: '炎', ice: '氷', wind: '風' })[b.elem] + b.lv + '）' : ''); })()",
+      "show": "s.phase !== 'pick'"
+    },
+    {
+      "label": "投げ",
+      "key": "l",
+      "when": "s.player.castCd <= 0",
+      "text": "(() => { const b = s.slots.cast; return s.player.castCd > 0 ? '投げ ' + (s.player.castCd / 10).toFixed(1) + '秒' : '投げ' + (b ? '（' + ({ thunder: '雷', fire: '炎', ice: '氷', wind: '風' })[b.elem] + b.lv + '）' : ''); })()",
+      "show": "s.phase !== 'pick'"
+    },
+    {
+      "label": "1",
+      "key": "1",
+      "text": "(() => { const o = s.offers[0]; if (!o) return '1'; const E = { thunder: '雷', fire: '炎', ice: '氷', wind: '風' }; const S = { attack: '斬る', dash: 'ダッシュ', cast: '投げ', body: '体' }; return '1: ' + S[o.slot] + 'に' + E[o.elem] + ' Lv' + o.lv + (o.prev ? '（' + E[o.prev.elem] + o.prev.lv + 'を上書き）' : '') + (o.newDuo ? ' ★組' : ''); })()",
+      "show": "s.phase === 'pick' && s.offers.length > 0"
+    },
+    {
+      "label": "2",
+      "key": "2",
+      "text": "(() => { const o = s.offers[1]; if (!o) return '2'; const E = { thunder: '雷', fire: '炎', ice: '氷', wind: '風' }; const S = { attack: '斬る', dash: 'ダッシュ', cast: '投げ', body: '体' }; return '2: ' + S[o.slot] + 'に' + E[o.elem] + ' Lv' + o.lv + (o.prev ? '（' + E[o.prev.elem] + o.prev.lv + 'を上書き）' : '') + (o.newDuo ? ' ★組' : ''); })()",
+      "show": "s.phase === 'pick' && s.offers.length > 1"
+    },
+    {
+      "label": "3",
+      "key": "3",
+      "text": "(() => { const o = s.offers[2]; if (!o) return '3'; const E = { thunder: '雷', fire: '炎', ice: '氷', wind: '風' }; const S = { attack: '斬る', dash: 'ダッシュ', cast: '投げ', body: '体' }; return '3: ' + S[o.slot] + 'に' + E[o.elem] + ' Lv' + o.lv + (o.prev ? '（' + E[o.prev.elem] + o.prev.lv + 'を上書き）' : '') + (o.newDuo ? ' ★組' : ''); })()",
+      "show": "s.phase === 'pick' && s.offers.length > 2"
+    }
+  ],
+  "shop": [
+    { "label": "もう1回（R）", "key": "r" }
+  ],
+  "help": "見下ろしの小さな闘技場を1部屋ずつ片付けて進む（9部屋＋門番）。左下のスティックで歩き、「斬る」（3段目は 1.5 倍）・「ダッシュ」（通り抜ける間は無敵）・「投げ」で戦う。敵の攻撃は全部予告が出る（扇・輪・点線・落ちる輪・突進の帯。色が黄→赤、1秒を切ると秒）。部屋を片付けると上の壁の扉が開き、扉の上に次の部屋の報酬（雷・炎・氷・風の強化／泉＝回復／鍛錬＝攻撃+／欠片＝持ち越し）が見える。髑髏の扉は強い部屋（敵が多いが報酬が一段上）。扉までスティックで歩けば入る。強化は3択（1・2・3）で、斬る・ダッシュ・投げ・体の4枠のどれかに入り、同じ枠は上書き。2属性が Lv2 以上でそろうと組み合わせ（6通り）が働き、その2属性は +35%。Lv3 で形が変わる。門番は2秒ごとに一番多く受けた属性に慣れて ×0.3 で受ける（頭上の六角）ので、混ぜたビルドほど通る。死ぬと最初から（欠片だけ持ち越す）。観戦: hint はおすすめ（扉を読む・予告を見て避ける）、p01 は組み合わせ狙い・強い部屋に入る、p02 は慎重（泉を早め）、skullonly は髑髏だけ読む、nolook は扉を見ない、only-○ はその属性だけ、noboon は強化を取らない、nodash はダッシュなし、random はでたらめ（対照）。",
+  "hud": [
+    "(() => { const m = s.metrics; if (s.over) return (m.win ? '勝ち！ 門番を倒した' : '負け（' + m.diedRoom + '部屋目）') + '　撃破 ' + m.kills + '　被ダメ ' + m.dmgTaken; return (s.boss ? '門番の部屋' : s.room + '/9 部屋目' + (s.elite ? '（強い部屋）' : '')) + '　HP ' + Math.ceil(s.player.hp) + '/' + s.player.maxHp + (s.phase === 'fight' ? '　波 ' + s.wave + '/' + s.waves + '　敵 ' + s.enemies.length : ''); })()",
+    "(() => { const E = { thunder: '雷', fire: '炎', ice: '氷', wind: '風' }; const S = { attack: '斬', dash: '走', cast: '投', body: '体' }; const t = ['attack', 'dash', 'cast', 'body'].map((k) => S[k] + ':' + (s.slots[k] ? E[s.slots[k].elem] + s.slots[k].lv : '－')).join(' '); const D = { 'thunder+ice': '凍雷', 'fire+wind': '火の旋風', 'ice+wind': '砕氷', 'thunder+fire': '過熱', 'thunder+wind': '嵐', 'fire+ice': '蒸気' }; return t + (s.duos.length ? '　組: ' + s.duos.map((d) => D[d] || d).join('・') : ''); })()",
+    "(() => { const E = { thunder: '雷', fire: '炎', ice: '氷', wind: '風' }; const R = { boon: '強化', heal: '泉', forge: '鍛錬', shards: '欠片' }; if (s.phase === 'pick') return '強化を1つ選ぶ（同じ枠は上書き）'; const b = s.enemies.find((e) => e.kind === 'boss'); if (b) return '門番 HP ' + Math.max(0, Math.ceil(b.hp)) + '/' + b.maxHp + (b.resist ? '　慣れ: ' + (E[b.resist] || '素の斬り') + '（×0.3）→ 別の属性で' : '　まだ慣れていない'); const ds = s.phase === 'doors' ? s.doors : s.nextDoors; if (!ds || !ds.length) return ''; return (s.phase === 'doors' ? '扉: ' : 'その先の扉: ') + ds.map((d) => d.boss ? '門番' : (d.elem ? E[d.elem] : '') + R[d.reward] + (d.elite ? '☠' : '')).join(' / '); })()"
+  ],
+  "search": "見下ろしの小さな闘技場を1部屋ずつ片付け、扉の上に見える次の部屋の報酬（4属性の強化・泉・鍛錬）を読んで進む道を選び、4枠の3択で上書きしながら組み合わせをそろえて、慣れる門番を倒すアクションのプロトタイプ。検証ボットの観戦（×1〜×16）かスティックとボタンのタッチ操作で遊べる。人の形の自分・雑兵・射手・重兵・呪い師・門番・柱と棘の床と、大きな字の HUD。"
+}
