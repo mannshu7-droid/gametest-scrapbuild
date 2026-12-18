@@ -93,6 +93,9 @@ export interface Enemy {
   spikeHit: number;
   /** 今の振りかぶりの危険の id（凍る・飛ぶと消す） */
   hz: number;
+  /** 門番の慣れ: 今通りにくい属性（'plain' は素の斬り）と、選び直すまでに受けた量 */
+  resist: string | null;
+  adapt: Record<string, number>;
 }
 
 export type HazardKind = 'arc' | 'ring' | 'line';
@@ -210,7 +213,8 @@ export interface GameEvent {
     | 'wave'
     | 'interrupt'
     | 'gust'
-    | 'nova';
+    | 'nova'
+    | 'resist';
   x: number;
   y: number;
   v?: number;
@@ -236,6 +240,8 @@ export interface Metrics {
   dmgDealt: number;
   /** 属性による与ダメージ（基本の斬りを除く） */
   elemDmg: number;
+  /** 何で与えたか（属性・'plain'＝素の斬り・'duo'＝組み合わせの爆ぜ） */
+  dmgBy: Record<string, number>;
   hitsTaken: number;
   /** 範囲に居たのに当たらなかった予告 */
   dodges: number;
