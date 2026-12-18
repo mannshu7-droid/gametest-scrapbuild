@@ -1,4 +1,4 @@
-import { Game, TUNE, applyPreset } from './core/game';
+import { Game, TUNE, applyPreset, buyMeta } from './core/game';
 import { Renderer } from './render/renderer';
 import { Input } from './render/input';
 import { createAIP } from './aip';
@@ -38,18 +38,7 @@ window.__AIP__ = createAIP({
 
 /** ランが終わったら欠片で安い順に 体力→鋭さ→再起 を買う（simulate の runSeries と同じ） */
 function spend(): void {
-  bank += game.peek().shardsRun;
-  for (;;) {
-    const costV = 6 + meta.vigor * 4;
-    const costE = 8 + meta.edge * 5;
-    const costR = meta.revive ? 1e9 : 20;
-    const c = Math.min(costV, costE, costR);
-    if (bank < c) break;
-    bank -= c;
-    if (c === costR) meta.revive = 1;
-    else if (c === costV) meta.vigor++;
-    else meta.edge++;
-  }
+  bank = buyMeta(meta, bank + game.peek().shardsRun);
 }
 
 window.addEventListener('keydown', (e) => {
