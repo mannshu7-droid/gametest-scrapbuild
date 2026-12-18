@@ -2,7 +2,7 @@
  * ヘッドレスのボットと集計。`npm run simulate -- --seeds 1-40 --strategies hint,p01 [--tune k=v,...] [--bot k=v,...] [--json out.json]`
  * ブラウザでも同じ Bot を使う（esbuild で __BOTLIB__ にまとめる）。CLI 部分は process がある時だけ動く。
  */
-import { Game, TUNE, applyPreset, inHazard, PLAYER } from '../src/core/game';
+import { Game, TUNE, applyPreset, buyMeta, healAmount, inHazard, PLAYER } from '../src/core/game';
 import { activeDuos, elemLevels, ELEMS, H, SLOTS, W, type Action, type Door, type Elem, type GameState, type Meta, type Offer, type Slot } from '../src/core/types';
 
 export const STRATEGIES = [
@@ -113,8 +113,8 @@ export class Bot {
     const only = this.onlyElem();
     let v = 0;
     if (d.boss) return 0;
-    if (d.reward === 'heal') v = (1 - hp) * 100 - (hp > this.o.healAt ? 40 : -20);
-    else if (d.reward === 'forge') v = 32;
+    if (d.reward === 'heal') v = (healAmount(p.hp, p.maxHp, d.elite) / p.maxHp) * 160 + (hp > this.o.healAt ? -30 : 30);
+    else if (d.reward === 'forge') v = 320 * TUNE.forge;
     else if (d.reward === 'shards') v = 12;
     else if (d.reward === 'boon' && d.elem) {
       if (this.strat === 'noboon') v = -100;
@@ -504,18 +504,7 @@ export function runSeries(seed: number, strat: Strat, n: number, over: Partial<B
   for (let i = 0; i < n; i++) {
     const r = runOne(seed * 1000 + i, strat, over, { ...meta });
     out.push(r);
-    bank += r.shards;
-    for (;;) {
-      const costV = 6 + meta.vigor * 4;
-      const costE = 8 + meta.edge * 5;
-      const costR = meta.revive ? 1e9 : 20;
-      const c = Math.min(costV, costE, costR);
-      if (bank < c) break;
-      bank -= c;
-      if (c === costR) meta.revive = 1;
-      else if (c === costV) meta.vigor++;
-      else meta.edge++;
-    }
+    bank = buyMeta(meta, bank + r.shards);
   }
   return out;
 }

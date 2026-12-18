@@ -37,7 +37,7 @@ export const TUNE = {
   /** 予告の長さの倍率（0.5 で短く＝読みにくい） */
   tellMul: 1,
   /** 敵の HP・攻撃の倍率 */
-  hpMul: 1,
+  hpMul: 0.9,
   dmgMul: 1,
   /** 自分の HP */
   playerHp: 90,
@@ -48,14 +48,53 @@ export const TUNE = {
   /** 門番の前の部屋の数 */
   rooms: 9,
   /** 門番の HP */
-  bossHp: 900,
+  bossHp: 2200,
   /** 氷の体で予告を延ばす強さ（v0.1.0 の初版は 1。一択になったので 0 にして、氷の体は「冷えた敵へ +25%」に替えた） */
   iceBody: 0,
   iceSlow: 0.7,
   /** 泉の回復（最大 HP の割合） */
-  heal: 0.25,
+  heal: 0.1,
   /** 鍛錬の攻撃 + */
-  forge: 0.1,
+  forge: 0.05,
+  // ── v0.2.0 で足したつまみ（既定は v0.2.0 の規則。`--preset v1` で v0.1.0 に戻る） ──
+  /** 泉: 減っている HP のこの割合も戻す（HP が少ない時だけ大きい） */
+  healMiss: 0.4,
+  /** 属性のダメージ（雷・炎・氷・風・組み合わせ）の倍率 */
+  boonK: 2.2,
+  /** 段ごとの効き目の伸び（効き目 ×(1＋lvStep×(Lv−1))） */
+  lvStep: 0.8,
+  /** 1: Lv3 で形が変わる（跳ぶ数・範囲・凍るまでの回数） */
+  lv3Form: 1,
+  /** 組み合わせのダメージの倍率 */
+  duoK: 2,
+  /** 敵の HP の深さの伸び（×(1＋hpGrow×(d−1))） */
+  hpGrow: 0.2,
+  /** 1・2部屋目の波の数と1波の最低の数 */
+  earlyWaves: 2,
+  earlyMin: 7,
+  /** 門番: 怒りの HP の割合・怒りで呪い師を呼ぶ */
+  bossRage: 0.6,
+  bossCasters: 2,
+  /** 持ち越し: 体力 1段の HP、値段の倍率 */
+  metaVigor: 4,
+  metaCost: 1.5,
+  /** 氷: 凍った敵への斬りの倍率・氷の体の + */
+  frozenMul: 1.6,
+  iceBodyK: 0.25,
+  /** 門番の攻撃の倍率・輪の追加の数 */
+  bossDmg: 3,
+  bossRings: 3,
+  /** 氷の冷気そのもののダメージ（斬る 5・ダッシュ 6・投げ 10、×段） */
+  iceDmg: 0,
+  /** 属性ごとのダメージの倍率（雷は跳ぶので素で強い） */
+  fireK: 2,
+  windK: 2.4,
+  thunderK: 2,
+  /** 門番: 行動の間の倍率（小さいほど速い）・怒りの予告の倍率 */
+  bossCd: 0.5,
+  bossRageTell: 0.65,
+  /** 1: 次の部屋の扉（報酬）を入った時に決めて、戦っている間も薄く見せる */
+  doorsEarly: 1,
 };
 
 export type TuneKey = keyof typeof TUNE;
@@ -67,9 +106,62 @@ export function resetTune(): void {
 export function applyPreset(name: string | null | undefined): void {
   resetTune();
   if (!name) return;
+  if (name === 'v1') Object.assign(TUNE, V1);
 }
 
-const lvK = (lv: number) => 1 + 0.6 * (lv - 1);
+/** v0.1.0 の規則（`--preset v1`） */
+const V1: Partial<typeof TUNE> = {
+  hpMul: 1,
+  iceSlow: 0.7,
+  healMiss: 0,
+  heal: 0.25,
+  forge: 0.1,
+  boonK: 1,
+  lvStep: 0.6,
+  lv3Form: 0,
+  duoK: 1,
+  hpGrow: 0.09,
+  earlyWaves: 1,
+  earlyMin: 0,
+  bossHp: 900,
+  bossRage: 0.5,
+  bossCasters: 0,
+  metaVigor: 6,
+  metaCost: 1,
+  doorsEarly: 0,
+  frozenMul: 1.6,
+  iceBodyK: 0.25,
+  fireK: 1,
+  windK: 1,
+  thunderK: 1,
+  bossCd: 1,
+  bossRageTell: 0.8,
+  iceDmg: 0,
+  bossDmg: 1,
+  bossRings: 0,
+};
+
+const lvK = (lv: number) => 1 + TUNE.lvStep * (lv - 1);
+/** Lv3 の形（lv3Form のとき） */
+const l3 = (b: { lv: number } | null | undefined) => !!b && TUNE.lv3Form > 0 && b.lv >= 3;
+
+/** 持ち越しの値段（体力・鋭さ・再起）。main.ts と simulate.ts で同じ式を使う */
+export function metaCosts(meta: Meta): { vigor: number; edge: number; revive: number } {
+  const k = TUNE.metaCost;
+  return { vigor: Math.round((6 + meta.vigor * 4) * k), edge: Math.round((8 + meta.edge * 5) * k), revive: meta.revive ? 1e9 : Math.round(20 * k) };
+}
+/** 安い順に買えるだけ買う（ボットと「おまかせ」の買い方）。残りの欠片を返す */
+export function buyMeta(meta: Meta, bank: number): number {
+  for (;;) {
+    const c = metaCosts(meta);
+    const m = Math.min(c.vigor, c.edge, c.revive);
+    if (bank < m) return bank;
+    bank -= m;
+    if (m === c.revive) meta.revive = 1;
+    else if (m === c.vigor) meta.vigor++;
+    else meta.edge++;
+  }
+}
 const hyp = Math.hypot;
 
 const SPIKE_PERIOD = 46;
@@ -110,7 +202,7 @@ export class Game {
   constructor(seed: number, meta: Meta = { vigor: 0, edge: 0, revive: 0 }) {
     this.seed = seed;
     this.rng = mulberry32(seed * 7919 + 13);
-    const maxHp = TUNE.playerHp + meta.vigor * 6;
+    const maxHp = TUNE.playerHp + meta.vigor * TUNE.metaVigor;
     this.s = {
       seed,
       tick: 0,
@@ -158,6 +250,7 @@ export class Game {
       shots: [],
       fires: [],
       doors: [],
+      nextDoors: [],
       offers: [],
       spawnMarks: [],
       meta: { ...meta },
@@ -392,6 +485,7 @@ export class Game {
     s.shots = [];
     s.fires = [];
     s.doors = [];
+    s.nextDoors = [];
     s.offers = [];
     s.spawnMarks = [];
     s.phase = 'fight';
@@ -405,10 +499,11 @@ export class Game {
     p.dashT = 0;
     p.iframes = 6;
     s.wave = 0;
-    s.waves = door.boss ? 1 : s.room <= 2 ? 1 : 2;
+    s.waves = door.boss ? 1 : s.room <= 2 ? TUNE.earlyWaves : 2;
     m.roomDmg.push(0);
     this.ev({ k: 'enter', x: p.x, y: p.y, v: s.room, text: door.boss ? '門番' : door.elite ? '強い部屋' : '' });
     this.planWave();
+    if (TUNE.doorsEarly && !door.boss) s.nextDoors = this.rollDoors();
   }
 
   private rollReward(): { kind: RewardKind; elem: Elem | null } {
@@ -427,7 +522,7 @@ export class Game {
     if (s.boss) {
       kinds.push('boss');
     } else {
-      const n = 4 + Math.floor(d / 2) + (s.wave === 1 ? 1 : 0);
+      const n = Math.max(d <= 2 ? TUNE.earlyMin : 0, 4 + Math.floor(d / 2)) + (s.wave === 1 ? 1 : 0);
       for (let i = 0; i < n; i++) {
         const r = this.rng();
         if (d >= 2 && r < 0.22) kinds.push('archer');
@@ -462,7 +557,7 @@ export class Game {
   private spawn(kind: EnemyKind, x: number, y: number): Enemy {
     const s = this.s;
     const d = s.room;
-    const base = EN[kind].hp * (kind === 'boss' ? TUNE.bossHp / 900 : 1 + 0.09 * (d - 1));
+    const base = EN[kind].hp * (kind === 'boss' ? TUNE.bossHp / 900 : 1 + TUNE.hpGrow * (d - 1));
     const hp = Math.round(base * TUNE.hpMul * (s.elite ? 1.25 : 1));
     const e: Enemy = {
       id: this.nextId++,
@@ -582,7 +677,7 @@ export class Game {
     if (p.iframes > 0) p.iframes--;
     if (p.hurtT > 0) p.hurtT--;
     const windBody = s.slots.body?.elem === 'wind' ? s.slots.body.lv : 0;
-    p.maxCharges = windBody ? 2 : 1;
+    p.maxCharges = windBody ? (TUNE.lv3Form && windBody >= 3 ? 3 : 2) : 1;
     if (p.charges < p.maxCharges) {
       p.dashCd--;
       if (p.dashCd <= 0) {
@@ -618,12 +713,17 @@ export class Game {
     this.ev({ k: 'dash', x: p.x, y: p.y, x2: p.x + dx * dist, y2: p.y + dy * dist });
     const b = s.slots.dash;
     if (b?.elem === 'ice') {
-      for (const e of this.near(p.x, p.y, 2.2)) this.chill(e, 2, b.lv);
-      this.ev({ k: 'nova', x: p.x, y: p.y, v: 2.2 });
+      const nr = l3(b) ? 2.8 : 2.2;
+      for (const e of this.near(p.x, p.y, nr)) {
+        if (TUNE.iceDmg) this.damage(e, 6 * TUNE.iceDmg * lvK(b.lv), 'ice', true);
+        this.chill(e, l3(b) ? 4 : 2, b.lv);
+      }
+      this.ev({ k: 'nova', x: p.x, y: p.y, v: nr });
     }
     if (b?.elem === 'fire') {
       // 通り道に火を置く（3か所）
-      for (let i = 0; i <= 2; i++) s.fires.push({ x: p.x + (dx * dist * i) / 2, y: p.y + (dy * dist * i) / 2, t: 25, lv: b.lv });
+      const nf = l3(b) ? 4 : 2;
+      for (let i = 0; i <= nf; i++) s.fires.push({ x: p.x + (dx * dist * i) / nf, y: p.y + (dy * dist * i) / nf, t: l3(b) ? 35 : 25, lv: b.lv });
     }
   }
   private dashEnd(): void {
@@ -632,11 +732,12 @@ export class Game {
     const b = s.slots.dash;
     if (!b) return;
     if (b.elem === 'thunder') {
-      const ts = this.near(p.x, p.y, 2.6).slice(0, 3);
+      const ts = this.near(p.x, p.y, l3(b) ? 3.4 : 2.6).slice(0, l3(b) ? 5 : 3);
       for (const e of ts) this.bolt(e, 12 * lvK(b.lv), p.x, p.y);
     } else if (b.elem === 'wind') {
-      this.ev({ k: 'gust', x: p.x, y: p.y, v: 2.2 });
-      for (const e of this.near(p.x, p.y, 2.2)) {
+      const gr = l3(b) ? 3.2 : 2.2;
+      this.ev({ k: 'gust', x: p.x, y: p.y, v: gr });
+      for (const e of this.near(p.x, p.y, gr)) {
         const d = hyp(e.x - p.x, e.y - p.y) || 1;
         this.push(e, (e.x - p.x) / d, (e.y - p.y) / d, 1.8 + 0.4 * (b.lv - 1), b.lv);
         this.damage(e, 4 * lvK(b.lv), 'wind', true);
@@ -668,14 +769,17 @@ export class Game {
       }
       any = true;
       let dmg = PLAYER.atk * (third ? 1.5 : 1);
-      if (e.frozen > 0 && b?.elem === 'ice') dmg *= 1.6 + 0.2 * (b.lv - 1);
+      if (e.frozen > 0 && b?.elem === 'ice') dmg *= TUNE.frozenMul + 0.2 * (b.lv - 1);
       this.damage(e, dmg, null, false);
       if (b) {
         if (b.elem === 'thunder') {
-          const others = this.near(e.x, e.y, 3.5).filter((o) => o !== e).slice(0, 2);
+          const others = this.near(e.x, e.y, 3.5).filter((o) => o !== e).slice(0, l3(b) ? 4 : 2);
           for (const o of others) this.bolt(o, 10 * lvK(b.lv), e.x, e.y);
         } else if (b.elem === 'fire') this.ignite(e, b.lv);
-        else if (b.elem === 'ice') this.chill(e, 1, b.lv);
+        else if (b.elem === 'ice') {
+          if (TUNE.iceDmg) this.damage(e, 5 * TUNE.iceDmg * lvK(b.lv), 'ice', true);
+          this.chill(e, 1, b.lv);
+        }
         else if (b.elem === 'wind') this.push(e, p.fx, p.fy, 1.3 + 0.3 * (b.lv - 1) + (third ? 0.6 : 0), b.lv);
       } else if (third) {
         this.push(e, p.fx, p.fy, 0.5, 0);
@@ -684,7 +788,7 @@ export class Game {
       const body = s.slots.body;
       if (body?.elem === 'thunder') {
         p.hitCount++;
-        if (p.hitCount % 4 === 0) this.bolt(e, 16 * lvK(body.lv), e.x, e.y - 3);
+        if (p.hitCount % (l3(body) ? 2 : 4) === 0) this.bolt(e, 16 * lvK(body.lv), e.x, e.y - 3);
       }
     }
     if (!any) p.combo = Math.max(0, p.combo - 1);
@@ -704,7 +808,7 @@ export class Game {
         const ry = e.y - p.y;
         const along = rx * dx + ry * dy;
         const side = Math.abs(rx * dy - ry * dx);
-        if (along > 0 && along < 5 && side < 1.2) {
+        if (along > 0 && along < 5 && side < (l3(b) ? 2 : 1.2)) {
           this.damage(e, 8 * lvK(b.lv), 'wind', true);
           this.push(e, dx, dy, 2.6 + 0.5 * (b.lv - 1), b.lv);
         }
@@ -745,10 +849,10 @@ export class Game {
   private damage(e: Enemy, amount: number, elem: Elem | null, elemSrc: boolean): void {
     if (e.hp <= 0) return;
     const s = this.s;
-    let dmg = amount * s.player.power;
+    let dmg = amount * s.player.power * (elemSrc ? TUNE.boonK * (elem === 'fire' ? TUNE.fireK : elem === 'wind' ? TUNE.windK : elem === 'thunder' ? TUNE.thunderK : 1) : 1);
     const body = s.slots.body;
     if (body?.elem === 'fire' && e.burn > 0) dmg *= 1 + 0.4 * lvK(body.lv);
-    if (body?.elem === 'ice' && (e.chill > 0 || e.frozen > 0)) dmg *= 1 + 0.25 * lvK(body.lv);
+    if (body?.elem === 'ice' && (e.chill > 0 || e.frozen > 0)) dmg *= 1 + TUNE.iceBodyK * lvK(body.lv);
     dmg = Math.round(dmg);
     e.hp -= dmg;
     s.metrics.dmgDealt += dmg;
@@ -758,7 +862,7 @@ export class Game {
   private bolt(e: Enemy, amount: number, fx: number, fy: number): void {
     let dmg = amount;
     if (this.hasDuo('thunder+ice') && (e.chill > 0 || e.frozen > 0)) {
-      dmg *= 2;
+      dmg *= 1 + TUNE.duoK;
       this.duoProc('thunder+ice', e.x, e.y);
     }
     this.ev({ k: 'bolt', x: e.x, y: e.y, x2: fx, y2: fy });
@@ -766,7 +870,7 @@ export class Game {
       if (e.burn > 0) {
         this.duoProc('thunder+fire', e.x, e.y);
         this.ev({ k: 'blast', x: e.x, y: e.y, v: 1.3 });
-        for (const o of this.near(e.x, e.y, 1.3)) if (o !== e) this.damage(o, 8, 'fire', true);
+        for (const o of this.near(e.x, e.y, 1.3 + 0.3 * (TUNE.duoK - 1))) if (o !== e) this.damage(o, 8 * TUNE.duoK, 'fire', true);
       }
       this.ignite(e, 1);
     }
@@ -787,7 +891,7 @@ export class Game {
     }
     e.chill += n;
     e.chillT = 20;
-    const need = e.kind === 'boss' ? 7 : 4;
+    const need = (e.kind === 'boss' ? 7 : 4) - (TUNE.lv3Form && lv >= 3 ? 2 : 0);
     if (e.chill >= need) {
       e.chill = 0;
       e.frozen = e.kind === 'boss' ? 8 : 12 + 4 * (lv - 1);
@@ -797,7 +901,7 @@ export class Game {
         e.burn = 0;
         this.duoProc('fire+ice', e.x, e.y);
         this.ev({ k: 'steam', x: e.x, y: e.y, v: 1.6 });
-        for (const o of this.near(e.x, e.y, 1.6)) this.damage(o, o === e ? 26 : 12, 'fire', true);
+        for (const o of this.near(e.x, e.y, 1.6)) this.damage(o, (o === e ? 26 : 12) * TUNE.duoK, 'fire', true);
       }
     }
   }
@@ -856,7 +960,7 @@ export class Game {
     this.duoProc('ice+wind', e.x, e.y);
     e.frozen = 0;
     this.ev({ k: 'shatter', x: e.x, y: e.y, v: 1.5 });
-    for (const o of this.near(e.x, e.y, 1.5)) this.damage(o, o === e ? 40 : 15, 'ice', true);
+    for (const o of this.near(e.x, e.y, 1.5)) this.damage(o, (o === e ? 40 : 15) * TUNE.duoK, 'ice', true);
   }
 
   private updateEnemies(): void {
@@ -883,15 +987,16 @@ export class Game {
           this.ev({ k: 'slam', x: e.x, y: e.y });
           if (this.hasDuo('ice+wind') && e.frozen > 0) this.shatter(e);
           else this.damage(e, 22 * lvK(lv), 'wind', true);
+          if (TUNE.lv3Form && lv >= 3) for (const o of this.near(e.x, e.y, 1.4)) if (o !== e) this.damage(o, 11 * lvK(lv), 'wind', true);
         }
         if (e.pt === 0 && lv > 0) {
           if (this.hasDuo('fire+wind') && e.pburn) {
             this.duoProc('fire+wind', e.x, e.y);
-            for (const o of this.near(e.x, e.y, 1.6)) this.ignite(o, 1);
+            for (const o of this.near(e.x, e.y, 1.6)) this.ignite(o, TUNE.duoK > 1 ? 2 : 1);
           }
           if (this.hasDuo('thunder+wind')) {
             this.duoProc('thunder+wind', e.x, e.y);
-            this.bolt(e, 6 * lvK(lv), e.x, e.y - 3);
+            this.bolt(e, 6 * TUNE.duoK * lvK(lv), e.x, e.y - 3);
           }
         }
         continue;
@@ -959,13 +1064,13 @@ export class Game {
           e.cd = def.cd;
           e.hz = 0;
           if (e.kind === 'boss') {
-            e.t = e.hp < e.maxHp / 2 ? 7 : 10;
+            e.t = e.hp < e.maxHp * TUNE.bossRage ? 7 : 10;
           }
         }
       } else if (e.state === 'charge') {
         // 門番の突進: 向きへ走る
         const hit = this.moveBody(e, e.ax * 1.1, e.ay * 1.1, 0.8);
-        if (hyp(p.x - e.x, p.y - e.y) < 1.1) this.hurt(Math.round(EN.boss.dmg * TUNE.dmgMul), 'boss-charge');
+        if (hyp(p.x - e.x, p.y - e.y) < 1.1) this.hurt(Math.round(EN.boss.dmg * TUNE.dmgMul * TUNE.bossDmg), 'boss-charge');
         e.t--;
         if (hit || e.t <= 0) {
           e.state = 'recover';
@@ -987,8 +1092,8 @@ export class Game {
       this.moveBody(e, v.x * EN.boss.speed * slow, v.y * EN.boss.speed * slow, 0.8);
       return;
     }
-    const rage = e.hp < e.maxHp / 2;
-    const kK = tellK * (rage ? 0.8 : 1);
+    const rage = e.hp < e.maxHp * TUNE.bossRage;
+    const kK = tellK * (rage ? TUNE.bossRageTell : 1);
     const act = e.seq % 4;
     e.seq++;
     if (act === 0 || act === 2) {
@@ -1000,20 +1105,20 @@ export class Game {
       e.ay = dy / d;
       const h = this.addHazard('line', e.id, e.x, e.y, e.ax, e.ay, this.rayLen(e.x, e.y, e.ax, e.ay, 12), 1.6, wind, 0, 'charge');
       e.hz = h.id;
-      e.cd = 4;
+      e.cd = Math.round(4 * TUNE.bossCd);
     } else if (act === 1) {
       // 輪を3つ（自分の所と前後）
       const wind = Math.round(12 * kK);
       e.state = 'windup';
       e.t = 5;
-      const n = rage ? 4 : 3;
+      const n = (rage ? 4 : 3) + TUNE.bossRings;
       for (let i = 0; i < n; i++) {
         const ox = i === 0 ? 0 : (this.rng() - 0.5) * 5;
         const oy = i === 0 ? 0 : (this.rng() - 0.5) * 4;
-        const h = this.addHazard('ring', -e.id, p.x + ox, p.y + oy, 0, 0, 1.5, 0, wind + i * 3, 12, 'hit');
+        const h = this.addHazard('ring', -e.id, p.x + ox, p.y + oy, 0, 0, 1.5, 0, wind + i * 3, 12 * TUNE.bossDmg, 'hit');
         h.src = -e.id;
       }
-      e.cd = 14;
+      e.cd = Math.round(14 * TUNE.bossCd);
     } else {
       // 雑兵を2体呼ぶ（怒ると3体）
       const n = rage ? 3 : 2;
@@ -1025,11 +1130,11 @@ export class Game {
           y = 1.5 + randInt(this.rng, H - 3);
           if (!this.solidAt(x, y) && hyp(x - p.x, y - p.y) > 4) break;
         }
-        s.spawnMarks.push({ x, y, kind: 'grunt', t: 9 });
+        s.spawnMarks.push({ x, y, kind: rage && i < TUNE.bossCasters ? 'caster' : 'grunt', t: 9 });
       }
       e.state = 'recover';
       e.t = 8;
-      e.cd = 16;
+      e.cd = Math.round(16 * TUNE.bossCd);
     }
   }
 
@@ -1113,18 +1218,25 @@ export class Game {
         }
         this.damage(e, sh.dmg, sh.elem, false);
         if (sh.elem === 'thunder') {
-          const ts = this.near(e.x, e.y, 4).filter((o) => o !== e).slice(0, 3);
+          const ts = this.near(e.x, e.y, 4).filter((o) => o !== e).slice(0, TUNE.lv3Form && sh.lv >= 3 ? 5 : 3);
           for (const o of ts) this.bolt(o, 10 * lvK(sh.lv), e.x, e.y);
           this.bolt(e, 6 * lvK(sh.lv), e.x, e.y - 2);
         } else if (sh.elem === 'fire') this.fireball(sh);
-        else if (sh.elem === 'ice') this.chill(e, 4, sh.lv);
+        else if (sh.elem === 'ice') {
+          if (TUNE.iceDmg) this.damage(e, 10 * TUNE.iceDmg * lvK(sh.lv), 'ice', true);
+          if (TUNE.lv3Form && sh.lv >= 3) {
+            this.ev({ k: 'nova', x: e.x, y: e.y, v: 1.6 });
+            for (const o of this.near(e.x, e.y, 1.6)) this.chill(o, 4, sh.lv);
+          } else this.chill(e, 4, sh.lv);
+        }
       }
     }
     s.shots = keep;
   }
   private fireball(sh: { x: number; y: number; lv: number }): void {
-    this.ev({ k: 'blast', x: sh.x, y: sh.y, v: 1.8 });
-    for (const e of this.near(sh.x, sh.y, 1.8)) {
+    const r = TUNE.lv3Form && sh.lv >= 3 ? 2.6 : 1.8;
+    this.ev({ k: 'blast', x: sh.x, y: sh.y, v: r });
+    for (const e of this.near(sh.x, sh.y, r)) {
       this.damage(e, 12 * lvK(sh.lv), 'fire', true);
       this.ignite(e, sh.lv);
     }
@@ -1142,8 +1254,14 @@ export class Game {
   private reap(): void {
     const s = this.s;
     const m = s.metrics;
+    const fa = s.slots.attack;
+    const pop = fa?.elem === 'fire' && l3(fa);
     for (const e of s.enemies) {
       if (e.hp > 0) continue;
+      if (pop && e.burn > 0) {
+        this.ev({ k: 'blast', x: e.x, y: e.y, v: 1.8 });
+        for (const o of this.near(e.x, e.y, 1.8)) this.ignite(o, fa!.lv);
+      }
       m.kills++;
       this.killTimes.push(s.tick);
       this.ev({ k: 'kill', x: e.x, y: e.y, id: e.id, text: e.kind });
@@ -1236,7 +1354,7 @@ export class Game {
       return;
     }
     if (r?.kind === 'heal') {
-      const v = Math.round(p.maxHp * TUNE.heal * (eK ? 1.6 : 1));
+      const v = healAmount(p.hp, p.maxHp, eK > 0);
       const got = Math.min(v, p.maxHp - p.hp);
       p.hp += got;
       m.heals++;
@@ -1290,22 +1408,25 @@ export class Game {
 
   private makeDoors(): void {
     const s = this.s;
-    if (s.room >= TUNE.rooms) {
-      s.doors = [{ x: 8, reward: 'boon', elem: null, elite: false, boss: true }];
-      return;
-    }
+    s.doors = s.nextDoors.length ? s.nextDoors : this.rollDoors();
+    s.nextDoors = [];
+    // 扉のマスは開ける
+    for (const d of s.doors) s.tiles[1][d.x] = 0;
+  }
+
+  private rollDoors(): Door[] {
+    const s = this.s;
+    if (s.room >= TUNE.rooms) return [{ x: 8, reward: 'boon', elem: null, elite: false, boss: true }];
     const n = this.rng() < TUNE.door3P ? 3 : 2;
     const xs = n === 3 ? [3, 8, 12] : [5, 11];
     const used = new Set<string>();
-    s.doors = xs.map((x) => {
+    return xs.map((x) => {
       let r = this.rollReward();
       for (let t = 0; t < 6 && used.has(r.kind + r.elem); t++) r = this.rollReward();
       used.add(r.kind + r.elem);
       const elite = s.room >= 1 && this.rng() < TUNE.eliteP;
       return { x, reward: r.kind, elem: r.elem, elite, boss: false };
     });
-    // 扉のマスは開ける
-    for (const d of s.doors) s.tiles[1][d.x] = 0;
   }
 
   private checkDoors(): void {
@@ -1319,6 +1440,12 @@ export class Game {
       }
     }
   }
+}
+
+/** 泉で戻る HP（elite は強い部屋）。描画の扉の字でも使う */
+export function healAmount(hp: number, maxHp: number, elite: boolean): number {
+  const v = (maxHp * TUNE.heal + Math.max(0, maxHp - hp) * TUNE.healMiss) * (elite ? 1.6 : 1);
+  return Math.min(Math.round(v), Math.max(0, maxHp - hp));
 }
 
 /** 予告の範囲に (x,y) が入っているか（slack で広げる） */

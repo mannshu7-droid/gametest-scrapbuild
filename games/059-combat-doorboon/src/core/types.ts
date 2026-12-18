@@ -295,6 +295,8 @@ export interface GameState {
   shots: Shot[];
   fires: FirePatch[];
   doors: Door[];
+  /** 次の部屋の扉（doorsEarly のとき、入った時に決めて戦っている間も薄く見せる。片付けると doors へ移る） */
+  nextDoors: Door[];
   offers: Offer[];
   /** 次の波の出る所（出る前の予告） */
   spawnMarks: { x: number; y: number; kind: EnemyKind; t: number }[];

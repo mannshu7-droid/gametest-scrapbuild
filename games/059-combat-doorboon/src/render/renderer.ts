@@ -2,7 +2,7 @@
  * 059-combat-doorboon の描画。core の state を読むだけ（書き換えない）。
  * ロジックは 10tps、描画は requestAnimationFrame（main.ts の startLoop）。出来事は state.events を tick ごとに拾う。
  */
-import { PLAYER, TUNE } from '../core/game';
+import { PLAYER, TUNE, healAmount } from '../core/game';
 import {
   DUOS,
   ELEM_JA,
@@ -410,6 +410,8 @@ export class Renderer {
   private banners = new BannerQueue();
   private bolts: { x: number; y: number; x2: number; y2: number; t: number }[] = [];
   private rings: { x: number; y: number; r: number; t: number; color: string; max: number }[] = [];
+  /** 組み合わせがそろった時刻（字を大きくする） */
+  private duoAt = new Map<string, number>();
   private ghosts: { x: number; y: number; t: number; fx: number }[] = [];
   private slashes: { x: number; y: number; fx: number; fy: number; t: number; big: boolean }[] = [];
   private lastRoom = -1;
@@ -524,8 +526,14 @@ export class Renderer {
           this.rings.push({ x, y, r: (e.v ?? 2) * T, t: now, color: '#8fe3ff', max: 300 });
           break;
         case 'duo':
+          if (e.v === 1) for (const d of DUOS) if (e.text?.endsWith(d.ja)) this.duoAt.set(d.ja, now);
           if (e.v === 1) this.banners.push(`${e.text}！ ${DUOS.find((d) => e.text?.endsWith(d.ja))?.desc ?? ''}`, '#ffd84a', 'duo' + e.text, now, at);
-          else this.fl.addMerge(x, y - 48, e.text ?? '', '#ffd84a', 15, 0.9, 90);
+          else {
+            // v0.2.0: 組み合わせの字を大きく。そろってから 8 秒は特に大きく＋金の輪
+            const fresh = now - (this.duoAt.get(e.text ?? '') ?? -1e9) < 8000;
+            this.fl.addMerge(x, y - 52, e.text ?? '', '#ffd84a', fresh ? 26 : 20, 1.0, 90);
+            if (fresh) this.rings.push({ x, y, r: 1.2 * T, t: now, color: '#ffd84a', max: 260 });
+          }
           break;
         case 'interrupt':
           this.fl.add(x, y - 36, '止めた', '#8cf5a8', 12, 0.7);
@@ -702,7 +710,17 @@ export class Renderer {
     // 扉（上の壁）
     const open = s.phase === 'doors';
     const doors = s.doors.length ? s.doors : [];
-    if (!doors.length) for (const x of [5, 11]) drawDoorArch(ctx, x * T, 0, T, false, null, now);
+    // 戦っている間も、次の扉の報酬を薄く見せる（v0.2.0、doorsEarly）。先に「どこへ行くか」を考えられる
+    if (!doors.length && s.nextDoors?.length) {
+      for (const d of s.nextDoors) {
+        drawDoorArch(ctx, d.x * T, 0, T, false, null, now);
+        ctx.save();
+        ctx.globalAlpha = 0.5 + 0.08 * Math.sin(now / 400 + d.x);
+        drawRewardIcon(ctx, d.x * T + 10, T * 1.1, T - 20, d, now);
+        if (d.elite) drawSkull(ctx, d.x * T + T - 6, T * 1.15, 7);
+        ctx.restore();
+      }
+    } else if (!doors.length) for (const x of [5, 11]) drawDoorArch(ctx, x * T, 0, T, false, null, now);
     for (const d of doors) {
       drawDoorArch(ctx, d.x * T, 0, T, open, d, now);
       // 報酬の印は扉の上に浮かべる（盤面の上の HUD に重ねない＝扉の手前）
@@ -745,12 +763,15 @@ export class Renderer {
       const x = h.x * T;
       const y = h.y * T;
       const hot = h.t <= 2;
+      // v0.2.0: 残りが長いほど黄色、短いほど赤。重なった時に「どれが先か」が色で分かる
+      const g = Math.round(200 * clamp01(h.t / 12));
+      const edge = hot ? '#ff3a3a' : `rgb(255,${60 + g},${40 + Math.round(g * 0.2)})`;
       if (h.kind === 'ring') {
         ctx.fillStyle = `rgba(255,${hot ? 40 : 90},60,${0.12 + 0.18 * k})`;
         ctx.beginPath();
         ctx.arc(x, y, h.r * T, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = hot ? '#ff3a3a' : '#ff8a5a';
+        ctx.strokeStyle = edge;
         ctx.lineWidth = 2;
         ctx.setLineDash(h.src < 0 ? [6, 4] : []);
         ctx.stroke();
@@ -775,7 +796,7 @@ export class Renderer {
         ctx.arc(x, y, h.r * T, a0 - h.w, a0 + h.w);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = hot ? '#ff3a3a' : '#ff8a5a';
+        ctx.strokeStyle = edge;
         ctx.lineWidth = 2;
         ctx.stroke();
         ctx.fillStyle = `rgba(255,60,40,${0.4})`;
@@ -801,7 +822,7 @@ export class Renderer {
         } else {
           ctx.fillStyle = `rgba(255,60,40,${0.12 + 0.25 * k})`;
           ctx.fillRect(0, -wpx, h.r * T, wpx * 2);
-          ctx.strokeStyle = hot ? '#ff3a3a' : '#ff8a5a';
+          ctx.strokeStyle = edge;
           ctx.lineWidth = 2;
           ctx.strokeRect(0, -wpx, h.r * T, wpx * 2);
           // 矢印
@@ -818,6 +839,21 @@ export class Renderer {
         }
       }
       ctx.restore();
+      // 当たるまでの秒（1秒を切ったら）。輪と扇の真ん中に
+      if (h.fire === 'hit' && h.t <= 10 && h.t > 0) {
+        ctx.save();
+        ctx.font = `bold ${hot ? 16 : 13}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+        ctx.fillStyle = edge;
+        const tx = h.kind === 'arc' ? x + h.ax * h.r * T * 0.55 : x;
+        const ty = (h.kind === 'arc' ? y + h.ay * h.r * T * 0.55 : y) + 5;
+        const txt = (h.t / 10).toFixed(1);
+        ctx.strokeText(txt, tx, ty);
+        ctx.fillText(txt, tx, ty);
+        ctx.restore();
+      }
     }
   }
 
@@ -1157,7 +1193,7 @@ export class Renderer {
       for (const d of s.doors) {
         drawRewardIcon(ctx, x0, y - 11, 22, d, now);
         ctx.fillStyle = d.elite ? '#ffb070' : '#cfd6e0';
-        const t = d.boss ? '門番（最後）' : d.reward === 'boon' && d.elem ? `強化: ${ELEM_JA[d.elem]}` : d.reward === 'heal' ? `泉: HP +${Math.round(s.player.maxHp * TUNE.heal * (d.elite ? 1.6 : 1))}` : d.reward === 'forge' ? `鍛錬: 攻撃 +${Math.round(TUNE.forge * (d.elite ? 1.6 : 1) * 100)}%` : `欠片 +${d.elite ? 8 : 4}`;
+        const t = d.boss ? '門番（最後）' : d.reward === 'boon' && d.elem ? `強化: ${ELEM_JA[d.elem]}` : d.reward === 'heal' ? `泉: HP +${healAmount(s.player.hp, s.player.maxHp, d.elite)}` : d.reward === 'forge' ? `鍛錬: 攻撃 +${Math.round(TUNE.forge * (d.elite ? 1.6 : 1) * 100)}%` : `欠片 +${d.elite ? 8 : 4}`;
         ctx.fillText(fit(ctx, t + (d.elite ? '（強い部屋・報酬+1段）' : ''), 222), x0 + 28, y);
         y += 26;
       }
@@ -1166,6 +1202,23 @@ export class Renderer {
       ctx.fillStyle = '#cfd6e0';
       ctx.fillText(s.reward.kind === 'boon' && s.reward.elem ? `強化: ${ELEM_JA[s.reward.elem]}（3択）` : s.reward.kind === 'heal' ? '泉' : s.reward.kind === 'forge' ? '鍛錬' : '欠片', x0 + 28, y);
       y += 26;
+      if (s.nextDoors?.length) {
+        ctx.font = 'bold 13px sans-serif';
+        ctx.fillStyle = '#9aa4b8';
+        ctx.fillText('その先の扉（片付けると開く）', x0, y);
+        y += 20;
+        ctx.font = '12px sans-serif';
+        for (const d of s.nextDoors) {
+          ctx.save();
+          ctx.globalAlpha = 0.75;
+          drawRewardIcon(ctx, x0 + 4, y - 9, 16, d, now);
+          ctx.restore();
+          ctx.fillStyle = d.elite ? '#d8a070' : '#a8b0c0';
+          const t = d.reward === 'boon' && d.elem ? `強化: ${ELEM_JA[d.elem]}` : d.reward === 'heal' ? '泉' : d.reward === 'forge' ? '鍛錬' : '欠片';
+          ctx.fillText(t + (d.elite ? '（強い部屋）' : ''), x0 + 26, y);
+          y += 19;
+        }
+      }
     } else if (s.boss) {
       const b = s.enemies.find((e) => e.kind === 'boss');
       if (b) {
