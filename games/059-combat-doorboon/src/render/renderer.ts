@@ -494,6 +494,10 @@ export class Renderer {
         case 'ignite':
           this.ps.emit(x, y, { count: 10, colors: ['#ff7a33', '#ffd24a', '#ff3a1a'], speed: [30, 110], angle: -Math.PI / 2, spread: 1.2, life: [0.3, 0.6], size: [2, 5] });
           break;
+        case 'resist':
+          this.fl.addMerge(x, y - 70, `慣れた: ${RESIST_JA[e.text ?? ''] ?? e.text} ×${(1 - TUNE.bossAdapt).toFixed(1)}`, RESIST_COLOR[e.text ?? ''] ?? '#fff', 18, 1.2, 60);
+          this.rings.push({ x, y, r: 1.4 * T, t: now, color: RESIST_COLOR[e.text ?? ''] ?? '#fff', max: 200 });
+          break;
         case 'freeze':
           this.fl.add(x, y - 34, '凍った', ELEM_COLOR.ice, 13, 0.8);
           this.ps.emit(x, y, { count: 12, colors: ['#dff6ff', '#8fe3ff'], speed: [40, 140], life: [0.3, 0.6], size: [2, 4], shape: 'square' });
@@ -570,7 +574,9 @@ export class Renderer {
         case 'pick': {
           const [slot, rest] = (e.text ?? '').split(':');
           const el = rest?.replace(/\d/, '') as Elem;
-          this.banners.push(`${SLOT_JA[slot as Slot]} ← ${ELEM_JA[el]} Lv${rest?.slice(-1)}`, ELEM_COLOR[el] ?? '#fff', 'pick', now, at);
+          const lvN = Number(rest?.slice(-1));
+          if (TUNE.lv3Form && lvN >= 3 && LV3_DESC[slot as Slot]?.[el]) this.banners.push(`Lv3 で形が変わる！ ${SLOT_JA[slot as Slot]}: ${LV3_DESC[slot as Slot][el]}`, ELEM_COLOR[el] ?? '#fff', 'pick', now, at);
+          else this.banners.push(`${SLOT_JA[slot as Slot]} ← ${ELEM_JA[el]} Lv${lvN}`, ELEM_COLOR[el] ?? '#fff', 'pick', now, at);
           break;
         }
         case 'revive':
@@ -891,7 +897,11 @@ export class Renderer {
           const face = s.player.x >= e.x ? 1 : -1;
           drawShadow(ctx, ip.x, ip.y + look.size * 0.42, look.size * 0.7);
           const wind = e.state === 'windup' ? 1 - e.t / Math.max(1, 12) : 0;
-          if (e.kind === 'boss') drawBoss(ctx, ip.x, ip.y - 10, look.size, now, fl, e.state === 'windup' ? 1 : 0, e.hp < e.maxHp / 2, face);
+          if (e.kind === 'boss') {
+            drawBoss(ctx, ip.x, ip.y - 10, look.size, now, fl, e.state === 'windup' ? 1 : 0, e.hp < e.maxHp * TUNE.bossRage, face);
+            // v0.3.0: 慣れた属性の盾（その色の六角の輪と字）
+            if (e.resist) drawResist(ctx, ip.x, ip.y - 10, look.size, e.resist, now);
+          }
           else if (e.kind === 'caster') drawCaster(ctx, ip.x, ip.y - 4, look.size, now + e.id * 100, fl, e.state === 'windup' ? 1 : 0);
           else
             drawEnemy(ctx, ip.x, ip.y - 4, look.size, e.kind === 'brute' ? 'brute' : e.kind === 'archer' ? 'archer' : 'grunt', look.color, face, {
@@ -1193,9 +1203,27 @@ export class Renderer {
       for (const d of s.doors) {
         drawRewardIcon(ctx, x0, y - 11, 22, d, now);
         ctx.fillStyle = d.elite ? '#ffb070' : '#cfd6e0';
-        const t = d.boss ? '門番（最後）' : d.reward === 'boon' && d.elem ? `強化: ${ELEM_JA[d.elem]}` : d.reward === 'heal' ? `泉: HP +${healAmount(s.player.hp, s.player.maxHp, d.elite)}` : d.reward === 'forge' ? `鍛錬: 攻撃 +${Math.round(TUNE.forge * (d.elite ? 1.6 : 1) * 100)}%` : `欠片 +${d.elite ? 8 : 4}`;
+        const t = d.boss ? `門番 HP ${Math.round(TUNE.bossHp * TUNE.hpMul)}・突進/落ちる輪/呼ぶ` : d.reward === 'boon' && d.elem ? `強化: ${ELEM_JA[d.elem]}` : d.reward === 'heal' ? `泉: HP +${healAmount(s.player.hp, s.player.maxHp, d.elite)}` : d.reward === 'forge' ? `鍛錬: 攻撃 +${Math.round(TUNE.forge * (d.elite ? 1.6 : 1) * 100)}%` : `欠片 +${d.elite ? 8 : 4}`;
         ctx.fillText(fit(ctx, t + (d.elite ? '（強い部屋・報酬+1段）' : ''), 222), x0 + 28, y);
         y += 26;
+        if (d.boss) {
+          // v0.3.0: 門番の強さを事前に（勝てない敵は事前に分かるように）
+          ctx.font = '12px sans-serif';
+          ctx.fillStyle = '#ff9a8a';
+          ctx.fillText(`HP ${Math.round(TUNE.bossRage * 100)}% で怒り（速く・呪い師を呼ぶ）`, x0 + 10, y);
+          y += 17;
+          if (TUNE.bossAdapt > 0) {
+            ctx.fillStyle = '#ffd0a0';
+            ctx.fillText(fit(ctx, `一番多く受けた属性に慣れる（×${(1 - TUNE.bossAdapt).toFixed(1)}）`, 240), x0 + 10, y);
+            y += 17;
+            const lvs = elemLevels(s.slots);
+            const mix = (Object.keys(lvs) as Elem[]).filter((k) => lvs[k] > 0).length;
+            ctx.fillStyle = mix >= 2 ? '#8cf5a8' : '#ff6a5a';
+            ctx.fillText(mix >= 2 ? `今の属性 ${mix} 種＝慣れを替えて通せる` : '今の属性 1 種以下＝慣れると通りにくい', x0 + 10, y);
+            y += 17;
+          }
+          ctx.font = '13px sans-serif';
+        }
       }
     } else if (s.reward) {
       drawRewardIcon(ctx, x0, y - 11, 22, { reward: s.reward.kind, elem: s.reward.elem }, now);
@@ -1224,11 +1252,16 @@ export class Renderer {
       if (b) {
         ctx.fillStyle = '#000';
         ctx.fillRect(x0, y - 8, 250, 16);
-        ctx.fillStyle = b.hp < b.maxHp / 2 ? '#ff3a2a' : '#c84a3a';
+        ctx.fillStyle = b.hp < b.maxHp * TUNE.bossRage ? '#ff3a2a' : '#c84a3a';
         ctx.fillRect(x0 + 2, y - 6, (246 * b.hp) / b.maxHp, 12);
         ctx.fillStyle = '#fff';
         ctx.font = '11px sans-serif';
-        ctx.fillText(`門番 ${Math.max(0, b.hp)} / ${b.maxHp}${b.hp < b.maxHp / 2 ? ' 怒り' : ''}`, x0 + 6, y);
+        ctx.fillText(`門番 ${Math.max(0, b.hp)} / ${b.maxHp}${b.hp < b.maxHp * TUNE.bossRage ? ' 怒り' : ''}`, x0 + 6, y);
+        if (b.resist) {
+          ctx.font = 'bold 13px sans-serif';
+          ctx.fillStyle = RESIST_COLOR[b.resist] ?? '#fff';
+          ctx.fillText(`慣れ: ${RESIST_JA[b.resist] ?? b.resist} ×${(1 - TUNE.bossAdapt).toFixed(1)}——別の属性で叩く`, x0, y + 20);
+        }
       }
     }
     ctx.restore();
@@ -1312,6 +1345,13 @@ export class Renderer {
       ctx.font = '13px sans-serif';
       ctx.fillStyle = '#cfd6e0';
       wrap(ctx, SLOT_DESC[o.slot][o.elem], cw / 2, 122, cw - 20, 17);
+      // v0.3.0: Lv3 の形を字で（Lv3 になるカードは光らせる）
+      const l3d = TUNE.lv3Form ? LV3_DESC[o.slot][o.elem] : '';
+      if (l3d) {
+        ctx.font = o.lv >= 3 ? 'bold 12px sans-serif' : '11px sans-serif';
+        ctx.fillStyle = o.lv >= 3 ? ELEM_COLOR[o.elem] : '#7a8494';
+        ctx.fillText(fit(ctx, `${o.lv >= 3 ? '★Lv3 の形: ' : 'Lv3 で: '}${l3d}`, cw - 14), cw / 2, 176);
+      }
       ctx.font = 'bold 13px sans-serif';
       if (o.prev && o.prev.elem !== o.elem) {
         ctx.fillStyle = '#ff8a6a';
@@ -1337,12 +1377,12 @@ export class Renderer {
     const ctx = this.ctx;
     const m = s.metrics;
     ctx.save();
-    ctx.fillStyle = 'rgba(0,0,0,0.72)';
-    ctx.fillRect(BX + 120, BY + 120, W * T - 240, 300);
+    ctx.fillStyle = 'rgba(8,6,14,0.9)';
+    ctx.fillRect(BX + 60, BY + 90, W * T - 120, 400);
     ctx.textAlign = 'center';
     ctx.font = 'bold 30px sans-serif';
     ctx.fillStyle = m.win ? '#6cff9a' : '#ff6a6a';
-    ctx.fillText(m.win ? 'ラン成功！' : `倒れた——部屋 ${s.room} / ${TUNE.rooms + 1}`, BX + (W * T) / 2, BY + 170);
+    ctx.fillText(m.win ? 'ラン成功！' : `倒れた——部屋 ${s.room} / ${TUNE.rooms + 1}`, BX + (W * T) / 2, BY + 130);
     ctx.font = '16px sans-serif';
     ctx.fillStyle = '#e8eef8';
     const lines = [
@@ -1352,10 +1392,71 @@ export class Renderer {
       `属性のダメージ ${Math.round((100 * m.elemDmg) / Math.max(1, m.dmgDealt))}%　欠片 +${s.shardsRun}（次のランの強化へ）`,
       'R でもう一度（欠片は持ち越す）',
     ];
-    lines.forEach((l, i) => ctx.fillText(l, BX + (W * T) / 2, BY + 215 + i * 34));
+    lines.forEach((l, i) => ctx.fillText(l, BX + (W * T) / 2, BY + 165 + i * 28));
+    // v0.3.0: 何で与えたか（入れた物の効果が見える）
+    const by = Object.entries(m.dmgBy ?? {}).sort((a, b) => b[1] - a[1]);
+    const tot = Math.max(1, by.reduce((a, b) => a + b[1], 0));
+    const bx = BX + 120;
+    let yy = BY + 165 + lines.length * 28;
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#e8eef8';
+    ctx.fillText('与えたダメージの内訳', bx, yy);
+    yy += 10;
+    for (const [k, v] of by.slice(0, 6)) {
+      const w = ((W * T - 400) * v) / tot;
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(bx + 110, yy, W * T - 400, 14);
+      ctx.fillStyle = RESIST_COLOR[k] ?? '#ffd84a';
+      ctx.fillRect(bx + 110, yy, w, 14);
+      ctx.fillStyle = '#cfd6e0';
+      ctx.font = '12px sans-serif';
+      ctx.fillText(k === 'duo' ? '組み合わせ' : RESIST_JA[k] ?? k, bx, yy + 11);
+      ctx.fillText(`${Math.round((100 * v) / tot)}%（${v}）`, bx + 116 + w, yy + 11);
+      yy += 19;
+    }
     ctx.restore();
   }
 }
+
+/** 門番の慣れ・与ダメージの内訳の名前と色 */
+const RESIST_JA: Record<string, string> = { thunder: '雷', fire: '炎', ice: '氷（冷え）', wind: '風', plain: '素の斬り', duo: '組み合わせ' };
+const RESIST_COLOR: Record<string, string> = { ...ELEM_COLOR, plain: '#d8d8e0', duo: '#ffd84a' };
+
+/** 門番の慣れの盾: 慣れた属性の色の六角の輪 */
+function drawResist(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, key: string, t: number): void {
+  const c = RESIST_COLOR[key] ?? '#fff';
+  ctx.save();
+  ctx.strokeStyle = c;
+  ctx.globalAlpha = 0.55 + 0.25 * Math.sin(t / 180);
+  ctx.lineWidth = 3;
+  const r = s * 0.78;
+  ctx.beginPath();
+  for (let i = 0; i <= 6; i++) {
+    const a = (i * Math.PI) / 3 + t / 1500;
+    const x = cx + Math.cos(a) * r;
+    const y = cy + Math.sin(a) * r * 0.85;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.font = 'bold 12px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#000';
+  ctx.fillRect(cx - 34, cy - s * 0.95 - 9, 68, 16);
+  ctx.fillStyle = c;
+  ctx.fillText(`慣れ ${RESIST_JA[key] ?? key}`, cx, cy - s * 0.95 + 3);
+  ctx.restore();
+}
+
+/** Lv3 で変わる形（lv3Form のとき。カード・帯に出す） */
+export const LV3_DESC: Record<Slot, Record<Elem, string>> = {
+  attack: { thunder: '跳ぶ雷が2体→4体', fire: '燃えた敵が倒れると爆ぜて周りに火', ice: '冷え2回で凍る（4→2）', wind: 'ぶつけた周りにも衝撃' },
+  dash: { thunder: '雷が3体→5体・広く', fire: '火の跡が長く残る', ice: '冷気が広く2倍冷やす', wind: '突風が広い' },
+  cast: { thunder: '跳ぶ雷が3体→5体', fire: '爆ぜる輪が広い', ice: '当たった周りも凍らせる', wind: '押し出す帯が太い' },
+  body: { thunder: '雷が4回→2回ごと', fire: '', ice: '', wind: 'ダッシュ2回→3回' },
+};
 
 /** 枠×属性の効き目（カードと右の欄に出す） */
 export const SLOT_DESC: Record<Slot, Record<Elem, string>> = {

@@ -48,7 +48,7 @@ export const TUNE = {
   /** 門番の前の部屋の数 */
   rooms: 9,
   /** 門番の HP */
-  bossHp: 2200,
+  bossHp: 3200,
   /** 氷の体で予告を延ばす強さ（v0.1.0 の初版は 1。一択になったので 0 にして、氷の体は「冷えた敵へ +25%」に替えた） */
   iceBody: 0,
   iceSlow: 0.7,
@@ -95,6 +95,19 @@ export const TUNE = {
   bossRageTell: 0.65,
   /** 1: 次の部屋の扉（報酬）を入った時に決めて、戦っている間も薄く見せる */
   doorsEarly: 1,
+  // ── v0.3.0 で足したつまみ（`--preset v2` で v0.2.0 に戻る） ──
+  /** 共鳴: そろった組み合わせの2属性のダメージ +（組み合わせが働く機会に頼らない値打ち） */
+  duoRes: 0.35,
+  /** 門番の慣れ: 一番多く受けた属性（素の斬りを含む）を ×(1−bossAdapt) で受ける。0 で無し */
+  bossAdapt: 0.7,
+  /** 門番が慣れる属性を選び直す間（tick） */
+  bossAdaptT: 20,
+  /** 門番の慣れで、冷え 1 を何ダメージ分と数えるか */
+  iceAdapt: 40,
+  /** 持ち越しの体力・鋭さの上限（段） */
+  metaCap: 99,
+  /** 凍る時間の倍率 */
+  frozenT: 1,
 };
 
 export type TuneKey = keyof typeof TUNE;
@@ -102,12 +115,16 @@ const TUNE_DEFAULT = { ...TUNE };
 export function resetTune(): void {
   Object.assign(TUNE, TUNE_DEFAULT);
 }
-/** 前の版の規則（今は v0.1.0 だけ） */
+/** 前の版の規則（v0.1.0・v0.2.0） */
 export function applyPreset(name: string | null | undefined): void {
   resetTune();
   if (!name) return;
-  if (name === 'v1') Object.assign(TUNE, V1);
+  if (name === 'v1') Object.assign(TUNE, V2, V1);
+  if (name === 'v2') Object.assign(TUNE, V2);
 }
+
+/** v0.2.0 の規則（`--preset v2`。v1 にもかける） */
+const V2: Partial<typeof TUNE> = { bossHp: 2200, duoRes: 0, bossAdapt: 0, metaCap: 99, frozenT: 1 };
 
 /** v0.1.0 の規則（`--preset v1`） */
 const V1: Partial<typeof TUNE> = {
@@ -154,8 +171,10 @@ export function metaCosts(meta: Meta): { vigor: number; edge: number; revive: nu
 export function buyMeta(meta: Meta, bank: number): number {
   for (;;) {
     const c = metaCosts(meta);
+    if (meta.vigor >= TUNE.metaCap) c.vigor = 1e9;
+    if (meta.edge >= TUNE.metaCap) c.edge = 1e9;
     const m = Math.min(c.vigor, c.edge, c.revive);
-    if (bank < m) return bank;
+    if (m >= 1e9 || bank < m) return bank;
     bank -= m;
     if (m === c.revive) meta.revive = 1;
     else if (m === c.vigor) meta.vigor++;
@@ -268,6 +287,7 @@ export class Game {
         dmgTaken: 0,
         dmgDealt: 0,
         elemDmg: 0,
+        dmgBy: {},
         hitsTaken: 0,
         dodges: 0,
         dashes: 0,
@@ -584,6 +604,8 @@ export class Game {
       seq: 0,
       spikeHit: -1,
       hz: 0,
+      resist: null,
+      adapt: {},
     };
     s.enemies.push(e);
     this.ev({ k: 'spawn', x, y, id: e.id, text: kind });
@@ -846,17 +868,27 @@ export class Game {
   }
 
   /** elem が null なら素の斬り。elemSrc は属性のダメージとして数える */
-  private damage(e: Enemy, amount: number, elem: Elem | null, elemSrc: boolean): void {
+  private damage(e: Enemy, amount: number, elem: Elem | null, elemSrc: boolean, duo = false): void {
     if (e.hp <= 0) return;
     const s = this.s;
     let dmg = amount * s.player.power * (elemSrc ? TUNE.boonK * (elem === 'fire' ? TUNE.fireK : elem === 'wind' ? TUNE.windK : elem === 'thunder' ? TUNE.thunderK : 1) : 1);
     const body = s.slots.body;
     if (body?.elem === 'fire' && e.burn > 0) dmg *= 1 + 0.4 * lvK(body.lv);
     if (body?.elem === 'ice' && (e.chill > 0 || e.frozen > 0)) dmg *= 1 + TUNE.iceBodyK * lvK(body.lv);
+    // 共鳴: そろった組み合わせに入っている属性は強くなる
+    if (elemSrc && elem && TUNE.duoOn > 0 && TUNE.duoRes > 0 && s.duos.some((d) => d.includes(elem))) dmg *= 1 + TUNE.duoRes;
+    // 門番の慣れ: 一番多く受けた属性は通りにくい
+    const key = elemSrc && elem ? elem : 'plain';
+    if (e.kind === 'boss' && TUNE.bossAdapt > 0) {
+      if (e.resist === key) dmg *= 1 - TUNE.bossAdapt;
+      e.adapt[key] = (e.adapt[key] ?? 0) + dmg;
+    }
     dmg = Math.round(dmg);
     e.hp -= dmg;
     s.metrics.dmgDealt += dmg;
     if (elemSrc) s.metrics.elemDmg += dmg;
+    const by = duo ? 'duo' : key;
+    s.metrics.dmgBy[by] = (s.metrics.dmgBy[by] ?? 0) + dmg;
     this.ev({ k: 'hit', x: e.x, y: e.y, v: dmg, id: e.id, text: elem ?? '' });
   }
   private bolt(e: Enemy, amount: number, fx: number, fy: number): void {
@@ -870,7 +902,7 @@ export class Game {
       if (e.burn > 0) {
         this.duoProc('thunder+fire', e.x, e.y);
         this.ev({ k: 'blast', x: e.x, y: e.y, v: 1.3 });
-        for (const o of this.near(e.x, e.y, 1.3 + 0.3 * (TUNE.duoK - 1))) if (o !== e) this.damage(o, 8 * TUNE.duoK, 'fire', true);
+        for (const o of this.near(e.x, e.y, 1.3 + 0.3 * (TUNE.duoK - 1))) if (o !== e) this.damage(o, 8 * TUNE.duoK, 'fire', true, true);
       }
       this.ignite(e, 1);
     }
@@ -889,19 +921,24 @@ export class Game {
       e.frozen = Math.max(e.frozen, 6);
       return;
     }
+    if (e.kind === 'boss' && TUNE.bossAdapt > 0) {
+      // 門番は冷えにも慣れる（冷え 1 を与ダメージ iceAdapt 分と数える）
+      e.adapt.ice = (e.adapt.ice ?? 0) + TUNE.iceAdapt * n;
+      if (e.resist === 'ice') n *= 1 - TUNE.bossAdapt;
+    }
     e.chill += n;
     e.chillT = 20;
     const need = (e.kind === 'boss' ? 7 : 4) - (TUNE.lv3Form && lv >= 3 ? 2 : 0);
     if (e.chill >= need) {
       e.chill = 0;
-      e.frozen = e.kind === 'boss' ? 8 : 12 + 4 * (lv - 1);
+      e.frozen = Math.round((e.kind === 'boss' ? 8 : 12 + 4 * (lv - 1)) * TUNE.frozenT);
       // 凍ると振りかぶりは止まる（消えない。解けたら続きから）
       this.ev({ k: 'freeze', x: e.x, y: e.y, id: e.id });
       if (this.hasDuo('fire+ice') && e.burn > 0) {
         e.burn = 0;
         this.duoProc('fire+ice', e.x, e.y);
         this.ev({ k: 'steam', x: e.x, y: e.y, v: 1.6 });
-        for (const o of this.near(e.x, e.y, 1.6)) this.damage(o, (o === e ? 26 : 12) * TUNE.duoK, 'fire', true);
+        for (const o of this.near(e.x, e.y, 1.6)) this.damage(o, (o === e ? 26 : 12) * TUNE.duoK, 'fire', true, true);
       }
     }
   }
@@ -960,7 +997,7 @@ export class Game {
     this.duoProc('ice+wind', e.x, e.y);
     e.frozen = 0;
     this.ev({ k: 'shatter', x: e.x, y: e.y, v: 1.5 });
-    for (const o of this.near(e.x, e.y, 1.5)) this.damage(o, (o === e ? 40 : 15) * TUNE.duoK, 'ice', true);
+    for (const o of this.near(e.x, e.y, 1.5)) this.damage(o, (o === e ? 40 : 15) * TUNE.duoK, 'ice', true, true);
   }
 
   private updateEnemies(): void {
@@ -970,6 +1007,7 @@ export class Game {
     const tellK = TUNE.tellMul * (frostBody ? 1 + TUNE.iceBody * (0.15 + 0.1 * (frostBody - 1)) : 1);
     for (const e of s.enemies) {
       if (e.hp <= 0) continue;
+      if (e.kind === 'boss') this.bossAdaptTick(e);
       // 燃える
       if (e.burn > 0) {
         e.burn--;
@@ -1084,6 +1122,16 @@ export class Game {
     }
   }
 
+  /** 門番の慣れ: 決まった間ごとに、一番多く受けた属性へ鎧を替える（属性を混ぜたビルドほど通る） */
+  private bossAdaptTick(e: Enemy): void {
+    if (TUNE.bossAdapt <= 0 || this.s.tick % TUNE.bossAdaptT !== 0) return;
+    let best: string | null = null;
+    let bv = 0;
+    for (const [k, v] of Object.entries(e.adapt)) if (v > bv) [best, bv] = [k, v];
+    if (best && best !== e.resist) this.ev({ k: 'resist', x: e.x, y: e.y, text: best, id: e.id });
+    e.resist = best;
+    e.adapt = {};
+  }
   private bossThink(e: Enemy, d: number, dx: number, dy: number, tellK: number, slow: number): void {
     const s = this.s;
     const p = s.player;
