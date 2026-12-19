@@ -3,7 +3,7 @@ import { TOOLS, roadLine, type Renderer } from './renderer';
 
 /**
  * キーボード → 1tick 分のアクション。10tps の間に押して離したキーも次の tick で1回効かせる（押した瞬間を貯める）。
- * 矢印/WASD＝カーソル、1〜9＝置く物（9 は区画を開く）、Space/Enter＝置く・開く（道は2点: 始点で1回・終点で1回、Esc で取り消し）、Z/X＝注文 1/2 を届ける、F＝直す、P＝止める/動かす、Del/Backspace＝壊す。
+ * 矢印/WASD＝カーソル、1〜9＝置く物（9 は倉庫）、0＝区画を開く、Space/Enter＝置く・開く（道は2点: 始点で1回・終点で1回、Esc で取り消し）、Z/X＝注文 1/2 を届ける、F＝直す、P＝止める/動かす、Del/Backspace＝壊す。
  * タッチ（移植時に src/render/ に足す）: 盤のマスをタップ＝そこへカーソル＋置く（同じマスを2回で確定）、下の道具のボタンをタップで持ち替え、
  * 注文のカードをタップで届ける、霧の区画をタップで開く、建物を長押しで「止める/直す/壊す」の小窓。盤はピンチで拡大。
  */
@@ -26,8 +26,9 @@ export class Input {
       else if (k === 'arrowdown' || k === 's') mv(0, 1);
       else if (e.code.startsWith('Digit')) {
         const n = Number(e.code.slice(5));
-        if (n >= 1 && n <= TOOLS.length) {
-          r.tool = TOOLS[n - 1];
+        const i = n === 0 ? 9 : n - 1;
+        if (i < TOOLS.length) {
+          r.tool = TOOLS[i];
           r.roadAnchor = null;
         }
       } else if (k === ' ' || k === 'enter') this.apply();

@@ -27,12 +27,12 @@ import {
  * 単位は tick（10tps）。対照に使うつまみ: hostRep=0（提出で敵意が上がらない）・hostOn=0（敵意の効き目なし）・reveal=0（区画の中身を見せない）
  */
 export const TUNE = {
-  /** 勝ち: 評判がこの数に届く */
-  repWin: 18,
+  /** 勝ち: 評判がこの数に届く（v0.3.0 で 18→20、苛立ち 6.5→5.5 分・運搬 8→10） */
+  repWin: 20,
   /** 負け: 苛立ちがこの数に届く */
   impMax: 14,
   /** 苛立ちが 0 から上限まで（評判なしで）何分か */
-  impMin: 6.5,
+  impMin: 5.5,
   /** 評判1点あたり苛立ちが下がる量 */
   repImp: 1,
   /** 提出で上がる敵意の熱（評判1点あたり） */
@@ -69,7 +69,7 @@ export const TUNE = {
   /** 篝火が影を消す半径（マス） */
   fireR: 3,
   /** 運搬: 1マス進む tick */
-  carry: 8,
+  carry: 10,
   /** 建設の tick */
   buildT: 30,
   /** 最初の入植者 */
@@ -100,13 +100,25 @@ export const TUNE = {
   chain: 1,
   /** 森の記憶: 影の出る段へ上がるたびに、敵意の土台がこの分だけ上がったまま残る（0＝なし） */
   scar: 0,
+  // ── v0.3.0 で足したつまみ（v2 の値は applyPreset('v2')） ──
+  /** 序盤（earlyT tick まで）に届けた時の熱の倍率＝最初の5分の山場 */
+  earlyMul: 1.2,
+  earlyT: 3600,
+  /** 直前の届けから burstT tick 以内に届けると熱 ×burstMul（ためて一気に出す罰） */
+  burstMul: 1.6,
+  burstT: 300,
+  /** 焚き火の十字の道を最初から敷く（十字の上の区画は開くと道が延びる）0/1 */
+  avenueRoad: 1,
+  /** 倉庫（運び先）を置ける 0/1 */
+  depot: 1,
 };
 export type Tune = typeof TUNE;
 const DEFAULT_TUNE: Tune = { ...TUNE };
 
 /** 名前つきの版（2回目以降に前の版へ戻す用） */
 export const PRESETS: Record<string, Partial<Tune>> = {
-  v1: { repWin: 16, impMin: 7, baseRate: 0.03, heatTau: 300, rage: 2, carry: 5, fogTree: 1, autoFolk: 0, mapV: 1, gapMul: 1, lvSlow: 0.15, chain: 0 },
+  v1: { repWin: 16, impMin: 7, baseRate: 0.03, heatTau: 300, rage: 2, carry: 5, fogTree: 1, autoFolk: 0, mapV: 1, gapMul: 1, lvSlow: 0.15, chain: 0, earlyMul: 1, burstMul: 1, avenueRoad: 0, depot: 0 },
+  v2: { repWin: 18, impMin: 6.5, carry: 8, earlyMul: 1, burstMul: 1, avenueRoad: 0, depot: 0 },
 };
 export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, DEFAULT_TUNE);
@@ -126,6 +138,7 @@ export const COST: Record<Kind, Partial<Stock>> = {
   kiln: { wood: 5, plank: 1 },
   bake: { wood: 5, plank: 2 },
   fire: { wood: 2, plank: 2 },
+  depot: { wood: 6 },
 };
 
 /** 鎖の相手（隣り合うと速い） */
@@ -216,6 +229,8 @@ export class Game {
       repHeat: TUNE.hostRep,
       shadowLv: TUNE.hostOn ? TUNE.shadowLv : 99,
       fireR: TUNE.fireR,
+      lastDeliver: -99999,
+      heatMul: TUNE.earlyMul,
       events: [],
       metrics: {
         score: 0,
@@ -243,8 +258,8 @@ export class Game {
     this.s = s;
     for (let i = 0; i < W * H; i++) s.tiles.push({ t: 'tree', open: false });
     for (const g of glades) s.glades.push({ ...g });
-    this.openGlade(2, 2, true);
     s.buildings.push(this.mkBuilding('hearth', HEARTH.x, HEARTH.y, 0));
+    this.openGlade(2, 2, true);
     s.orders[0] = this.genOrder();
     s.orders[1] = this.genOrder();
     s.next = this.genOrder();
@@ -285,6 +300,15 @@ export class Game {
       const ny = gy + dy;
       if (nx >= 0 && ny >= 0 && nx < GW && ny < GH) this.trueGlades[ny * GW + nx].seen = true;
     }
+    // v0.3.0: 焚き火の十字の大通りは最初から敷いてある（十字の上の区画を開くと道が延びる）
+    if (TUNE.avenueRoad > 0 && (gx === 2 || gy === 2)) {
+      for (let y = gy * GS; y < gy * GS + GS; y++)
+        for (let x = gx * GS; x < gx * GS + GS; x++) {
+          if (x !== HEARTH.x && y !== HEARTH.y) continue;
+          if (s.tiles[idx(x, y)].t !== 'ground' || this.buildingAt(x, y)) continue;
+          s.buildings.push(this.mkBuilding('road', x, y, 0));
+        }
+    }
     if (!free) {
       s.metrics.glades++;
       s.heat += g.danger ? TUNE.dangerHeat : TUNE.openHeat;
@@ -316,6 +340,7 @@ export class Game {
       o.bush = show ? g.bush : 0;
     }
     s.openCost = TUNE.openBase + TUNE.openStep * (s.metrics.glades - 1);
+    s.heatMul = this.heatMulNow();
   }
 
   /** 焚き火から道をたどった距離（道のマス、焚き火の隣の道が 1）。-1 はつながっていない */
@@ -329,6 +354,31 @@ export class Game {
     for (const b of s.buildings) if (b.kind === 'road') road[idx(b.x, b.y)] = 1;
     const q: number[] = [idx(HEARTH.x, HEARTH.y)];
     this.dist[q[0]] = 0;
+    this.bfs(q, road);
+    // 倉庫: 焚き火とつながった倉庫も運び先（距離 0）にして測り直す
+    const depots = s.buildings.filter((b) => b.kind === 'depot' && b.build === 0 && !b.wither && this.adjDist(b.x, b.y) >= 0);
+    if (depots.length) {
+      this.dist.fill(-1);
+      this.parent.fill(-1);
+      const q2 = [q[0], ...depots.map((b) => idx(b.x, b.y))];
+      for (const c of q2) this.dist[c] = 0;
+      this.bfs(q2, road);
+    }
+  }
+
+  private adjDist(x: number, y: number): number {
+    let best = -1;
+    for (const [dx, dy] of D4) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (!inMap(nx, ny)) continue;
+      const d = this.dist[idx(nx, ny)];
+      if (d >= 0 && (best < 0 || d < best)) best = d;
+    }
+    return best;
+  }
+
+  private bfs(q: number[], road: Uint8Array): void {
     for (let qi = 0; qi < q.length; qi++) {
       const c = q[qi];
       const cx = c % W;
@@ -414,6 +464,14 @@ export class Game {
     return this.s.buildings.some((q) => q !== b && want.includes(q.kind) && q.build === 0 && !q.wither && Math.abs(q.x - b.x) <= 1 && Math.abs(q.y - b.y) <= 1);
   }
 
+  /** 運搬の行き先が倉庫か（表示用） */
+  toDepot(b: Building): boolean {
+    const p = this.linkPath(b.x, b.y);
+    const ex = p[p.length - 2];
+    const ey = p[p.length - 1];
+    return !(ex === HEARTH.x && ey === HEARTH.y);
+  }
+
   buildingAt(x: number, y: number): Building | undefined {
     return this.s.buildings.find((b) => b.x === x && b.y === y);
   }
@@ -423,6 +481,7 @@ export class Game {
     const s = this.s;
     if (!inMap(x, y)) return '盤の外';
     if (kind === 'hearth') return '置けない';
+    if (kind === 'depot' && !TUNE.depot) return '倉庫は無い版';
     const t = s.tiles[idx(x, y)];
     if (!t.open) return '霧の森（先に区画を開く）';
     if (this.buildingAt(x, y)) return 'もう建っている';
@@ -466,6 +525,12 @@ export class Game {
     const rw: Reward[] = ['folk', 'crate', 'calm'];
     const reward = rw[randInt(r, 3)];
     return { id: k, need, rep, reward, at: this.s ? this.s.tick : 0 };
+  }
+
+  /** 今届けた時の熱の倍率: 序盤 ×earlyMul・直前の届けから burstT 以内 ×burstMul */
+  heatMulNow(): number {
+    const s = this.s;
+    return (s.tick < TUNE.earlyT ? TUNE.earlyMul : 1) * (s.tick - s.lastDeliver < TUNE.burstT ? TUNE.burstMul : 1);
   }
 
   canDeliver(slot: number): boolean {
@@ -550,7 +615,8 @@ export class Game {
         const lv0 = Math.floor(s.host / 100);
         s.rep += o.rep;
         s.imp = Math.max(0, s.imp - o.rep * TUNE.repImp);
-        s.heat += TUNE.hostRep * o.rep;
+        s.heat += TUNE.hostRep * o.rep * this.heatMulNow();
+        s.lastDeliver = s.tick;
         s.host = s.hostBase + s.heat;
         if (Math.floor(s.host / 100) > lv0) s.metrics.pushUps++;
         s.metrics.delivered++;
@@ -574,6 +640,7 @@ export class Game {
         s.stock.wood -= TUNE.fixWood;
         s.stock.plank -= TUNE.fixPlank;
         b.wither = false;
+        if (b.kind === 'depot') this.distDirty = true;
         b.phase = 'idle';
         b.work = 0;
         this.ev({ type: 'repair', x: a.x, y: a.y });
@@ -593,7 +660,7 @@ export class Game {
         for (const g of GOODS) s.stock[g] += Math.floor((c[g] ?? 0) / 2);
         s.buildings = s.buildings.filter((q) => q !== b);
         s.carriers = s.carriers.filter((q) => q.bid !== b.id);
-        if (b.kind === 'road') this.distDirty = true;
+        if (b.kind === 'road' || b.kind === 'depot') this.distDirty = true;
         return;
       }
     }
@@ -650,11 +717,14 @@ export class Game {
         b.why = L < 0 ? 'road' : 'site';
         if (L >= 0) {
           b.build--;
-          if (b.build === 0) this.ev({ type: 'built', x: b.x, y: b.y, text: b.kind });
+          if (b.build === 0) {
+            this.ev({ type: 'built', x: b.x, y: b.y, text: b.kind });
+            if (b.kind === 'depot') this.distDirty = true;
+          }
         }
         continue;
       }
-      if (b.kind === 'fire') {
+      if (b.kind === 'fire' || b.kind === 'depot') {
         b.why = b.wither ? 'wither' : '';
         continue;
       }
@@ -705,7 +775,9 @@ export class Game {
       c.t++;
       if (c.t === c.len) {
         s.stock[c.good] += c.n;
-        this.ev({ type: 'arrive', x: HEARTH.x, y: HEARTH.y, g: c.good, n: c.n });
+        const ex = c.path[c.path.length - 2];
+        const ey = c.path[c.path.length - 1];
+        this.ev({ type: 'arrive', x: ex, y: ey, g: c.good, n: c.n });
       }
       if (c.t >= c.len * 2) {
         const b = s.buildings.find((q) => q.id === c.bid);
@@ -777,6 +849,7 @@ export class Game {
         sh.gnaw++;
         if (sh.gnaw >= TUNE.gnawT) {
           t.wither = true;
+          if (t.kind === 'depot') this.distDirty = true;
           t.phase = t.phase === 'carry' ? 'carry' : 'idle';
           t.work = 0;
           s.metrics.withered++;
@@ -927,6 +1000,18 @@ function genMap(rng: Rng): { truth: Terrain[]; glades: Glade[] } {
         put('tree', trees);
         put('clay', clay);
         put('bush', bush);
+        // v0.3.0: 十字の大通りのマスは空き地にする（遺跡の真ん中は残す）
+        if (TUNE.avenueRoad > 0 && (gx === 2 || gy === 2))
+          for (let y = gy * GS; y < gy * GS + GS; y++)
+            for (let x = gx * GS; x < gx * GS + GS; x++) {
+              if (x !== HEARTH.x && y !== HEARTH.y) continue;
+              const t = truth[idx(x, y)];
+              if (t === 'tree') trees--;
+              else if (t === 'clay') clay--;
+              else if (t === 'bush') bush--;
+              else continue;
+              truth[idx(x, y)] = 'ground';
+            }
       }
       glades.push({ gx, gy, kind, open: false, seen: false, danger: kind === 'ruin', trees, clay, bush });
     }

@@ -36,6 +36,9 @@ export interface Persona {
   avenue?: number;
   wChain?: number;
   legacy?: number;
+  /** v0.3.0: 倉庫を置く（0 で置かない）。置く目安＝運搬の短くなるマスの合計 */
+  depot?: number;
+  depotGain?: number;
 }
 
 const base: Persona = { name: 'hint', deliver: 'smart', read: true, near: true, fireLv: 1, expand: 1, danger: false, lag: 4, margin: 2.5, avenue: 1 };
@@ -76,6 +79,19 @@ function roadDist(s: GameState, occ: Int32Array): Int16Array {
   const d = new Int16Array(W * H).fill(-1);
   const q = [idx(HEARTH.x, HEARTH.y)];
   d[q[0]] = 0;
+  roadBfs(s, occ, d, q);
+  // 焚き火とつながった倉庫も運び先（core と同じ規則）
+  const adj = (x: number, y: number) => D4.some(([dx, dy]) => inMap(x + dx, y + dy) && d[idx(x + dx, y + dy)] >= 0);
+  const dep = s.buildings.filter((b) => b.kind === 'depot' && b.build === 0 && !b.wither && adj(b.x, b.y));
+  if (dep.length) {
+    d.fill(-1);
+    const q2 = [q[0], ...dep.map((b) => idx(b.x, b.y))];
+    for (const c of q2) d[c] = 0;
+    roadBfs(s, occ, d, q2);
+  }
+  return d;
+}
+function roadBfs(s: GameState, occ: Int32Array, d: Int16Array, q: number[]): void {
   for (let i = 0; i < q.length; i++) {
     const c = q[i];
     const cx = c % W;
@@ -91,7 +107,6 @@ function roadDist(s: GameState, occ: Int32Array): Int16Array {
       q.push(n);
     }
   }
-  return d;
 }
 export function countNear(s: GameState, x: number, y: number, r: number, what: 'tree' | 'bush'): number {
   let n = 0;
@@ -226,7 +241,7 @@ export class Bot {
     if (p.deliver === 'nowait') return true;
     // そうでなければ「出すと影の出る段を越える」時だけ、熱が冷めて越えなくなるまで待つ
     if (s.imp >= s.impMax - p.margin) return true;
-    const after = s.host + s.repHeat * o.rep;
+    const after = s.host + s.repHeat * o.rep * (s.heatMul ?? 1);
     const lvAfter = Math.floor(after / 100);
     const lvNow = Math.floor(s.host / 100);
     if (lvAfter < s.shadowLv) return true;
@@ -268,6 +283,9 @@ export class Bot {
     // 4. 篝火
     const fireAct = this.fire(s, occ, rd);
     if (fireAct) return fireAct;
+    // 4b. 倉庫（遠くの小屋の運搬を短くする）
+    const dep = this.depotAct(s, occ, rd);
+    if (dep) return dep;
     // 5. 建てる
     const producers = s.buildings.filter((b) => PRODUCERS.includes(b.kind) && !b.paused).length;
     let blocked = false;
@@ -411,6 +429,45 @@ export class Bot {
     return { type: 'build', kind, x: pick.x, y: pick.y };
   }
 
+  /** 倉庫: 置くと小屋の運搬が合わせて depotGain マス以上短くなる所に置く（近くに置く型だけ） */
+  private depotAct(s: GameState, occ: Int32Array, rd: Int16Array): Action | null {
+    const p = this.p;
+    if (!TUNE.depot || p.depot === 0 || !p.near || p.random) return null;
+    if (s.buildings.filter((b) => b.kind === 'depot').length >= 3 || !affordable(s, 'depot', { wood: 4 })) return null;
+    const prods = s.buildings.filter((b) => PRODUCERS.includes(b.kind) && !b.paused);
+    if (prods.length < 3) return null;
+    const linkOf = (dd: Int16Array, x: number, y: number) => {
+      let best = 999;
+      for (const [dx, dy] of D4) if (inMap(x + dx, y + dy) && dd[idx(x + dx, y + dy)] >= 0) best = Math.min(best, dd[idx(x + dx, y + dy)] + 1);
+      return best;
+    };
+    const cur = prods.map((b) => linkOf(rd, b.x, b.y));
+    let best: { x: number; y: number; plan: number[]; g: number } | null = null;
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        if (!siteOk(s, occ, 'depot', x, y) || this.reserve.has(idx(x, y)) || Math.abs(x - HEARTH.x) + Math.abs(y - HEARTH.y) <= 2) continue;
+        const plan = roadPlan(s, occ, rd, x, y, this.reserve);
+        if (!plan || plan.length > 2) continue;
+        // 倉庫を置いた後の距離（道と予定の道の上を、焚き火と倉庫から測る）
+        const d = new Int16Array(W * H).fill(-1);
+        const o2 = occ.slice();
+        const st = { ...s, buildings: [...s.buildings, ...plan.map((c) => ({ kind: 'road', x: c % W, y: (c / W) | 0 }) as GameState['buildings'][number])] };
+        plan.forEach((c, i) => (o2[c] = s.buildings.length + i));
+        const q = [idx(HEARTH.x, HEARTH.y), idx(x, y)];
+        for (const b of s.buildings) if (b.kind === 'depot' && rd[idx(b.x, b.y)] === 0) q.push(idx(b.x, b.y));
+        for (const c of q) d[c] = 0;
+        roadBfs(st, o2, d, q);
+        let g = 0;
+        prods.forEach((b, i) => (g += Math.max(0, cur[i] - linkOf(d, b.x, b.y))));
+        g -= plan.length;
+        if (!best || g > best.g) best = { x, y, plan, g };
+      }
+    if (!best || best.g < (p.depotGain ?? 4)) return null;
+    this.roads = best.plan.slice();
+    for (const c of this.roads) this.reserve.add(c);
+    return { type: 'build', kind: 'depot', x: best.x, y: best.y };
+  }
+
   /** 区画を開く。need: その建物の置き場所（粘土・藪・空き地）が欲しい */
   private lastOpen = -9999;
   private openFor(s: GameState, need: Kind | null): Action | null {
@@ -460,7 +517,7 @@ export class Bot {
     const p = this.p;
     const lvHere = Math.floor(s.host / 100);
     // 出すと段を越える注文が揃っている時（smart）も先に置く
-    const soon = p.deliver === 'smart' && p.fireLv < 9 && s.orders.some((o) => o && o.need.every((n) => s.stock[n.g] >= n.n) && Math.floor((s.host + s.repHeat * o.rep) / 100) >= s.shadowLv);
+    const soon = p.deliver === 'smart' && p.fireLv < 9 && s.orders.some((o) => o && o.need.every((n) => s.stock[n.g] >= n.n) && Math.floor((s.host + s.repHeat * o.rep * (s.heatMul ?? 1)) / 100) >= s.shadowLv);
     if ((!soon && (lvHere < p.fireLv || s.host < (s.shadowLv - 0.5) * 100)) || !affordable(s, 'fire', { wood: 2 })) return null;
     const fires = s.buildings.filter((b) => b.kind === 'fire');
     if (fires.length >= 4) return null;
@@ -562,6 +619,7 @@ function main(): void {
         pushUps: m.pushUps,
         maxImp: m.maxImp,
         waitSec: lastReadyWait / 10,
+        depots: s.buildings.filter((b) => b.kind === 'depot').length,
       };
     });
     raw[name] = rows;
