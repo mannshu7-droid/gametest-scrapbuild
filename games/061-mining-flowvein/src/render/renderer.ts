@@ -1,0 +1,737 @@
+import { TUNE, type Game } from '../core/game';
+import { H, ORE_JA, W, type Building, type GameState, type Kind, type Ore } from '../core/types';
+import {
+  BannerQueue,
+  Flash,
+  Floaters,
+  Interp,
+  Light,
+  Particles,
+  Shake,
+  clamp01,
+  easeOutBack,
+  glowFrame,
+  hereMarker,
+  type LightSpot,
+} from './juice';
+import {
+  drawBelt,
+  drawCracks,
+  drawDrill,
+  drawDropship,
+  drawLegend,
+  drawOreChunk,
+  drawPad,
+  drawPlayer,
+  drawShadow,
+  drawSupplyCrate,
+  shade,
+  tileDirt,
+  tileOre,
+  tileRock,
+} from './sprites';
+
+export const T = 36;
+const BW = W * T;
+const BH = H * T;
+const PANEL = 316;
+const LEG = 56;
+export const ORE_GEM: Record<Ore, string> = { cu: '#e08a48', fe: '#a9c4dc' };
+export type Tool = Kind | 'hand';
+export const TOOLS: Tool[] = ['belt', 'drill', 'box', 'hand'];
+const TOOL_JA: Record<Tool, string> = { belt: 'ベルト 銅1', drill: 'ドリル 銅6', box: '倉庫 銅12', hand: '手（掘る・崩す）' };
+const DX = [0, 1, 0, -1];
+const DY = [-1, 0, 1, 0];
+const fmtT = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+
+/** コア: 2×2 の金属の箱、真ん中の炉が流れに合わせて脈打つ。満杯の鉱石があると赤く点滅 */
+function drawCore(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, lv: number, pulse: number, full: number, now: number): void {
+  const w = s * 2;
+  ctx.save();
+  drawShadow(ctx, x + w / 2, y + w * 0.98, w * 0.9, 0.4);
+  ctx.fillStyle = '#4a5260';
+  ctx.fillRect(x + 2, y + 2, w - 4, w - 4);
+  ctx.fillStyle = '#6b7685';
+  ctx.fillRect(x + 6, y + 6, w - 12, w - 12);
+  // 角のボルトと段の帯
+  ctx.fillStyle = '#2e333c';
+  for (const [bx, by] of [
+    [8, 8],
+    [w - 12, 8],
+    [8, w - 12],
+    [w - 12, w - 12],
+  ])
+    ctx.fillRect(x + bx, y + by, 4, 4);
+  for (let i = 0; i < lv; i++) {
+    ctx.fillStyle = '#ffd34a';
+    ctx.fillRect(x + 10 + i * 9, y + w - 9, 6, 4);
+  }
+  // 炉
+  const r = s * 0.42 * (1 + pulse * 0.12);
+  const g = ctx.createRadialGradient(x + w / 2, y + w / 2, 2, x + w / 2, y + w / 2, r);
+  g.addColorStop(0, '#fff6c8');
+  g.addColorStop(0.5, full > 0 ? `rgb(255,${120 - 60 * Math.abs(Math.sin(now / 160))},80)` : '#ffb347');
+  g.addColorStop(1, 'rgba(120,60,20,0.2)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x + w / 2, y + w / 2, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#2e333c';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  // 入り口の矢印（4辺）
+  ctx.fillStyle = 'rgba(255,220,120,0.55)';
+  for (let d = 0; d < 4; d++) {
+    ctx.save();
+    ctx.translate(x + w / 2, y + w / 2);
+    ctx.rotate((d * Math.PI) / 2);
+    ctx.beginPath();
+    ctx.moveTo(-5, -w / 2 + 3);
+    ctx.lineTo(5, -w / 2 + 3);
+    ctx.lineTo(0, -w / 2 + 9);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+export class Renderer {
+  ctx: CanvasRenderingContext2D;
+  cursor = { x: 10, y: 10 };
+  cursorT = 0;
+  tool: Tool = 'belt';
+  dir = 1;
+  /** パネルのボタン（クリック/タップ） */
+  buttons: { x: number; y: number; w: number; h: number; act: string }[] = [];
+  private parts = new Particles(700);
+  private floats = new Floaters();
+  private shake = new Shake();
+  private flash = new Flash();
+  private light = new Light(0.5);
+  private banners = new BannerQueue();
+  private interp = new Interp(200, 2.5);
+  private prev: { tick: number; strikes: number; capFull: Record<Ore, boolean>; lastWarn: number } | null = null;
+  private tileCache: HTMLCanvasElement | null = null;
+  private tileSig = '';
+  private corePulse = 0;
+  private launchAnim: { t0: number; ok: boolean } | null = null;
+  private lastNow = 0;
+  /** 盤の上で掘っている岩（崩しの進み） */
+  private digK = new Map<number, number>();
+  /** 持ち運びの絵（コア→ロケット） */
+  private flies: { x0: number; y0: number; x1: number; y1: number; t0: number; ore: Ore }[] = [];
+  /** 戦績（打ち上げごと） */
+  private log: { idx: number; ok: boolean; pts: number; flow: number }[] = [];
+
+  constructor(public canvas: HTMLCanvasElement) {
+    canvas.width = BW + PANEL;
+    canvas.height = BH + LEG;
+    this.ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+  }
+
+  reset(): void {
+    this.parts.clear();
+    this.floats.clear();
+    this.banners.clear();
+    this.prev = null;
+    this.tileSig = '';
+    this.log = [];
+    this.flies = [];
+    this.launchAnim = null;
+  }
+
+  toTile(px: number, py: number): { x: number; y: number } | null {
+    if (px < 0 || py < 0 || px >= BW || py >= BH) return null;
+    return { x: Math.floor(px / T), y: Math.floor(py / T) };
+  }
+
+  /** 1 tick 後の出来事を拾う（粒子・数字・帯） */
+  consume(s: GameState): void {
+    const now = this.lastNow || performance.now();
+    const at = s.tick * 100;
+    const cx = (s.core.x + 1) * T;
+    const cy = (s.core.y + 1) * T;
+    for (const e of s.events) {
+      switch (e.k) {
+        case 'mine':
+          this.parts.emit(e.x * T + T / 2, e.y * T + T / 2, { count: 5, colors: [ORE_GEM[e.ore], '#6b5a48', '#fff1c0'], speed: [40, 120], life: [0.25, 0.5], size: [2, 4], gravity: 260, shape: 'square' });
+          this.floats.addSum(e.x * T + T / 2, e.y * T, 'hand' + e.ore, 1, ORE_GEM[e.ore], 12, 0.6, 50, (v) => `+${v} ${ORE_JA[e.ore]}`);
+          break;
+        case 'drill':
+          this.parts.emit(e.x * T + T / 2, e.y * T + T / 2, { count: 3, colors: [ORE_GEM[e.ore], '#8a7a66'], speed: [30, 90], life: [0.2, 0.4], size: [2, 3], gravity: 200, shape: 'square' });
+          this.flash.hit('d' + e.x + ',' + e.y, now, 90);
+          break;
+        case 'store':
+          this.corePulse = 1;
+          if (Math.random() < 0.35) this.parts.emit(e.x * T + T / 2, e.y * T + T / 2, { count: 2, colors: [ORE_GEM[e.ore], '#fff6c8'], shape: 'spark', speed: [30, 80], life: [0.2, 0.35], size: [2, 3] });
+          this.floats.addSum(cx, cy - T * 1.1, 'in' + e.ore, 1, ORE_GEM[e.ore], 13, 0.7, 60, (v) => `+${v} ${ORE_JA[e.ore]}`);
+          break;
+        case 'deposit':
+          this.floats.add(cx, cy - T * 0.6, `手で +${e.n} ${ORE_JA[e.ore]}`, ORE_GEM[e.ore], 14, 1);
+          this.parts.emit(cx, cy, { count: 10, colors: [ORE_GEM[e.ore], '#fff'], shape: 'spark', speed: [60, 160], life: [0.3, 0.6] });
+          break;
+        case 'dig': {
+          const k = e.y * W + e.x;
+          if (e.done) {
+            this.digK.delete(k);
+            this.parts.emit(e.x * T + T / 2, e.y * T + T / 2, { count: 22, colors: ['#8a8a8a', '#5e5e5e', '#b0a090'], speed: [60, 220], life: [0.4, 0.9], size: [3, 6], gravity: 300, shape: 'square' });
+            this.parts.emit(e.x * T + T / 2, e.y * T + T / 2, { count: 6, colors: ['rgba(200,190,170,0.6)'], shape: 'smoke', speed: [10, 40], life: [0.6, 1.1], size: [10, 18] });
+            this.floats.add(e.x * T + T / 2, e.y * T, '岩を崩した', '#e8e0d0', 13, 0.9);
+            this.shake.add(0.22);
+          } else {
+            this.digK.set(k, (this.digK.get(k) ?? 0) + 1 / TUNE.digT);
+            if (s.tick % 3 === 0) this.parts.emit(e.x * T + T / 2, e.y * T + T / 2, { count: 2, colors: ['#9a9a9a', '#6e6e6e'], speed: [40, 100], life: [0.2, 0.4], size: [2, 3], gravity: 240, shape: 'square' });
+          }
+          break;
+        }
+        case 'build':
+          this.parts.emit(e.x * T + T / 2, e.y * T + T / 2, { count: e.kind === 'belt' ? 4 : 12, colors: ['#f2c14e', '#ffffff', '#9aa3ad'], shape: 'spark', speed: [40, 140], life: [0.2, 0.45] });
+          this.flash.hit('b' + e.x + ',' + e.y, now, 160);
+          if (e.kind !== 'belt') this.floats.add(e.x * T + T / 2, e.y * T, e.kind === 'drill' ? '−銅6 ドリル' : '−銅12 倉庫 容量+30', '#ffd34a', 12, 0.8);
+          break;
+        case 'remove':
+          this.parts.emit(e.x * T + T / 2, e.y * T + T / 2, { count: 8, colors: ['#9aa3ad', '#f2c14e'], speed: [40, 120], life: [0.2, 0.5], gravity: 200, shape: 'square' });
+          if (e.kind === 'drill') this.floats.add(e.x * T + T / 2, e.y * T, '+銅6 返った', '#ffd34a', 12, 0.8);
+          break;
+        case 'deplete':
+          this.banners.push(`${ORE_JA[e.ore]}の鉱脈が尽きた — 次の鉱脈へ`, '#ff9a6a', 'dep', now, at);
+          this.parts.emit(e.x * T + T / 2, e.y * T + T / 2, { count: 14, colors: ['#6b5a48', '#3d342a'], shape: 'smoke', speed: [10, 50], life: [0.6, 1.2], size: [8, 16] });
+          this.shake.add(0.15);
+          break;
+        case 'jam':
+          this.floats.addMerge(e.x * T + T / 2, e.y * T, '詰まり', '#ff7a5a', 11, 0.8, 90);
+          break;
+        case 'load': {
+          const n = Math.min(6, Math.ceil(e.n / 2));
+          for (let i = 0; i < n; i++) this.flies.push({ x0: cx, y0: cy, x1: (s.pad.x + 1) * T, y1: (s.pad.y + 1) * T, t0: now + i * 60, ore: e.ore });
+          this.floats.add((s.pad.x + 1) * T, (s.pad.y + 0.3) * T, `積んだ ${ORE_JA[e.ore]} +${e.n}`, ORE_GEM[e.ore], 13, 0.9);
+          break;
+        }
+        case 'upgrade':
+          this.banners.push(`コア強化 Lv${e.lv} — 容量 +${TUNE.capUp}`, '#ffd34a', 'up', now, at);
+          this.parts.emit(cx, cy, { count: 40, colors: ['#ffd34a', '#fff6c8', '#a9c4dc'], shape: 'ring', speed: [60, 200], life: [0.5, 1] });
+          this.shake.add(0.3);
+          break;
+        case 'launch': {
+          this.launchAnim = { t0: now, ok: e.ok };
+          const px = (s.pad.x + 1) * T;
+          const py = (s.pad.y + 1) * T;
+          this.log.push({ idx: e.idx, ok: e.ok, pts: e.pts, flow: Math.round((s.flow.cu + s.flow.fe) * 60) });
+          if (e.ok) {
+            this.banners.push(`打ち上げ ${e.idx + 1} 成功 +${e.pts.toFixed(1)}点${e.extra ? `（余分 ${e.extra}）` : ''}`, '#7dffa0', 'launch' + e.idx, now, at);
+            this.parts.emit(px, py + T * 0.6, { count: 60, colors: ['#ffb347', '#fff1a0', '#ff6a3a'], shape: 'circle', angle: Math.PI / 2, spread: 0.9, speed: [80, 260], life: [0.4, 1.0], size: [3, 7], gravity: -40 });
+            this.parts.emit(px, py + T * 0.6, { count: 20, colors: ['rgba(220,220,220,0.6)'], shape: 'smoke', speed: [20, 90], life: [0.8, 1.6], size: [14, 26] });
+            this.shake.add(0.6);
+          } else {
+            this.banners.push(`打ち上げ ${e.idx + 1} 積み不足 — 失敗 ${s.strikes}/${TUNE.maxStrikes}`, '#ff5a4a', 'launch' + e.idx, now, at);
+            this.parts.emit(px, py, { count: 30, colors: ['#555', '#888', '#ff5a4a'], shape: 'smoke', speed: [20, 80], life: [0.8, 1.4], size: [10, 20] });
+            this.shake.add(0.45);
+          }
+          break;
+        }
+        case 'end':
+          this.banners.push(e.win ? `全部の打ち上げを終えた！ ${s.metrics.score.toFixed(1)}点` : `打ち上げ失敗が ${TUNE.maxStrikes} 回 — 終わり`, e.win ? '#7dffa0' : '#ff5a4a', 'end', now, at);
+          break;
+        default:
+          break;
+      }
+    }
+    // 満杯になった瞬間・打ち上げ 30 秒前
+    const capFull = { cu: TUNE.capOn === 1 && s.core.stock.cu >= s.core.cap, fe: TUNE.capOn === 1 && s.core.stock.fe >= s.core.cap };
+    if (this.prev) {
+      for (const o of ['cu', 'fe'] as Ore[])
+        if (capFull[o] && !this.prev.capFull[o]) {
+          this.banners.push(`コアの${ORE_JA[o]}が満杯 — 使うか積むか`, '#ffb04a', 'full' + o, now, at);
+          this.shake.add(0.12);
+        }
+      const r = s.rocket;
+      if (r) {
+        const left = r.order.at - s.tick;
+        if (left === 300) this.banners.push(`打ち上げ ${r.order.idx + 1} まで 30 秒`, '#9ad8ff', 'warn', now, at);
+      }
+    }
+    this.prev = { tick: s.tick, strikes: s.strikes, capFull, lastWarn: 0 };
+  }
+
+  private buildTileCache(s: GameState): void {
+    const sig = s.tiles.map((t) => (t.t === 'rock' ? 'r' : t.t === 'ore' ? (t.amt > 0 ? 'o' : 'x') : '.')).join('');
+    if (sig === this.tileSig && this.tileCache) return;
+    this.tileSig = sig;
+    if (!this.tileCache) this.tileCache = Object.assign(document.createElement('canvas'), { width: BW, height: BH });
+    const c = this.tileCache.getContext('2d') as CanvasRenderingContext2D;
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const t = s.tiles[y * W + x];
+        const px = x * T;
+        const py = y * T;
+        if (t.t === 'rock') tileRock(c, px, py, T, x, y, '#6c6a66');
+        else if (t.t === 'ore' && t.amt > 0) {
+          tileOre(c, px, py, T, x, y, ORE_GEM[t.ore!]);
+          // 岩と見分けるため、鉱石の色を薄く重ねる
+          c.fillStyle = t.ore === 'cu' ? 'rgba(224,138,72,0.22)' : 'rgba(150,190,230,0.22)';
+          c.fillRect(px, py, T, T);
+        }
+        else {
+          tileDirt(c, px, py, T, x, y);
+          if (t.t === 'ore') {
+            // 掘り尽くした跡
+            c.fillStyle = 'rgba(30,22,16,0.35)';
+            c.beginPath();
+            c.ellipse(px + T / 2, py + T / 2, T * 0.34, T * 0.24, 0, 0, Math.PI * 2);
+            c.fill();
+          }
+        }
+      }
+  }
+
+  draw(s: GameState, game: Game, now: number, dt: number): void {
+    this.lastNow = now;
+    const ctx = this.ctx;
+    this.buttons = [];
+    this.parts.update(dt);
+    this.floats.update(dt);
+    this.shake.update(dt);
+    this.corePulse = Math.max(0, this.corePulse - dt * 4);
+    ctx.fillStyle = '#15171c';
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    const sh = this.shake.offset(now, 7);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, BW, BH);
+    ctx.clip();
+    ctx.translate(sh.x, sh.y);
+    this.buildTileCache(s);
+    ctx.drawImage(this.tileCache!, 0, 0);
+    // 鉱石の残り（小さな棒）と崩しのひび
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const t = s.tiles[y * W + x];
+        if (t.t === 'ore' && t.amt > 0 && t.amt < t.amt0) {
+          const k = t.amt / t.amt0;
+          ctx.fillStyle = 'rgba(0,0,0,0.5)';
+          ctx.fillRect(x * T + 4, y * T + T - 6, T - 8, 3);
+          ctx.fillStyle = k < 0.25 ? '#ff6a4a' : ORE_GEM[t.ore!];
+          ctx.fillRect(x * T + 4, y * T + T - 6, (T - 8) * k, 3);
+        }
+        if (t.t === 'rock') {
+          const k = this.digK.get(y * W + x);
+          if (k) drawCracks(ctx, x * T, y * T, T, Math.min(1, k), x, y);
+        }
+      }
+    // 崩す列（点線の枠）
+    for (const d of s.player.digQ) glowFrame(ctx, d.x * T + 2, d.y * T + 2, T - 4, T - 4, '#ffd34a', 0.5 + 0.5 * Math.sin(now / 200), true);
+    // 発射台とロケット
+    const px = (s.pad.x + 1) * T;
+    const py = (s.pad.y + 1) * T;
+    const r = s.rocket;
+    const left = r ? (r.order.at - s.tick) / 10 : 0;
+    drawPad(ctx, px, py + T * 0.2, T * 0.75, !!r && left < 30, now);
+    let lift = 0;
+    if (this.launchAnim) {
+      const k = (now - this.launchAnim.t0) / 1600;
+      if (k > 1.4) this.launchAnim = null;
+      else lift = this.launchAnim.ok ? clamp01(k) : 0;
+    }
+    if (this.launchAnim && this.launchAnim.ok && lift < 1) {
+      ctx.save();
+      ctx.translate(0, -lift * lift * T * 6);
+      drawDropship(ctx, px, py, T * 0.8, lift, now);
+      ctx.restore();
+    } else if (r && (!this.launchAnim || (now - this.launchAnim.t0) > 1000)) {
+      const k = this.launchAnim ? clamp01((now - this.launchAnim.t0 - 1000) / 400) : 1;
+      ctx.save();
+      ctx.translate(0, -(1 - easeOutBack(k)) * T * 3);
+      drawDropship(ctx, px, py, T * 0.8, 0, now);
+      ctx.restore();
+    }
+    // 積んだ量の帯（ロケットの横）
+    if (r) {
+      let yy = py - T * 0.9;
+      for (const o of ['cu', 'fe'] as Ore[]) {
+        if (r.order.need[o] <= 0) continue;
+        const k = clamp01(r.loaded[o] / r.order.need[o]);
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fillRect(px + T * 1.1, yy, T * 1.6, 9);
+        ctx.fillStyle = k >= 1 ? '#7dffa0' : ORE_GEM[o];
+        ctx.fillRect(px + T * 1.1, yy, T * 1.6 * k, 9);
+        yy += 12;
+      }
+    }
+    // コア
+    const capK = { cu: s.core.stock.cu / s.core.cap, fe: s.core.stock.fe / s.core.cap };
+    const isFull = TUNE.capOn === 1 && (capK.cu >= 1 || capK.fe >= 1);
+    drawCore(ctx, s.core.x * T, s.core.y * T, T, s.core.lv, this.corePulse, isFull ? 1 : 0, now);
+    // 建物
+    for (const b of s.buildings) this.drawBuilding(ctx, s, b, now);
+    // ベルトの上の鉱石（流れる向きに補間）
+    const frac = clamp01((now - this.tickAt) / 100);
+    for (const b of s.buildings) {
+      if (b.kind !== 'belt' || !b.item) continue;
+      const k = Math.min(1, (b.prog + (b.st === 'full' ? 0 : frac)) / TUNE.beltT);
+      const ox = DX[b.dir] * (k - 0.5) * T;
+      const oy = DY[b.dir] * (k - 0.5) * T;
+      drawOreChunk(ctx, b.x * T + T / 2 + ox, b.y * T + T / 2 + oy, T * 0.16, ORE_GEM[b.item]);
+    }
+    // 自分
+    const p = s.player;
+    const ip = this.interp.get('me', p.x, p.y, now);
+    const mx = ip.x * T + T / 2;
+    const my = ip.y * T + T / 2;
+    const working = p.job === 'mine' || p.job === 'dig';
+    const swing = working ? (p.work / (p.job === 'mine' ? TUNE.handT : TUNE.digT) + (now % 300) / 300) % 1 : 0;
+    drawShadow(ctx, mx, my + T * 0.36, T * 0.4, 0.3);
+    drawPlayer(ctx, mx, my, T * 0.62, { face: p.face, body: '#3a78c8', tool: 'pick', lamp: true, walk: ip.walk, swing, idle: now, squash: working ? Math.sin(swing * Math.PI) * 0.06 : 0 });
+    if (p.n > 0 && p.carry) {
+      for (let i = 0; i < Math.min(4, Math.ceil(p.n / 3)); i++) drawOreChunk(ctx, mx - 8 + i * 5, my - T * 0.55 - i * 2, 4, ORE_GEM[p.carry]);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${p.n}/${TUNE.carry}`, mx, my - T * 0.75);
+    }
+    if (p.job === 'wait') {
+      ctx.fillStyle = '#ff9a6a';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('コア満杯で待ち', mx, my + T * 0.75);
+    }
+    hereMarker(ctx, mx, my + T * 0.38, T * 0.6, now);
+    if (p.mx >= 0) glowFrame(ctx, p.mx * T + 3, p.my * T + 3, T - 6, T - 6, '#9ad8ff', 0.5 + 0.5 * Math.sin(now / 250), true);
+    // 鉱脈の札（残りと尽きるまでの秒）
+    for (const v of s.veins) {
+      const lx = v.cx * T + T / 2;
+      const ly = v.cy * T - T * 0.1;
+      const dead = v.amt <= 0;
+      const warn = !dead && v.eta >= 0 && v.eta < 60;
+      ctx.font = 'bold 12px sans-serif';
+      const txt = dead ? `${ORE_JA[v.ore]} 尽きた` : `${ORE_JA[v.ore]} ${v.amt}` + (TUNE.reveal && v.eta >= 0 ? (v.eta > 600 ? ' 10分以上' : ` あと${fmtT(v.eta)}`) : '');
+      const w = ctx.measureText(txt).width + 10;
+      ctx.fillStyle = dead ? 'rgba(30,30,30,0.7)' : warn ? `rgba(160,40,30,${0.75 + 0.2 * Math.sin(now / 150)})` : 'rgba(10,14,20,0.72)';
+      ctx.fillRect(lx - w / 2, ly - 9, w, 18);
+      ctx.strokeStyle = dead ? '#555' : ORE_GEM[v.ore];
+      ctx.lineWidth = 1;
+      ctx.strokeRect(lx - w / 2, ly - 9, w, 18);
+      ctx.fillStyle = dead ? '#999' : '#fff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, lx, ly);
+      ctx.textBaseline = 'alphabetic';
+    }
+    // コア→ロケットの運び
+    this.flies = this.flies.filter((f) => now - f.t0 < 500);
+    for (const f of this.flies) {
+      const k = (now - f.t0) / 500;
+      if (k < 0) continue;
+      const x = f.x0 + (f.x1 - f.x0) * k;
+      const y = f.y0 + (f.y1 - f.y0) * k - Math.sin(k * Math.PI) * T * 1.2;
+      drawOreChunk(ctx, x, y, 5, ORE_GEM[f.ore]);
+    }
+    this.parts.draw(ctx, 0, 0);
+    // 打ち上げ前の 15 秒は暗くなり、ロケット・コア・ドリル・自分の明かりだけ
+    const dark = r && left < 15 ? 0.62 * clamp01((15 - left) / 4) : 0;
+    if (dark > 0) {
+      const spots: LightSpot[] = [
+        { x: px, y: py, r: T * 3.2, flicker: 0.15 },
+        { x: (s.core.x + 1) * T, y: (s.core.y + 1) * T, r: T * 2.6 },
+        { x: mx, y: my, r: T * 1.8 },
+      ];
+      for (const b of s.buildings) if (b.kind === 'drill' && b.st === 'run') spots.push({ x: b.x * T + T / 2, y: b.y * T + T / 2, r: T * 1.1, power: 0.8 });
+      this.light.draw(ctx, 0, 0, BW, BH, dark, '#0a0e1e', spots, now);
+    }
+    this.floats.draw(ctx, 0, 0);
+    // カーソル
+    this.drawCursor(ctx, s, game, now);
+    ctx.restore();
+    // 節目の帯
+    const bn = this.banners.get(now, 2200, 5000, s.tick * 100);
+    if (bn) {
+      const k = bn.k;
+      const a = k < 0.15 ? easeOutBack(k / 0.15) : k > 0.8 ? 1 - (k - 0.8) / 0.2 : 1;
+      ctx.save();
+      ctx.globalAlpha = clamp01(a);
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(0, BH / 2 - 30, BW, 60);
+      ctx.fillStyle = bn.b.color;
+      ctx.font = `bold ${Math.round(26 * (0.8 + 0.2 * clamp01(a)))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(bn.b.text + (bn.b.n > 1 ? ` ×${bn.b.n}` : ''), BW / 2, BH / 2);
+      ctx.restore();
+    }
+    if (s.over) {
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillRect(BW / 2 - 250, BH / 2 + 40, 500, 70);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${s.metrics.win ? '完走' : '失敗'} — ${s.metrics.score.toFixed(1)}点（成功 ${s.metrics.met}/${s.metrics.launches}）`, BW / 2, BH / 2 + 68);
+      ctx.font = '13px sans-serif';
+      ctx.fillText('N でもう一度', BW / 2, BH / 2 + 92);
+    }
+    this.drawPanel(ctx, s, now);
+    this.drawLegendBar(ctx);
+  }
+
+  /** 最後に tick を進めた時刻（ベルトの上の補間用） */
+  tickAt = 0;
+
+  private drawBuilding(ctx: CanvasRenderingContext2D, s: GameState, b: Building, now: number): void {
+    const x = b.x * T;
+    const y = b.y * T;
+    const fl = this.flash.level('b' + b.x + ',' + b.y, now, 160);
+    if (b.kind === 'belt') {
+      const jam = b.st === 'full' ? 0.5 + 0.5 * Math.sin(now / 140) : 0;
+      drawBelt(ctx, x, y, T, b.dir, b.st === 'full' ? 0 : now / (TUNE.beltT * 100), jam);
+    } else if (b.kind === 'drill') {
+      // 刃は残りの一番多い隣へ向ける
+      let aim = Math.PI / 2;
+      let best = -1;
+      for (let d = 0; d < 4; d++) {
+        const X = b.x + DX[d];
+        const Y = b.y + DY[d];
+        if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+        const t = s.tiles[Y * W + X];
+        if (t.t === 'ore' && t.amt > best && t.ore === s.tiles[b.y * W + b.x].ore) {
+          best = t.amt;
+          aim = Math.atan2(DY[d], DX[d]);
+        }
+      }
+      const hit = this.flash.level('d' + b.x + ',' + b.y, now, 90);
+      ctx.save();
+      if (hit) ctx.translate(Math.sin(now) * 1.2, 0);
+      drawDrill(ctx, x, y, T, aim, b.st === 'run' ? now : 0, b.st === 'run', b.buf.length / 2);
+      ctx.restore();
+      if (b.st !== 'run') {
+        ctx.fillStyle = b.st === 'empty' ? 'rgba(40,40,40,0.85)' : `rgba(200,50,40,${0.75 + 0.2 * Math.sin(now / 130)})`;
+        ctx.beginPath();
+        ctx.arc(x + T - 8, y + 8, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(b.st === 'empty' ? '尽' : '詰', x + T - 8, y + 8);
+        ctx.textBaseline = 'alphabetic';
+      }
+    } else {
+      drawSupplyCrate(ctx, x + T / 2, y + T / 2, T * 0.95, now);
+      if (b.linked) {
+        ctx.strokeStyle = 'rgba(255,211,74,0.7)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 2, y + 2, T - 4, T - 4);
+      } else {
+        ctx.fillStyle = '#ff9a6a';
+        ctx.font = 'bold 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('つながっていない', x + T / 2, y - 2);
+      }
+    }
+    if (fl > 0) {
+      ctx.fillStyle = `rgba(255,255,255,${0.5 * fl})`;
+      ctx.fillRect(x, y, T, T);
+    }
+  }
+
+  private drawCursor(ctx: CanvasRenderingContext2D, s: GameState, game: Game, now: number): void {
+    const c = this.cursor;
+    const x = c.x * T;
+    const y = c.y * T;
+    const t = s.tiles[c.y * W + c.x];
+    let why: string | null = null;
+    if (this.tool === 'hand') why = t.t === 'rock' ? null : t.t === 'ore' && t.amt > 0 && !game.bAtXY(c.x, c.y) ? null : '岩か鉱石を選ぶ';
+    else why = game.canBuild(this.tool, c.x, c.y);
+    const ok = !why;
+    ctx.save();
+    ctx.globalAlpha = 0.55;
+    if (ok && this.tool === 'belt') drawBelt(ctx, x, y, T, this.dir, now / 600, 0);
+    else if (ok && this.tool === 'drill') drawDrill(ctx, x, y, T, 0, now, true, 0);
+    else if (ok && this.tool === 'box') drawSupplyCrate(ctx, x + T / 2, y + T / 2, T * 0.9, now);
+    ctx.restore();
+    ctx.strokeStyle = ok ? '#7dffa0' : '#ff6a5a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 1, y + 1, T - 2, T - 2);
+    // 札
+    let label = TOOL_JA[this.tool];
+    if (this.tool === 'hand') label = t.t === 'rock' ? '崩す（1.5秒）' : '手で掘る';
+    if (this.tool === 'drill' && ok) {
+      // 十字の残り
+      let n = 0;
+      for (let d = -1; d < 4; d++) {
+        const X = d < 0 ? c.x : c.x + DX[d];
+        const Y = d < 0 ? c.y : c.y + DY[d];
+        if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+        const q = s.tiles[Y * W + X];
+        if (q.t === 'ore' && q.ore === t.ore) n += q.amt;
+      }
+      label += ` 十字に${n}個・${(10 / TUNE.drillT).toFixed(1)}個/秒`;
+    }
+    if (why) label += `（${why}）`;
+    ctx.font = '12px sans-serif';
+    const w = ctx.measureText(label).width + 10;
+    const lx = Math.min(BW - w - 2, Math.max(2, x + T / 2 - w / 2));
+    const ly = y > 30 ? y - 20 : y + T + 4;
+    ctx.fillStyle = 'rgba(0,0,0,0.75)';
+    ctx.fillRect(lx, ly, w, 17);
+    ctx.fillStyle = ok ? '#dfffe6' : '#ffd0c8';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, lx + 5, ly + 13);
+  }
+
+  private drawPanel(ctx: CanvasRenderingContext2D, s: GameState, now: number): void {
+    const X = BW + 10;
+    let y = 12;
+    const w = PANEL - 20;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#e8ecf2';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillText(`流れる鉱脈  ${fmtT(s.tick / 10)}`, X, y + 12);
+    ctx.font = '13px sans-serif';
+    ctx.fillStyle = '#ffd34a';
+    ctx.fillText(`点 ${s.metrics.score.toFixed(1)}   失敗 ${s.strikes}/${TUNE.maxStrikes}`, X + 170, y + 12);
+    y += 26;
+    // 今のロケット
+    const r = s.rocket;
+    if (r) {
+      const left = (r.order.at - s.tick) / 10;
+      const ok = r.order.need.cu <= r.loaded.cu && r.order.need.fe <= r.loaded.fe;
+      ctx.fillStyle = ok ? 'rgba(40,90,50,0.8)' : left < 30 ? `rgba(110,30,30,${0.75 + 0.2 * Math.sin(now / 160)})` : 'rgba(30,38,52,0.9)';
+      ctx.fillRect(X, y, w, 96);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 15px sans-serif';
+      ctx.fillText(`打ち上げ ${r.order.idx + 1}/${TUNE.nLaunch}  あと ${fmtT(Math.max(0, left))}`, X + 8, y + 20);
+      ctx.font = '12px sans-serif';
+      ctx.fillStyle = '#ffd34a';
+      ctx.fillText(`成功で ${r.order.pts} 点`, X + 220, y + 20);
+      let yy = y + 34;
+      for (const o of ['cu', 'fe'] as Ore[]) {
+        const need = r.order.need[o];
+        if (need <= 0) {
+          ctx.fillStyle = '#8a93a0';
+          ctx.font = '12px sans-serif';
+          ctx.fillText(`${ORE_JA[o]} この便は不要`, X + 14, yy + 12);
+          yy += 20;
+          continue;
+        }
+        const k = clamp01(r.loaded[o] / need);
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.fillRect(X + 8, yy, w - 16, 16);
+        ctx.fillStyle = k >= 1 ? '#5fdc7f' : ORE_GEM[o];
+        ctx.fillRect(X + 8, yy, (w - 16) * k, 16);
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillText(`${ORE_JA[o]} 積んだ ${r.loaded[o]} / ${need}`, X + 14, yy + 12);
+        yy += 20;
+      }
+      // 積むボタン
+      for (const [i, o] of (['cu', 'fe'] as Ore[]).entries()) {
+        const bx = X + 8 + i * ((w - 16) / 2);
+        const bw = (w - 16) / 2 - 4;
+        const can = s.core.stock[o] > 0;
+        ctx.fillStyle = can ? '#2f5f8f' : '#333a44';
+        ctx.fillRect(bx, yy, bw, 18);
+        ctx.fillStyle = '#fff';
+        ctx.font = '12px sans-serif';
+        ctx.fillText(`${i === 0 ? 'Z' : 'X'} ${ORE_JA[o]}を10積む`, bx + 6, yy + 13);
+        this.buttons.push({ x: bx, y: yy, w: bw, h: 18, act: 'load' + o });
+      }
+      y += 104;
+    }
+    // 次の注文
+    if (s.next) {
+      ctx.fillStyle = 'rgba(30,38,52,0.6)';
+      ctx.fillRect(X, y, w, 24);
+      ctx.fillStyle = '#9ad8ff';
+      ctx.font = '12px sans-serif';
+      ctx.fillText(`次 ${s.next.idx + 1}: 銅 ${s.next.need.cu}・鉄 ${s.next.need.fe}（${fmtT(s.next.at / 10)}）`, X + 8, y + 16);
+      y += 30;
+    }
+    // コアの在庫と容量
+    ctx.fillStyle = '#e8ecf2';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText(`コア Lv${s.core.lv}  容量 ${TUNE.capOn ? s.core.cap : '∞'}`, X, y + 12);
+    const canUp = s.core.lv < TUNE.upMax && s.core.stock.fe >= TUNE.upCost;
+    ctx.fillStyle = canUp ? '#7a5f1a' : '#333a44';
+    ctx.fillRect(X + 170, y, w - 170, 18);
+    ctx.fillStyle = '#fff';
+    ctx.font = '12px sans-serif';
+    ctx.fillText(s.core.lv < TUNE.upMax ? `U 強化 鉄${TUNE.upCost} +${TUNE.capUp}` : '強化 最大', X + 176, y + 13);
+    this.buttons.push({ x: X + 170, y, w: w - 170, h: 18, act: 'upgrade' });
+    y += 22;
+    for (const o of ['cu', 'fe'] as Ore[]) {
+      const k = TUNE.capOn ? clamp01(s.core.stock[o] / s.core.cap) : 0;
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fillRect(X, y, w, 18);
+      ctx.fillStyle = k >= 1 ? `rgb(230,${70 + 40 * Math.sin(now / 150)},60)` : ORE_GEM[o];
+      ctx.fillRect(X, y, w * k, 18);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText(`${ORE_JA[o]} ${s.core.stock[o]}${TUNE.capOn ? '/' + s.core.cap : ''}   流れ ${(s.flow[o] * 60).toFixed(0)}/分${k >= 1 ? '  満杯！' : ''}`, X + 6, y + 13);
+      y += 22;
+    }
+    // 鉱脈の一覧（残りの秒の短い順）
+    y += 4;
+    ctx.fillStyle = '#e8ecf2';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText('掘っている鉱脈（尽きるまで）', X, y + 12);
+    y += 18;
+    const vs = s.veins.filter((v) => v.drills > 0 || (v.rate > 0 && v.amt > 0)).sort((a, b) => (a.eta < 0 ? 1e9 : a.eta) - (b.eta < 0 ? 1e9 : b.eta));
+    for (const v of vs.slice(0, 5)) {
+      const warn = v.eta >= 0 && v.eta < 60;
+      ctx.fillStyle = warn ? '#ff8a6a' : '#cfd6e0';
+      ctx.font = '12px sans-serif';
+      ctx.fillText(`${ORE_JA[v.ore]} 残り${v.amt}  ドリル${v.drills}  ${v.rate.toFixed(1)}/秒  ${TUNE.reveal && v.eta >= 0 ? 'あと' + fmtT(v.eta) : ''}`, X + 4, y + 12);
+      y += 16;
+    }
+    if (!vs.length) {
+      ctx.fillStyle = '#8a93a0';
+      ctx.fillText('（まだ無い — 手で掘るかドリルを置く）', X + 4, y + 12);
+      y += 16;
+    }
+    // 道具
+    y = Math.max(y + 6, BH - 132);
+    ctx.fillStyle = '#e8ecf2';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText(`置く物（R で向き ${'↑→↓←'[this.dir]}）`, X, y + 12);
+    y += 18;
+    TOOLS.forEach((tl, i) => {
+      const bx = X + (i % 2) * (w / 2);
+      const by = y + Math.floor(i / 2) * 26;
+      const sel = this.tool === tl;
+      ctx.fillStyle = sel ? '#3d6a3d' : '#2a313c';
+      ctx.fillRect(bx, by, w / 2 - 4, 22);
+      ctx.fillStyle = '#fff';
+      ctx.font = '12px sans-serif';
+      ctx.fillText(`${i + 1} ${TOOL_JA[tl]}`, bx + 6, by + 15);
+      this.buttons.push({ x: bx, y: by, w: w / 2 - 4, h: 22, act: 'tool' + i });
+    });
+    y += 56;
+    // 戦績（打ち上げごと）
+    ctx.font = '11px sans-serif';
+    let lx = X;
+    for (const l of this.log.slice(-7)) {
+      ctx.fillStyle = l.ok ? '#5fdc7f' : '#ff5a4a';
+      ctx.fillRect(lx, y, 38, 16);
+      ctx.fillStyle = '#111';
+      ctx.fillText(`${l.idx + 1}${l.ok ? '○' : '×'}${l.ok ? l.pts.toFixed(0) : ''}`, lx + 4, y + 12);
+      lx += 41;
+    }
+  }
+
+  private drawLegendBar(ctx: CanvasRenderingContext2D): void {
+    const y = BH + 8;
+    ctx.fillStyle = '#1d2027';
+    ctx.fillRect(0, BH, BW + PANEL, LEG);
+    drawLegend(ctx, 8, y, 20, [
+      { label: '自分（手で掘る）', draw: (c, lx, ly, sz) => drawPlayer(c, lx + sz / 2, ly + sz / 2, sz, { body: '#3a78c8', tool: 'pick' }) },
+      { label: '土', draw: (c, lx, ly, sz) => tileDirt(c, lx, ly, sz, 1, 1) },
+      { label: '岩（崩せる）', draw: (c, lx, ly, sz) => tileRock(c, lx, ly, sz, 2, 1, '#6c6a66') },
+      { label: '銅の鉱石', draw: (c, lx, ly, sz) => tileOre(c, lx, ly, sz, 3, 1, ORE_GEM.cu) },
+      { label: '鉄の鉱石', draw: (c, lx, ly, sz) => tileOre(c, lx, ly, sz, 4, 1, ORE_GEM.fe) },
+      { label: 'ドリル', draw: (c, lx, ly, sz) => drawDrill(c, lx, ly, sz, 0, 0, true, 0) },
+      { label: 'ベルト', draw: (c, lx, ly, sz) => drawBelt(c, lx, ly, sz, 1, 0, 0) },
+      { label: '倉庫', draw: (c, lx, ly, sz) => drawSupplyCrate(c, lx + sz / 2, ly + sz / 2, sz, 0) },
+      { label: 'コア', draw: (c, lx, ly, sz) => drawCore(c, lx, ly, sz / 2, 0, 0, 0, 0) },
+      { label: 'ロケット', draw: (c, lx, ly, sz) => drawDropship(c, lx + sz / 2, ly + sz / 2, sz * 0.5, 0, 0) },
+    ], BW + PANEL - 16);
+    void shade;
+  }
+}

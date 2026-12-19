@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Flowvein (061)</title>
+    <style>
+      body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #444; max-width: 100%; touch-action: none; }
+      .help { max-width: 1100px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>流れる鉱脈（061-mining-flowvein）</b>: 手で鉱石を掘ってコアへ運び、銅でドリルとベルトを置くと鉱石が自分でコアへ流れる。<b>予告された打ち上げの注文（銅・鉄）を、締め切りまでにロケットへ積む</b>。
+      コアには容量の上限があり、満杯になるとベルトが詰まりドリルが止まる——<b>銅を今使う（置く）か、積む（送る）か</b>。積んだ物はもう使えない。鉱脈は掘ると尽きる（札に「あと何秒」）ので、流れが途切れる前に次の鉱脈へ線を延ばす。
+      1本のベルトに載るのは毎秒 1.7 個（ドリル 4 台分）。失敗 2 回で終わり、7 回の打ち上げを終えれば完走。<br />
+      矢印/WASD: カーソル ｜ 1〜4: ベルト・ドリル・倉庫・手 ｜ R: ベルトの向き ｜ Space・クリック: 置く/掘る/崩す（ベルトはドラッグで線）｜ Z・X: 銅・鉄を10積む ｜ U: コア強化（鉄25）｜ Del・右クリック: 撤去（全額返る）｜ Esc: 手を止める ｜ N: もう一度。?seed=N、?tune=capOn=0,…
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
