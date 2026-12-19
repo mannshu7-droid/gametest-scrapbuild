@@ -1,0 +1,112 @@
+{
+  "strategies": [
+    "hint",
+    "p02",
+    "p01",
+    "rush",
+    "hoard",
+    "nowait",
+    "noread",
+    "far",
+    "nofire",
+    "bare",
+    "random"
+  ],
+  "maxTicks": 20000,
+  "botSeed": true,
+  "wide": true,
+  "actions": [
+    {
+      "label": "置く・開く",
+      "key": " ",
+      "text": "'置く・開く'"
+    },
+    {
+      "label": "届ける1",
+      "key": "z",
+      "when": "!!s.orders[0] && s.orders[0].need.every((n) => s.stock[n.g] >= n.n)",
+      "text": "(() => { const o = s.orders[0]; if (!o) return '届ける1（注文なし）'; const J = ({ wood: '木', clay: '粘土', berry: '実', plank: '板', brick: 'レンガ', pie: 'パイ' }); const ok = o.need.every((n) => s.stock[n.g] >= n.n); return 'Z 届ける1: ' + o.need.map((n) => J[n.g] + s.stock[n.g] + '/' + n.n).join(' ') + ' 熱×' + s.heatMul.toFixed(1) + (ok ? '' : ' 不足'); })()"
+    },
+    {
+      "label": "届ける2",
+      "key": "x",
+      "when": "!!s.orders[1] && s.orders[1].need.every((n) => s.stock[n.g] >= n.n)",
+      "text": "(() => { const o = s.orders[1]; if (!o) return '届ける2（注文なし）'; const J = ({ wood: '木', clay: '粘土', berry: '実', plank: '板', brick: 'レンガ', pie: 'パイ' }); const ok = o.need.every((n) => s.stock[n.g] >= n.n); return 'X 届ける2: ' + o.need.map((n) => J[n.g] + s.stock[n.g] + '/' + n.n).join(' ') + ' 熱×' + s.heatMul.toFixed(1) + (ok ? '' : ' 不足'); })()"
+    },
+    {
+      "label": "道",
+      "key": "1",
+      "text": "'1 道 木1'"
+    },
+    {
+      "label": "木こり",
+      "key": "2",
+      "text": "'2 木こり 木3'"
+    },
+    {
+      "label": "粘土",
+      "key": "3",
+      "text": "'3 粘土 木4'"
+    },
+    {
+      "label": "摘み",
+      "key": "4",
+      "text": "'4 摘み 木3'"
+    },
+    {
+      "label": "製材",
+      "key": "5",
+      "text": "'5 製材 木6'"
+    },
+    {
+      "label": "窯",
+      "key": "6",
+      "text": "'6 窯 木5板1'"
+    },
+    {
+      "label": "パン窯",
+      "key": "7",
+      "text": "'7 パン 木5板2'"
+    },
+    {
+      "label": "篝火",
+      "key": "8",
+      "text": "'8 篝火 木2板2'"
+    },
+    {
+      "label": "倉庫",
+      "key": "9",
+      "text": "'9 倉庫 木6'"
+    },
+    {
+      "label": "開く",
+      "key": "0",
+      "text": "'0 開く 木' + s.openCost"
+    },
+    {
+      "label": "直す",
+      "key": "f",
+      "when": "s.buildings.some((b) => b.wither)",
+      "text": "'F 直す'"
+    },
+    {
+      "label": "取り消し",
+      "key": "Escape",
+      "text": "'道を取消'"
+    }
+  ],
+  "shop": [
+    {
+      "label": "もう1回（R）",
+      "key": "r"
+    }
+  ],
+  "help": "霧の森の開拓地（15×15、3×3 の区画が 5×5）。女王の注文（木・粘土・木の実・板・レンガ・パイ）を届けて評判を 20 にすれば勝ち。女王の苛立ちは時間で上がり、届けた評判の分だけ下がる（14 で負け）。ただし届けるたびに森の敵意（熱）が上がり、Lv2 を越えると森の影が出て小屋を枯らす。注文カードの点線が「届けたら越える」の予告で、熱は時間で冷める＝少し待ってから届けるか、篝火（8）で影を払うかを選ぶ。序盤（6 分まで）と、直前の届けから 30 秒以内の届けは熱が重い（ためて一気に出すと危ない）。十字の矢印でカーソル、1〜9 で置く物（9 は倉庫＝運び先）、0 で区画を開く、「置く・開く」で決定（道は始点と終点で2回）。同じ鎖の小屋（木こり↔製材所・粘土↔窯・摘み↔パン窯）を隣に置くと作業 ×2。観戦: hint はおすすめ（待つ＋篝火＋読む＋倉庫）、p02 は慎重、p01 は広げたがり・揃ったらすぐ出す、rush は揃ったらすぐ、hoard はためて一気に、nowait は敵意を見ない、noread は区画を読まない、far は遠くに置く、nofire は篝火なし、bare は待たない＋篝火なし、random はでたらめ（対照）。",
+  "hud": [
+    "(() => { const m = s.metrics; if (s.over) return (s.win ? '勝ち！ 評判 ' + s.rep + '/' + s.repWin + '　' + Math.round(m.winTick / 10) + ' 秒' : '負け（女王の苛立ちが満ちた）　評判 ' + s.rep + '/' + s.repWin) + '　届けた ' + m.delivered + '　影 ' + m.shadows; return Math.floor(s.tick / 600) + '分' + String(Math.floor(s.tick / 10) % 60).padStart(2, '0') + '秒　評判 ' + s.rep + '/' + s.repWin + '　苛立ち ' + s.imp.toFixed(1) + '/' + s.impMax; })()",
+    "(() => { return '森の敵意 Lv' + s.level + '（' + Math.round(s.host) + '）' + (s.level >= s.shadowLv ? '　影が出る！' : '') + '　次に届けた時の熱 ×' + s.heatMul.toFixed(1) + '　影 ' + s.shadows.length + '体'; })()",
+    "(() => { const J = ({ wood: '木', clay: '粘土', berry: '実', plank: '板', brick: 'レンガ', pie: 'パイ' }); return '材料: ' + Object.keys(J).map((g) => J[g] + ' ' + Math.floor(s.stock[g])).join('　') + '　人手 ' + s.busy + '/' + s.folk; })()",
+    "(() => { const J = ({ wood: '木', clay: '粘土', berry: '実', plank: '板', brick: 'レンガ', pie: 'パイ' }); const R = { folk: '入植者+2', crate: '木と板', calm: '森を鎮める' }; const n = s.next; return n ? '次の注文: ' + n.need.map((q) => J[q.g] + q.n).join(' ') + '（評判+' + n.rep + '・' + R[n.reward] + '）' : ''; })()"
+  ],
+  "search": "霧の森を区画ごとに切り開き、小屋と道を置いて女王の注文を届ける建築のプロトタイプ。届けるほど森の敵意が上がり影が小屋を枯らすので、熱が冷めるのを待つか篝火で守るかを選ぶ。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の入植者・森の影・木と粘土と藪のタイル・小屋・倉庫・篝火と、大きな字の HUD。"
+}
