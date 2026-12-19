@@ -26,7 +26,7 @@ export const VIEW_W = BX * 2 + W * T;
 export const PANEL_Y = BY + H * T + 8;
 export const VIEW_H = PANEL_Y + 262;
 
-/** 道具（置く物）の並び: 1〜8 が建物、9 が区画を開く */
+/** 道具（置く物）の並び: 1〜9 が建物（9 は倉庫）、0 が区画を開く */
 export type Tool = Kind | 'open';
 export const TOOLS: Tool[] = [...BUILD_KINDS, 'open'];
 
@@ -40,6 +40,7 @@ const ROOF: Record<Kind, string> = {
   kiln: '#b2442a',
   bake: '#d68a3a',
   fire: '#ff9a3c',
+  depot: '#5a7fa8',
 };
 
 /** 品物の小さな絵 */
@@ -260,6 +261,71 @@ export function drawHut(ctx: CanvasRenderingContext2D, x: number, y: number, s: 
     ctx.lineWidth = 1;
     ctx.fillRect(cx - s * 0.08, bottom - s * (0.62 - 0.3 * k), s * 0.16, s * 0.14);
     ctx.strokeRect(cx - s * 0.08, bottom - s * (0.62 - 0.3 * k), s * 0.16, s * 0.14);
+  } else if (kind === 'depot') {
+    // 倉庫（運び先）: 横長の板の蔵・平たい屋根・前に積んだ木箱と旗
+    const ww = s * 0.82;
+    const wh = s * 0.42;
+    ctx.fillStyle = '#8a9cb0';
+    ctx.strokeStyle = '#1e2a38';
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(cx - ww / 2, bottom - wh, ww, wh);
+    ctx.strokeRect(cx - ww / 2, bottom - wh, ww, wh);
+    ctx.strokeStyle = 'rgba(30,42,56,0.5)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(cx - ww / 2 + (ww * i) / 4, bottom - wh);
+      ctx.lineTo(cx - ww / 2 + (ww * i) / 4, bottom);
+      ctx.stroke();
+    }
+    ctx.fillStyle = roof;
+    ctx.strokeStyle = '#1e2a38';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - ww / 2 - s * 0.06, bottom - wh);
+    ctx.lineTo(cx - ww / 2 + s * 0.06, bottom - wh - s * 0.16);
+    ctx.lineTo(cx + ww / 2 - s * 0.06, bottom - wh - s * 0.16);
+    ctx.lineTo(cx + ww / 2 + s * 0.06, bottom - wh);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // 大きな戸（開いている）
+    ctx.fillStyle = '#2a1a0c';
+    ctx.fillRect(cx - s * 0.12, bottom - s * 0.3, s * 0.24, s * 0.3);
+    // 木箱（work＝荷が届いた直後は弾む）
+    const hop = work > 0 ? Math.abs(Math.sin(now / 120)) * s * 0.04 : 0;
+    for (const [ox, oy, sz] of [
+      [-0.36, 0, 0.18],
+      [-0.2, 0, 0.16],
+      [-0.29, -0.16, 0.15],
+    ] as const) {
+      ctx.fillStyle = '#c8954a';
+      ctx.strokeStyle = '#4a2a10';
+      ctx.lineWidth = 1;
+      const bx = cx + s * ox;
+      const by = bottom + s * oy - s * sz - hop;
+      ctx.fillRect(bx, by, s * sz, s * sz);
+      ctx.strokeRect(bx, by, s * sz, s * sz);
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + s * sz, by + s * sz);
+      ctx.stroke();
+    }
+    // 旗（運び先の印）
+    ctx.strokeStyle = '#3a2a1a';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + ww / 2 - s * 0.06, bottom - wh - s * 0.14);
+    ctx.lineTo(cx + ww / 2 - s * 0.06, bottom - wh - s * 0.5);
+    ctx.stroke();
+    const wv = Math.sin(now / 260) * s * 0.03;
+    ctx.fillStyle = '#ffd84a';
+    ctx.beginPath();
+    ctx.moveTo(cx + ww / 2 - s * 0.06, bottom - wh - s * 0.5);
+    ctx.lineTo(cx + ww / 2 + s * 0.16, bottom - wh - s * 0.44 + wv);
+    ctx.lineTo(cx + ww / 2 - s * 0.06, bottom - wh - s * 0.36);
+    ctx.closePath();
+    ctx.fill();
   } else {
     // 壁
     const wall = kind === 'saw' ? '#d8b078' : kind === 'bake' ? '#e8d2a8' : '#b98a5a';
@@ -420,8 +486,10 @@ export class Renderer {
           this.flash.hit('b' + e.x + ',' + e.y, now, 140);
           break;
         case 'arrive':
-          this.fl.addSum(px(HEARTH.x), px(HEARTH.y) - 22, 'g' + e.g, e.n ?? 1, GOOD_COLOR[e.g!], 13, 0.8, 60, (v) => `+${Math.round(v)} ${GOOD_JA[e.g!]}`);
-          this.hearthPulse = now;
+          // v0.3.0: 倉庫に着いた荷は倉庫の上に数字（焚き火なら焚き火の上）
+          this.fl.addSum(px(e.x ?? HEARTH.x), px(e.y ?? HEARTH.y) - 22, 'g' + e.g + (e.x ?? 0) + ',' + (e.y ?? 0), e.n ?? 1, GOOD_COLOR[e.g!], 13, 0.8, 60, (v) => `+${Math.round(v)} ${GOOD_JA[e.g!]}`);
+          if (e.x === HEARTH.x && e.y === HEARTH.y) this.hearthPulse = now;
+          else this.flash.hit('b' + e.x + ',' + e.y, now);
           break;
         case 'place':
           this.ps.emit(x, y + 10, { count: 8, colors: ['#a08060', '#d0b890'], speed: [20, 60], life: [0.3, 0.7], size: [2, 4], shape: 'smoke', gravity: -20 });
@@ -695,7 +763,8 @@ export class Renderer {
         // 1回の作業＋往復の運搬の秒（入れた物の効果が見えるように常に出す）
         const L = game.linkLen(b.x, b.y);
         const cyc = (per + 2 * Math.max(1, L - 1) * TUNE.carry) / 10;
-        this.tag(x + T / 2, y + 3, `${cyc.toFixed(1)}秒`, game.chained(b) ? '#ffe08a' : '#dfe8ff');
+        // v0.3.0: 屋根に重ならないよう、屋根の上（マスの上の縁）に出す
+        this.tag(x + T / 2, y - 3, `${cyc.toFixed(1)}秒${L > 0 && game.toDepot(b) ? '・倉庫へ' : ''}`, game.chained(b) ? '#ffe08a' : '#dfe8ff');
         ctx.strokeStyle = 'rgba(255,255,255,0.75)';
         ctx.lineWidth = 2.5;
         ctx.beginPath();
@@ -741,7 +810,15 @@ export class Renderer {
         const ay = (b.y + 0.62) * T;
         const bx = (q.x + 0.5) * T;
         const by = (q.y + 0.62) * T;
-        ctx.strokeStyle = `rgba(255,216,74,${0.35 + 0.25 * Math.sin(now / 300 + b.id)})`;
+        // v0.3.0: 太く（暗い縁＋金の芯）
+        ctx.strokeStyle = 'rgba(40,24,0,0.55)';
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(255,216,74,${0.6 + 0.3 * Math.sin(now / 300 + b.id)})`;
+        ctx.lineWidth = 5;
         ctx.beginPath();
         ctx.moveTo(ax, ay);
         ctx.lineTo(bx, by);
@@ -750,7 +827,7 @@ export class Renderer {
         const k = ((now / 900 + b.id * 0.37) % 1 + 1) % 1;
         ctx.fillStyle = '#fff2b0';
         ctx.beginPath();
-        ctx.arc(ax + (bx - ax) * k, ay + (by - ay) * k, 2.5, 0, Math.PI * 2);
+        ctx.arc(ax + (bx - ax) * k, ay + (by - ay) * k, 3.5, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -981,7 +1058,7 @@ export class Renderer {
     // 届けられる注文の見込み
     for (const o of s.orders) {
       if (!o || !o.need.every((n) => s.stock[n.g] >= n.n)) continue;
-      const after = s.host + s.repHeat * o.rep;
+      const after = s.host + s.repHeat * o.rep * s.heatMul;
       const ax = hx + (hw * Math.min(after, maxH)) / maxH;
       ctx.strokeStyle = `rgba(255,216,74,${0.6 + 0.4 * Math.sin(now / 200)})`;
       ctx.lineWidth = 2;
@@ -1026,13 +1103,21 @@ export class Renderer {
       }
       ctx.font = '11px sans-serif';
       ctx.fillStyle = '#ffe9a8';
-      ctx.fillText(`評判 +${o.rep}・敵意 +${o.rep * s.repHeat}`, x + 6, y0 + 72, cw - 10);
+      const mul = isNext ? 1 : s.heatMul;
+      const why = isNext ? '' : [s.tick < TUNE.earlyT && TUNE.earlyMul !== 1 ? `序盤×${TUNE.earlyMul}` : '', s.tick - s.lastDeliver < TUNE.burstT && TUNE.burstMul !== 1 ? `続けて×${TUNE.burstMul}` : ''].filter(Boolean).join('・');
+      ctx.fillStyle = why.includes('続けて') ? '#ffb0a0' : '#ffe9a8';
+      ctx.fillText(`評判 +${o.rep}・敵意 +${Math.round(o.rep * s.repHeat * mul)}${why ? `（${why}）` : ''}`, x + 6, y0 + 72, cw - 10);
       ctx.fillStyle = '#9adfff';
       ctx.fillText(`褒美: ${REWARD_JA[o.reward]}`, x + 6, y0 + 85, cw - 10);
       if (ready) {
-        const after = Math.floor((s.host + s.repHeat * o.rep) / 100);
+        const after = Math.floor((s.host + s.repHeat * o.rep * s.heatMul) / 100);
         const shadows = after >= s.shadowLv && after > s.level ? (after - Math.max(s.level, s.shadowLv - 1)) * TUNE.rage : 0;
-        this.tag(x + cw / 2, y0 + 56, shadows > 0 ? `届けると Lv${after}・影 ${shadows} 体` : `届けても Lv${after}`, shadows > 0 ? '#ff9ad0' : '#c0ffc0');
+        this.tag(x + cw / 2, y0 + 50, shadows > 0 ? `届けると Lv${after}・影 ${shadows} 体` : `届けても Lv${after}`, shadows > 0 ? '#ff9ad0' : '#c0ffc0');
+        // v0.3.0: 待つと何秒で影なしで届けられるか（熱が冷める・序盤と続けての倍率が切れる）
+        if (shadows > 0) {
+          const w = safeWait(s, o.rep);
+          this.tag(x + cw / 2, y0 + 62, w < 0 ? '待っても越える（篝火で守る）' : `あと ${Math.ceil(w / 10)} 秒待てば影なし`, w < 0 ? '#ffb0a0' : '#b0ffd0');
+        }
         this.buttons.push({ x, y: y0, w: cw, h: 92, act: 'deliver' + i });
       }
     };
@@ -1054,7 +1139,7 @@ export class Renderer {
     ctx.fillText(`人手 ${s.busy}/${s.folk}`, x + 22, y + 10);
     // 置く物（1〜9）
     y += 26;
-    const bw = (W * T - 8 * 4) / 9;
+    const bw = (W * T - (TOOLS.length - 1) * 4) / TOOLS.length;
     TOOLS.forEach((t, i) => {
       const bx = BX + i * (bw + 4);
       const sel = this.tool === t;
@@ -1082,7 +1167,7 @@ export class Renderer {
       ctx.font = 'bold 10px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#fff';
-      ctx.fillText(`${i + 1} ${t === 'open' ? '区画を開く' : KIND_JA[t].replace('（倉庫）', '')}`, bx + bw / 2, y + 38, bw - 2);
+      ctx.fillText(`${(i + 1) % 10} ${t === 'open' ? '区画を開く' : KIND_JA[t].replace(/（.*）/, '')}`, bx + bw / 2, y + 38, bw - 2);
       ctx.font = '9px sans-serif';
       ctx.fillStyle = '#ffe9a8';
       const cost = t === 'open' ? `木${s.openCost}` : GOODS.filter((g) => COST[t][g]).map((g) => `${GOOD_JA[g]}${COST[t][g]}`).join(' ');
@@ -1115,6 +1200,7 @@ export class Renderer {
         { label: '遺跡', draw: (c, lx, ly, sz) => drawRuin(c, lx, ly, sz) },
         { label: '霧の森', draw: (c, lx, ly, sz) => (drawTree(c, lx, ly, sz, 3, 3), tileFog(c, lx, ly, sz)) },
         { label: '篝火', draw: (c, lx, ly, sz) => drawWatchfire(c, lx, ly, sz, 0, false) },
+        { label: '倉庫（運び先）', draw: (c, lx, ly, sz) => drawHut(c, lx, ly, sz, 'depot', 0, 0) },
       ],
       W * T,
     );
@@ -1149,6 +1235,22 @@ const GOOD_COLOR: Record<Good, string> = { wood: '#e0b070', clay: '#e08a5a', ber
 export type { Building };
 
 /** 2点の間の道（横に進んでから縦）。両端を含む */
+/** 届けて影が出ない（段を越えない）まで待つ tick。120 秒待っても越えるなら -1 */
+export function safeWait(s: GameState, rep: number): number {
+  const decay = 1 - 1 / TUNE.heatTau;
+  let heat = s.heat;
+  for (let t = 0; t <= 1200; t++) {
+    const tk = s.tick + t;
+    const mul = (tk < TUNE.earlyT ? TUNE.earlyMul : 1) * (tk - s.lastDeliver < TUNE.burstT ? TUNE.burstMul : 1);
+    const host = s.hostBase + TUNE.baseRate * t + heat;
+    const lvNow = Math.floor(host / 100);
+    const lvAfter = Math.floor((host + s.repHeat * rep * mul) / 100);
+    if (lvAfter < s.shadowLv || lvAfter <= lvNow) return t;
+    heat *= decay;
+  }
+  return -1;
+}
+
 export function roadLine(a: { x: number; y: number }, b: { x: number; y: number }): { x: number; y: number }[] {
   const out: { x: number; y: number }[] = [];
   const sx = Math.sign(b.x - a.x);

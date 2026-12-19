@@ -18,8 +18,8 @@ export type Good = 'wood' | 'clay' | 'berry' | 'plank' | 'brick' | 'pie';
 export const GOODS: Good[] = ['wood', 'clay', 'berry', 'plank', 'brick', 'pie'];
 export const GOOD_JA: Record<Good, string> = { wood: '木', clay: '粘土', berry: '木の実', plank: '板', brick: 'レンガ', pie: 'パイ' };
 
-export type Kind = 'hearth' | 'road' | 'cutter' | 'pit' | 'gather' | 'saw' | 'kiln' | 'bake' | 'fire';
-export const BUILD_KINDS: Kind[] = ['road', 'cutter', 'pit', 'gather', 'saw', 'kiln', 'bake', 'fire'];
+export type Kind = 'hearth' | 'road' | 'cutter' | 'pit' | 'gather' | 'saw' | 'kiln' | 'bake' | 'fire' | 'depot';
+export const BUILD_KINDS: Kind[] = ['road', 'cutter', 'pit', 'gather', 'saw', 'kiln', 'bake', 'fire', 'depot'];
 export const KIND_JA: Record<Kind, string> = {
   hearth: '焚き火（倉庫）',
   road: '道',
@@ -30,6 +30,7 @@ export const KIND_JA: Record<Kind, string> = {
   kiln: 'レンガ窯',
   bake: 'パン窯',
   fire: '見張りの篝火',
+  depot: '倉庫（運び先）',
 };
 
 export type Stock = Record<Good, number>;
@@ -211,6 +212,10 @@ export interface GameState {
   shadowLv: number;
   /** 篝火の半径 */
   fireR: number;
+  /** 最後に届けた tick（続けて届けると熱が重なる、v0.3.0） */
+  lastDeliver: number;
+  /** 次に届けた時の熱の倍率（序盤の熱・続けて届けた熱を含む、先に見せる） */
+  heatMul: number;
   /** 区画を開ける回数（ルール上の数ではなく表示用） */
   events: GameEvent[];
   metrics: Metrics;
@@ -236,10 +241,10 @@ export const ACTION_SPEC: ActionSpecEntry[] = [
   {
     type: 'build',
     params: { kind: BUILD_KINDS.join('|'), x: '0..14', y: '0..14' },
-    desc: '開いた区画の空き地に建てる（値段は stock から引く）。道以外は隣に焚き火へつながる道が要る。木こり・摘みは近くの木・藪の数で速さが変わる。粘土掘りは粘土の上',
+    desc: '開いた区画の空き地に建てる（値段は stock から引く）。道以外は隣に焚き火へつながる道が要る。木こり・摘みは近くの木・藪の数で速さが変わる。粘土掘りは粘土の上。倉庫（depot）は焚き火とつながると運び先になる（運搬は一番近い運び先へ）',
   },
   { type: 'open', params: { gx: '0..4', gy: '0..4' }, desc: '中身が見えている区画（seen）を木で切り開く。敵意の熱が上がる（危険な区画は大きく、遺跡の褒美つき）' },
-  { type: 'deliver', params: { slot: '0|1' }, desc: '注文を提出する: 品物を引き、評判 +rep・苛立ち −rep・褒美。敵意の熱が rep×45 上がる（いつ出すかが判断）' },
+  { type: 'deliver', params: { slot: '0|1' }, desc: '注文を提出する: 品物を引き、評判 +rep・苛立ち −rep・褒美。敵意の熱が rep×repHeat×heatMul 上がる（序盤と、直前の届けから 30 秒以内は熱が重い。いつ出すかが判断）' },
   { type: 'pause', params: { x: '0..14', y: '0..14' }, desc: '作る建物を止める／動かす（止めると作業者が空いて他の建物へ回る）' },
   { type: 'repair', params: { x: '0..14', y: '0..14' }, desc: '森の影に枯らされた建物を直す（木 3・板 1）' },
   { type: 'demolish', params: { x: '0..14', y: '0..14' }, desc: '建物・道を壊す（値段の半分が戻る）' },
