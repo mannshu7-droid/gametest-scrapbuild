@@ -198,6 +198,8 @@ export interface GameState {
   repWin: number;
   /** 敵意 = 時間で上がる土台 + 熱（評判・開拓・伐採で上がり、ゆっくり冷める） */
   hostBase: number;
+  /** 森の記憶（段を越えて土台が上がった回数） */
+  scars?: number;
   heat: number;
   host: number;
   level: number;
