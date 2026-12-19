@@ -2,7 +2,7 @@
  * 060-building-orderwood のヘッドレス検証。ボットが GameState だけを見て遊ぶ（ブラウザの __AIP__ でも同じボットが動く）。
  * 使い方: npx tsx headless/simulate.ts --seeds 1-40 --strategies hint,rush,hoard [--tune k=v,...] [--json out.json]
  */
-import { Game, TUNE, COST, PRODUCERS, RECIPE } from '../src/core/game';
+import { Game, TUNE, COST, PRODUCERS, RECIPE, CHAIN, applyPreset } from '../src/core/game';
 import { mulberry32, type Rng } from '../src/core/rng';
 import { GOODS, GS, GW, H, HEARTH, W, type Action, type GameState, type Good, type Kind } from '../src/core/types';
 
@@ -25,9 +25,20 @@ export interface Persona {
   /** 苛立ちがこの余りを切ったら待たずに出す */
   margin: number;
   random?: boolean;
+  /** 置き場所の重み（道のり・新しく引く道・霧から離す・資源） */
+  wDist?: number;
+  wPlan?: number;
+  wFog?: number;
+  wRes?: number;
+  /** v0.2.0 の置き方（作業＋運搬の速さで選ぶ）。0/undefined で v1 の点数 */
+  rate?: number;
+  topK?: number;
+  avenue?: number;
+  wChain?: number;
+  legacy?: number;
 }
 
-const base: Persona = { name: 'hint', deliver: 'smart', read: true, near: true, fireLv: 1, expand: 1, danger: false, lag: 4, margin: 2.5 };
+const base: Persona = { name: 'hint', deliver: 'smart', read: true, near: true, fireLv: 1, expand: 1, danger: false, lag: 4, margin: 2.5, avenue: 1 };
 export const PERSONAS: Persona[] = [
   base,
   { ...base, name: 'rush', deliver: 'rush' },
@@ -35,8 +46,10 @@ export const PERSONAS: Persona[] = [
   // 敵意を読まない（木の使い道だけ見て、揃ったら出す）＝「待つ」判断の値打ちの対照
   { ...base, name: 'nowait', deliver: 'nowait' },
   { ...base, name: 'noread', read: false },
-  { ...base, name: 'far', near: false },
+  { ...base, name: 'far', near: false, avenue: 0 },
   { ...base, name: 'nofire', fireLv: 99 },
+  // 待たない・篝火も置かない（待つと篝火のどちらも使わない対照）
+  { ...base, name: 'bare', deliver: 'nowait', fireLv: 99 },
   // P01 野望型: 広げたがり・遺跡を開ける・揃ったらすぐ出す・篝火は遅め・手は速い
   { ...base, name: 'p01', deliver: 'rush', expand: 3, danger: true, fireLv: 2, lag: 3 },
   // P02 あき型: 待つ判断をする・苛立ちに早めに折れる・広げすぎない・手はゆっくり
@@ -86,7 +99,8 @@ export function countNear(s: GameState, x: number, y: number, r: number, what: '
     for (let xx = x - r; xx <= x + r; xx++) {
       if (!inMap(xx, yy) || (xx === x && yy === y)) continue;
       const t = s.tiles[idx(xx, yy)];
-      if (what === 'tree' ? !t.open || t.t === 'tree' : t.open && t.t === 'bush') n++;
+      if (what === 'tree') n += !t.open ? TUNE.fogTree : t.t === 'tree' ? 1 : 0;
+      else if (t.open && t.t === 'bush') n++;
     }
   return n;
 }
@@ -106,7 +120,7 @@ function siteOk(s: GameState, occ: Int32Array, kind: Kind, x: number, y: number)
   if (!t.open || occ[idx(x, y)] >= 0) return false;
   if (kind === 'pit') return t.t === 'clay';
   if (t.t !== 'ground' && !(t.t === 'tree' && kind !== 'cutter')) return false;
-  if (kind === 'cutter') return countNear(s, x, y, 2, 'tree') > 0;
+  if (kind === 'cutter') return countNear(s, x, y, 2, 'tree') >= 1;
   if (kind === 'gather') return countNear(s, x, y, 2, 'bush') > 0;
   return true;
 }
@@ -218,8 +232,9 @@ export class Bot {
     if (lvAfter < s.shadowLv) return true;
     if (lvAfter <= lvNow) return true;
     // 越えるなら、先に篝火で霧の縁を守ってから出す（守れていれば出す）
+    // 森の記憶（scar）がある時は、守れていても越えると土台が残るので待つ
     const exposed = this.exposed(s);
-    if (!exposed.length) return true;
+    if (!exposed.length && !(TUNE.scar > 0 && !this.p.legacy)) return true;
     // 待って越えずに済むか: 熱が冷めて after が段の下に入るか（土台は上がり続ける）
     const over = after - lvAfter * 100 + 1;
     if (s.heat < over + 8) return true;
@@ -337,6 +352,8 @@ export class Bot {
         if (!siteOk(s, occ, kind, x, y) || this.reserve.has(idx(x, y))) continue;
         // 焚き火の四方は道のために空けておく
         if (Math.abs(x - HEARTH.x) + Math.abs(y - HEARTH.y) === 1) continue;
+        // v0.2.0: 焚き火から十字の大通り（同じ列・行）は道のために空けておく（近くに詰めて自分で道をふさがない）
+        if (this.p.avenue && (x === HEARTH.x || y === HEARTH.y)) continue;
         const plan = roadPlan(s, occ, rd, x, y, this.reserve);
         if (!plan) continue;
         if (plan.length + (COST[kind].wood ?? 0) > s.stock.wood) {
@@ -350,17 +367,45 @@ export class Bot {
         const ly = (last / W) | 0;
         for (const [dx, dy] of D4) if (inMap(lx + dx, ly + dy) && rd[idx(lx + dx, ly + dy)] >= 0) link = Math.min(link, rd[idx(lx + dx, ly + dy)]);
         const dist = plan.length + link + 1;
-        let score = -dist * 1.0 - plan.length * 1.5 - (s.tiles[idx(x, y)].t === 'tree' ? 1.5 : 0);
-        if (kind === 'cutter') score += Math.min(12, countNear(s, x, y, 2, 'tree')) * 1.2;
-        if (kind === 'gather') score += Math.min(5, countNear(s, x, y, 2, 'bush')) * 3;
+        const p = this.p;
+        // 鎖の相手が隣にある（または相手の置き場所を隣に残せる）
+        let chainSc = 0;
+        if (TUNE.chain > 0 && CHAIN[kind]) {
+          const want = CHAIN[kind]!;
+          if (s.buildings.some((q) => want.includes(q.kind) && Math.abs(q.x - x) <= 1 && Math.abs(q.y - y) <= 1)) chainSc = 1;
+        }
+        if (p.rate) {
+          // v0.2.0 の置き方: 1回の作業＋往復の運搬の秒から「1分あたりの数」を見積もり、道の値段と霧の近さを引く
+          let per = RECIPE[kind]?.t ?? 60;
+          if (kind === 'cutter') per = 480 / (3 + Math.min(12, countNear(s, x, y, 2, 'tree')));
+          if (kind === 'gather') per = 320 / (1 + 2 * Math.min(5, countNear(s, x, y, 2, 'bush')));
+          const cyc = per + 2 * Math.max(1, dist - 1) * TUNE.carry;
+          let score = (600 / cyc) * (p.rate ?? 1) * (1 + (p.wChain ?? 1) * TUNE.chain * chainSc) - plan.length * 0.6;
+          score -= Math.max(0, 2.5 - fogDist(s, x, y)) * (p.wFog ?? 1);
+          cands.push({ x, y, score, plan });
+          continue;
+        }
+        let score = -dist * (p.wDist ?? 1) - plan.length * (p.wPlan ?? 1.5) - (s.tiles[idx(x, y)].t === 'tree' ? 1.5 : 0);
+        if (kind === 'cutter') score += Math.min(12, countNear(s, x, y, 2, 'tree')) * 1.2 * (p.wRes ?? 1);
+        if (kind === 'gather') score += Math.min(5, countNear(s, x, y, 2, 'bush')) * 3 * (p.wRes ?? 1);
         // 霧から離す（影の的になりにくい）。木こりは霧の縁が得なので弱く
-        score += Math.min(3, fogDist(s, x, y)) * (kind === 'cutter' ? 0.3 : 0.8);
+        score += Math.min(3, fogDist(s, x, y)) * (kind === 'cutter' ? 0.3 : 0.8) * (p.wFog ?? 1);
+        score += chainSc * TUNE.chain * 8 * (p.wChain ?? 1);
         cands.push({ x, y, score, plan });
       }
     if (!cands.length) return poor ? 'poor' : null;
     let pick = cands[0];
-    if (this.p.near) for (const c of cands) if (c.score > pick.score) pick = c;
-    else pick = cands[Math.floor(this.rng() * cands.length)];
+    // v0.2.0: v1 はここの else が for の中の if に付いていて、近くに置く型が「良い所 or 乱数」になっていた（far は盤の左上から順）
+    if (this.p.legacy) {
+      // v1 のボットの選び方をそのまま（--preset v1 で v1 の数字を再現する用）
+      if (this.p.near) for (const c of cands) if (c.score > pick.score) pick = c;
+      else pick = cands[Math.floor(this.rng() * cands.length)];
+    } else if (this.p.near && this.p.topK) {
+      const top = cands.slice().sort((a, b) => b.score - a.score).slice(0, this.p.topK);
+      pick = top[Math.floor(this.rng() * top.length)];
+    } else if (this.p.near) {
+      for (const c of cands) if (c.score > pick.score) pick = c;
+    } else pick = cands[Math.floor(this.rng() * cands.length)];
     this.roads = pick.plan.slice();
     for (const c of this.roads) this.reserve.add(c);
     return { type: 'build', kind, x: pick.x, y: pick.y };
@@ -473,6 +518,7 @@ function main(): void {
   };
   const seeds = parseRange(get('--seeds', '1-40'));
   const names = get('--strategies', PERSONAS.map((p) => p.name).join(',')).split(',');
+  applyPreset(get('--preset', '') || null);
   for (const kv of get('--tune', '').split(',').filter(Boolean)) {
     const [k, v] = kv.split('=');
     if (!(k in TUNE)) throw new Error(`unknown tune ${k}`);

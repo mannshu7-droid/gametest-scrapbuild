@@ -28,11 +28,11 @@ import {
  */
 export const TUNE = {
   /** 勝ち: 評判がこの数に届く */
-  repWin: 16,
+  repWin: 18,
   /** 負け: 苛立ちがこの数に届く */
   impMax: 14,
   /** 苛立ちが 0 から上限まで（評判なしで）何分か */
-  impMin: 7,
+  impMin: 6.5,
   /** 評判1点あたり苛立ちが下がる量 */
   repImp: 1,
   /** 提出で上がる敵意の熱（評判1点あたり） */
@@ -40,9 +40,9 @@ export const TUNE = {
   /** 敵意の効き目（森の影・作業の遅れ）0/1 */
   hostOn: 1,
   /** 時間で上がる敵意の土台（1 tick あたり） */
-  baseRate: 0.03,
+  baseRate: 0.01,
   /** 熱が冷める時定数（tick） */
-  heatTau: 300,
+  heatTau: 200,
   /** 区画を開いた時の熱 */
   openHeat: 15,
   /** 危険な区画を開いた時の熱 */
@@ -69,7 +69,7 @@ export const TUNE = {
   /** 篝火が影を消す半径（マス） */
   fireR: 3,
   /** 運搬: 1マス進む tick */
-  carry: 5,
+  carry: 8,
   /** 建設の tick */
   buildT: 30,
   /** 最初の入植者 */
@@ -84,17 +84,36 @@ export const TUNE = {
   /** 遺跡の褒美の評判 */
   ruinRep: 1,
   /** 影の出る段へ上がった瞬間に出る影の数（段あたり） */
-  rage: 2,
+  rage: 6,
   /** 褒美「森を鎮める」の熱 */
   calm: 60,
+  // ── v0.2.0 で足したつまみ（v1 の値は applyPreset('v1')） ──
+  /** 木こりが霧の森（開いていないマス）の木を数える重み（v1 は 1＝開いた木と同じ） */
+  fogTree: 0.5,
+  /** 材料待ちの小屋は作業者を手放す 0/1 */
+  autoFolk: 1,
+  /** 地図の版: 1＝v1（内側に粘土と藪を両方保証・林 5〜6 本）、2＝v2（内側の保証は片方・林 7〜8 本・草地は空き地だけ） */
+  mapV: 2,
+  /** 段を越えた後、その段にいる間に影が出る間を詰める倍率（1＝v1） */
+  gapMul: 1,
+  /** 同じ鎖の小屋（木こり↔製材所・粘土掘り↔レンガ窯・摘み↔パン窯）が隣り合う（8近傍）と作業が速くなる割合（0＝なし） */
+  chain: 1,
+  /** 森の記憶: 影の出る段へ上がるたびに、敵意の土台がこの分だけ上がったまま残る（0＝なし） */
+  scar: 0,
 };
 export type Tune = typeof TUNE;
 const DEFAULT_TUNE: Tune = { ...TUNE };
 
 /** 名前つきの版（2回目以降に前の版へ戻す用） */
+export const PRESETS: Record<string, Partial<Tune>> = {
+  v1: { repWin: 16, impMin: 7, baseRate: 0.03, heatTau: 300, rage: 2, carry: 5, fogTree: 1, autoFolk: 0, mapV: 1, gapMul: 1, lvSlow: 0.15, chain: 0 },
+};
 export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, DEFAULT_TUNE);
   if (!name) return;
+  const p = PRESETS[name];
+  if (!p) throw new Error(`unknown preset ${name}`);
+  Object.assign(TUNE, p);
 }
 
 export const COST: Record<Kind, Partial<Stock>> = {
@@ -107,6 +126,16 @@ export const COST: Record<Kind, Partial<Stock>> = {
   kiln: { wood: 5, plank: 1 },
   bake: { wood: 5, plank: 2 },
   fire: { wood: 2, plank: 2 },
+};
+
+/** 鎖の相手（隣り合うと速い） */
+export const CHAIN: Partial<Record<Kind, Kind[]>> = {
+  cutter: ['saw', 'kiln'],
+  saw: ['cutter'],
+  pit: ['kiln'],
+  kiln: ['pit', 'cutter'],
+  gather: ['bake'],
+  bake: ['gather'],
 };
 
 /** 作る物: 入力 → 出力、基本の tick */
@@ -362,16 +391,27 @@ export class Game {
       for (let xx = x - r; xx <= x + r; xx++) {
         if (!inMap(xx, yy) || (xx === x && yy === y)) continue;
         const t = s.tiles[idx(xx, yy)];
-        if (what === 'tree' ? !t.open || t.t === 'tree' : t.open && t.t === 'bush') n++;
+        if (what === 'tree') n += !t.open ? TUNE.fogTree : t.t === 'tree' ? 1 : 0;
+        else if (t.open && t.t === 'bush') n++;
       }
     return n;
   }
 
   /** 作業の基本 tick（Lv の遅れの前） */
   period(b: Building): number {
-    if (b.kind === 'cutter') return Math.round(480 / (3 + Math.min(12, this.countNear(b.x, b.y, 2, 'tree'))));
-    if (b.kind === 'gather') return Math.round(320 / (1 + 2 * Math.min(5, this.countNear(b.x, b.y, 2, 'bush'))));
-    return RECIPE[b.kind]?.t ?? 60;
+    let t: number;
+    if (b.kind === 'cutter') t = Math.round(480 / (3 + Math.min(12, this.countNear(b.x, b.y, 2, 'tree'))));
+    else if (b.kind === 'gather') t = Math.round(320 / (1 + 2 * Math.min(5, this.countNear(b.x, b.y, 2, 'bush'))));
+    else t = RECIPE[b.kind]?.t ?? 60;
+    if (TUNE.chain > 0 && this.chained(b)) t = Math.round(t / (1 + TUNE.chain));
+    return t;
+  }
+
+  /** 鎖の相手が隣（8近傍）で動ける状態にあるか */
+  chained(b: Building): boolean {
+    const want = CHAIN[b.kind];
+    if (!want) return false;
+    return this.s.buildings.some((q) => q !== b && want.includes(q.kind) && q.build === 0 && !q.wither && Math.abs(q.x - b.x) <= 1 && Math.abs(q.y - b.y) <= 1);
   }
 
   buildingAt(x: number, y: number): Building | undefined {
@@ -389,7 +429,7 @@ export class Game {
     if (kind === 'pit') {
       if (t.t !== 'clay') return '粘土の上に置く';
     } else if (t.t !== 'ground' && t.t !== 'tree') return t.t === 'clay' ? '粘土の上は粘土掘りだけ' : t.t === 'bush' ? '藪の上には建てられない' : '遺跡の上には建てられない';
-    if (kind === 'cutter' && this.countNear(x, y, 2, 'tree') === 0) return '近くに木がない';
+    if (kind === 'cutter' && this.countNear(x, y, 2, 'tree') < 1) return '近くに木がない';
     if (kind === 'gather' && this.countNear(x, y, 2, 'bush') === 0) return '近くに藪がない';
     const c = COST[kind];
     for (const g of GOODS) if ((c[g] ?? 0) > s.stock[g]) return `${g}が足りない`;
@@ -572,7 +612,15 @@ export class Game {
       const up = lv > s.level;
       this.ev({ type: 'level', v: lv, n: up ? 1 : -1 });
       // 森が怒る: 影の出る段へ上がった瞬間に、段の数だけ影が出る（提出の前に分かる）
-      if (up && lv >= TUNE.shadowLv) for (let k = 0; k < (lv - TUNE.shadowLv + 1) * TUNE.rage; k++) this.spawnShadow();
+      if (up && lv >= TUNE.shadowLv) {
+        for (let k = 0; k < (lv - TUNE.shadowLv + 1) * TUNE.rage; k++) this.spawnShadow();
+        // 森の記憶: 越えた分だけ土台が上がったまま残る（越えるほど次も越えやすい）
+        if (TUNE.scar > 0) {
+          s.hostBase += TUNE.scar;
+          s.host = s.hostBase + s.heat;
+          s.scars = (s.scars ?? 0) + 1;
+        }
+      }
       s.level = lv;
     }
     s.metrics.maxLevel = Math.max(s.metrics.maxLevel, lv);
@@ -585,7 +633,9 @@ export class Game {
     let busy = 0;
     for (const b of s.buildings) {
       if (!PRODUCERS.includes(b.kind)) continue;
-      b.staffed = !b.wither && !b.paused && b.build === 0 && free > 0;
+      // 材料待ち（作業前で材料が揃っていない）の小屋は作業者を手放す（autoFolk）
+      const starved = TUNE.autoFolk > 0 && b.phase === 'idle' && !GOODS.every((g) => (RECIPE[b.kind]!.in[g] ?? 0) <= s.stock[g]);
+      b.staffed = !b.wither && !b.paused && b.build === 0 && !starved && free > 0;
       if (b.staffed) {
         free--;
         busy++;
@@ -614,7 +664,7 @@ export class Game {
       }
       if (b.phase === 'carry') continue;
       if (!b.staffed) {
-        b.why = b.paused ? 'paused' : 'folk';
+        b.why = b.paused ? 'paused' : TUNE.autoFolk > 0 && b.phase === 'idle' && !GOODS.every((g) => (RECIPE[b.kind]!.in[g] ?? 0) <= s.stock[g]) ? 'input' : 'folk';
         continue;
       }
       if (L < 0) {
@@ -689,7 +739,7 @@ export class Game {
     const s = this.s;
     if (lv >= TUNE.shadowLv) {
       this.shadowT++;
-      const gap = lv >= 4 ? TUNE.gap4 : lv >= 3 ? TUNE.gap3 : TUNE.gap2;
+      const gap = (lv >= 4 ? TUNE.gap4 : lv >= 3 ? TUNE.gap3 : TUNE.gap2) * TUNE.gapMul;
       if (this.shadowT >= gap) {
         this.shadowT = 0;
         this.spawnShadow();
@@ -810,7 +860,9 @@ function genMap(rng: Rng): { truth: Terrain[]; glades: Glade[] } {
   const orth = [7, 11, 13, 17];
   if (!orth.some((i) => kinds[i] === 'forest')) kinds[orth[randInt(rng, 4)]] = 'forest';
   const ring1 = [6, 7, 8, 11, 13, 16, 17, 18];
-  for (const need of ['clay', 'berry'] as GladeKind[]) {
+  // v2: 内側の保証は粘土か藪の片方だけ（もう片方は読んで探す）
+  const needs: GladeKind[] = TUNE.mapV >= 2 ? [rng() < 0.5 ? 'clay' : 'berry'] : ['clay', 'berry'];
+  for (const need of needs) {
     if (ring1.some((i) => kinds[i] === need)) continue;
     const cand = ring1.filter((i) => kinds[i] !== 'forest' || orth.filter((j) => kinds[j] === 'forest').length > 1 || !orth.includes(i));
     const free = cand.filter((i) => kinds[i] !== 'clay' && kinds[i] !== 'berry');
@@ -850,7 +902,7 @@ function genMap(rng: Rng): { truth: Terrain[]; glades: Glade[] } {
         truth[corners[(a + 2) % 4]] = 'tree';
         trees = 2;
       } else if (kind === 'forest') {
-        trees = q(5, 6);
+        trees = TUNE.mapV >= 2 ? q(7, 8) : q(5, 6);
         bush = q(0, 1);
       } else if (kind === 'clay') {
         clay = q(2, 3);
@@ -863,7 +915,7 @@ function genMap(rng: Rng): { truth: Terrain[]; glades: Glade[] } {
         if (rng() < 0.5) clay = 1;
         else bush = 2;
       } else {
-        trees = 1;
+        trees = TUNE.mapV >= 2 ? 0 : 1;
       }
       if (kind === 'ruin') {
         const c = idx(gx * GS + 1, gy * GS + 1);

@@ -1,4 +1,4 @@
-import { COST, Game, TUNE } from '../core/game';
+import { CHAIN, COST, Game, PRODUCERS, TUNE } from '../core/game';
 import {
   BUILD_KINDS,
   GLADE_JA,
@@ -375,6 +375,11 @@ export class Renderer {
   hover: { x: number; y: number } | null = null;
   failText = '';
   failT = 0;
+  /** 道を2点で引く: 1点目（null＝まだ） */
+  roadAnchor: { x: number; y: number } | null = null;
+  /** 届けた後の戦績カード */
+  private card: { tick: number; rep: number; heat: number; lv0: number; lv1: number; shadows: number; reward: string; t: number } | null = null;
+  private lastLevel = 0;
   /** パネルのボタン（タップ判定に使う） */
   buttons: { x: number; y: number; w: number; h: number; act: string }[] = [];
 
@@ -436,6 +441,8 @@ export class Renderer {
           this.banners.push(`遺跡の宝: 評判 +${e.n}・板 +6`, '#ffd84a', 'ruin', now, at);
           break;
         case 'deliver': {
+          const lvAfter = TUNE.hostOn ? Math.floor(s.host / 100) : 0;
+          this.card = { tick: s.tick, rep: e.n ?? 0, heat: (e.n ?? 0) * TUNE.hostRep, lv0: this.lastLevel, lv1: lvAfter, shadows: lvAfter > this.lastLevel && lvAfter >= s.shadowLv ? (lvAfter - s.shadowLv + 1) * TUNE.rage : 0, reward: REWARD_JA[e.text as keyof typeof REWARD_JA], t: now };
           const hx = px(HEARTH.x);
           const hy = px(HEARTH.y);
           this.ps.emit(hx, hy - 10, { count: 30, colors: ['#ffd84a', '#ffec9a', '#fff'], speed: [80, 240], life: [0.5, 1.1], size: [2, 4], shape: 'spark', gravity: 160 });
@@ -488,6 +495,7 @@ export class Renderer {
           break;
       }
     }
+    this.lastLevel = s.level;
   }
 
   draw(s: GameState, game: Game, now: number, dt: number): void {
@@ -505,6 +513,7 @@ export class Renderer {
     ctx.clip();
     this.drawTiles(s, now);
     this.drawBuildings(s, game, now);
+    this.drawChains(s, game, now);
     this.drawCarriers(s, now);
     this.drawShadows(s, now);
     this.ps.draw(ctx, 0, 0);
@@ -529,6 +538,7 @@ export class Renderer {
     }
     this.drawTop(s, now);
     this.drawPanel(s, game, now);
+    this.drawCard(now);
     // 節目の帯
     const bn = this.banners.get(now, 2200, 5000, s.tick * 100);
     if (bn) {
@@ -682,6 +692,10 @@ export class Renderer {
         drawPlayer(ctx, x + T * 0.82, y + T * 0.72, T * 0.42, { face: -1, body: '#3a78c8', tool: b.kind === 'cutter' || b.kind === 'pit' ? 'pick' : undefined, swing, idle: now + b.id * 300 });
         // 進みの輪
         const per = game.period(b) * (1 + TUNE.lvSlow * s.level);
+        // 1回の作業＋往復の運搬の秒（入れた物の効果が見えるように常に出す）
+        const L = game.linkLen(b.x, b.y);
+        const cyc = (per + 2 * Math.max(1, L - 1) * TUNE.carry) / 10;
+        this.tag(x + T / 2, y + 3, `${cyc.toFixed(1)}秒`, game.chained(b) ? '#ffe08a' : '#dfe8ff');
         ctx.strokeStyle = 'rgba(255,255,255,0.75)';
         ctx.lineWidth = 2.5;
         ctx.beginPath();
@@ -705,6 +719,81 @@ export class Renderer {
       else if (b.why === 'input') this.tag(x + T / 2, y + T - 4, '材料待ち', '#ffd08a');
       else if (b.paused) this.tag(x + T / 2, y + T - 4, '止め中', '#b0c0d0');
     }
+  }
+
+  /** 鎖でつながった隣の小屋を金の線で結ぶ（隣り合うと作業 ×2） */
+  private drawChains(s: GameState, game: Game, now: number): void {
+    if (TUNE.chain <= 0) return;
+    const ctx = this.ctx;
+    const done = new Set<string>();
+    ctx.save();
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    for (const b of s.buildings) {
+      const want = CHAIN[b.kind];
+      if (!want || b.build > 0 || b.wither) continue;
+      for (const q of s.buildings) {
+        if (q === b || !want.includes(q.kind) || q.build > 0 || q.wither || Math.abs(q.x - b.x) > 1 || Math.abs(q.y - b.y) > 1) continue;
+        const key = Math.min(b.id, q.id) + ':' + Math.max(b.id, q.id);
+        if (done.has(key)) continue;
+        done.add(key);
+        const ax = (b.x + 0.5) * T;
+        const ay = (b.y + 0.62) * T;
+        const bx = (q.x + 0.5) * T;
+        const by = (q.y + 0.62) * T;
+        ctx.strokeStyle = `rgba(255,216,74,${0.35 + 0.25 * Math.sin(now / 300 + b.id)})`;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+        // 流れる粒（つながっている感じ）
+        const k = ((now / 900 + b.id * 0.37) % 1 + 1) % 1;
+        ctx.fillStyle = '#fff2b0';
+        ctx.beginPath();
+        ctx.arc(ax + (bx - ax) * k, ay + (by - ay) * k, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    void game;
+  }
+
+  /** 届けた後の戦績カード（その注文で上がった敵意・段・出た影・褒美） */
+  private drawCard(now: number): void {
+    const c = this.card;
+    if (!c) return;
+    const age = (now - c.t) / 1000;
+    if (age > 5) return;
+    const ctx = this.ctx;
+    const k = age < 0.25 ? easeOutBack(age / 0.25) : 1;
+    const a = age > 4.4 ? (5 - age) / 0.6 : 1;
+    const w = 210;
+    const h = 92;
+    const x = BX + W * T - w - 8;
+    const y = BY + 8;
+    ctx.save();
+    ctx.globalAlpha = clamp01(a);
+    ctx.translate(x + w, y);
+    ctx.scale(k, k);
+    ctx.translate(-w, 0);
+    ctx.fillStyle = 'rgba(20,16,10,0.92)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#ffd84a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillStyle = '#ffd84a';
+    ctx.fillText(`届けた: 評判 +${c.rep}・苛立ち −${c.rep}`, 8, 6);
+    ctx.font = '12px sans-serif';
+    ctx.fillStyle = '#c890ff';
+    ctx.fillText(`敵意 +${c.heat}  Lv${c.lv0} → Lv${c.lv1}`, 8, 26);
+    ctx.fillStyle = c.shadows ? '#ff9ad0' : '#9adfa0';
+    ctx.fillText(c.shadows ? `森が怒った: 影 ${c.shadows} 体` : '段を越えずに届けた（影なし）', 8, 44);
+    ctx.fillStyle = '#e8e0c8';
+    ctx.fillText(`褒美: ${c.reward}`, 8, 62);
+    ctx.restore();
   }
 
   private tag(cx: number, y: number, text: string, color: string): void {
@@ -809,10 +898,28 @@ export class Renderer {
       }
       glowFrame(ctx, x + 1, y + 1, T - 2, T - 2, ok ? '#9aff9a' : '#ff6a5a', pulse, false);
       // 速さの見込み（木こり・摘み: 近くの木・藪の数）
-      if (ok && (this.tool === 'cutter' || this.tool === 'gather')) {
-        const n = game.countNear(c.x, c.y, 2, this.tool === 'cutter' ? 'tree' : 'bush');
-        this.tag(x + T / 2, y - 6, `${this.tool === 'cutter' ? '木' : '藪'} ${n}`, '#e8ffd0');
+      if (ok && PRODUCERS.includes(this.tool as Kind)) {
+        // 置いた時の見込み: 1回の作業の秒（鎖の相手が隣にあれば ×2 の速さ）と、木こり・摘みは近くの木・藪の数
+        const fake = { id: -1, kind: this.tool as Kind, x: c.x, y: c.y, build: 0, work: 0, phase: 'idle', why: '', wither: false, made: 0, staffed: true, paused: false } as Building;
+        const per = game.period(fake) / 10;
+        const ch = game.chained(fake);
+        const n = this.tool === 'cutter' || this.tool === 'gather' ? ` ${this.tool === 'cutter' ? '木' : '藪'}${Math.round(game.countNear(c.x, c.y, 2, this.tool === 'cutter' ? 'tree' : 'bush'))}` : '';
+        this.tag(x + T / 2, y - 6, `作業 ${per.toFixed(1)}秒${n}${ch ? ' 鎖×2' : ''}`, ch ? '#ffe08a' : '#e8ffd0');
+        if (ch) {
+          for (const q of s.buildings)
+            if ((CHAIN[this.tool as Kind] ?? []).includes(q.kind) && Math.abs(q.x - c.x) <= 1 && Math.abs(q.y - c.y) <= 1) glowFrame(ctx, q.x * T + 2, q.y * T + 2, T - 4, T - 4, '#ffd84a', pulse, false);
+        }
       } else if (!ok && why) this.tag(x + T / 2, y - 6, why, '#ffb0a0');
+      // 道を2点で引く: 1点目から今のカーソルまで（横→縦）の下書き
+      if (this.tool === 'road' && this.roadAnchor) {
+        const cells = roadLine(this.roadAnchor, c);
+        for (const q of cells) {
+          const free = !game.canBuild('road', q.x, q.y);
+          ctx.fillStyle = free ? 'rgba(220,200,140,0.45)' : 'rgba(255,90,80,0.25)';
+          ctx.fillRect(q.x * T + 6, q.y * T + 6, T - 12, T - 12);
+        }
+        this.tag(x + T / 2, y + T + 6, `道 ${cells.filter((q) => !game.canBuild('road', q.x, q.y)).length} マス（もう一度で引く）`, '#ffe8b0');
+      }
     }
   }
 
@@ -1040,3 +1147,22 @@ export class Renderer {
 const GOOD_COLOR: Record<Good, string> = { wood: '#e0b070', clay: '#e08a5a', berry: '#ff6a8a', plank: '#f0d090', brick: '#ff8a6a', pie: '#ffc070' };
 
 export type { Building };
+
+/** 2点の間の道（横に進んでから縦）。両端を含む */
+export function roadLine(a: { x: number; y: number }, b: { x: number; y: number }): { x: number; y: number }[] {
+  const out: { x: number; y: number }[] = [];
+  const sx = Math.sign(b.x - a.x);
+  const sy = Math.sign(b.y - a.y);
+  let x = a.x;
+  let y = a.y;
+  out.push({ x, y });
+  while (x !== b.x) {
+    x += sx;
+    out.push({ x, y });
+  }
+  while (y !== b.y) {
+    y += sy;
+    out.push({ x, y });
+  }
+  return out;
+}

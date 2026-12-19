@@ -22,6 +22,7 @@ let game = new Game(Number(params.get('seed') ?? 1));
 let aiControlled = false;
 
 const afterStep = () => renderer.consume(game.peek());
+input.canRoad = (x, y) => !game.canBuild('road', x, y);
 
 window.__AIP__ = createAIP({
   getGame: () => game,
@@ -55,7 +56,10 @@ canvas.addEventListener('pointerdown', (e) => {
   const q = toCanvas(e);
   for (const b of renderer.buttons)
     if (q.x >= b.x && q.x <= b.x + b.w && q.y >= b.y && q.y <= b.y + b.h) {
-      if (b.act.startsWith('tool')) renderer.tool = TOOLS[Number(b.act.slice(4))];
+      if (b.act.startsWith('tool')) {
+        renderer.tool = TOOLS[Number(b.act.slice(4))];
+        renderer.roadAnchor = null;
+      }
       else if (b.act.startsWith('deliver')) input.push({ type: 'deliver', slot: Number(b.act.slice(7)) });
       return;
     }
