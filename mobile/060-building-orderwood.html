@@ -1,0 +1,1852 @@
+<title>Orderwood (060)</title>
+<meta name="claude:search" content="霧の森を区画ごとに切り開き、小屋と道を置いて女王の注文を届ける建築のプロトタイプ。届けるほど森の敵意が上がり影が小屋を枯らすので、熱が冷めるのを待つか篝火で守るかを選ぶ。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の入植者・森の影・木と粘土と藪のタイル・小屋・倉庫・篝火と、大きな字の HUD。">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+[hidden] { display: none !important; }
+/* 1画面のアプリ: 上に盤面（横幅いっぱい）、下に観戦／操作の切り替えパネル。ゲーム画面に合わせて暗い1色の世界にする */
+:root {
+  --ground: #0e1116; --panel: #171c24; --line: #2a3340; --ink: #e3e7ee; --muted: #8b96a8;
+  --accent: #5fc4d6; --warn: #e0a84a;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--sans); -webkit-tap-highlight-color: transparent;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 8px;
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bar h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+.ver { color: var(--muted); font: 12px var(--mono); }
+#stage { width: 100%; max-width: 960px; align-self: center; }
+#game { display: block; width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; background: #000; }
+.status { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.status b { color: var(--ink); font-weight: 600; }
+.hud { font: 600 16px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.hud div { min-height: 1.5em; overflow-wrap: anywhere; }
+.acts button.off { opacity: 0.4; filter: grayscale(0.8); }
+.acts button.on { border-color: #6fb6ff; box-shadow: 0 0 0 2px rgba(111,182,255,0.45); }
+.tabs { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
+.tabs button { border: 0; border-radius: 0; background: transparent; }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: #062026; }
+button, select, input { font: 14px var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 40px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+input[type=number] { width: 6.5em; font-family: var(--mono); }
+.panel { display: flex; flex-direction: column; gap: 10px; }
+.pad { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 4px; }
+.dpad button { padding: 0; font-size: 20px; min-height: 0; }
+.dpad .c { visibility: hidden; }
+.stick { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--line); background: radial-gradient(circle, var(--panel) 0 55%, transparent 56%); position: relative; touch-action: none; }
+.stick .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); opacity: .85; transition: transform 60ms ease-out; pointer-events: none; }
+.stick.on .knob { transition: none; }
+/* 052: スティック型は操作パッドを画面の下に固定する（縦画面で盤面とスティックを同時に見る） */
+.pad.float { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); }
+.pad.float .stick { width: 120px; height: 120px; }
+.pad.float .stick .knob { left: 35px; top: 35px; }
+.pad.float .acts button { min-height: 36px; padding: 6px 10px; }
+body.padspace { padding-bottom: 180px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
+.acts button { min-width: 64px; }
+.pad.wide { grid-template-columns: 1fr; }
+.pad.wide .dpad { justify-self: center; }
+.pad.wide .acts { display: grid; grid-template-columns: repeat(3, 1fr); }
+.pad.wide .acts button { min-width: 0; padding: 8px 4px; font-size: 14px; }
+.shop { display: flex; flex-wrap: wrap; gap: 6px; }
+.shop button { padding: 6px 10px; min-height: 36px; font-size: 13px; }
+.down { background: var(--accent) !important; color: #062026 !important; }
+.help { color: var(--muted); font-size: 12px; line-height: 1.6; max-width: 65ch; }
+.note { color: var(--warn); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<div class="bar"><h1>Orderwood (060)</h1><span class="ver">v0.3.0</span></div>
+<div id="stage"><canvas id="game"></canvas></div>
+<div class="hud" id="hud" hidden></div>
+<div class="status" id="status">読み込み中…</div>
+<div class="bar">
+  <div class="tabs" role="group" aria-label="モード">
+    <button id="tabWatch" aria-pressed="true">ボット観戦</button>
+    <button id="tabPlay" aria-pressed="false">自分で操作</button>
+  </div>
+  <label class="ver" for="seed">シード</label><input id="seed" type="number" min="1" value="501">
+  <button id="reset">最初から</button>
+</div>
+<section class="panel" id="watch">
+  <div class="bar">
+    <label class="ver" for="strategy">戦略</label><select id="strategy"></select>
+    <button id="playpause">▶ 再生</button>
+    <span class="ver">速度</span>
+    <span class="bar" id="speeds"></span>
+  </div>
+  <p class="help">検証ボットが遊ぶ様子を見ます。p01＝野望型、p02＝あき型のペルソナを真似たボットです。同じシードと戦略なら毎回同じ展開になります（ヘッドレスの simulate と一致）。</p>
+</section>
+<section class="panel" id="play" hidden>
+  <div class="pad">
+    <div class="dpad" id="dpad">
+      <span class="c"></span><button data-key="ArrowUp" aria-label="上">▲</button><span class="c"></span>
+      <button data-key="ArrowLeft" aria-label="左">◀</button><span class="c"></span><button data-key="ArrowRight" aria-label="右">▶</button>
+      <span class="c"></span><button data-key="ArrowDown" aria-label="下">▼</button><span class="c"></span>
+    </div>
+    <div class="stick" id="stick" hidden aria-label="仮想スティック"><div class="knob" id="knob"></div></div>
+    <div class="acts" id="acts"></div>
+  </div>
+  <div class="shop" id="shop"></div>
+  <p class="help" id="help"></p>
+  <p class="note">タッチ操作は動作確認用の仮のボタンです（キーボードがあればそのままキーでも遊べます）。</p>
+</section>
+<script type="module">
+(function(){const t=document.createElement("link").relList;if(t&&t.supports&&t.supports("modulepreload"))return;for(const a of document.querySelectorAll('link[rel="modulepreload"]'))e(a);new MutationObserver(a=>{for(const l of a)if(l.type==="childList")for(const o of l.addedNodes)o.tagName==="LINK"&&o.rel==="modulepreload"&&e(o)}).observe(document,{childList:!0,subtree:!0});function s(a){const l={};return a.integrity&&(l.integrity=a.integrity),a.referrerPolicy&&(l.referrerPolicy=a.referrerPolicy),a.crossOrigin==="use-credentials"?l.credentials="include":a.crossOrigin==="anonymous"?l.credentials="omit":l.credentials="same-origin",l}function e(a){if(a.ep)return;a.ep=!0;const l=s(a);fetch(a.href,l)}})();function se(i){let t=i>>>0;return function(){t|=0,t=t+1831565813|0;let s=Math.imul(t^t>>>15,1|t);return s=s+Math.imul(s^s>>>7,61|s)^s,((s^s>>>14)>>>0)/4294967296}}function A(i,t){return Math.floor(i()*t)}const M=15,I=15,m=3,E=5,oe=5,T={x:7,y:7},D=["wood","clay","berry","plank","brick","pie"],Y={wood:"木",clay:"粘土",berry:"木の実",plank:"板",brick:"レンガ",pie:"パイ"},Re=["road","cutter","pit","gather","saw","kiln","bake","fire","depot"],pe={hearth:"焚き火（倉庫）",road:"道",cutter:"木こり小屋",pit:"粘土掘り",gather:"摘み小屋",saw:"製材所",kiln:"レンガ窯",bake:"パン窯",fire:"見張りの篝火",depot:"倉庫（運び先）"},Ce={camp:"野営地",forest:"深い林",clay:"粘土の沢",berry:"木の実の藪",ruin:"古い遺跡（危険）",meadow:"草地",unknown:"？（中身が見えない）"},ae={folk:"入植者 +2",crate:"木 +10・板 +4",calm:"森を鎮める（敵意 −60）"},Be=[{type:"wait",params:{},desc:"何もしない（1tick 進む）"},{type:"build",params:{kind:Re.join("|"),x:"0..14",y:"0..14"},desc:"開いた区画の空き地に建てる（値段は stock から引く）。道以外は隣に焚き火へつながる道が要る。木こり・摘みは近くの木・藪の数で速さが変わる。粘土掘りは粘土の上。倉庫（depot）は焚き火とつながると運び先になる（運搬は一番近い運び先へ）"},{type:"open",params:{gx:"0..4",gy:"0..4"},desc:"中身が見えている区画（seen）を木で切り開く。敵意の熱が上がる（危険な区画は大きく、遺跡の褒美つき）"},{type:"deliver",params:{slot:"0|1"},desc:"注文を提出する: 品物を引き、評判 +rep・苛立ち −rep・褒美。敵意の熱が rep×repHeat×heatMul 上がる（序盤と、直前の届けから 30 秒以内は熱が重い。いつ出すかが判断）"},{type:"pause",params:{x:"0..14",y:"0..14"},desc:"作る建物を止める／動かす（止めると作業者が空いて他の建物へ回る）"},{type:"repair",params:{x:"0..14",y:"0..14"},desc:"森の影に枯らされた建物を直す（木 3・板 1）"},{type:"demolish",params:{x:"0..14",y:"0..14"},desc:"建物・道を壊す（値段の半分が戻る）"}],y={repWin:20,impMax:14,impMin:5.5,repImp:1,hostRep:45,hostOn:1,baseRate:.01,heatTau:200,openHeat:15,dangerHeat:50,cutHeat:.4,lvSlow:.15,shadowLv:2,gap2:300,gap3:200,gap4:130,shadowStep:6,gnawT:25,shadowLife:600,fixWood:3,fixPlank:1,fireR:3,carry:10,buildT:30,folk0:5,wood0:10,reveal:1,openBase:4,openStep:2,ruinRep:1,rage:6,calm:60,fogTree:.5,autoFolk:1,mapV:2,gapMul:1,chain:1,scar:0,earlyMul:1.2,earlyT:3600,burstMul:1.6,burstT:300,avenueRoad:1,depot:1},Oe={...y},Ge={v1:{repWin:16,impMin:7,baseRate:.03,heatTau:300,rage:2,carry:5,fogTree:1,autoFolk:0,mapV:1,gapMul:1,lvSlow:.15,chain:0,earlyMul:1,burstMul:1,avenueRoad:0,depot:0},v2:{repWin:18,impMin:6.5,carry:8,earlyMul:1,burstMul:1,avenueRoad:0,depot:0}};function ze(i){if(Object.assign(y,Oe),!i)return;const t=Ge[i];if(!t)throw new Error(`unknown preset ${i}`);Object.assign(y,t)}const K={hearth:{},road:{wood:1},cutter:{wood:3},pit:{wood:4},gather:{wood:3},saw:{wood:6},kiln:{wood:5,plank:1},bake:{wood:5,plank:2},fire:{wood:2,plank:2},depot:{wood:6}},ne={cutter:["saw","kiln"],saw:["cutter"],pit:["kiln"],kiln:["pit","cutter"],gather:["bake"],bake:["gather"]},X={cutter:{in:{},out:"wood",n:1,t:0},gather:{in:{},out:"berry",n:1,t:0},pit:{in:{},out:"clay",n:1,t:70},saw:{in:{wood:2},out:"plank",n:1,t:60},kiln:{in:{clay:1,wood:1},out:"brick",n:1,t:70},bake:{in:{berry:2},out:"pie",n:1,t:60}},re=["cutter","pit","gather","saw","kiln","bake"],P=(i,t)=>t*M+i,H=(i,t)=>i>=0&&t>=0&&i<M&&t<I,j=[[1,0],[-1,0],[0,1],[0,-1]];function ce(){return{wood:0,clay:0,berry:0,plank:0,brick:0,pie:0}}class he{constructor(t){this.orderSeq=0,this.nextId=1,this.shadowT=0,this.dist=new Int16Array(M*I),this.parent=new Int16Array(M*I),this.distDirty=!0,this.sumDist=0,this.nDist=0,this.seed=t;const s=se(t*2654435761+17);this.orderRng=se(t*7919+13),this.shadowRng=se(t*104729+7);const{truth:e,glades:a}=Ee(s);this.truth=e,this.trueGlades=a;const l=ce();l.wood=y.wood0;const o={seed:t,tick:0,over:!1,win:!1,tiles:[],glades:[],buildings:[],carriers:[],shadows:[],stock:l,folk:y.folk0,busy:0,orders:[null,null],next:null,imp:0,impMax:y.impMax,rep:0,repWin:y.repWin,hostBase:0,heat:0,host:0,level:0,openCost:y.openBase,repHeat:y.hostRep,shadowLv:y.hostOn?y.shadowLv:99,fireR:y.fireR,lastDeliver:-99999,heatMul:y.earlyMul,events:[],metrics:{score:0,rep:0,win:!1,winTick:-1,delivered:0,holdTicks:0,maxLevel:0,lv2Ticks:0,shadows:0,withered:0,dispelled:0,glades:1,dangerGlades:0,buildings:0,roads:0,made:ce(),maxImp:0,pushUps:0,meanDist:0,firstLv2:-1}};this.s=o;for(let r=0;r<M*I;r++)o.tiles.push({t:"tree",open:!1});for(const r of a)o.glades.push({...r});o.buildings.push(this.mkBuilding("hearth",T.x,T.y,0)),this.openGlade(2,2,!0),o.orders[0]=this.genOrder(),o.orders[1]=this.genOrder(),o.next=this.genOrder(),this.syncGlades()}peek(){return this.s}getState(){return JSON.parse(JSON.stringify(this.s))}get over(){return this.s.over}mkBuilding(t,s,e,a){return{id:t==="hearth"?0:this.nextId++,kind:t,x:s,y:e,build:a,work:0,phase:"idle",why:"",wither:!1,made:0,staffed:!1,paused:!1}}openGlade(t,s,e=!1){const a=this.s,l=this.trueGlades[s*E+t];l.open=!0;for(let o=s*m;o<s*m+m;o++)for(let r=t*m;r<t*m+m;r++){const n=a.tiles[P(r,o)];n.open=!0,n.t=this.truth[P(r,o)]}for(const[o,r]of j){const n=t+o,f=s+r;n>=0&&f>=0&&n<E&&f<oe&&(this.trueGlades[f*E+n].seen=!0)}if(y.avenueRoad>0&&(t===2||s===2))for(let o=s*m;o<s*m+m;o++)for(let r=t*m;r<t*m+m;r++)r!==T.x&&o!==T.y||a.tiles[P(r,o)].t!=="ground"||this.buildingAt(r,o)||a.buildings.push(this.mkBuilding("road",r,o,0));e||(a.metrics.glades++,a.heat+=l.danger?y.dangerHeat:y.openHeat,l.danger&&a.metrics.dangerGlades++,this.ev({type:"open",x:t*m+1,y:s*m+1,text:l.danger?"危険な区画":"",v:l.danger?1:0}),l.kind==="ruin"&&(a.rep+=y.ruinRep,a.imp=Math.max(0,a.imp-y.ruinRep*y.repImp),a.stock.plank+=6,this.ev({type:"ruin",x:t*m+1,y:s*m+1,n:y.ruinRep}))),this.distDirty=!0}syncGlades(){const t=this.s;for(let s=0;s<this.trueGlades.length;s++){const e=this.trueGlades[s],a=t.glades[s];a.open=e.open,a.seen=e.seen;const l=e.open||e.seen&&y.reveal>0;a.kind=l?e.kind:"unknown",a.danger=l?e.danger:!1,a.trees=l?e.trees:0,a.clay=l?e.clay:0,a.bush=l?e.bush:0}t.openCost=y.openBase+y.openStep*(t.metrics.glades-1),t.heatMul=this.heatMulNow()}updateDist(){if(!this.distDirty)return;this.distDirty=!1;const t=this.s;this.dist.fill(-1),this.parent.fill(-1);const s=new Uint8Array(M*I);for(const l of t.buildings)l.kind==="road"&&(s[P(l.x,l.y)]=1);const e=[P(T.x,T.y)];this.dist[e[0]]=0,this.bfs(e,s);const a=t.buildings.filter(l=>l.kind==="depot"&&l.build===0&&!l.wither&&this.adjDist(l.x,l.y)>=0);if(a.length){this.dist.fill(-1),this.parent.fill(-1);const l=[e[0],...a.map(o=>P(o.x,o.y))];for(const o of l)this.dist[o]=0;this.bfs(l,s)}}adjDist(t,s){let e=-1;for(const[a,l]of j){const o=t+a,r=s+l;if(!H(o,r))continue;const n=this.dist[P(o,r)];n>=0&&(e<0||n<e)&&(e=n)}return e}bfs(t,s){for(let e=0;e<t.length;e++){const a=t[e],l=a%M,o=a/M|0;for(const[r,n]of j){const f=l+r,d=o+n;if(!H(f,d))continue;const h=P(f,d);!s[h]||this.dist[h]>=0||(this.dist[h]=this.dist[a]+1,this.parent[h]=a,t.push(h))}}}linkLen(t,s){this.updateDist();let e=-1;for(const[a,l]of j){const o=t+a,r=s+l;if(!H(o,r))continue;const n=this.dist[P(o,r)];n>=0&&(e<0||n+1<e)&&(e=n+1)}return e}linkPath(t,s){this.updateDist();let e=-1,a=1e9;for(const[r,n]of j){const f=t+r,d=s+n;if(!H(f,d))continue;const h=this.dist[P(f,d)];h>=0&&h<a&&(a=h,e=P(f,d))}const l=[t,s];let o=e;for(;o>=0;)l.push(o%M,o/M|0),o=this.parent[o];return l}countNear(t,s,e,a){const l=this.s;let o=0;for(let r=s-e;r<=s+e;r++)for(let n=t-e;n<=t+e;n++){if(!H(n,r)||n===t&&r===s)continue;const f=l.tiles[P(n,r)];a==="tree"?o+=f.open?f.t==="tree"?1:0:y.fogTree:f.open&&f.t==="bush"&&o++}return o}period(t){var e;let s;return t.kind==="cutter"?s=Math.round(480/(3+Math.min(12,this.countNear(t.x,t.y,2,"tree")))):t.kind==="gather"?s=Math.round(320/(1+2*Math.min(5,this.countNear(t.x,t.y,2,"bush")))):s=((e=X[t.kind])==null?void 0:e.t)??60,y.chain>0&&this.chained(t)&&(s=Math.round(s/(1+y.chain))),s}chained(t){const s=ne[t.kind];return s?this.s.buildings.some(e=>e!==t&&s.includes(e.kind)&&e.build===0&&!e.wither&&Math.abs(e.x-t.x)<=1&&Math.abs(e.y-t.y)<=1):!1}toDepot(t){const s=this.linkPath(t.x,t.y),e=s[s.length-2],a=s[s.length-1];return!(e===T.x&&a===T.y)}buildingAt(t,s){return this.s.buildings.find(e=>e.x===t&&e.y===s)}canBuild(t,s,e){const a=this.s;if(!H(s,e))return"盤の外";if(t==="hearth")return"置けない";if(t==="depot"&&!y.depot)return"倉庫は無い版";const l=a.tiles[P(s,e)];if(!l.open)return"霧の森（先に区画を開く）";if(this.buildingAt(s,e))return"もう建っている";if(t==="pit"){if(l.t!=="clay")return"粘土の上に置く"}else if(l.t!=="ground"&&l.t!=="tree")return l.t==="clay"?"粘土の上は粘土掘りだけ":l.t==="bush"?"藪の上には建てられない":"遺跡の上には建てられない";if(t==="cutter"&&this.countNear(s,e,2,"tree")<1)return"近くに木がない";if(t==="gather"&&this.countNear(s,e,2,"bush")===0)return"近くに藪がない";const o=K[t];for(const r of D)if((o[r]??0)>a.stock[r])return`${r}が足りない`;return""}genOrder(){const t=this.orderRng,s=this.orderSeq++,e=(n,f)=>n+A(t,f-n+1);let a,l;if(s===0)a=[{g:"wood",n:e(10,12)}],l=1;else if(s===1)a=[{g:"berry",n:e(4,6)}],l=1;else if(s<4){const n=[[{g:"plank",n:e(4,6)}],[{g:"clay",n:e(4,6)},{g:"wood",n:e(5,7)}],[{g:"berry",n:e(6,8)},{g:"plank",n:e(2,3)}]];a=n[A(t,n.length)],l=2}else if(s<7){const n=[[{g:"brick",n:e(4,6)}],[{g:"plank",n:e(5,7)},{g:"brick",n:e(2,4)}],[{g:"pie",n:e(3,5)}],[{g:"pie",n:e(2,3)},{g:"plank",n:e(3,5)}]];a=n[A(t,n.length)],l=a.length>1||a[0].g==="pie"?3:2}else{const n=[[{g:"brick",n:e(5,7)},{g:"pie",n:e(3,4)}],[{g:"plank",n:e(7,9)},{g:"brick",n:e(4,6)}],[{g:"pie",n:e(5,7)}]];a=n[A(t,n.length)],l=3}const r=["folk","crate","calm"][A(t,3)];return{id:s,need:a,rep:l,reward:r,at:this.s?this.s.tick:0}}heatMulNow(){const t=this.s;return(t.tick<y.earlyT?y.earlyMul:1)*(t.tick-t.lastDeliver<y.burstT?y.burstMul:1)}canDeliver(t){const s=this.s.orders[t];return s?s.need.every(e=>this.s.stock[e.g]>=e.n):!1}ev(t){this.s.events.push(t)}step(t={type:"wait"}){const s=this.s;return s.over||(s.events=[],this.act(t),this.tickWorld(),this.syncGlades()),s}pay(t){const s=K[t];for(const e of D)this.s.stock[e]-=s[e]??0}act(t){const s=this.s;switch(t.type){case"wait":return;case"build":{const e=this.canBuild(t.kind,t.x,t.y);if(e){this.ev({type:"fail",x:t.x,y:t.y,text:e});return}this.pay(t.kind);const a=s.tiles[P(t.x,t.y)];a.t==="tree"&&(a.t="ground",this.truth[P(t.x,t.y)]="ground",s.stock.wood+=1,s.heat+=y.cutHeat,this.ev({type:"made",x:t.x,y:t.y,g:"wood",n:1}));const l=this.mkBuilding(t.kind,t.x,t.y,t.kind==="road"?0:y.buildT);s.buildings.push(l),t.kind==="road"?(s.metrics.roads++,this.distDirty=!0):s.metrics.buildings++,this.ev({type:"place",x:t.x,y:t.y,text:t.kind});return}case"open":{const e=this.trueGlades[t.gy*E+t.gx];if(!e||e.open||!e.seen){this.ev({type:"fail",x:t.gx*m+1,y:t.gy*m+1,text:"開けない区画"});return}const a=y.openBase+y.openStep*(s.metrics.glades-1);if(s.stock.wood<a){this.ev({type:"fail",x:t.gx*m+1,y:t.gy*m+1,text:`木が${a}要る`});return}s.stock.wood-=a,this.openGlade(t.gx,t.gy);return}case"deliver":{if(!this.canDeliver(t.slot)){this.ev({type:"fail",x:T.x,y:T.y,text:"品物が足りない"});return}const e=s.orders[t.slot];for(const l of e.need)s.stock[l.g]-=l.n;const a=Math.floor(s.host/100);s.rep+=e.rep,s.imp=Math.max(0,s.imp-e.rep*y.repImp),s.heat+=y.hostRep*e.rep*this.heatMulNow(),s.lastDeliver=s.tick,s.host=s.hostBase+s.heat,Math.floor(s.host/100)>a&&s.metrics.pushUps++,s.metrics.delivered++,s.metrics.holdTicks+=s.tick-e.at,e.reward==="folk"?s.folk+=2:e.reward==="crate"?(s.stock.wood+=10,s.stock.plank+=4):s.heat=Math.max(0,s.heat-y.calm),this.ev({type:"deliver",x:T.x,y:T.y,n:e.rep,text:e.reward,v:t.slot}),s.orders[t.slot]={...s.next,at:s.tick},s.next=this.genOrder();return}case"repair":{const e=this.buildingAt(t.x,t.y);if(!e||!e.wither||s.stock.wood<y.fixWood||s.stock.plank<y.fixPlank){this.ev({type:"fail",x:t.x,y:t.y,text:e!=null&&e.wither?`木${y.fixWood}・板${y.fixPlank}が要る`:"直す物がない"});return}s.stock.wood-=y.fixWood,s.stock.plank-=y.fixPlank,e.wither=!1,e.kind==="depot"&&(this.distDirty=!0),e.phase="idle",e.work=0,this.ev({type:"repair",x:t.x,y:t.y});return}case"pause":{const e=this.buildingAt(t.x,t.y);if(!e||!re.includes(e.kind))return;e.paused=!e.paused,this.ev({type:"pause",x:t.x,y:t.y,v:e.paused?1:0});return}case"demolish":{const e=this.buildingAt(t.x,t.y);if(!e||e.kind==="hearth")return;const a=K[e.kind];for(const l of D)s.stock[l]+=Math.floor((a[l]??0)/2);s.buildings=s.buildings.filter(l=>l!==e),s.carriers=s.carriers.filter(l=>l.bid!==e.id),(e.kind==="road"||e.kind==="depot")&&(this.distDirty=!0);return}}}tickWorld(){const t=this.s;t.tick++,t.imp+=y.impMax/(y.impMin*600),t.hostBase+=y.baseRate,t.heat*=1-1/y.heatTau,t.host=t.hostBase+t.heat;const s=y.hostOn?Math.floor(t.host/100):0;if(s!==t.level){const n=s>t.level;if(this.ev({type:"level",v:s,n:n?1:-1}),n&&s>=y.shadowLv){for(let f=0;f<(s-y.shadowLv+1)*y.rage;f++)this.spawnShadow();y.scar>0&&(t.hostBase+=y.scar,t.host=t.hostBase+t.heat,t.scars=(t.scars??0)+1)}t.level=s}t.metrics.maxLevel=Math.max(t.metrics.maxLevel,s),s>=2&&(t.metrics.lv2Ticks++,t.metrics.firstLv2<0&&(t.metrics.firstLv2=t.tick));let e=t.folk,a=0;for(const n of t.buildings){if(!re.includes(n.kind))continue;const f=y.autoFolk>0&&n.phase==="idle"&&!D.every(d=>(X[n.kind].in[d]??0)<=t.stock[d]);n.staffed=!n.wither&&!n.paused&&n.build===0&&!f&&e>0,n.staffed&&(e--,a++)}t.busy=a;const l=1+y.lvSlow*s;for(const n of t.buildings){if(n.kind==="road"||n.kind==="hearth")continue;const f=this.linkLen(n.x,n.y);if(n.build>0){n.why=f<0?"road":"site",f>=0&&(n.build--,n.build===0&&(this.ev({type:"built",x:n.x,y:n.y,text:n.kind}),n.kind==="depot"&&(this.distDirty=!0)));continue}if(n.kind==="fire"||n.kind==="depot"){n.why=n.wither?"wither":"";continue}if(n.wither){n.why="wither";continue}if(n.phase==="carry")continue;if(!n.staffed){n.why=n.paused?"paused":y.autoFolk>0&&n.phase==="idle"&&!D.every(h=>(X[n.kind].in[h]??0)<=t.stock[h])?"input":"folk";continue}if(f<0){n.why="road";continue}const d=X[n.kind];if(n.phase==="idle"){if(!D.every(u=>(d.in[u]??0)<=t.stock[u])){n.why="input";continue}for(const u of D)t.stock[u]-=d.in[u]??0;n.phase="work",n.work=0,n.why=""}if(n.work++,n.work>=this.period(n)*l){n.work=0,n.phase="carry",n.made+=d.n,t.metrics.made[d.out]+=d.n,n.kind==="cutter"&&(t.heat+=y.cutHeat*d.n);const h=this.linkPath(n.x,n.y),u=Math.max(1,(h.length/2-1)*y.carry);this.sumDist+=h.length/2-1,this.nDist++;const c={id:this.nextId++,bid:n.id,good:d.out,n:d.n,path:h,t:0,len:u};t.carriers.push(c),this.ev({type:"made",x:n.x,y:n.y,g:d.out,n:d.n})}}const o=[];for(const n of t.carriers){if(n.t++,n.t===n.len){t.stock[n.good]+=n.n;const f=n.path[n.path.length-2],d=n.path[n.path.length-1];this.ev({type:"arrive",x:f,y:d,g:n.good,n:n.n})}if(n.t>=n.len*2){const f=t.buildings.find(d=>d.id===n.bid);f&&f.phase==="carry"&&(f.phase="idle");continue}o.push(n)}t.carriers=o,y.hostOn&&this.tickShadows(s),t.metrics.maxImp=Math.max(t.metrics.maxImp,t.imp),t.rep>=t.repWin?(t.over=!0,t.win=!0,t.metrics.winTick=t.tick,this.ev({type:"win"})):t.imp>=t.impMax&&(t.over=!0,this.ev({type:"lose"}));const r=t.metrics;r.rep=t.rep,r.win=t.win,r.score=Math.min(t.rep,t.repWin)+(t.win?2+(t.impMax-t.imp):0),r.meanDist=this.nDist?this.sumDist/this.nDist:0}tickShadows(t){const s=this.s;if(t>=y.shadowLv){this.shadowT++;const l=(t>=4?y.gap4:t>=3?y.gap3:y.gap2)*y.gapMul;this.shadowT>=l&&(this.shadowT=0,this.spawnShadow())}else this.shadowT=Math.max(0,this.shadowT-1);const e=s.buildings.filter(l=>l.kind==="fire"&&l.build===0&&!l.wither),a=[];for(const l of s.shadows){if(l.age++,l.age>=y.shadowLife){this.ev({type:"dispel",x:l.x,y:l.y,v:0});continue}let o=s.buildings.find(d=>d.id===l.target&&!d.wither);if(!o){if(o=this.pickTarget(),!o)continue;l.target=o.id,l.gnaw=0}if(e.some(d=>Math.hypot(d.x-l.x,d.y-l.y)<=y.fireR)){s.metrics.dispelled++,this.ev({type:"dispel",x:l.x,y:l.y,v:1});continue}const r=o.x-l.x,n=o.y-l.y,f=Math.hypot(r,n);if(f>.9){const d=1/y.shadowStep;l.x+=r/f*d,l.y+=n/f*d,l.gnaw=0}else l.gnaw++,l.gnaw>=y.gnawT&&(o.wither=!0,o.kind==="depot"&&(this.distDirty=!0),o.phase=o.phase==="carry"?"carry":"idle",o.work=0,s.metrics.withered++,this.ev({type:"wither",x:o.x,y:o.y,text:o.kind}),l.gnaw=0,l.target=-1);a.push(l)}s.shadows=a}pickTarget(){const t=this.s;let s=[],e=1e9;for(const a of t.buildings){if(a.kind==="road"||a.kind==="hearth"||a.wither)continue;const l=this.fogDist(a.x,a.y).d;l<e?(e=l,s=[a]):l===e&&s.push(a)}if(s.length)return s[A(this.shadowRng,s.length)]}fogDist(t,s){const e=this.s;let a=1e9,l=0,o=0;for(let r=0;r<I;r++)for(let n=0;n<M;n++){if(e.tiles[P(n,r)].open)continue;const f=Math.hypot(n-t,r-s);f<a&&(a=f,l=n,o=r)}return{d:a,fx:l,fy:o}}spawnShadow(){const t=this.s,s=this.pickTarget();if(!s)return;const e=this.fogDist(s.x,s.y);e.d>100||(t.shadows.push({id:this.nextId++,x:e.fx,y:e.fy,target:s.id,gnaw:0,age:0}),t.metrics.shadows++,this.ev({type:"spawn",x:e.fx,y:e.fy}))}}function Ee(i){const t=new Array(M*I).fill("ground"),s=[],e=[];for(let r=0;r<oe;r++)for(let n=0;n<E;n++){if(n===2&&r===2){e.push("camp");continue}const f=i(),h=Math.max(Math.abs(n-2),Math.abs(r-2))===1?.06:.16;e.push(f<h?"ruin":f<h+.28?"forest":f<h+.52?"clay":f<h+.76?"berry":"meadow")}const a=[7,11,13,17];a.some(r=>e[r]==="forest")||(e[a[A(i,4)]]="forest");const l=[6,7,8,11,13,16,17,18],o=y.mapV>=2?[i()<.5?"clay":"berry"]:["clay","berry"];for(const r of o){if(l.some(h=>e[h]===r))continue;const n=l.filter(h=>e[h]!=="forest"||a.filter(u=>e[u]==="forest").length>1||!a.includes(h)),f=n.filter(h=>e[h]!=="clay"&&e[h]!=="berry"),d=f.length?f:n;e[d[A(i,d.length)]]=r}for(let r=0;r<oe;r++)for(let n=0;n<E;n++){const f=e[r*E+n],d=[];for(let b=r*m;b<r*m+m;b++)for(let k=n*m;k<n*m+m;k++)d.push(P(k,b));for(let b=d.length-1;b>0;b--){const k=A(i,b+1);[d[b],d[k]]=[d[k],d[b]]}const h=(b,k)=>{for(let v=0;v<k&&d.length;v++){const S=d.pop();if(f==="camp"&&S===P(T.x,T.y)){d.unshift(S),v--;continue}t[S]=b}};let u=0,c=0,g=0;const w=(b,k)=>b+A(i,k-b+1);if(f==="camp"){const b=[P(6,6),P(8,6),P(6,8),P(8,8)],k=A(i,4);t[b[k]]="tree",t[b[(k+2)%4]]="tree",u=2}else f==="forest"?(u=y.mapV>=2?w(7,8):w(5,6),g=w(0,1)):f==="clay"?(c=w(2,3),u=w(1,2)):f==="berry"?(g=w(3,4),u=w(1,2)):f==="ruin"?(u=2,i()<.5?c=1:g=2):u=y.mapV>=2?0:1;if(f==="ruin"){const b=P(n*m+1,r*m+1);t[b]="ruin";const k=d.indexOf(b);k>=0&&d.splice(k,1)}if(f!=="camp"&&(h("tree",u),h("clay",c),h("bush",g),y.avenueRoad>0&&(n===2||r===2)))for(let b=r*m;b<r*m+m;b++)for(let k=n*m;k<n*m+m;k++){if(k!==T.x&&b!==T.y)continue;const v=t[P(k,b)];if(v==="tree")u--;else if(v==="clay")c--;else if(v==="bush")g--;else continue;t[P(k,b)]="ground"}s.push({gx:n,gy:r,kind:f,open:!1,seen:!1,danger:f==="ruin",trees:u,clay:c,bush:g})}return{truth:t,glades:s}}function C(i,t,s=0){let e=i*374761393+t*668265263+s*1442695041|0;return e=Math.imul(e^e>>>13,1274126177),e^=e>>>16,(e>>>0)/4294967296}function te(i,t){const s=parseInt(i.slice(1),16),e=a=>Math.max(0,Math.min(255,Math.round(t>=0?a+(255-a)*t:a*(1+t))));return`rgb(${e(s>>16&255)},${e(s>>8&255)},${e(s&255)})`}function J(i,t){return t>0?te(i,Math.min(1,t)):i}function F(i,t,s,e,a=.35){i.save(),i.fillStyle=`rgba(0,0,0,${a})`,i.beginPath(),i.ellipse(t,s,e/2,e/7,0,0,Math.PI*2),i.fill(),i.restore()}function qe(i,t,s,e,a,l){i.fillStyle="#6b4a2f",i.fillRect(t,s,e,e);for(let o=0;o<7;o++){const r=t+C(a,l,o)*(e-3),n=s+C(a,l,o+20)*(e-3);i.fillStyle=o%2?"#553821":"#85603e",i.fillRect(r,n,2+(o%3===0?1:0),2)}i.fillStyle="rgba(255,220,170,0.10)",i.fillRect(t,s,e,2),i.strokeStyle="rgba(0,0,0,0.35)",i.strokeRect(t+.5,s+.5,e-1,e-1)}function ye(i,t,s,e){i.fillStyle="#23232c",i.fillRect(t,s,e,e),i.fillStyle="#4a4a5c",i.font=`bold ${Math.round(e*.5)}px sans-serif`,i.textAlign="center",i.textBaseline="middle",i.fillText("?",t+e/2,s+e/2+1),i.textAlign="start",i.textBaseline="alphabetic"}function Z(i,t,s,e,a={}){const l=a.face??1,o=e/10,r=a.walk??0,n=r*Math.PI*2,f=r>0?Math.sin(n):0,d=r>0?-Math.abs(Math.sin(n))*o*.9:a.idle!==void 0?Math.sin(a.idle/420)*o*.25:0,h=(a.squash??0)+(a.idle!==void 0&&r===0?Math.sin(a.idle/420)*.02:0),u=a.flash??0;i.save(),a.glow&&(i.fillStyle=a.glow,i.beginPath(),i.arc(t,s,e*.62,0,Math.PI*2),i.fill());const c=s+o*4.6;i.translate(t,c+d),i.scale(1-h*.5,1+h),i.translate(-t,-c),i.lineJoin="round",i.lineCap="round";const g=a.swing??0,w=g>0?g<.35?-(g/.35)*1.1:-1.1+(g-.35)/.65*2.3:r>0?f*.15:0;if(i.save(),i.translate(t+l*o*1.6,s+o*.2),i.rotate(l*w),i.translate(-(t+l*o*1.6),-(s+o*.2)),i.strokeStyle="#8a5a2b",i.lineWidth=Math.max(1.5,o*.8),i.beginPath(),i.moveTo(t+l*o*2,s+o*1.5),i.lineTo(t+l*o*4.2,s-o*2.5),i.stroke(),(a.tool??"pick")==="pick")i.strokeStyle=J("#d8dde3",u),i.lineWidth=Math.max(1.5,o*.9),i.beginPath(),i.moveTo(t+l*o*2.6,s-o*3.6),i.quadraticCurveTo(t+l*o*4.4,s-o*3.4,t+l*o*5.6,s-o*1.6),i.stroke();else if(a.tool==="gun"){const b=g>0?(1-g)*o*.8:0;i.fillStyle="#2a2f36",i.strokeStyle="#c9d2dc",i.lineWidth=1,i.beginPath(),i.rect(Math.min(t+l*o*2.4,t+l*(o*7-b)),s-o*3.2-b*.4,Math.abs(o*4.6-b),o*1.3),i.fill(),i.stroke(),i.fillStyle="#5a4630",i.fillRect(Math.min(t+l*o*1.2,t+l*o*2.6),s-o*2.6,o*1.4,o*1.6)}else i.strokeStyle="#e8eef5",i.lineWidth=Math.max(1.5,o*.9),i.beginPath(),i.moveTo(t+l*o*4.2,s-o*2.5),i.lineTo(t+l*o*5.4,s-o*5),i.stroke();if(g>.35&&g<.9&&(i.strokeStyle="rgba(255,255,255,0.35)",i.lineWidth=o*1.2,i.beginPath(),i.arc(t+l*o*1.6,s+o*.2,o*5.2,l>0?-1.9:Math.PI+1.9-1.4,l>0?-1.9+1.4:Math.PI+1.9),i.stroke()),i.restore(),i.strokeStyle="#2b2f3a",i.lineWidth=Math.max(1.5,o*1.1),i.beginPath(),i.moveTo(t-o*1,s+o*2),i.lineTo(t-o*1.3+f*o*1.4,s+o*4.6-Math.max(0,f)*o*.6),i.moveTo(t+o*1,s+o*2),i.lineTo(t+o*1.3-f*o*1.4,s+o*4.6-Math.max(0,-f)*o*.6),i.stroke(),i.fillStyle=J(a.body??"#2f7fd8",u),i.strokeStyle="#ffffff",i.lineWidth=Math.max(1,o*.5),i.beginPath(),i.moveTo(t-o*2.2,s+o*2.4),i.lineTo(t-o*1.8,s-o*1.2),i.lineTo(t+o*1.8,s-o*1.2),i.lineTo(t+o*2.2,s+o*2.4),i.closePath(),i.fill(),i.stroke(),i.fillStyle=J("#f2c9a0",u),i.beginPath(),i.arc(t,s-o*2.8,o*1.9,0,Math.PI*2),i.fill(),i.stroke(),i.fillStyle=J("#f1c40f",u),i.beginPath(),i.arc(t,s-o*3.1,o*2.05,Math.PI,0),i.closePath(),i.fill(),(a.lamp??!0)&&(i.fillStyle="#fffbe0",i.beginPath(),i.arc(t+l*o*1.2,s-o*4.1,o*.6,0,Math.PI*2),i.fill()),i.fillStyle="#1a1a1a",u>.3){i.strokeStyle="#1a1a1a",i.lineWidth=Math.max(1,o*.4);for(const b of[t+l*o*.4,t+l*o*1.3])i.beginPath(),i.moveTo(b-o*.35,s-o*2.8),i.lineTo(b+o*.35,s-o*2.4),i.moveTo(b-o*.35,s-o*2),i.lineTo(b+o*.35,s-o*2.4),i.stroke()}else{const k=a.idle!==void 0&&a.idle%3100<110?o*.15:o*.8;i.fillRect(t+l*o*.4-o*.35,s-o*2.7+(o*.8-k)/2,o*.7,k),i.fillRect(t+l*o*1.3-o*.35,s-o*2.7+(o*.8-k)/2,o*.7,k)}i.restore()}function ge(i,t,s,e,a,l,o=-1,r={}){const n=e/10;i.save();{const h=r.bob??0,u=h>0?-Math.abs(Math.sin(h*Math.PI*2))*n*.8:0,c=o*((r.lunge??0)*n*2.2-(r.windup??0)*n*1.2),g=s+n*4.6,w=(r.squash??0)+(h>0?Math.sin(h*Math.PI*4)*.05:0);i.translate(t+c,g+u),i.rotate(-o*(r.windup??0)*.25),i.scale(1-w*.5,1+w),i.translate(-t,-g),r.flash&&(l=J(l,r.flash))}i.lineJoin="round";const f=te(l,-.55);i.strokeStyle=f,i.lineWidth=Math.max(1,n*.6),i.beginPath(),i.moveTo(t-n*1.6,s+n*2.6),i.lineTo(t-n*2,s+n*4.6),i.moveTo(t+n*1.6,s+n*2.6),i.lineTo(t+n*2,s+n*4.6),i.stroke(),i.fillStyle=l;{i.beginPath(),i.moveTo(t-o*n*3.4,s+n*1.2);for(let h=0;h<=6;h++){const u=Math.PI+h/6*Math.PI,c=h%2?n*3.4:n*2.4;i.lineTo(t+Math.cos(u)*c,s-n*.2+Math.sin(u)*c)}i.lineTo(t+o*n*3.4,s+n*1.2),i.lineTo(t,s+n*2.8),i.closePath(),i.fill(),i.stroke()}const d=s-n*1.2;for(const h of[-1,1]){const u=t+h*n*1.2+o*n*.4;i.fillStyle="#fff6d6",i.beginPath(),i.arc(u,d,n*.9,0,Math.PI*2),i.fill(),i.fillStyle="#111",i.beginPath(),i.arc(u+o*n*.3,d+n*.1,n*.45,0,Math.PI*2),i.fill(),i.strokeStyle="#111",i.lineWidth=Math.max(1,n*.45),i.beginPath(),i.moveTo(u-n*.9,d-n*1-h*n*.3),i.lineTo(u+n*.9,d-n*1+h*n*.3),i.stroke()}i.fillStyle="#2a0c0c",i.fillRect(t-n*1.4,s+n*.6,n*2.8,n*.9),i.fillStyle="#fff",i.beginPath(),i.moveTo(t-n*1.1,s+n*.6),i.lineTo(t-n*.7,s+n*1.4),i.lineTo(t-n*.3,s+n*.6),i.moveTo(t+n*.3,s+n*.6),i.lineTo(t+n*.7,s+n*1.4),i.lineTo(t+n*1.1,s+n*.6),i.fill(),i.restore()}function $e(i,t,s,e,a=0,l=.5){i.strokeStyle="#6b4219",i.lineWidth=Math.max(2,e*.12),i.beginPath(),i.moveTo(t-e*.4,s+e*.3),i.lineTo(t+e*.4,s+e*.12),i.moveTo(t+e*.4,s+e*.3),i.lineTo(t-e*.4,s+e*.12),i.stroke(),i.lineWidth=1;const o=(.55+.45*l)*(1+.08*Math.sin(a*.9)),r=(n,f)=>{i.fillStyle=n,i.beginPath(),i.moveTo(t-e*.3*f,s+e*.2),i.quadraticCurveTo(t-e*.35*f,s-e*.2*o*f,t,s-e*.65*o*f),i.quadraticCurveTo(t+e*.35*f,s-e*.2*o*f,t+e*.3*f,s+e*.2),i.closePath(),i.fill()};r("#e8532b",1),r("#ffa630",.72),r("#fff1a8",.42)}function He(i,t,s,e,a,l=1/0){i.save(),i.font=`${Math.max(10,Math.round(e*.62))}px sans-serif`,i.textBaseline="middle";let o=t,r=s;for(const n of a){const f=e+4+i.measureText(n.label).width+10;o+f-t>l&&o>t&&(o=t,r+=e+4),n.draw(i,o,r,e),i.fillStyle="#cfd6e0",i.fillText(n.label,o+e+4,r+e/2),o+=f}return i.restore(),r+e-s}function be(i,t,s,e,a,l){i.fillStyle=(a+l)%2?"#4f7a3a":"#4a7436",i.fillRect(t,s,e,e);for(let o=0;o<5;o++){const r=t+2+C(a,l,o)*(e-6),n=s+4+C(a,l,o+11)*(e-7);i.strokeStyle=o%2?"#6c9a4a":"#3a5f2a",i.lineWidth=1.2,i.beginPath(),i.moveTo(r,n+3),i.lineTo(r-1.5,n-1),i.moveTo(r+1,n+3),i.lineTo(r+2.5,n-1.5),i.stroke()}i.lineWidth=1}function Q(i,t,s,e,a,l,o=0,r=0,n=0){const f=t+e/2,d=s+e/2;i.save(),F(i,f+e*.08,d+e*.36,e*.8,.3),i.fillStyle="#5a3a1e",i.fillRect(f-e*.08,d,e*.16,e*.38);const h=r>0?Math.sin(r*40)*e*.06*r:0,u=o*e*.16+h,c=Math.abs(o)*e*.03,g=C(a,l,3),w=g<.33?"#2f6b2a":g<.66?"#357a2f":"#2a6332",b=[[-.18,-.05,.28],[.18,-.02,.27],[0,-.24,.3],[.02,.06,.26]];for(const[k,v,S]of b)i.fillStyle=te(w,-.18),i.beginPath(),i.arc(f+k*e+u*1.1,d+v*e+c+e*.03,S*e,0,Math.PI*2),i.fill();for(const[k,v,S]of b)i.fillStyle=w,i.beginPath(),i.arc(f+k*e+u,d+v*e+c,S*e*.92,0,Math.PI*2),i.fill();i.fillStyle="rgba(190,240,140,0.35)",i.beginPath(),i.arc(f-e*.08+u,d-e*.3+c,e*.11,0,Math.PI*2),i.fill(),n>0&&(i.fillStyle="#e8d2a0",i.fillRect(f-e*.08,d+e*.26-n*e*.2,e*.16,e*.05)),i.restore()}function Ne(i,t,s,e,a){i.save(),i.fillStyle="#8a5a2a",i.fillRect(t+e*.1,s+e*.3,e*.8,e*.4),i.fillStyle="#e0c08a",i.beginPath(),i.ellipse(t+e*.88,s+e*.5,e*.1,e*.2,0,0,Math.PI*2),i.fill(),i.strokeStyle="#4a2a10",i.lineWidth=1,i.strokeRect(t+e*.1,s+e*.3,e*.8,e*.4),i.restore()}function Fe(i,t,s,e){i.save(),i.fillStyle="#f0e8d8",i.strokeStyle="#000",i.lineWidth=1.5,i.beginPath(),i.arc(t,s-e*.15,e,0,Math.PI*2),i.fill(),i.stroke(),i.fillRect(t-e*.55,s+e*.5,e*1.1,e*.55),i.fillStyle="#000",i.beginPath(),i.arc(t-e*.38,s-e*.15,e*.26,0,Math.PI*2),i.arc(t+e*.38,s-e*.15,e*.26,0,Math.PI*2),i.fill(),i.restore()}const $=i=>i<0?0:i>1?1:i,x=(i,t,s)=>i+(t-i)*s,je=i=>1-Math.pow(1-$(i),3),_e=i=>-(Math.cos(Math.PI*$(i))-1)/2,fe=i=>{const e=$(i);return 1+2.70158*Math.pow(e-1,3)+1.70158*Math.pow(e-1,2)};let le=1234567;function Ie(){return le=le*1664525+1013904223>>>0,le/4294967296}const B=(i,t)=>i+(t-i)*Ie();class ke{constructor(t=100,s=2.5){this.dur=t,this.jump=s,this.m=new Map}get(t,s,e,a){let l=this.m.get(t);if(l||(l={fx:s,fy:e,tx:s,ty:e,t0:a,moving:-1e9,face:1},this.m.set(t,l)),l.tx!==s||l.ty!==e){const n=$((a-l.t0)/this.dur),f=x(l.fx,l.tx,n),d=x(l.fy,l.ty,n),h=Math.abs(s-f)>this.jump||Math.abs(e-d)>this.jump;s!==l.tx&&(l.face=s>l.tx?1:-1),l.fx=h?s:f,l.fy=h?e:d,l.tx=s,l.ty=e,l.t0=a,l.moving=a}const o=_e((a-l.t0)/this.dur),r=a-l.moving<this.dur*1.6;return{x:x(l.fx,l.tx,o),y:x(l.fy,l.ty,o),walk:r?(a-l.moving)/(this.dur*2)%1:0,moving:r,face:l.face}}keep(t){const s=new Set(t);for(const e of this.m.keys())s.has(e)||this.m.delete(e)}}class Ue{constructor(t=900){this.cap=t,this.ps=[]}clear(){this.ps=[]}emit(t,s,e={}){const a=e.count??8,l=e.colors??["#ffffff"];for(let o=0;o<a;o++){this.ps.length>=this.cap&&this.ps.shift();const r=e.angle!==void 0?e.angle+B(-(e.spread??Math.PI),e.spread??Math.PI):B(0,Math.PI*2),n=B(...e.speed??[40,160]),f=B(...e.life??[.3,.7]),d=e.jitter??0;this.ps.push({x:t+B(-d,d),y:s+B(-d,d),vx:Math.cos(r)*n,vy:Math.sin(r)*n,life:f,max:f,size:B(...e.size??[2,4]),color:l[Math.floor(Ie()*l.length)],shape:e.shape??"square",g:e.gravity??420,drag:e.drag??1.5,spin:B(-8,8),rot:B(0,Math.PI),floor:e.floor??null})}}update(t){for(const s of this.ps){s.life-=t,s.vy+=s.g*t;const e=Math.exp(-s.drag*t);s.vx*=e,s.vy*=e,s.x+=s.vx*t,s.y+=s.vy*t,s.rot+=s.spin*t,s.floor!==null&&s.y>s.floor&&(s.y=s.floor,s.vy*=-.35,s.vx*=.6,s.spin*=.5)}this.ps=this.ps.filter(s=>s.life>0)}draw(t,s,e=0){t.save();for(const a of this.ps){const l=$(a.life/a.max),o=a.x-s,r=a.y-e;switch(t.globalAlpha=a.shape==="smoke"?l*.45:Math.min(1,l*1.6),t.fillStyle=a.color,t.strokeStyle=a.color,a.shape){case"circle":t.beginPath(),t.arc(o,r,a.size*(.5+.5*l),0,Math.PI*2),t.fill();break;case"smoke":t.beginPath(),t.arc(o,r,a.size*(1.8-l),0,Math.PI*2),t.fill();break;case"ring":t.lineWidth=Math.max(1,a.size*.4*l),t.beginPath(),t.arc(o,r,a.size*(1+(1-l)*4),0,Math.PI*2),t.stroke();break;case"spark":{t.lineWidth=Math.max(1,a.size*.5),t.lineCap="round",t.beginPath(),t.moveTo(o,r),t.lineTo(o-a.vx*.04,r-a.vy*.04),t.stroke();break}case"drop":t.lineWidth=1.2,t.beginPath(),t.moveTo(o,r),t.lineTo(o-a.vx*.025,r-a.vy*.025),t.stroke();break;default:t.translate(o,r),t.rotate(a.rot),t.fillRect(-a.size/2,-a.size/2,a.size,a.size),t.setTransform(1,0,0,1,0,0)}}t.restore()}get count(){return this.ps.length}}class Je{constructor(){this.fs=[],this.avoid=null}clear(){this.fs=[]}add(t,s,e,a="#fff",l=14,o=.9){const r=this.fs.filter(n=>Math.abs(n.x-t)<20&&n.t<.3).length;this.fs.push({x:t+r*6,y:s-r*10,text:e,color:a,t:0,max:o,size:l}),this.fs.length>60&&this.fs.shift()}addMerge(t,s,e,a="#fff",l=14,o=.9,r=70){const n=this.fs.find(f=>f.base===e&&f.t<f.max*.6&&Math.abs(f.x-t)<r&&Math.abs(f.y-s)<r);if(!n){this.add(t,s,e,a,l,o);const f=this.fs[this.fs.length-1];f.base=e,f.n=1;return}n.n=(n.n??1)+1,n.text=`${e} ×${n.n}`,n.size=Math.min(l*1.8,l+n.n*.6),n.t=Math.min(n.t,n.max*.2)}addSum(t,s,e,a,l="#fff",o=12,r=.7,n=60,f=d=>`${Math.round(d)}`){const d="sum:"+e,h=this.fs.find(u=>u.base===d&&u.t<u.max*.6&&Math.abs(u.x-t)<n&&Math.abs(u.y-s)<n);if(!h){this.add(t,s,f(a),l,o,r);const u=this.fs[this.fs.length-1];u.base=d,u.sum=a,u.n=1,u.fmt=f;return}h.sum=(h.sum??0)+a,h.n=(h.n??1)+1,h.text=(h.fmt??f)(h.sum),h.size=Math.min(o*1.9,o+Math.sqrt(h.n)*1.2),h.t=Math.min(h.t,h.max*.2)}update(t){for(const s of this.fs)s.t+=t;this.fs=this.fs.filter(s=>s.t<s.max)}draw(t,s,e=0){t.save(),t.textAlign="center";let a=0;const l=[];for(const o of this.fs){const r=o.t/o.max,n=r<.18?fe(r/.18):1,f=je(r)*26;let d=o.y-e-f;const h=this.avoid;h&&d>h.y0-o.size*.4&&d-o.size<h.y1&&(d=h.y1+o.size+2+a,a+=o.size+4),t.font=`bold ${Math.round(o.size*(.6+.4*n))}px sans-serif`;const u=t.measureText(o.text).width/2+2,c=o.x-s;for(let g=0;g<5;g++){const w=l.find(b=>c+u>b.x0&&c-u<b.x1&&d>b.y0&&d-o.size<b.y1);if(!w)break;d=w.y0-1}h&&d>h.y0-o.size*.4&&d-o.size<h.y1&&(d=h.y1+o.size+2+a,a+=o.size+4),l.push({x0:c-u,x1:c+u,y0:d-o.size,y1:d+1}),t.globalAlpha=r>.7?1-(r-.7)/.3:1,t.lineWidth=3,t.strokeStyle="rgba(0,0,0,0.8)",t.strokeText(o.text,o.x-s,d),t.fillStyle=o.color,t.fillText(o.text,o.x-s,d)}t.restore()}}class Ve{constructor(){this.trauma=0}add(t){this.trauma=Math.min(1,this.trauma+t)}update(t){this.trauma=Math.max(0,this.trauma-t*1.6)}offset(t,s=10){const e=this.trauma*this.trauma*s;return{x:e*Math.sin(t*.061+1.3)*Math.cos(t*.023),y:e*Math.sin(t*.047+.4)*Math.cos(t*.031+2)}}}class Ke{constructor(){this.m=new Map}hit(t,s,e=120){this.m.set(t,s+e)}level(t,s,e=120){const a=this.m.get(t);if(a===void 0)return 0;const l=a-s;return l<=0?(this.m.delete(t),0):$(l/e)}}class Ye{constructor(t=.5){this.scale=t,this.cv=null}draw(t,s,e,a,l,o,r,n,f){if(o<=.01)return;const d=this.scale,h=Math.max(1,Math.round(a*d)),u=Math.max(1,Math.round(l*d));(!this.cv||this.cv.width!==h||this.cv.height!==u)&&(this.cv=Object.assign(document.createElement("canvas"),{width:h,height:u}));const c=this.cv.getContext("2d");c.globalCompositeOperation="source-over",c.clearRect(0,0,h,u),c.fillStyle=r,c.globalAlpha=o,c.fillRect(0,0,h,u),c.globalAlpha=1,c.globalCompositeOperation="destination-out";for(const g of n){const w=g.flicker?1+Math.sin(f*.013+g.x)*g.flicker*.5+Math.sin(f*.031+g.y)*g.flicker*.5:1,b=g.r*w*d,k=g.x*d,v=g.y*d;if(!Number.isFinite(k)||!Number.isFinite(v)||!Number.isFinite(b)||b<=0)continue;const S=c.createRadialGradient(k,v,b*.15,k,v,b);S.addColorStop(0,`rgba(0,0,0,${g.power??1})`),S.addColorStop(1,"rgba(0,0,0,0)"),c.fillStyle=S,c.fillRect(k-b,v-b,b*2,b*2)}c.globalCompositeOperation="source-over",t.drawImage(this.cv,s,e,a,l)}}function ee(i,t,s,e,a,l,o,r=!1){i.save(),r?(i.globalAlpha=.75,i.strokeStyle=l,i.setLineDash([3,3]),i.lineWidth=1.5,i.strokeRect(t+.5,s+.5,e-1,a-1)):(i.shadowColor=l,i.shadowBlur=6+8*$(o),i.globalAlpha=.55+.4*$(o),i.strokeStyle=l,i.lineWidth=2,i.strokeRect(t,s,e,a)),i.restore()}function Xe(i){let t=performance.now(),s=0;const e=a=>{var o;const l=Math.min(.1,(a-t)/1e3);if(t=a,!((o=i.paused)!=null&&o.call(i))){s+=l*1e3;let r=0;for(;s>=i.tickMs&&r<(i.maxCatchUp??5);)i.step(),s-=i.tickMs,r++;r>=(i.maxCatchUp??5)&&(s=0)}i.draw(l,a),requestAnimationFrame(e)};requestAnimationFrame(e)}class Ze{constructor(){this.cur=null,this.wait=[]}push(t,s,e=t,a=0,l=a){if(this.cur&&this.cur.key===e&&e!==t){this.cur.n++,this.cur.text=t,this.cur.t0=Math.max(this.cur.t0,a-300);return}const o=this.wait.find(r=>r.key===e&&e!==t);if(o){o.n++,o.text=t,o.at=l;return}this.wait.push({text:t,color:s,key:e,n:1,t0:0,at:l}),this.wait.length>6&&this.wait.shift()}get(t,s=2200,e=0,a=t){if(e>0&&this.wait.length>1){const o=this.wait[this.wait.length-1];this.wait=this.wait.filter(r=>r===o||r.key==="end"||a-(r.at??a)<=e)}const l=this.wait.length>2?s*.55:s;return this.cur&&t-this.cur.t0>=l&&(this.cur=null),!this.cur&&this.wait.length&&(this.cur=this.wait.shift(),this.cur.t0=t),this.cur?{b:this.cur,k:(t-this.cur.t0)/l}:null}clear(){this.cur=null,this.wait=[]}}const p=40,R=20,O=66,me=R*2+M*p,We=O+I*p+8,we=We+262,N=[...Re,"open"],Qe={hearth:"#c0392b",road:"#8a6a44",cutter:"#2f7d4a",pit:"#a0643c",gather:"#b0306a",saw:"#c8963c",kiln:"#b2442a",bake:"#d68a3a",fire:"#ff9a3c",depot:"#5a7fa8"};function V(i,t,s,e,a){i.save();const l=e/10;if(a==="wood")Ne(i,t-e/2,s-e/2,e);else if(a==="clay")i.fillStyle="#b06a3c",i.strokeStyle="#4a2810",i.lineWidth=1.2,i.beginPath(),i.ellipse(t,s+l,4.5*l,3.3*l,0,0,Math.PI*2),i.fill(),i.stroke(),i.fillStyle="rgba(255,220,180,0.45)",i.beginPath(),i.ellipse(t-1.5*l,s-.2*l,1.6*l,.9*l,-.4,0,Math.PI*2),i.fill();else if(a==="berry"){i.fillStyle="#3e8a3a",i.beginPath(),i.ellipse(t+2*l,s-3*l,2.4*l,1.2*l,-.5,0,Math.PI*2),i.fill();for(const[o,r]of[[-2,1],[1.6,1.4],[-.2,-1.2]])i.fillStyle="#d0244a",i.strokeStyle="#5a0a1a",i.lineWidth=1,i.beginPath(),i.arc(t+o*l,s+r*l,2.1*l,0,Math.PI*2),i.fill(),i.stroke(),i.fillStyle="rgba(255,255,255,0.6)",i.fillRect(t+o*l-.9*l,s+r*l-1*l,.8*l,.8*l)}else if(a==="plank")for(let o=0;o<2;o++)i.fillStyle=o?"#e0b46a":"#c89850",i.strokeStyle="#6a4a20",i.lineWidth=1,i.fillRect(t-4.5*l,s-2.6*l+o*2.8*l,9*l,2.4*l),i.strokeRect(t-4.5*l,s-2.6*l+o*2.8*l,9*l,2.4*l);else if(a==="brick")i.fillStyle="#b8442e",i.strokeStyle="#4a120a",i.lineWidth=1.2,i.fillRect(t-4.5*l,s-2.5*l,9*l,5*l),i.strokeRect(t-4.5*l,s-2.5*l,9*l,5*l),i.strokeStyle="rgba(255,200,170,0.5)",i.beginPath(),i.moveTo(t-4.5*l,s),i.lineTo(t+4.5*l,s),i.moveTo(t,s-2.5*l),i.lineTo(t,s),i.stroke();else{i.fillStyle="#c8823a",i.strokeStyle="#5a3210",i.lineWidth=1.2,i.beginPath(),i.ellipse(t,s,4.6*l,3.6*l,0,0,Math.PI*2),i.fill(),i.stroke(),i.strokeStyle="#f0c070",i.beginPath();for(let o=-1;o<=1;o++)i.moveTo(t+o*1.6*l,s-3*l),i.lineTo(t+o*1.6*l,s+3*l),i.moveTo(t-3.6*l,s+o*1.4*l),i.lineTo(t+3.6*l,s+o*1.4*l);i.stroke()}i.restore()}function ve(i,t,s,e,a,l,o){const r=t+e/2,n=s+e*.58;F(i,r,s+e*.88,e*.7,.3);const f=Math.sin(o/900+a*1.7+l)*1.2;for(const[d,h,u]of[[-.18,.05,.22],[.18,.06,.21],[0,-.12,.24]])i.fillStyle=te("#3f8f3a",.85+C(a,l,u*10)*.3),i.strokeStyle="#1c4a1a",i.lineWidth=1.2,i.beginPath(),i.arc(r+d*e+f*(h<0?1:.4),n+h*e,u*e,0,Math.PI*2),i.fill(),i.stroke();for(let d=0;d<5;d++){const h=C(a,l,d)*Math.PI*2,u=.18*e*C(l,a,d+3);i.fillStyle="#e0284e",i.beginPath(),i.arc(r+Math.cos(h)*u+f*.6,n-.04*e+Math.sin(h)*u,e*.055,0,Math.PI*2),i.fill()}}function Me(i,t,s,e,a,l,o){qe(i,t,s,e,a,l),i.fillStyle="rgba(190,95,45,0.55)",i.fillRect(t,s,e,e),i.fillStyle="rgba(120,60,30,0.6)";for(let r=0;r<4;r++)i.fillRect(t+C(a,l,r)*(e-8),s+C(l,a,r)*(e-6),8,5);i.fillStyle=`rgba(140,190,220,${.45+.1*Math.sin(o/600+a)})`,i.beginPath(),i.ellipse(t+e*.6,s+e*.62,e*.18,e*.09,0,0,Math.PI*2),i.fill()}function Se(i,t,s,e){F(i,t+e/2,s+e*.9,e*.8,.35),i.fillStyle="#8a8a9a",i.strokeStyle="#2a2a3a",i.lineWidth=1.5,i.fillRect(t+e*.18,s+e*.25,e*.22,e*.62),i.strokeRect(t+e*.18,s+e*.25,e*.22,e*.62),i.fillRect(t+e*.58,s+e*.48,e*.22,e*.4),i.strokeRect(t+e*.58,s+e*.48,e*.22,e*.4),i.fillStyle="#6a6a7a",i.fillRect(t+e*.1,s+e*.18,e*.38,e*.1),i.fillStyle="#7fd07a",i.fillRect(t+e*.2,s+e*.5,e*.06,e*.2)}function Te(i,t,s,e,a,l){const o=e/2,r=e*.42;i.fillStyle=l?"#b08a58":"#8a7458",i.strokeStyle="#5a4428",i.lineWidth=1;const n=(f,d)=>{f?i.fillRect(t+(f>0?o:0),s+o-r/2,o,r):i.fillRect(t+o-r/2,s+(d>0?o:0),r,o)};i.beginPath(),i.arc(t+o,s+o,r/2,0,Math.PI*2),i.fill(),a[0]&&n(1,0),a[1]&&n(-1,0),a[2]&&n(0,1),a[3]&&n(0,-1),i.fillStyle="rgba(70,50,30,0.35)",i.fillRect(t+o-2,s+o-2,4,4),l||(i.strokeStyle="rgba(255,90,60,0.8)",i.setLineDash([3,3]),i.strokeRect(t+4,s+4,e-8,e-8),i.setLineDash([]))}function _(i,t,s,e,a,l,o=0,r=!1){const n=t+e/2,f=s+e*.92;F(i,n,f,e*.85,.35),i.save(),r&&(i.globalAlpha=.55);const d=Qe[a];if(a==="kiln"){i.fillStyle="#a64a32",i.strokeStyle="#3a1208",i.lineWidth=1.6,i.beginPath(),i.arc(n,f-e*.08,e*.38,Math.PI,0),i.lineTo(n+e*.38,f),i.lineTo(n-e*.38,f),i.closePath(),i.fill(),i.stroke(),i.strokeStyle="rgba(255,200,160,0.35)";for(let u=1;u<3;u++)i.beginPath(),i.arc(n,f-e*.08,e*.38*(u/3),Math.PI,0),i.stroke();const h=.6+.4*Math.sin(l/90);i.fillStyle=o>0?`rgba(255,${140+60*h},40,1)`:"#2a1008",i.beginPath(),i.arc(n,f-e*.06,e*.12,Math.PI,0),i.fill()}else if(a==="pit"){i.fillStyle="#3a2214",i.beginPath(),i.ellipse(n,f-e*.22,e*.34,e*.2,0,0,Math.PI*2),i.fill(),i.strokeStyle="#7a5a30",i.lineWidth=3,i.beginPath(),i.moveTo(n-e*.34,f-e*.2),i.lineTo(n-e*.2,f-e*.7),i.lineTo(n+e*.2,f-e*.7),i.lineTo(n+e*.34,f-e*.2),i.stroke();const h=o>0?(Math.sin(l/250)+1)/2:.2;i.fillStyle="#b06a3c",i.strokeStyle="#3a1a08",i.lineWidth=1,i.fillRect(n-e*.08,f-e*(.62-.3*h),e*.16,e*.14),i.strokeRect(n-e*.08,f-e*(.62-.3*h),e*.16,e*.14)}else if(a==="depot"){const h=e*.82,u=e*.42;i.fillStyle="#8a9cb0",i.strokeStyle="#1e2a38",i.lineWidth=1.6,i.fillRect(n-h/2,f-u,h,u),i.strokeRect(n-h/2,f-u,h,u),i.strokeStyle="rgba(30,42,56,0.5)",i.lineWidth=1;for(let w=1;w<4;w++)i.beginPath(),i.moveTo(n-h/2+h*w/4,f-u),i.lineTo(n-h/2+h*w/4,f),i.stroke();i.fillStyle=d,i.strokeStyle="#1e2a38",i.lineWidth=1.6,i.beginPath(),i.moveTo(n-h/2-e*.06,f-u),i.lineTo(n-h/2+e*.06,f-u-e*.16),i.lineTo(n+h/2-e*.06,f-u-e*.16),i.lineTo(n+h/2+e*.06,f-u),i.closePath(),i.fill(),i.stroke(),i.fillStyle="#2a1a0c",i.fillRect(n-e*.12,f-e*.3,e*.24,e*.3);const c=o>0?Math.abs(Math.sin(l/120))*e*.04:0;for(const[w,b,k]of[[-.36,0,.18],[-.2,0,.16],[-.29,-.16,.15]]){i.fillStyle="#c8954a",i.strokeStyle="#4a2a10",i.lineWidth=1;const v=n+e*w,S=f+e*b-e*k-c;i.fillRect(v,S,e*k,e*k),i.strokeRect(v,S,e*k,e*k),i.beginPath(),i.moveTo(v,S),i.lineTo(v+e*k,S+e*k),i.stroke()}i.strokeStyle="#3a2a1a",i.lineWidth=1.5,i.beginPath(),i.moveTo(n+h/2-e*.06,f-u-e*.14),i.lineTo(n+h/2-e*.06,f-u-e*.5),i.stroke();const g=Math.sin(l/260)*e*.03;i.fillStyle="#ffd84a",i.beginPath(),i.moveTo(n+h/2-e*.06,f-u-e*.5),i.lineTo(n+h/2+e*.16,f-u-e*.44+g),i.lineTo(n+h/2-e*.06,f-u-e*.36),i.closePath(),i.fill()}else{const h=a==="saw"?"#d8b078":a==="bake"?"#e8d2a8":"#b98a5a";i.fillStyle=h,i.strokeStyle="#3a2410",i.lineWidth=1.6;const u=e*.66,c=e*.4;if(i.fillRect(n-u/2,f-c,u,c),i.strokeRect(n-u/2,f-c,u,c),i.fillStyle=d,i.beginPath(),i.moveTo(n-u/2-e*.08,f-c),i.lineTo(n,f-c-e*.32),i.lineTo(n+u/2+e*.08,f-c),i.closePath(),i.fill(),i.stroke(),i.fillStyle="rgba(255,255,255,0.18)",i.beginPath(),i.moveTo(n-u/2,f-c-1),i.lineTo(n,f-c-e*.3),i.lineTo(n-e*.05,f-c-1),i.fill(),i.fillStyle="#4a2a12",i.fillRect(n-e*.07,f-e*.22,e*.14,e*.22),a==="bake"&&(i.fillStyle="#7a3a2a",i.fillRect(n+e*.14,f-c-e*.3,e*.1,e*.22),o>0))for(let b=0;b<3;b++){const k=(l/900+b/3)%1;i.fillStyle=`rgba(230,230,230,${.5*(1-k)})`,i.beginPath(),i.arc(n+e*.19+Math.sin(k*6)*3,f-c-e*.3-k*e*.4,3+k*4,0,Math.PI*2),i.fill()}if(a==="saw"){const b=o>0?l/60:0;i.fillStyle="#c8d0d8",i.strokeStyle="#3a4048",i.lineWidth=1,i.beginPath();for(let k=0;k<12;k++){const v=k%2?e*.1:e*.13,S=b+k/12*Math.PI*2;i.lineTo(n+e*.24+Math.cos(S)*v,f-e*.14+Math.sin(S)*v)}i.closePath(),i.fill(),i.stroke()}const w={cutter:"wood",gather:"berry",saw:"plank",bake:"pie"}[a];w&&(i.fillStyle="#f4ead0",i.strokeStyle="#3a2410",i.lineWidth=1,i.fillRect(n-e*.34,f-c-e*.02,e*.24,e*.2),i.strokeRect(n-e*.34,f-c-e*.02,e*.24,e*.2),V(i,n-e*.22,f-c+e*.08,e*.2,w))}i.restore()}function U(i,t,s,e,a,l){const o=t+e/2,r=s+e*.58;F(i,o,s+e*.9,e*.7,.35),i.fillStyle="#6a6a72",i.strokeStyle="#222",i.lineWidth=1;for(let n=0;n<7;n++){const f=n/7*Math.PI*2;i.beginPath(),i.arc(o+Math.cos(f)*e*.26,r+e*.12+Math.sin(f)*e*.1,e*.08,0,Math.PI*2),i.fill(),i.stroke()}i.fillStyle="#5a3a1a",i.fillRect(o-e*.05,r-e*.42,e*.1,e*.5),l||$e(i,o,r-e*.42,e*.55,a/1e3,.9)}class xe{constructor(t){this.ps=new Ue(700),this.fl=new Je,this.shake=new Ve,this.flash=new Ke,this.light=new Ye(.5),this.banners=new Ze,this.interp=new ke(100,3),this.shInterp=new ke(100,3),this.lastTick=-1,this.hearthPulse=0,this.witherT=0,this.cursor={x:T.x,y:T.y+2},this.tool="cutter",this.cursorT=-1e9,this.hover=null,this.failText="",this.failT=0,this.roadAnchor=null,this.card=null,this.lastLevel=0,this.buttons=[],t.width=me,t.height=we,this.ctx=t.getContext("2d")}reset(){this.ps.clear(),this.fl.clear(),this.banners.clear(),this.lastTick=-1}toTile(t,s){const e=Math.floor((t-R)/p),a=Math.floor((s-O)/p);return e<0||a<0||e>=M||a>=I?null:{x:e,y:a}}consume(t){if(t.tick===this.lastTick)return;this.lastTick=t.tick;const s=performance.now(),e=t.tick*100,a=l=>(l+.5)*p;for(const l of t.events){const o=a(l.x??0),r=a(l.y??0);switch(l.type){case"made":l.g==="wood"?this.ps.emit(o,r,{count:6,colors:["#c89050","#8a5a2a","#e8c080"],speed:[40,110],life:[.3,.6],size:[2,4],gravity:260,shape:"square"}):this.ps.emit(o,r-8,{count:5,colors:["#fff6c0","#ffd84a"],speed:[20,70],life:[.3,.6],size:[1.5,3],shape:"spark"}),this.flash.hit("b"+l.x+","+l.y,s,140);break;case"arrive":this.fl.addSum(a(l.x??T.x),a(l.y??T.y)-22,"g"+l.g+(l.x??0)+","+(l.y??0),l.n??1,Pe[l.g],13,.8,60,n=>`+${Math.round(n)} ${Y[l.g]}`),l.x===T.x&&l.y===T.y?this.hearthPulse=s:this.flash.hit("b"+l.x+","+l.y,s);break;case"place":this.ps.emit(o,r+10,{count:8,colors:["#a08060","#d0b890"],speed:[20,60],life:[.3,.7],size:[2,4],shape:"smoke",gravity:-20});break;case"built":this.ps.emit(o,r+8,{count:14,colors:["#e0d0a0","#fff"],speed:[30,120],life:[.4,.8],size:[2,4],shape:"square",gravity:200,floor:r+16}),this.fl.add(o,r-18,"完成","#cfe8ff",12,.9),this.shake.add(.05);break;case"open":this.ps.emit(o,r,{count:40,colors:["#3f8f3a","#7ac070","#c8e0a0","#e0e8f0"],speed:[60,220],life:[.5,1.2],size:[2,5],shape:"square",gravity:80,jitter:p}),this.ps.emit(o,r,{count:18,colors:["#e8eef8","#c8d0e0"],speed:[10,50],life:[.8,1.6],size:[6,12],shape:"smoke",gravity:-10,jitter:p}),this.fl.add(o,r-10,l.v?"危険な区画を開いた！ 敵意 +"+y.dangerHeat:"切り開いた 敵意 +"+y.openHeat,l.v?"#ff9a7a":"#d0f0c0",13,1.2),this.shake.add(l.v?.35:.15);break;case"ruin":this.banners.push(`遺跡の宝: 評判 +${l.n}・板 +6`,"#ffd84a","ruin",s,e);break;case"deliver":{const n=y.hostOn?Math.floor(t.host/100):0;this.card={tick:t.tick,rep:l.n??0,heat:(l.n??0)*y.hostRep,lv0:this.lastLevel,lv1:n,shadows:n>this.lastLevel&&n>=t.shadowLv?(n-t.shadowLv+1)*y.rage:0,reward:ae[l.text],t:s};const f=a(T.x),d=a(T.y);this.ps.emit(f,d-10,{count:30,colors:["#ffd84a","#ffec9a","#fff"],speed:[80,240],life:[.5,1.1],size:[2,4],shape:"spark",gravity:160}),this.ps.emit(f,d,{count:1,colors:["#ffd84a"],speed:[0,0],life:[.6,.6],size:[60,60],shape:"ring"}),this.fl.add(f,d-30,`評判 +${l.n}`,"#ffd84a",20,1.4),this.fl.add(f,d-8,`敵意 +${(l.n??0)*y.hostRep}`,"#c890ff",13,1.4),this.banners.push(`注文を届けた！ 評判 +${l.n}・苛立ち −${l.n} ／ 褒美: ${ae[l.text]}`,"#ffd84a","deliver"+t.tick,s,e),this.shake.add(.18);break}case"wither":this.ps.emit(o,r,{count:24,colors:["#5a2a7a","#2a1040","#8a6aa0"],speed:[30,120],life:[.6,1.2],size:[3,7],shape:"smoke",gravity:-20}),this.ps.emit(o,r,{count:12,colors:["#a08040","#6a5020"],speed:[40,120],life:[.6,1],size:[2,3],shape:"square",gravity:200}),this.fl.add(o,r-18,`枯らされた（${pe[l.text]}）`,"#d08aff",13,1.3),this.shake.add(.3),this.witherT=s;break;case"dispel":l.v?(this.ps.emit(o,r,{count:22,colors:["#ffd84a","#ff9a3c","#fff"],speed:[60,200],life:[.3,.7],size:[2,4],shape:"spark"}),this.fl.add(o,r-14,"篝火が影を払った","#ffcf70",12,1)):this.ps.emit(o,r,{count:10,colors:["#3a2050","#6a4a80"],speed:[10,40],life:[.6,1],size:[4,8],shape:"smoke",gravity:-30});break;case"spawn":this.ps.emit(o,r,{count:16,colors:["#1a0a2a","#4a2a6a"],speed:[20,70],life:[.6,1.2],size:[5,10],shape:"smoke",gravity:-10});break;case"repair":this.ps.emit(o,r,{count:14,colors:["#9aff9a","#fff"],speed:[30,90],life:[.4,.8],size:[2,3],shape:"spark",gravity:-40}),this.fl.add(o,r-16,"直した","#9aff9a",12,.9);break;case"level":if((l.n??0)>0){const n=l.v??0;this.banners.push(n>=t.shadowLv?`森の敵意 Lv${n} — 影が ${(n-t.shadowLv+1)*y.rage} 体出た！`:`森の敵意 Lv${n}（作業が遅くなる）`,n>=t.shadowLv?"#d08aff":"#c8b0ff","lv",s,e),this.shake.add(n>=t.shadowLv?.5:.2)}else this.banners.push(`森が少し静まった（Lv${l.v}）`,"#9adfff","lv",s,e);break;case"fail":this.failText=l.text??"",this.failT=s;break;case"win":this.banners.push("開拓成功！ 女王が満足した","#6cff9a","end",s,e);break;case"lose":this.banners.push("女王の苛立ちが限界に…… 開拓地は取り上げられた","#ff6a6a","end",s,e);break;case"pause":this.fl.add(o,r-16,l.v?"止めた":"動かした","#cfe0ff",12,.8);break}}this.lastLevel=t.level}draw(t,s,e,a){const l=this.ctx;this.ps.update(a),this.fl.update(a),this.shake.update(a),l.fillStyle="#10140e",l.fillRect(0,0,me,we);const o=this.shake.offset(e,8);l.save(),l.translate(R+o.x,O+o.y),l.beginPath(),l.rect(0,0,M*p,I*p),l.clip(),this.drawTiles(t,e),this.drawBuildings(t,s,e),this.drawChains(t,s,e),this.drawCarriers(t,e),this.drawShadows(t,e),this.ps.draw(l,0,0);const r=[{x:(T.x+.5)*p,y:(T.y+.5)*p,r:150+20*Math.sin(e/300),flicker:.3}];for(const h of t.buildings)h.kind==="fire"&&h.build===0&&!h.wither&&r.push({x:(h.x+.5)*p,y:(h.y+.2)*p,r:y.fireR*p+10,flicker:.4,power:.85}),h.kind==="kiln"&&h.phase==="work"&&r.push({x:(h.x+.5)*p,y:(h.y+.8)*p,r:50,flicker:.5});const n=$(.08+t.host/600);this.light.draw(l,0,0,M*p,I*p,n,"#0a0618",r,e),e-this.cursorT<6e3&&this.drawCursor(t,s,e),this.drawShadowLines(t),this.fl.draw(l,0,0),l.restore();const f=$(1-(e-this.witherT)/500);f>0&&(l.strokeStyle=`rgba(190,90,255,${.6*f})`,l.lineWidth=8,l.strokeRect(R+4,O+4,M*p-8,I*p-8)),this.drawTop(t,e),this.drawPanel(t,s,e),this.drawCard(e);const d=this.banners.get(e,2200,5e3,t.tick*100);if(d){const h=d.k,u=h<.15?fe(h/.15):1;l.save(),l.globalAlpha=h>.8?(1-h)/.2:1,l.fillStyle="rgba(0,0,0,0.65)";const c=O+250;l.fillRect(R,c,M*p,50),l.font=`bold ${Math.round(19*u)}px sans-serif`,l.textAlign="center",l.textBaseline="middle",l.lineWidth=4,l.strokeStyle="#000";const g=d.b.n>1?`${d.b.text} ×${d.b.n}`:d.b.text;l.strokeText(g,R+M*p/2,c+25,M*p-16),l.fillStyle=d.b.color,l.fillText(g,R+M*p/2,c+25,M*p-16),l.restore()}t.over&&this.drawEnd(t)}drawTiles(t,s){const e=this.ctx;for(let a=0;a<I;a++)for(let l=0;l<M;l++){const o=t.tiles[a*M+l],r=l*p,n=a*p;if(!o.open){be(e,r,n,p,l,a),e.fillStyle="rgba(10,30,14,0.55)",e.fillRect(r,n,p,p),Q(e,r,n,p,l,a,Math.sin(s/1100+l*.7+a)*.6),ye(e,r,n,p);continue}be(e,r,n,p,l,a),o.t==="tree"?Q(e,r,n,p,l,a,Math.sin(s/1100+l*.7+a)*.8):o.t==="clay"?Me(e,r,n,p,l,a,s):o.t==="bush"?ve(e,r,n,p,l,a,s):o.t==="ruin"&&Se(e,r,n,p)}for(const a of t.glades){const l=a.gx*m*p,o=a.gy*m*p;if(a.open){e.strokeStyle="rgba(255,255,255,0.08)",e.lineWidth=1,e.strokeRect(l+.5,o+.5,m*p-1,m*p-1);continue}if(!a.seen)continue;const r=.5+.5*Math.sin(s/500+a.gx+a.gy);ee(e,l+3,o+3,m*p-6,m*p-6,a.danger?"#ff6a5a":"#cfe8ff",r*.6,!0),e.fillStyle="rgba(0,0,0,0.55)",e.fillRect(l+10,o+12,m*p-20,m*p-24),e.font="bold 12px sans-serif",e.textAlign="center",e.textBaseline="middle",e.fillStyle=a.danger?"#ffb0a0":"#e8f4ff",e.fillText(Ce[a.kind].replace("（危険）",""),l+m*p/2,o+26,m*p-24);const n=[];a.kind!=="unknown"&&(n.push(["tree",a.trees]),a.clay&&n.push(["clay",a.clay]),a.bush&&n.push(["berry",a.bush]));let f=l+m*p/2-n.length*34/2+8;for(const[d,h]of n)d==="tree"?(e.fillStyle="#2f7d3a",e.beginPath(),e.moveTo(f,o+46),e.lineTo(f+7,o+60),e.lineTo(f-7,o+60),e.fill()):V(e,f,o+54,14,d),e.fillStyle="#fff",e.font="bold 12px sans-serif",e.fillText(`${h}`,f+14,o+55),f+=34;a.danger&&Fe(e,l+m*p/2,o+78,8),e.fillStyle="#ffe9a8",e.font="11px sans-serif",e.fillText(`木${t.openCost}で開く${a.danger?` 敵意+${y.dangerHeat}`:""}`,l+m*p/2,o+(a.danger?96:84),m*p-20)}}drawBuildings(t,s,e){const a=this.ctx,l=new Set(t.buildings.filter(r=>r.kind==="road").map(r=>r.y*M+r.x)),o=(r,n)=>l.has(n*M+r)||r===T.x&&n===T.y;for(const r of t.buildings)r.kind==="road"&&Te(a,r.x*p,r.y*p,p,[o(r.x+1,r.y),o(r.x-1,r.y),o(r.x,r.y+1),o(r.x,r.y-1)],s.linkLen(r.x,r.y)>=0||o(r.x,r.y));for(const r of t.buildings){if(r.kind==="road")continue;const n=r.x*p,f=r.y*p;if(r.kind==="hearth"){const u=$(1-(e-this.hearthPulse)/300);a.fillStyle="#6a4a2a",a.fillRect(n+2,f+p*.55,p-4,p*.4),$e(a,n+p/2,f+p*.55,p*(.8+.15*u),e/1e3,1);continue}if(r.build>0){a.globalAlpha=.5,r.kind==="fire"?U(a,n,f,p,e,!0):_(a,n,f,p,r.kind,e,0,!0),a.globalAlpha=1,a.strokeStyle="#d0b080",a.lineWidth=2,a.beginPath(),a.moveTo(n+6,f+p-4),a.lineTo(n+6,f+8),a.moveTo(n+p-6,f+p-4),a.lineTo(n+p-6,f+8),a.moveTo(n+6,f+p/2),a.lineTo(n+p-6,f+p/2),a.stroke();const u=1-r.build/y.buildT;a.fillStyle="#000",a.fillRect(n+4,f+2,p-8,5),a.fillStyle=r.why==="road"?"#ff6a5a":"#8ad0ff",a.fillRect(n+4,f+2,(p-8)*u,5),r.why==="road"&&this.tag(n+p/2,f+p-6,"道がない","#ff8a7a");continue}const h=this.flash.level("b"+r.x+","+r.y,e,140)*.06;if(a.save(),a.translate(n+p/2,f+p),a.scale(1-h,1+h),a.translate(-(n+p/2),-(f+p)),r.kind==="fire"?U(a,n,f,p,e,r.wither):_(a,n,f,p,r.kind,e,r.phase==="work"?1:0,r.paused),a.restore(),r.staffed&&r.phase==="work"&&r.kind!=="fire"){const u=r.kind==="cutter"||r.kind==="pit"?e/400%1:0;Z(a,n+p*.82,f+p*.72,p*.42,{face:-1,body:"#3a78c8",tool:r.kind==="cutter"||r.kind==="pit"?"pick":void 0,swing:u,idle:e+r.id*300});const c=s.period(r)*(1+y.lvSlow*t.level),g=s.linkLen(r.x,r.y),w=(c+2*Math.max(1,g-1)*y.carry)/10;this.tag(n+p/2,f-3,`${w.toFixed(1)}秒${g>0&&s.toDepot(r)?"・倉庫へ":""}`,s.chained(r)?"#ffe08a":"#dfe8ff"),a.strokeStyle="rgba(255,255,255,0.75)",a.lineWidth=2.5,a.beginPath(),a.arc(n+7,f+7,5,-Math.PI/2,-Math.PI/2+Math.PI*2*$(r.work/c)),a.stroke()}if(r.wither){a.fillStyle="rgba(60,20,80,0.55)",a.fillRect(n+2,f+2,p-4,p-4),a.strokeStyle="#c890ff",a.lineWidth=2;for(let u=0;u<3;u++)a.beginPath(),a.moveTo(n+8+u*10,f+8),a.quadraticCurveTo(n+12+u*10,f+20,n+6+u*10,f+p-6),a.stroke();this.tag(n+p/2,f+p-4,"枯れた（F で直す）","#e0b0ff")}else r.why==="road"?this.tag(n+p/2,f+p-4,"道がない","#ff8a7a"):r.why==="folk"&&!r.staffed?this.tag(n+p/2,f+p-4,"人手なし","#ffd08a"):r.why==="input"?this.tag(n+p/2,f+p-4,"材料待ち","#ffd08a"):r.paused&&this.tag(n+p/2,f+p-4,"止め中","#b0c0d0")}}drawChains(t,s,e){if(y.chain<=0)return;const a=this.ctx,l=new Set;a.save(),a.lineWidth=3,a.lineCap="round";for(const o of t.buildings){const r=ne[o.kind];if(!(!r||o.build>0||o.wither))for(const n of t.buildings){if(n===o||!r.includes(n.kind)||n.build>0||n.wither||Math.abs(n.x-o.x)>1||Math.abs(n.y-o.y)>1)continue;const f=Math.min(o.id,n.id)+":"+Math.max(o.id,n.id);if(l.has(f))continue;l.add(f);const d=(o.x+.5)*p,h=(o.y+.62)*p,u=(n.x+.5)*p,c=(n.y+.62)*p;a.strokeStyle="rgba(40,24,0,0.55)",a.lineWidth=8,a.beginPath(),a.moveTo(d,h),a.lineTo(u,c),a.stroke(),a.strokeStyle=`rgba(255,216,74,${.6+.3*Math.sin(e/300+o.id)})`,a.lineWidth=5,a.beginPath(),a.moveTo(d,h),a.lineTo(u,c),a.stroke();const g=((e/900+o.id*.37)%1+1)%1;a.fillStyle="#fff2b0",a.beginPath(),a.arc(d+(u-d)*g,h+(c-h)*g,3.5,0,Math.PI*2),a.fill()}}a.restore()}drawCard(t){const s=this.card;if(!s)return;const e=(t-s.t)/1e3;if(e>5)return;const a=this.ctx,l=e<.25?fe(e/.25):1,o=e>4.4?(5-e)/.6:1,r=210,n=92,f=R+M*p-r-8,d=O+8;a.save(),a.globalAlpha=$(o),a.translate(f+r,d),a.scale(l,l),a.translate(-r,0),a.fillStyle="rgba(20,16,10,0.92)",a.fillRect(0,0,r,n),a.strokeStyle="#ffd84a",a.lineWidth=2,a.strokeRect(1,1,r-2,n-2),a.textAlign="left",a.textBaseline="top",a.font="bold 13px sans-serif",a.fillStyle="#ffd84a",a.fillText(`届けた: 評判 +${s.rep}・苛立ち −${s.rep}`,8,6),a.font="12px sans-serif",a.fillStyle="#c890ff",a.fillText(`敵意 +${s.heat}  Lv${s.lv0} → Lv${s.lv1}`,8,26),a.fillStyle=s.shadows?"#ff9ad0":"#9adfa0",a.fillText(s.shadows?`森が怒った: 影 ${s.shadows} 体`:"段を越えずに届けた（影なし）",8,44),a.fillStyle="#e8e0c8",a.fillText(`褒美: ${s.reward}`,8,62),a.restore()}tag(t,s,e,a){const l=this.ctx;l.font="bold 9px sans-serif",l.textAlign="center",l.textBaseline="middle";const o=l.measureText(e).width+6;l.fillStyle="rgba(0,0,0,0.7)",l.fillRect(t-o/2,s-6,o,12),l.fillStyle=a,l.fillText(e,t,s)}drawCarriers(t,s){const e=this.ctx,a=[];for(const l of t.carriers){const o=l.t>l.len,r=o?2-l.t/l.len:l.t/l.len,n=l.path.length/2-1,f=r*n,d=Math.min(n-1,Math.floor(f)),h=f-d,u=l.path[d*2],c=l.path[d*2+1],g=l.path[Math.min(n,d+1)*2],w=l.path[Math.min(n,d+1)*2+1],b=(u+(g-u)*h+.5)*p,k=(c+(w-c)*h+.5)*p;a.push(l.id);const v=this.interp.get(l.id,b,k,s);F(e,v.x,v.y+p*.3,p*.32,.3),Z(e,v.x,v.y,p*.5,{face:v.face,body:"#3a78c8",walk:v.walk||s/400%1,idle:s}),o||V(e,v.x,v.y-p*.38,p*.32,l.good)}this.interp.keep(a)}drawShadows(t,s){const e=this.ctx,a=[];for(const l of t.shadows){a.push(l.id);const o=this.shInterp.get(l.id,(l.x+.5)*p,(l.y+.5)*p,s);e.fillStyle="rgba(30,10,50,0.35)",e.beginPath(),e.ellipse(o.x-o.face*8,o.y+6,14,6,0,0,Math.PI*2),e.fill();const r=l.gnaw/y.gnawT;ge(e,o.x,o.y,p*.62,"runner","#3a1a5a",o.face,{bob:(s/500+l.id)%1,lunge:r>0?(Math.sin(s/80)+1)/2:0}),e.fillStyle="#e8a0ff",e.beginPath(),e.arc(o.x+o.face*4,o.y-6,2,0,Math.PI*2),e.fill(),r>0&&(e.strokeStyle="#d08aff",e.lineWidth=3,e.beginPath(),e.arc(o.x,o.y,16,-Math.PI/2,-Math.PI/2+Math.PI*2*r),e.stroke()),e.fillStyle="rgba(200,140,255,0.6)",e.fillRect(o.x-10,o.y+16,20*(1-l.age/y.shadowLife),2)}this.shInterp.keep(a)}drawCursor(t,s,e){const a=this.ctx,l=this.cursor,o=l.x*p,r=l.y*p,n=.5+.5*Math.sin(e/200);if(this.tool==="open"){const f=Math.floor(l.x/m),d=Math.floor(l.y/m),h=t.glades[d*5+f],u=h&&h.seen&&!h.open&&t.stock.wood>=t.openCost;ee(a,f*m*p+1,d*m*p+1,m*p-2,m*p-2,u?"#9aff9a":"#ff6a5a",n,!1)}else{const f=s.canBuild(this.tool,l.x,l.y),d=!f;if(this.tool==="fire"&&(a.strokeStyle="rgba(255,200,90,0.7)",a.setLineDash([5,4]),a.lineWidth=2,a.beginPath(),a.arc(o+p/2,r+p/2,y.fireR*p,0,Math.PI*2),a.stroke(),a.setLineDash([])),d&&(a.globalAlpha=.45+.2*n,this.tool==="fire"?U(a,o,r,p,e,!1):this.tool!=="road"&&_(a,o,r,p,this.tool,e,0),a.globalAlpha=1),ee(a,o+1,r+1,p-2,p-2,d?"#9aff9a":"#ff6a5a",n,!1),d&&re.includes(this.tool)){const h={id:-1,kind:this.tool,x:l.x,y:l.y,build:0,work:0,phase:"idle",why:"",wither:!1,made:0,staffed:!0,paused:!1},u=s.period(h)/10,c=s.chained(h),g=this.tool==="cutter"||this.tool==="gather"?` ${this.tool==="cutter"?"木":"藪"}${Math.round(s.countNear(l.x,l.y,2,this.tool==="cutter"?"tree":"bush"))}`:"";if(this.tag(o+p/2,r-6,`作業 ${u.toFixed(1)}秒${g}${c?" 鎖×2":""}`,c?"#ffe08a":"#e8ffd0"),c)for(const w of t.buildings)(ne[this.tool]??[]).includes(w.kind)&&Math.abs(w.x-l.x)<=1&&Math.abs(w.y-l.y)<=1&&ee(a,w.x*p+2,w.y*p+2,p-4,p-4,"#ffd84a",n,!1)}else!d&&f&&this.tag(o+p/2,r-6,f,"#ffb0a0");if(this.tool==="road"&&this.roadAnchor){const h=Le(this.roadAnchor,l);for(const u of h){const c=!s.canBuild("road",u.x,u.y);a.fillStyle=c?"rgba(220,200,140,0.45)":"rgba(255,90,80,0.25)",a.fillRect(u.x*p+6,u.y*p+6,p-12,p-12)}this.tag(o+p/2,r+p+6,`道 ${h.filter(u=>!s.canBuild("road",u.x,u.y)).length} マス（もう一度で引く）`,"#ffe8b0")}}}drawShadowLines(t){const s=this.ctx;for(const e of t.shadows){const a=t.buildings.find(l=>l.id===e.target);a&&(s.strokeStyle="rgba(200,120,255,0.4)",s.setLineDash([4,6]),s.lineWidth=2,s.beginPath(),s.moveTo((e.x+.5)*p,(e.y+.5)*p),s.lineTo((a.x+.5)*p,(a.y+.5)*p),s.stroke(),s.setLineDash([]))}}drawTop(t,s){const e=this.ctx,a=(d,h,u,c,g,w,b,k=!1)=>{e.fillStyle="#000",e.fillRect(d,h,u,16),e.fillStyle=k?`rgba(255,60,60,${.7+.3*Math.sin(s/120)})`:w,e.fillRect(d,h,u*$(g),16),e.strokeStyle="#555",e.strokeRect(d+.5,h+.5,u-1,15),e.font="bold 12px sans-serif",e.textAlign="left",e.textBaseline="middle",e.fillStyle="#fff",e.fillText(`${c} ${b}`,d+4,h+8.5)},l=M*p;a(R,6,l*.48,"女王の苛立ち",t.imp/t.impMax,"#e06a3a",`${t.imp.toFixed(1)} / ${t.impMax}`,t.imp>t.impMax-2.5),a(R+l*.52,6,l*.48,"評判",t.rep/t.repWin,"#ffd84a",`${t.rep} / ${t.repWin}`);const o=R,r=28,n=l,f=500;e.fillStyle="#000",e.fillRect(o,r,n,16),e.fillStyle="#5a3a8a",e.fillRect(o,r,n*Math.min(t.hostBase,f)/f,16),e.fillStyle="#a06ae0",e.fillRect(o+n*Math.min(t.hostBase,f)/f,r,n*Math.min(t.heat,f-t.hostBase)/f,16);for(let d=1;d<5;d++){const h=o+n*d*100/f;e.fillStyle=d>=t.shadowLv?"#ff6a9a":"#888",e.fillRect(h-1,r-2,2,20),e.font="10px sans-serif",e.textAlign="center",e.fillText(d>=t.shadowLv?`Lv${d} 影`:`Lv${d}`,h+16,r+25)}for(const d of t.orders){if(!d||!d.need.every(c=>t.stock[c.g]>=c.n))continue;const h=t.host+t.repHeat*d.rep*t.heatMul,u=o+n*Math.min(h,f)/f;e.strokeStyle=`rgba(255,216,74,${.6+.4*Math.sin(s/200)})`,e.lineWidth=2,e.setLineDash([3,3]),e.strokeRect(o+n*Math.min(t.host,f)/f,r+1,u-(o+n*Math.min(t.host,f)/f),14),e.setLineDash([])}e.font="bold 12px sans-serif",e.textAlign="left",e.fillStyle="#fff",e.fillText(`森の敵意 ${Math.round(t.host)}（Lv${t.level}）＝ 時間 ${Math.round(t.hostBase)} ＋ 熱 ${Math.round(t.heat)}（冷める）`,o+4,r+8.5)}drawPanel(t,s,e){const a=this.ctx;this.buttons=[];const l=We,o=(M*p-16)/3,r=(h,u,c)=>{const g=R+u*(o+8),w=!c&&h.need.every(S=>t.stock[S.g]>=S.n);a.fillStyle=c?"#1a1a22":w?"#2a2a12":"#1e2218",a.fillRect(g,l,o,92),a.strokeStyle=w?`rgba(255,216,74,${.7+.3*Math.sin(e/200)})`:c?"#444":"#556",a.lineWidth=w?3:1,a.strokeRect(g+.5,l+.5,o-1,91),a.font="bold 12px sans-serif",a.textAlign="left",a.textBaseline="middle",a.fillStyle=c?"#aaa":"#ffd84a",a.fillText(c?"次の注文（先に見える）":`注文 ${u+1}（${u===0?"Z":"X"} で届ける）`,g+6,l+11,o-10);let b=l+30;for(const S of h.need){V(a,g+16,b,18,S.g);const G=t.stock[S.g];a.fillStyle=G>=S.n?"#9aff9a":"#fff",a.font="bold 13px sans-serif",a.fillText(`${Y[S.g]} ${Math.min(G,S.n)}/${S.n}`,g+30,b,o-36),b+=20}a.font="11px sans-serif",a.fillStyle="#ffe9a8";const k=c?1:t.heatMul,v=c?"":[t.tick<y.earlyT&&y.earlyMul!==1?`序盤×${y.earlyMul}`:"",t.tick-t.lastDeliver<y.burstT&&y.burstMul!==1?`続けて×${y.burstMul}`:""].filter(Boolean).join("・");if(a.fillStyle=v.includes("続けて")?"#ffb0a0":"#ffe9a8",a.fillText(`評判 +${h.rep}・敵意 +${Math.round(h.rep*t.repHeat*k)}${v?`（${v}）`:""}`,g+6,l+72,o-10),a.fillStyle="#9adfff",a.fillText(`褒美: ${ae[h.reward]}`,g+6,l+85,o-10),w){const S=Math.floor((t.host+t.repHeat*h.rep*t.heatMul)/100),G=S>=t.shadowLv&&S>t.level?(S-Math.max(t.level,t.shadowLv-1))*y.rage:0;if(this.tag(g+o/2,l+50,G>0?`届けると Lv${S}・影 ${G} 体`:`届けても Lv${S}`,G>0?"#ff9ad0":"#c0ffc0"),G>0){const ie=et(t,h.rep);this.tag(g+o/2,l+62,ie<0?"待っても越える（篝火で守る）":`あと ${Math.ceil(ie/10)} 秒待てば影なし`,ie<0?"#ffb0a0":"#b0ffd0")}this.buttons.push({x:g,y:l,w:o,h:92,act:"deliver"+u})}};t.orders.forEach((h,u)=>h&&r(h,u,!1)),r(t.next,2,!0);let n=l+102,f=R;a.font="bold 13px sans-serif",a.textAlign="left";for(const h of D)V(a,f+10,n+9,18,h),a.fillStyle=Pe[h],a.fillText(`${t.stock[h]}`,f+22,n+10),f+=64;Z(a,f+10,n+8,18,{body:"#3a78c8"}),a.fillStyle="#cfe0ff",a.fillText(`人手 ${t.busy}/${t.folk}`,f+22,n+10),n+=26;const d=(M*p-(N.length-1)*4)/N.length;N.forEach((h,u)=>{const c=R+u*(d+4),g=this.tool===h;a.fillStyle=g?"#33402a":"#1c1e1a",a.fillRect(c,n,d,58),a.strokeStyle=g?"#9aff9a":"#444",a.lineWidth=g?2:1,a.strokeRect(c+.5,n+.5,d-1,57),h==="open"?(a.fillStyle="#2f7d3a",a.beginPath(),a.moveTo(c+d/2,n+6),a.lineTo(c+d/2+10,n+26),a.lineTo(c+d/2-10,n+26),a.fill(),a.strokeStyle="#ffd84a",a.lineWidth=2,a.beginPath(),a.moveTo(c+d/2-12,n+28),a.lineTo(c+d/2+12,n+4),a.stroke()):h==="road"?Te(a,c+d/2-14,n+2,28,[!0,!0,!1,!1],!0):h==="fire"?U(a,c+d/2-14,n+2,28,e,!1):_(a,c+d/2-14,n+2,28,h,e,0),a.font="bold 10px sans-serif",a.textAlign="center",a.fillStyle="#fff",a.fillText(`${(u+1)%10} ${h==="open"?"区画を開く":pe[h].replace(/（.*）/,"")}`,c+d/2,n+38,d-2),a.font="9px sans-serif",a.fillStyle="#ffe9a8";const w=h==="open"?`木${t.openCost}`:D.filter(b=>K[h][b]).map(b=>`${Y[b]}${K[h][b]}`).join(" ");a.fillText(w,c+d/2,n+50,d-2),this.buttons.push({x:c,y:n,w:d,h:58,act:"tool"+u})}),n+=66,a.font="11px sans-serif",a.textAlign="left",a.fillStyle="#aab",a.fillText("矢印/WASD: カーソル ｜ Space・クリック: 置く/開く ｜ Z・X: 注文を届ける ｜ F: 直す ｜ P: 止める/動かす ｜ Del: 壊す",R,n,M*p),performance.now()-this.failT<1500&&this.failText&&(a.fillStyle="#ff9a8a",a.font="bold 12px sans-serif",a.fillText(`× ${this.failText}`,R,n+16)),He(a,R,n+26,18,[{label:"人",draw:(h,u,c,g)=>Z(h,u+g/2,c+g/2,g,{body:"#3a78c8"})},{label:"森の影",draw:(h,u,c,g)=>ge(h,u+g/2,c+g/2,g,"runner","#3a1a5a")},{label:"木",draw:(h,u,c,g)=>Q(h,u,c,g,1,1)},{label:"藪",draw:(h,u,c,g)=>ve(h,u,c,g,1,2,0)},{label:"粘土",draw:(h,u,c,g)=>Me(h,u,c,g,2,1,0)},{label:"遺跡",draw:(h,u,c,g)=>Se(h,u,c,g)},{label:"霧の森",draw:(h,u,c,g)=>(Q(h,u,c,g,3,3),ye(h,u,c,g))},{label:"篝火",draw:(h,u,c,g)=>U(h,u,c,g,0,!1)},{label:"倉庫（運び先）",draw:(h,u,c,g)=>_(h,u,c,g,"depot",0,0)}],M*p)}drawEnd(t){const s=this.ctx;s.fillStyle="rgba(0,0,0,0.72)",s.fillRect(R+60,O+150,M*p-120,220),s.textAlign="center",s.textBaseline="middle",s.font="bold 26px sans-serif",s.fillStyle=t.win?"#6cff9a":"#ff6a6a",s.fillText(t.win?"開拓成功！":"開拓地は取り上げられた",R+M*p/2,O+186),s.font="14px sans-serif",s.fillStyle="#fff";const e=t.metrics;[`評判 ${t.rep} / ${t.repWin}　時間 ${Math.floor(t.tick/600)}分${Math.floor(t.tick%600/10)}秒`,`届けた注文 ${e.delivered}・自分で敵意の段を上げた ${e.pushUps} 回`,`森の影 ${e.shadows} 体・枯らされた ${e.withered}・篝火が払った ${e.dispelled}`,"作った物: "+D.filter(l=>e.made[l]).map(l=>`${Y[l]}${e.made[l]}`).join(" "),`開いた区画 ${e.glades}（危険 ${e.dangerGlades}）`,"R でもう一度（次の地図）"].forEach((l,o)=>s.fillText(l,R+M*p/2,O+224+o*22,M*p-140))}}const Pe={wood:"#e0b070",clay:"#e08a5a",berry:"#ff6a8a",plank:"#f0d090",brick:"#ff8a6a",pie:"#ffc070"};function et(i,t){const s=1-1/y.heatTau;let e=i.heat;for(let a=0;a<=1200;a++){const l=i.tick+a,o=(l<y.earlyT?y.earlyMul:1)*(l-i.lastDeliver<y.burstT?y.burstMul:1),r=i.hostBase+y.baseRate*a+e,n=Math.floor(r/100),f=Math.floor((r+i.repHeat*t*o)/100);if(f<i.shadowLv||f<=n)return a;e*=s}return-1}function Le(i,t){const s=[],e=Math.sign(t.x-i.x),a=Math.sign(t.y-i.y);let l=i.x,o=i.y;for(s.push({x:l,y:o});l!==t.x;)l+=e,s.push({x:l,y:o});for(;o!==t.y;)o+=a,s.push({x:l,y:o});return s}class tt{constructor(t){this.r=t,this.queued=[],this.canRoad=()=>!0,window.addEventListener("keydown",s=>{const e=s.key.toLowerCase(),a=t.cursor;t.cursorT=performance.now();const l=(o,r)=>{a.x=Math.max(0,Math.min(M-1,a.x+o)),a.y=Math.max(0,Math.min(I-1,a.y+r))};if(e==="arrowleft"||e==="a")l(-1,0);else if(e==="arrowright"||e==="d")l(1,0);else if(e==="arrowup"||e==="w")l(0,-1);else if(e==="arrowdown"||e==="s")l(0,1);else if(s.code.startsWith("Digit")){const o=Number(s.code.slice(5)),r=o===0?9:o-1;r<N.length&&(t.tool=N[r],t.roadAnchor=null)}else e===" "||e==="enter"?this.apply():e==="z"?this.queued.push({type:"deliver",slot:0}):e==="x"?this.queued.push({type:"deliver",slot:1}):e==="f"?this.queued.push({type:"repair",x:a.x,y:a.y}):e==="p"?this.queued.push({type:"pause",x:a.x,y:a.y}):e==="escape"?t.roadAnchor=null:(e==="delete"||e==="backspace")&&this.queued.push({type:"demolish",x:a.x,y:a.y});["arrowup","arrowdown","arrowleft","arrowright"," "].includes(e)&&s.preventDefault()})}apply(){const t=this.r.cursor;if(this.r.tool==="open")this.queued.push({type:"open",gx:Math.floor(t.x/m),gy:Math.floor(t.y/m)});else if(this.r.tool==="road"){const s=this.r.roadAnchor;if(!s)this.r.roadAnchor={x:t.x,y:t.y};else{for(const e of Le(s,t))this.canRoad(e.x,e.y)&&this.queued.push({type:"build",kind:"road",x:e.x,y:e.y});this.r.roadAnchor=null}}else this.queued.push({type:"build",kind:this.r.tool,x:t.x,y:t.y})}push(t){this.queued.push(t)}poll(){return this.queued.shift()??{type:"wait"}}}function it(i){return{version:1,takeControl:()=>i.setAiControlled(!0),release:()=>i.setAiControlled(!1),reset(t){return i.setGame(new he(t)),i.getGame().getState()},getState:()=>i.getGame().getState(),step(t){return i.getGame().step(t??{type:"wait"}),i.afterStep(),i.getGame().getState()},run(t){const s=i.getGame();for(const e of t)if(s.step(e),i.afterStep(),s.over)break;return s.getState()},getActionSpec:()=>Be}}const st=100,de=new URLSearchParams(location.search);ze(de.get("preset"));for(const i of(de.get("tune")??"").split(",").filter(Boolean)){const[t,s]=i.split("=");t in y&&(y[t]=Number(s))}const q=document.getElementById("game"),W=new xe(q),z=new tt(W);let L=new he(Number(de.get("seed")??1)),ue=!1;const Ae=()=>W.consume(L.peek());z.canRoad=(i,t)=>!L.canBuild("road",i,t);window.__AIP__=it({getGame:()=>L,setGame:i=>{L=i,W.reset()},afterStep:Ae,setAiControlled:i=>ue=i});window.addEventListener("keydown",i=>{i.key.toLowerCase()==="r"&&L.over&&!ue&&(L=new he(L.seed+1),W.reset())});const De=i=>{const t=q.getBoundingClientRect();return{x:(i.clientX-t.left)/t.width*q.width,y:(i.clientY-t.top)/t.height*q.height}};q.addEventListener("pointermove",i=>{const t=De(i),s=W.toTile(t.x,t.y);s&&(W.cursor=s),W.cursorT=performance.now()});q.addEventListener("pointerdown",i=>{const t=De(i);for(const o of W.buttons)if(t.x>=o.x&&t.x<=o.x+o.w&&t.y>=o.y&&t.y<=o.y+o.h){o.act.startsWith("tool")?(W.tool=N[Number(o.act.slice(4))],W.roadAnchor=null):o.act.startsWith("deliver")&&z.push({type:"deliver",slot:Number(o.act.slice(7))});return}const s=W.toTile(t.x,t.y);if(!s)return;W.cursor=s;const e=L.peek(),a=e.tiles[s.y*15+s.x],l=e.buildings.find(o=>o.x===s.x&&o.y===s.y);if(i.button===2){l&&z.push({type:"pause",x:s.x,y:s.y});return}a.open?l!=null&&l.wither?z.push({type:"repair",x:s.x,y:s.y}):z.apply():z.push({type:"open",gx:Math.floor(s.x/m),gy:Math.floor(s.y/m)})});q.addEventListener("contextmenu",i=>i.preventDefault());Xe({tickMs:st,paused:()=>ue||L.over,step:()=>{L.step(z.poll()),Ae()},draw:(i,t)=>W.draw(L.peek(),L,t,i)});
+
+</script>
+<script>
+"use strict";
+var __BOTLIB__ = (() => {
+  var __create = Object.create;
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __getProtoOf = Object.getPrototypeOf;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {
+    get: (a, b) => (typeof require !== "undefined" ? require : a)[b]
+  }) : x)(function(x) {
+    if (typeof require !== "undefined") return require.apply(this, arguments);
+    throw Error('Dynamic require of "' + x + '" is not supported');
+  });
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+    // If the importer is in node compatibility mode or this is not an ESM
+    // file that has been converted to a CommonJS file using a Babel-
+    // compatible transform (i.e. "__esModule" has not been set), then set
+    // "default" to the CommonJS "module.exports" for node compatibility.
+    isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+    mod
+  ));
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // headless/simulate.ts
+  var simulate_exports = {};
+  __export(simulate_exports, {
+    Bot: () => Bot,
+    GS: () => GS,
+    GW: () => GW,
+    PERSONAS: () => PERSONAS,
+    countNear: () => countNear,
+    lastReadyWait: () => lastReadyWait,
+    runOne: () => runOne
+  });
+
+  // src/core/rng.ts
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = a + 1831565813 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function randInt(rng, n) {
+    return Math.floor(rng() * n);
+  }
+
+  // src/core/types.ts
+  var W = 15;
+  var H = 15;
+  var GS = 3;
+  var GW = 5;
+  var GH = 5;
+  var HEARTH = { x: 7, y: 7 };
+  var GOODS = ["wood", "clay", "berry", "plank", "brick", "pie"];
+  var BUILD_KINDS = ["road", "cutter", "pit", "gather", "saw", "kiln", "bake", "fire", "depot"];
+  var ACTION_SPEC = [
+    { type: "wait", params: {}, desc: "\u4F55\u3082\u3057\u306A\u3044\uFF081tick \u9032\u3080\uFF09" },
+    {
+      type: "build",
+      params: { kind: BUILD_KINDS.join("|"), x: "0..14", y: "0..14" },
+      desc: "\u958B\u3044\u305F\u533A\u753B\u306E\u7A7A\u304D\u5730\u306B\u5EFA\u3066\u308B\uFF08\u5024\u6BB5\u306F stock \u304B\u3089\u5F15\u304F\uFF09\u3002\u9053\u4EE5\u5916\u306F\u96A3\u306B\u711A\u304D\u706B\u3078\u3064\u306A\u304C\u308B\u9053\u304C\u8981\u308B\u3002\u6728\u3053\u308A\u30FB\u6458\u307F\u306F\u8FD1\u304F\u306E\u6728\u30FB\u85EA\u306E\u6570\u3067\u901F\u3055\u304C\u5909\u308F\u308B\u3002\u7C98\u571F\u6398\u308A\u306F\u7C98\u571F\u306E\u4E0A\u3002\u5009\u5EAB\uFF08depot\uFF09\u306F\u711A\u304D\u706B\u3068\u3064\u306A\u304C\u308B\u3068\u904B\u3073\u5148\u306B\u306A\u308B\uFF08\u904B\u642C\u306F\u4E00\u756A\u8FD1\u3044\u904B\u3073\u5148\u3078\uFF09"
+    },
+    { type: "open", params: { gx: "0..4", gy: "0..4" }, desc: "\u4E2D\u8EAB\u304C\u898B\u3048\u3066\u3044\u308B\u533A\u753B\uFF08seen\uFF09\u3092\u6728\u3067\u5207\u308A\u958B\u304F\u3002\u6575\u610F\u306E\u71B1\u304C\u4E0A\u304C\u308B\uFF08\u5371\u967A\u306A\u533A\u753B\u306F\u5927\u304D\u304F\u3001\u907A\u8DE1\u306E\u8912\u7F8E\u3064\u304D\uFF09" },
+    { type: "deliver", params: { slot: "0|1" }, desc: "\u6CE8\u6587\u3092\u63D0\u51FA\u3059\u308B: \u54C1\u7269\u3092\u5F15\u304D\u3001\u8A55\u5224 +rep\u30FB\u82DB\u7ACB\u3061 \u2212rep\u30FB\u8912\u7F8E\u3002\u6575\u610F\u306E\u71B1\u304C rep\xD7repHeat\xD7heatMul \u4E0A\u304C\u308B\uFF08\u5E8F\u76E4\u3068\u3001\u76F4\u524D\u306E\u5C4A\u3051\u304B\u3089 30 \u79D2\u4EE5\u5185\u306F\u71B1\u304C\u91CD\u3044\u3002\u3044\u3064\u51FA\u3059\u304B\u304C\u5224\u65AD\uFF09" },
+    { type: "pause", params: { x: "0..14", y: "0..14" }, desc: "\u4F5C\u308B\u5EFA\u7269\u3092\u6B62\u3081\u308B\uFF0F\u52D5\u304B\u3059\uFF08\u6B62\u3081\u308B\u3068\u4F5C\u696D\u8005\u304C\u7A7A\u3044\u3066\u4ED6\u306E\u5EFA\u7269\u3078\u56DE\u308B\uFF09" },
+    { type: "repair", params: { x: "0..14", y: "0..14" }, desc: "\u68EE\u306E\u5F71\u306B\u67AF\u3089\u3055\u308C\u305F\u5EFA\u7269\u3092\u76F4\u3059\uFF08\u6728 3\u30FB\u677F 1\uFF09" },
+    { type: "demolish", params: { x: "0..14", y: "0..14" }, desc: "\u5EFA\u7269\u30FB\u9053\u3092\u58CA\u3059\uFF08\u5024\u6BB5\u306E\u534A\u5206\u304C\u623B\u308B\uFF09" }
+  ];
+
+  // src/core/game.ts
+  var TUNE = {
+    /** 勝ち: 評判がこの数に届く（v0.3.0 で 18→20、苛立ち 6.5→5.5 分・運搬 8→10） */
+    repWin: 20,
+    /** 負け: 苛立ちがこの数に届く */
+    impMax: 14,
+    /** 苛立ちが 0 から上限まで（評判なしで）何分か */
+    impMin: 5.5,
+    /** 評判1点あたり苛立ちが下がる量 */
+    repImp: 1,
+    /** 提出で上がる敵意の熱（評判1点あたり） */
+    hostRep: 45,
+    /** 敵意の効き目（森の影・作業の遅れ）0/1 */
+    hostOn: 1,
+    /** 時間で上がる敵意の土台（1 tick あたり） */
+    baseRate: 0.01,
+    /** 熱が冷める時定数（tick） */
+    heatTau: 200,
+    /** 区画を開いた時の熱 */
+    openHeat: 15,
+    /** 危険な区画を開いた時の熱 */
+    dangerHeat: 50,
+    /** 木1本切るごとの熱 */
+    cutHeat: 0.4,
+    /** 敵意 Lv ごとの作業の遅れ */
+    lvSlow: 0.15,
+    /** 森の影が出始める Lv */
+    shadowLv: 2,
+    /** 影が出る間（Lv2・Lv3・Lv4 以上） */
+    gap2: 300,
+    gap3: 200,
+    gap4: 130,
+    /** 影が1マス進む tick */
+    shadowStep: 6,
+    /** 影が建物を枯らすまでの tick */
+    gnawT: 25,
+    /** 影が森へ帰るまでの tick */
+    shadowLife: 600,
+    /** 直す値段 */
+    fixWood: 3,
+    fixPlank: 1,
+    /** 篝火が影を消す半径（マス） */
+    fireR: 3,
+    /** 運搬: 1マス進む tick */
+    carry: 10,
+    /** 建設の tick */
+    buildT: 30,
+    /** 最初の入植者 */
+    folk0: 5,
+    /** 最初の木 */
+    wood0: 10,
+    /** 区画の中身を先に見せる 0/1 */
+    reveal: 1,
+    /** 区画を開く値段（木）= openBase + openStep×(開いた数−1) */
+    openBase: 4,
+    openStep: 2,
+    /** 遺跡の褒美の評判 */
+    ruinRep: 1,
+    /** 影の出る段へ上がった瞬間に出る影の数（段あたり） */
+    rage: 6,
+    /** 褒美「森を鎮める」の熱 */
+    calm: 60,
+    // ── v0.2.0 で足したつまみ（v1 の値は applyPreset('v1')） ──
+    /** 木こりが霧の森（開いていないマス）の木を数える重み（v1 は 1＝開いた木と同じ） */
+    fogTree: 0.5,
+    /** 材料待ちの小屋は作業者を手放す 0/1 */
+    autoFolk: 1,
+    /** 地図の版: 1＝v1（内側に粘土と藪を両方保証・林 5〜6 本）、2＝v2（内側の保証は片方・林 7〜8 本・草地は空き地だけ） */
+    mapV: 2,
+    /** 段を越えた後、その段にいる間に影が出る間を詰める倍率（1＝v1） */
+    gapMul: 1,
+    /** 同じ鎖の小屋（木こり↔製材所・粘土掘り↔レンガ窯・摘み↔パン窯）が隣り合う（8近傍）と作業が速くなる割合（0＝なし） */
+    chain: 1,
+    /** 森の記憶: 影の出る段へ上がるたびに、敵意の土台がこの分だけ上がったまま残る（0＝なし） */
+    scar: 0,
+    // ── v0.3.0 で足したつまみ（v2 の値は applyPreset('v2')） ──
+    /** 序盤（earlyT tick まで）に届けた時の熱の倍率＝最初の5分の山場 */
+    earlyMul: 1.2,
+    earlyT: 3600,
+    /** 直前の届けから burstT tick 以内に届けると熱 ×burstMul（ためて一気に出す罰） */
+    burstMul: 1.6,
+    burstT: 300,
+    /** 焚き火の十字の道を最初から敷く（十字の上の区画は開くと道が延びる）0/1 */
+    avenueRoad: 1,
+    /** 倉庫（運び先）を置ける 0/1 */
+    depot: 1
+  };
+  var DEFAULT_TUNE = { ...TUNE };
+  var PRESETS = {
+    v1: { repWin: 16, impMin: 7, baseRate: 0.03, heatTau: 300, rage: 2, carry: 5, fogTree: 1, autoFolk: 0, mapV: 1, gapMul: 1, lvSlow: 0.15, chain: 0, earlyMul: 1, burstMul: 1, avenueRoad: 0, depot: 0 },
+    v2: { repWin: 18, impMin: 6.5, carry: 8, earlyMul: 1, burstMul: 1, avenueRoad: 0, depot: 0 }
+  };
+  function applyPreset(name) {
+    Object.assign(TUNE, DEFAULT_TUNE);
+    if (!name) return;
+    const p = PRESETS[name];
+    if (!p) throw new Error(`unknown preset ${name}`);
+    Object.assign(TUNE, p);
+  }
+  var COST = {
+    hearth: {},
+    road: { wood: 1 },
+    cutter: { wood: 3 },
+    pit: { wood: 4 },
+    gather: { wood: 3 },
+    saw: { wood: 6 },
+    kiln: { wood: 5, plank: 1 },
+    bake: { wood: 5, plank: 2 },
+    fire: { wood: 2, plank: 2 },
+    depot: { wood: 6 }
+  };
+  var CHAIN = {
+    cutter: ["saw", "kiln"],
+    saw: ["cutter"],
+    pit: ["kiln"],
+    kiln: ["pit", "cutter"],
+    gather: ["bake"],
+    bake: ["gather"]
+  };
+  var RECIPE = {
+    cutter: { in: {}, out: "wood", n: 1, t: 0 },
+    gather: { in: {}, out: "berry", n: 1, t: 0 },
+    pit: { in: {}, out: "clay", n: 1, t: 70 },
+    saw: { in: { wood: 2 }, out: "plank", n: 1, t: 60 },
+    kiln: { in: { clay: 1, wood: 1 }, out: "brick", n: 1, t: 70 },
+    bake: { in: { berry: 2 }, out: "pie", n: 1, t: 60 }
+  };
+  var PRODUCERS = ["cutter", "pit", "gather", "saw", "kiln", "bake"];
+  var idx = (x, y) => y * W + x;
+  var inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
+  var D4 = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1]
+  ];
+  function emptyStock() {
+    return { wood: 0, clay: 0, berry: 0, plank: 0, brick: 0, pie: 0 };
+  }
+  var Game = class {
+    constructor(seed) {
+      this.orderSeq = 0;
+      this.nextId = 1;
+      this.shadowT = 0;
+      this.dist = new Int16Array(W * H);
+      this.parent = new Int16Array(W * H);
+      this.distDirty = true;
+      this.sumDist = 0;
+      this.nDist = 0;
+      this.seed = seed;
+      const rng = mulberry32(seed * 2654435761 + 17);
+      this.orderRng = mulberry32(seed * 7919 + 13);
+      this.shadowRng = mulberry32(seed * 104729 + 7);
+      const { truth, glades } = genMap(rng);
+      this.truth = truth;
+      this.trueGlades = glades;
+      const stock = emptyStock();
+      stock.wood = TUNE.wood0;
+      const s = {
+        seed,
+        tick: 0,
+        over: false,
+        win: false,
+        tiles: [],
+        glades: [],
+        buildings: [],
+        carriers: [],
+        shadows: [],
+        stock,
+        folk: TUNE.folk0,
+        busy: 0,
+        orders: [null, null],
+        next: null,
+        imp: 0,
+        impMax: TUNE.impMax,
+        rep: 0,
+        repWin: TUNE.repWin,
+        hostBase: 0,
+        heat: 0,
+        host: 0,
+        level: 0,
+        openCost: TUNE.openBase,
+        repHeat: TUNE.hostRep,
+        shadowLv: TUNE.hostOn ? TUNE.shadowLv : 99,
+        fireR: TUNE.fireR,
+        lastDeliver: -99999,
+        heatMul: TUNE.earlyMul,
+        events: [],
+        metrics: {
+          score: 0,
+          rep: 0,
+          win: false,
+          winTick: -1,
+          delivered: 0,
+          holdTicks: 0,
+          maxLevel: 0,
+          lv2Ticks: 0,
+          shadows: 0,
+          withered: 0,
+          dispelled: 0,
+          glades: 1,
+          dangerGlades: 0,
+          buildings: 0,
+          roads: 0,
+          made: emptyStock(),
+          maxImp: 0,
+          pushUps: 0,
+          meanDist: 0,
+          firstLv2: -1
+        }
+      };
+      this.s = s;
+      for (let i = 0; i < W * H; i++) s.tiles.push({ t: "tree", open: false });
+      for (const g of glades) s.glades.push({ ...g });
+      s.buildings.push(this.mkBuilding("hearth", HEARTH.x, HEARTH.y, 0));
+      this.openGlade(2, 2, true);
+      s.orders[0] = this.genOrder();
+      s.orders[1] = this.genOrder();
+      s.next = this.genOrder();
+      this.syncGlades();
+    }
+    /** 内部の状態をそのまま返す（読むだけ。ボットと描画用、コピーしない） */
+    peek() {
+      return this.s;
+    }
+    getState() {
+      return JSON.parse(JSON.stringify(this.s));
+    }
+    get over() {
+      return this.s.over;
+    }
+    // ─────────── 地図 ───────────
+    mkBuilding(kind, x, y, build) {
+      return { id: kind === "hearth" ? 0 : this.nextId++, kind, x, y, build, work: 0, phase: "idle", why: "", wither: false, made: 0, staffed: false, paused: false };
+    }
+    openGlade(gx, gy, free = false) {
+      const s = this.s;
+      const g = this.trueGlades[gy * GW + gx];
+      g.open = true;
+      for (let y = gy * GS; y < gy * GS + GS; y++)
+        for (let x = gx * GS; x < gx * GS + GS; x++) {
+          const t = s.tiles[idx(x, y)];
+          t.open = true;
+          t.t = this.truth[idx(x, y)];
+        }
+      for (const [dx, dy] of D4) {
+        const nx = gx + dx;
+        const ny = gy + dy;
+        if (nx >= 0 && ny >= 0 && nx < GW && ny < GH) this.trueGlades[ny * GW + nx].seen = true;
+      }
+      if (TUNE.avenueRoad > 0 && (gx === 2 || gy === 2)) {
+        for (let y = gy * GS; y < gy * GS + GS; y++)
+          for (let x = gx * GS; x < gx * GS + GS; x++) {
+            if (x !== HEARTH.x && y !== HEARTH.y) continue;
+            if (s.tiles[idx(x, y)].t !== "ground" || this.buildingAt(x, y)) continue;
+            s.buildings.push(this.mkBuilding("road", x, y, 0));
+          }
+      }
+      if (!free) {
+        s.metrics.glades++;
+        s.heat += g.danger ? TUNE.dangerHeat : TUNE.openHeat;
+        if (g.danger) s.metrics.dangerGlades++;
+        this.ev({ type: "open", x: gx * GS + 1, y: gy * GS + 1, text: g.danger ? "\u5371\u967A\u306A\u533A\u753B" : "", v: g.danger ? 1 : 0 });
+        if (g.kind === "ruin") {
+          s.rep += TUNE.ruinRep;
+          s.imp = Math.max(0, s.imp - TUNE.ruinRep * TUNE.repImp);
+          s.stock.plank += 6;
+          this.ev({ type: "ruin", x: gx * GS + 1, y: gy * GS + 1, n: TUNE.ruinRep });
+        }
+      }
+      this.distDirty = true;
+    }
+    /** 状態の区画（見せる物だけ）を本当の区画から作る */
+    syncGlades() {
+      const s = this.s;
+      for (let i = 0; i < this.trueGlades.length; i++) {
+        const g = this.trueGlades[i];
+        const o = s.glades[i];
+        o.open = g.open;
+        o.seen = g.seen;
+        const show = g.open || g.seen && TUNE.reveal > 0;
+        o.kind = show ? g.kind : "unknown";
+        o.danger = show ? g.danger : false;
+        o.trees = show ? g.trees : 0;
+        o.clay = show ? g.clay : 0;
+        o.bush = show ? g.bush : 0;
+      }
+      s.openCost = TUNE.openBase + TUNE.openStep * (s.metrics.glades - 1);
+      s.heatMul = this.heatMulNow();
+    }
+    /** 焚き火から道をたどった距離（道のマス、焚き火の隣の道が 1）。-1 はつながっていない */
+    updateDist() {
+      if (!this.distDirty) return;
+      this.distDirty = false;
+      const s = this.s;
+      this.dist.fill(-1);
+      this.parent.fill(-1);
+      const road = new Uint8Array(W * H);
+      for (const b of s.buildings) if (b.kind === "road") road[idx(b.x, b.y)] = 1;
+      const q = [idx(HEARTH.x, HEARTH.y)];
+      this.dist[q[0]] = 0;
+      this.bfs(q, road);
+      const depots = s.buildings.filter((b) => b.kind === "depot" && b.build === 0 && !b.wither && this.adjDist(b.x, b.y) >= 0);
+      if (depots.length) {
+        this.dist.fill(-1);
+        this.parent.fill(-1);
+        const q2 = [q[0], ...depots.map((b) => idx(b.x, b.y))];
+        for (const c of q2) this.dist[c] = 0;
+        this.bfs(q2, road);
+      }
+    }
+    adjDist(x, y) {
+      let best = -1;
+      for (const [dx, dy] of D4) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (!inMap(nx, ny)) continue;
+        const d = this.dist[idx(nx, ny)];
+        if (d >= 0 && (best < 0 || d < best)) best = d;
+      }
+      return best;
+    }
+    bfs(q, road) {
+      for (let qi = 0; qi < q.length; qi++) {
+        const c = q[qi];
+        const cx = c % W;
+        const cy = c / W | 0;
+        for (const [dx, dy] of D4) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (!inMap(nx, ny)) continue;
+          const n = idx(nx, ny);
+          if (!road[n] || this.dist[n] >= 0) continue;
+          this.dist[n] = this.dist[c] + 1;
+          this.parent[n] = c;
+          q.push(n);
+        }
+      }
+    }
+    /** 建物から焚き火までの道のり（マス）。つながっていなければ -1。焚き火の隣なら 1 */
+    linkLen(x, y) {
+      this.updateDist();
+      let best = -1;
+      for (const [dx, dy] of D4) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (!inMap(nx, ny)) continue;
+        const d = this.dist[idx(nx, ny)];
+        if (d >= 0 && (best < 0 || d + 1 < best)) best = d + 1;
+      }
+      return best;
+    }
+    linkPath(x, y) {
+      this.updateDist();
+      let best = -1;
+      let bd = 1e9;
+      for (const [dx, dy] of D4) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (!inMap(nx, ny)) continue;
+        const d = this.dist[idx(nx, ny)];
+        if (d >= 0 && d < bd) {
+          bd = d;
+          best = idx(nx, ny);
+        }
+      }
+      const path = [x, y];
+      let c = best;
+      while (c >= 0) {
+        path.push(c % W, c / W | 0);
+        c = this.parent[c];
+      }
+      return path;
+    }
+    /** 半径 r（チェビシェフ）の中の数え上げ。木は霧の森（開いていないマス）も木として数える */
+    countNear(x, y, r, what) {
+      const s = this.s;
+      let n = 0;
+      for (let yy = y - r; yy <= y + r; yy++)
+        for (let xx = x - r; xx <= x + r; xx++) {
+          if (!inMap(xx, yy) || xx === x && yy === y) continue;
+          const t = s.tiles[idx(xx, yy)];
+          if (what === "tree") n += !t.open ? TUNE.fogTree : t.t === "tree" ? 1 : 0;
+          else if (t.open && t.t === "bush") n++;
+        }
+      return n;
+    }
+    /** 作業の基本 tick（Lv の遅れの前） */
+    period(b) {
+      let t;
+      if (b.kind === "cutter") t = Math.round(480 / (3 + Math.min(12, this.countNear(b.x, b.y, 2, "tree"))));
+      else if (b.kind === "gather") t = Math.round(320 / (1 + 2 * Math.min(5, this.countNear(b.x, b.y, 2, "bush"))));
+      else t = RECIPE[b.kind]?.t ?? 60;
+      if (TUNE.chain > 0 && this.chained(b)) t = Math.round(t / (1 + TUNE.chain));
+      return t;
+    }
+    /** 鎖の相手が隣（8近傍）で動ける状態にあるか */
+    chained(b) {
+      const want = CHAIN[b.kind];
+      if (!want) return false;
+      return this.s.buildings.some((q) => q !== b && want.includes(q.kind) && q.build === 0 && !q.wither && Math.abs(q.x - b.x) <= 1 && Math.abs(q.y - b.y) <= 1);
+    }
+    /** 運搬の行き先が倉庫か（表示用） */
+    toDepot(b) {
+      const p = this.linkPath(b.x, b.y);
+      const ex = p[p.length - 2];
+      const ey = p[p.length - 1];
+      return !(ex === HEARTH.x && ey === HEARTH.y);
+    }
+    buildingAt(x, y) {
+      return this.s.buildings.find((b) => b.x === x && b.y === y);
+    }
+    /** 置けるか（理由の字、置けるなら ''） */
+    canBuild(kind, x, y) {
+      const s = this.s;
+      if (!inMap(x, y)) return "\u76E4\u306E\u5916";
+      if (kind === "hearth") return "\u7F6E\u3051\u306A\u3044";
+      if (kind === "depot" && !TUNE.depot) return "\u5009\u5EAB\u306F\u7121\u3044\u7248";
+      const t = s.tiles[idx(x, y)];
+      if (!t.open) return "\u9727\u306E\u68EE\uFF08\u5148\u306B\u533A\u753B\u3092\u958B\u304F\uFF09";
+      if (this.buildingAt(x, y)) return "\u3082\u3046\u5EFA\u3063\u3066\u3044\u308B";
+      if (kind === "pit") {
+        if (t.t !== "clay") return "\u7C98\u571F\u306E\u4E0A\u306B\u7F6E\u304F";
+      } else if (t.t !== "ground" && t.t !== "tree") return t.t === "clay" ? "\u7C98\u571F\u306E\u4E0A\u306F\u7C98\u571F\u6398\u308A\u3060\u3051" : t.t === "bush" ? "\u85EA\u306E\u4E0A\u306B\u306F\u5EFA\u3066\u3089\u308C\u306A\u3044" : "\u907A\u8DE1\u306E\u4E0A\u306B\u306F\u5EFA\u3066\u3089\u308C\u306A\u3044";
+      if (kind === "cutter" && this.countNear(x, y, 2, "tree") < 1) return "\u8FD1\u304F\u306B\u6728\u304C\u306A\u3044";
+      if (kind === "gather" && this.countNear(x, y, 2, "bush") === 0) return "\u8FD1\u304F\u306B\u85EA\u304C\u306A\u3044";
+      const c = COST[kind];
+      for (const g of GOODS) if ((c[g] ?? 0) > s.stock[g]) return `${g}\u304C\u8DB3\u308A\u306A\u3044`;
+      return "";
+    }
+    // ─────────── 注文 ───────────
+    genOrder() {
+      const r = this.orderRng;
+      const k = this.orderSeq++;
+      const q = (a, b) => a + randInt(r, b - a + 1);
+      let need;
+      let rep;
+      if (k === 0) {
+        need = [{ g: "wood", n: q(10, 12) }];
+        rep = 1;
+      } else if (k === 1) {
+        need = [{ g: "berry", n: q(4, 6) }];
+        rep = 1;
+      } else if (k < 4) {
+        const opts = [[{ g: "plank", n: q(4, 6) }], [{ g: "clay", n: q(4, 6) }, { g: "wood", n: q(5, 7) }], [{ g: "berry", n: q(6, 8) }, { g: "plank", n: q(2, 3) }]];
+        need = opts[randInt(r, opts.length)];
+        rep = 2;
+      } else if (k < 7) {
+        const opts = [[{ g: "brick", n: q(4, 6) }], [{ g: "plank", n: q(5, 7) }, { g: "brick", n: q(2, 4) }], [{ g: "pie", n: q(3, 5) }], [{ g: "pie", n: q(2, 3) }, { g: "plank", n: q(3, 5) }]];
+        need = opts[randInt(r, opts.length)];
+        rep = need.length > 1 || need[0].g === "pie" ? 3 : 2;
+      } else {
+        const opts = [[{ g: "brick", n: q(5, 7) }, { g: "pie", n: q(3, 4) }], [{ g: "plank", n: q(7, 9) }, { g: "brick", n: q(4, 6) }], [{ g: "pie", n: q(5, 7) }]];
+        need = opts[randInt(r, opts.length)];
+        rep = 3;
+      }
+      const rw = ["folk", "crate", "calm"];
+      const reward = rw[randInt(r, 3)];
+      return { id: k, need, rep, reward, at: this.s ? this.s.tick : 0 };
+    }
+    /** 今届けた時の熱の倍率: 序盤 ×earlyMul・直前の届けから burstT 以内 ×burstMul */
+    heatMulNow() {
+      const s = this.s;
+      return (s.tick < TUNE.earlyT ? TUNE.earlyMul : 1) * (s.tick - s.lastDeliver < TUNE.burstT ? TUNE.burstMul : 1);
+    }
+    canDeliver(slot) {
+      const o = this.s.orders[slot];
+      if (!o) return false;
+      return o.need.every((n) => this.s.stock[n.g] >= n.n);
+    }
+    // ─────────── 1 tick ───────────
+    ev(e) {
+      this.s.events.push(e);
+    }
+    step(a = { type: "wait" }) {
+      const s = this.s;
+      if (s.over) return s;
+      s.events = [];
+      this.act(a);
+      this.tickWorld();
+      this.syncGlades();
+      return s;
+    }
+    pay(kind) {
+      const c = COST[kind];
+      for (const g of GOODS) this.s.stock[g] -= c[g] ?? 0;
+    }
+    act(a) {
+      const s = this.s;
+      switch (a.type) {
+        case "wait":
+          return;
+        case "build": {
+          const why = this.canBuild(a.kind, a.x, a.y);
+          if (why) {
+            this.ev({ type: "fail", x: a.x, y: a.y, text: why });
+            return;
+          }
+          this.pay(a.kind);
+          const tile = s.tiles[idx(a.x, a.y)];
+          if (tile.t === "tree") {
+            tile.t = "ground";
+            this.truth[idx(a.x, a.y)] = "ground";
+            s.stock.wood += 1;
+            s.heat += TUNE.cutHeat;
+            this.ev({ type: "made", x: a.x, y: a.y, g: "wood", n: 1 });
+          }
+          const b = this.mkBuilding(a.kind, a.x, a.y, a.kind === "road" ? 0 : TUNE.buildT);
+          s.buildings.push(b);
+          if (a.kind === "road") {
+            s.metrics.roads++;
+            this.distDirty = true;
+          } else s.metrics.buildings++;
+          this.ev({ type: "place", x: a.x, y: a.y, text: a.kind });
+          return;
+        }
+        case "open": {
+          const g = this.trueGlades[a.gy * GW + a.gx];
+          if (!g || g.open || !g.seen) {
+            this.ev({ type: "fail", x: a.gx * GS + 1, y: a.gy * GS + 1, text: "\u958B\u3051\u306A\u3044\u533A\u753B" });
+            return;
+          }
+          const cost = TUNE.openBase + TUNE.openStep * (s.metrics.glades - 1);
+          if (s.stock.wood < cost) {
+            this.ev({ type: "fail", x: a.gx * GS + 1, y: a.gy * GS + 1, text: `\u6728\u304C${cost}\u8981\u308B` });
+            return;
+          }
+          s.stock.wood -= cost;
+          this.openGlade(a.gx, a.gy);
+          return;
+        }
+        case "deliver": {
+          if (!this.canDeliver(a.slot)) {
+            this.ev({ type: "fail", x: HEARTH.x, y: HEARTH.y, text: "\u54C1\u7269\u304C\u8DB3\u308A\u306A\u3044" });
+            return;
+          }
+          const o = s.orders[a.slot];
+          for (const n of o.need) s.stock[n.g] -= n.n;
+          const lv0 = Math.floor(s.host / 100);
+          s.rep += o.rep;
+          s.imp = Math.max(0, s.imp - o.rep * TUNE.repImp);
+          s.heat += TUNE.hostRep * o.rep * this.heatMulNow();
+          s.lastDeliver = s.tick;
+          s.host = s.hostBase + s.heat;
+          if (Math.floor(s.host / 100) > lv0) s.metrics.pushUps++;
+          s.metrics.delivered++;
+          s.metrics.holdTicks += s.tick - o.at;
+          if (o.reward === "folk") s.folk += 2;
+          else if (o.reward === "crate") {
+            s.stock.wood += 10;
+            s.stock.plank += 4;
+          } else s.heat = Math.max(0, s.heat - TUNE.calm);
+          this.ev({ type: "deliver", x: HEARTH.x, y: HEARTH.y, n: o.rep, text: o.reward, v: a.slot });
+          s.orders[a.slot] = { ...s.next, at: s.tick };
+          s.next = this.genOrder();
+          return;
+        }
+        case "repair": {
+          const b = this.buildingAt(a.x, a.y);
+          if (!b || !b.wither || s.stock.wood < TUNE.fixWood || s.stock.plank < TUNE.fixPlank) {
+            this.ev({ type: "fail", x: a.x, y: a.y, text: b?.wither ? `\u6728${TUNE.fixWood}\u30FB\u677F${TUNE.fixPlank}\u304C\u8981\u308B` : "\u76F4\u3059\u7269\u304C\u306A\u3044" });
+            return;
+          }
+          s.stock.wood -= TUNE.fixWood;
+          s.stock.plank -= TUNE.fixPlank;
+          b.wither = false;
+          if (b.kind === "depot") this.distDirty = true;
+          b.phase = "idle";
+          b.work = 0;
+          this.ev({ type: "repair", x: a.x, y: a.y });
+          return;
+        }
+        case "pause": {
+          const b = this.buildingAt(a.x, a.y);
+          if (!b || !PRODUCERS.includes(b.kind)) return;
+          b.paused = !b.paused;
+          this.ev({ type: "pause", x: a.x, y: a.y, v: b.paused ? 1 : 0 });
+          return;
+        }
+        case "demolish": {
+          const b = this.buildingAt(a.x, a.y);
+          if (!b || b.kind === "hearth") return;
+          const c = COST[b.kind];
+          for (const g of GOODS) s.stock[g] += Math.floor((c[g] ?? 0) / 2);
+          s.buildings = s.buildings.filter((q) => q !== b);
+          s.carriers = s.carriers.filter((q) => q.bid !== b.id);
+          if (b.kind === "road" || b.kind === "depot") this.distDirty = true;
+          return;
+        }
+      }
+    }
+    tickWorld() {
+      const s = this.s;
+      s.tick++;
+      s.imp += TUNE.impMax / (TUNE.impMin * 600);
+      s.hostBase += TUNE.baseRate;
+      s.heat *= 1 - 1 / TUNE.heatTau;
+      s.host = s.hostBase + s.heat;
+      const lv = TUNE.hostOn ? Math.floor(s.host / 100) : 0;
+      if (lv !== s.level) {
+        const up = lv > s.level;
+        this.ev({ type: "level", v: lv, n: up ? 1 : -1 });
+        if (up && lv >= TUNE.shadowLv) {
+          for (let k = 0; k < (lv - TUNE.shadowLv + 1) * TUNE.rage; k++) this.spawnShadow();
+          if (TUNE.scar > 0) {
+            s.hostBase += TUNE.scar;
+            s.host = s.hostBase + s.heat;
+            s.scars = (s.scars ?? 0) + 1;
+          }
+        }
+        s.level = lv;
+      }
+      s.metrics.maxLevel = Math.max(s.metrics.maxLevel, lv);
+      if (lv >= 2) {
+        s.metrics.lv2Ticks++;
+        if (s.metrics.firstLv2 < 0) s.metrics.firstLv2 = s.tick;
+      }
+      let free = s.folk;
+      let busy = 0;
+      for (const b of s.buildings) {
+        if (!PRODUCERS.includes(b.kind)) continue;
+        const starved = TUNE.autoFolk > 0 && b.phase === "idle" && !GOODS.every((g) => (RECIPE[b.kind].in[g] ?? 0) <= s.stock[g]);
+        b.staffed = !b.wither && !b.paused && b.build === 0 && !starved && free > 0;
+        if (b.staffed) {
+          free--;
+          busy++;
+        }
+      }
+      s.busy = busy;
+      const slow = 1 + TUNE.lvSlow * lv;
+      for (const b of s.buildings) {
+        if (b.kind === "road" || b.kind === "hearth") continue;
+        const L = this.linkLen(b.x, b.y);
+        if (b.build > 0) {
+          b.why = L < 0 ? "road" : "site";
+          if (L >= 0) {
+            b.build--;
+            if (b.build === 0) {
+              this.ev({ type: "built", x: b.x, y: b.y, text: b.kind });
+              if (b.kind === "depot") this.distDirty = true;
+            }
+          }
+          continue;
+        }
+        if (b.kind === "fire" || b.kind === "depot") {
+          b.why = b.wither ? "wither" : "";
+          continue;
+        }
+        if (b.wither) {
+          b.why = "wither";
+          continue;
+        }
+        if (b.phase === "carry") continue;
+        if (!b.staffed) {
+          b.why = b.paused ? "paused" : TUNE.autoFolk > 0 && b.phase === "idle" && !GOODS.every((g) => (RECIPE[b.kind].in[g] ?? 0) <= s.stock[g]) ? "input" : "folk";
+          continue;
+        }
+        if (L < 0) {
+          b.why = "road";
+          continue;
+        }
+        const rc = RECIPE[b.kind];
+        if (b.phase === "idle") {
+          const ok = GOODS.every((g) => (rc.in[g] ?? 0) <= s.stock[g]);
+          if (!ok) {
+            b.why = "input";
+            continue;
+          }
+          for (const g of GOODS) s.stock[g] -= rc.in[g] ?? 0;
+          b.phase = "work";
+          b.work = 0;
+          b.why = "";
+        }
+        b.work++;
+        if (b.work >= this.period(b) * slow) {
+          b.work = 0;
+          b.phase = "carry";
+          b.made += rc.n;
+          s.metrics.made[rc.out] += rc.n;
+          if (b.kind === "cutter") s.heat += TUNE.cutHeat * rc.n;
+          const path = this.linkPath(b.x, b.y);
+          const len = Math.max(1, (path.length / 2 - 1) * TUNE.carry);
+          this.sumDist += path.length / 2 - 1;
+          this.nDist++;
+          const c = { id: this.nextId++, bid: b.id, good: rc.out, n: rc.n, path, t: 0, len };
+          s.carriers.push(c);
+          this.ev({ type: "made", x: b.x, y: b.y, g: rc.out, n: rc.n });
+        }
+      }
+      const keep = [];
+      for (const c of s.carriers) {
+        c.t++;
+        if (c.t === c.len) {
+          s.stock[c.good] += c.n;
+          const ex = c.path[c.path.length - 2];
+          const ey = c.path[c.path.length - 1];
+          this.ev({ type: "arrive", x: ex, y: ey, g: c.good, n: c.n });
+        }
+        if (c.t >= c.len * 2) {
+          const b = s.buildings.find((q) => q.id === c.bid);
+          if (b && b.phase === "carry") b.phase = "idle";
+          continue;
+        }
+        keep.push(c);
+      }
+      s.carriers = keep;
+      if (TUNE.hostOn) this.tickShadows(lv);
+      s.metrics.maxImp = Math.max(s.metrics.maxImp, s.imp);
+      if (s.rep >= s.repWin) {
+        s.over = true;
+        s.win = true;
+        s.metrics.winTick = s.tick;
+        this.ev({ type: "win" });
+      } else if (s.imp >= s.impMax) {
+        s.over = true;
+        this.ev({ type: "lose" });
+      }
+      const m = s.metrics;
+      m.rep = s.rep;
+      m.win = s.win;
+      m.score = Math.min(s.rep, s.repWin) + (s.win ? 2 + (s.impMax - s.imp) : 0);
+      m.meanDist = this.nDist ? this.sumDist / this.nDist : 0;
+    }
+    tickShadows(lv) {
+      const s = this.s;
+      if (lv >= TUNE.shadowLv) {
+        this.shadowT++;
+        const gap = (lv >= 4 ? TUNE.gap4 : lv >= 3 ? TUNE.gap3 : TUNE.gap2) * TUNE.gapMul;
+        if (this.shadowT >= gap) {
+          this.shadowT = 0;
+          this.spawnShadow();
+        }
+      } else this.shadowT = Math.max(0, this.shadowT - 1);
+      const fires = s.buildings.filter((b) => b.kind === "fire" && b.build === 0 && !b.wither);
+      const keep = [];
+      for (const sh of s.shadows) {
+        sh.age++;
+        if (sh.age >= TUNE.shadowLife) {
+          this.ev({ type: "dispel", x: sh.x, y: sh.y, v: 0 });
+          continue;
+        }
+        let t = s.buildings.find((b) => b.id === sh.target && !b.wither);
+        if (!t) {
+          t = this.pickTarget();
+          if (!t) continue;
+          sh.target = t.id;
+          sh.gnaw = 0;
+        }
+        if (fires.some((f) => Math.hypot(f.x - sh.x, f.y - sh.y) <= TUNE.fireR)) {
+          s.metrics.dispelled++;
+          this.ev({ type: "dispel", x: sh.x, y: sh.y, v: 1 });
+          continue;
+        }
+        const dx = t.x - sh.x;
+        const dy = t.y - sh.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 0.9) {
+          const v = 1 / TUNE.shadowStep;
+          sh.x += dx / d * v;
+          sh.y += dy / d * v;
+          sh.gnaw = 0;
+        } else {
+          sh.gnaw++;
+          if (sh.gnaw >= TUNE.gnawT) {
+            t.wither = true;
+            if (t.kind === "depot") this.distDirty = true;
+            t.phase = t.phase === "carry" ? "carry" : "idle";
+            t.work = 0;
+            s.metrics.withered++;
+            this.ev({ type: "wither", x: t.x, y: t.y, text: t.kind });
+            sh.gnaw = 0;
+            sh.target = -1;
+          }
+        }
+        keep.push(sh);
+      }
+      s.shadows = keep;
+    }
+    /** 影の的: 霧に一番近い建物（同じなら乱数）。篝火も的になる */
+    pickTarget() {
+      const s = this.s;
+      let best = [];
+      let bd = 1e9;
+      for (const b of s.buildings) {
+        if (b.kind === "road" || b.kind === "hearth" || b.wither) continue;
+        const d = this.fogDist(b.x, b.y).d;
+        if (d < bd) {
+          bd = d;
+          best = [b];
+        } else if (d === bd) best.push(b);
+      }
+      if (!best.length) return void 0;
+      return best[randInt(this.shadowRng, best.length)];
+    }
+    fogDist(x, y) {
+      const s = this.s;
+      let bd = 1e9;
+      let fx = 0;
+      let fy = 0;
+      for (let yy = 0; yy < H; yy++)
+        for (let xx = 0; xx < W; xx++) {
+          if (s.tiles[idx(xx, yy)].open) continue;
+          const d = Math.hypot(xx - x, yy - y);
+          if (d < bd) {
+            bd = d;
+            fx = xx;
+            fy = yy;
+          }
+        }
+      return { d: bd, fx, fy };
+    }
+    spawnShadow() {
+      const s = this.s;
+      const t = this.pickTarget();
+      if (!t) return;
+      const f = this.fogDist(t.x, t.y);
+      if (f.d > 100) return;
+      s.shadows.push({ id: this.nextId++, x: f.fx, y: f.fy, target: t.id, gnaw: 0, age: 0 });
+      s.metrics.shadows++;
+      this.ev({ type: "spawn", x: f.fx, y: f.fy });
+    }
+  };
+  function genMap(rng) {
+    const truth = new Array(W * H).fill("ground");
+    const glades = [];
+    const kinds = [];
+    for (let gy = 0; gy < GH; gy++)
+      for (let gx = 0; gx < GW; gx++) {
+        if (gx === 2 && gy === 2) {
+          kinds.push("camp");
+          continue;
+        }
+        const r = rng();
+        const ring = Math.max(Math.abs(gx - 2), Math.abs(gy - 2));
+        const pr = ring === 1 ? 0.06 : 0.16;
+        kinds.push(r < pr ? "ruin" : r < pr + 0.28 ? "forest" : r < pr + 0.52 ? "clay" : r < pr + 0.76 ? "berry" : "meadow");
+      }
+    const orth = [7, 11, 13, 17];
+    if (!orth.some((i) => kinds[i] === "forest")) kinds[orth[randInt(rng, 4)]] = "forest";
+    const ring1 = [6, 7, 8, 11, 13, 16, 17, 18];
+    const needs = TUNE.mapV >= 2 ? [rng() < 0.5 ? "clay" : "berry"] : ["clay", "berry"];
+    for (const need of needs) {
+      if (ring1.some((i) => kinds[i] === need)) continue;
+      const cand = ring1.filter((i) => kinds[i] !== "forest" || orth.filter((j) => kinds[j] === "forest").length > 1 || !orth.includes(i));
+      const free = cand.filter((i) => kinds[i] !== "clay" && kinds[i] !== "berry");
+      const pick = free.length ? free : cand;
+      kinds[pick[randInt(rng, pick.length)]] = need;
+    }
+    for (let gy = 0; gy < GH; gy++)
+      for (let gx = 0; gx < GW; gx++) {
+        const kind = kinds[gy * GW + gx];
+        const cells = [];
+        for (let y = gy * GS; y < gy * GS + GS; y++) for (let x = gx * GS; x < gx * GS + GS; x++) cells.push(idx(x, y));
+        for (let i = cells.length - 1; i > 0; i--) {
+          const j = randInt(rng, i + 1);
+          [cells[i], cells[j]] = [cells[j], cells[i]];
+        }
+        const put = (t, n) => {
+          for (let k = 0; k < n && cells.length; k++) {
+            const c = cells.pop();
+            if (kind === "camp" && c === idx(HEARTH.x, HEARTH.y)) {
+              cells.unshift(c);
+              k--;
+              continue;
+            }
+            truth[c] = t;
+          }
+        };
+        let trees = 0;
+        let clay = 0;
+        let bush = 0;
+        const q = (a, b) => a + randInt(rng, b - a + 1);
+        if (kind === "camp") {
+          const corners = [idx(6, 6), idx(8, 6), idx(6, 8), idx(8, 8)];
+          const a = randInt(rng, 4);
+          truth[corners[a]] = "tree";
+          truth[corners[(a + 2) % 4]] = "tree";
+          trees = 2;
+        } else if (kind === "forest") {
+          trees = TUNE.mapV >= 2 ? q(7, 8) : q(5, 6);
+          bush = q(0, 1);
+        } else if (kind === "clay") {
+          clay = q(2, 3);
+          trees = q(1, 2);
+        } else if (kind === "berry") {
+          bush = q(3, 4);
+          trees = q(1, 2);
+        } else if (kind === "ruin") {
+          trees = 2;
+          if (rng() < 0.5) clay = 1;
+          else bush = 2;
+        } else {
+          trees = TUNE.mapV >= 2 ? 0 : 1;
+        }
+        if (kind === "ruin") {
+          const c = idx(gx * GS + 1, gy * GS + 1);
+          truth[c] = "ruin";
+          const k = cells.indexOf(c);
+          if (k >= 0) cells.splice(k, 1);
+        }
+        if (kind !== "camp") {
+          put("tree", trees);
+          put("clay", clay);
+          put("bush", bush);
+          if (TUNE.avenueRoad > 0 && (gx === 2 || gy === 2))
+            for (let y = gy * GS; y < gy * GS + GS; y++)
+              for (let x = gx * GS; x < gx * GS + GS; x++) {
+                if (x !== HEARTH.x && y !== HEARTH.y) continue;
+                const t = truth[idx(x, y)];
+                if (t === "tree") trees--;
+                else if (t === "clay") clay--;
+                else if (t === "bush") bush--;
+                else continue;
+                truth[idx(x, y)] = "ground";
+              }
+        }
+        glades.push({ gx, gy, kind, open: false, seen: false, danger: kind === "ruin", trees, clay, bush });
+      }
+    return { truth, glades };
+  }
+
+  // headless/simulate.ts
+  var base = { name: "hint", deliver: "smart", read: true, near: true, fireLv: 1, expand: 1, danger: false, lag: 4, margin: 2.5, avenue: 1 };
+  var PERSONAS = [
+    base,
+    { ...base, name: "rush", deliver: "rush" },
+    { ...base, name: "hoard", deliver: "hoard" },
+    // 敵意を読まない（木の使い道だけ見て、揃ったら出す）＝「待つ」判断の値打ちの対照
+    { ...base, name: "nowait", deliver: "nowait" },
+    { ...base, name: "noread", read: false },
+    { ...base, name: "far", near: false, avenue: 0 },
+    { ...base, name: "nofire", fireLv: 99 },
+    // 待たない・篝火も置かない（待つと篝火のどちらも使わない対照）
+    { ...base, name: "bare", deliver: "nowait", fireLv: 99 },
+    // P01 野望型: 広げたがり・遺跡を開ける・揃ったらすぐ出す・篝火は遅め・手は速い
+    { ...base, name: "p01", deliver: "rush", expand: 3, danger: true, fireLv: 2, lag: 3 },
+    // P02 あき型: 待つ判断をする・苛立ちに早めに折れる・広げすぎない・手はゆっくり
+    { ...base, name: "p02", deliver: "smart", margin: 4, expand: 0, lag: 6 },
+    { ...base, name: "random", random: true }
+  ];
+  var idx2 = (x, y) => y * W + x;
+  var inMap2 = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
+  var D42 = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1]
+  ];
+  function occupied(s) {
+    const o = new Int32Array(W * H).fill(-1);
+    s.buildings.forEach((b, i) => o[idx2(b.x, b.y)] = i);
+    return o;
+  }
+  function roadDist(s, occ) {
+    const d = new Int16Array(W * H).fill(-1);
+    const q = [idx2(HEARTH.x, HEARTH.y)];
+    d[q[0]] = 0;
+    roadBfs(s, occ, d, q);
+    const adj = (x, y) => D42.some(([dx, dy]) => inMap2(x + dx, y + dy) && d[idx2(x + dx, y + dy)] >= 0);
+    const dep = s.buildings.filter((b) => b.kind === "depot" && b.build === 0 && !b.wither && adj(b.x, b.y));
+    if (dep.length) {
+      d.fill(-1);
+      const q2 = [q[0], ...dep.map((b) => idx2(b.x, b.y))];
+      for (const c of q2) d[c] = 0;
+      roadBfs(s, occ, d, q2);
+    }
+    return d;
+  }
+  function roadBfs(s, occ, d, q) {
+    for (let i = 0; i < q.length; i++) {
+      const c = q[i];
+      const cx = c % W;
+      const cy = c / W | 0;
+      for (const [dx, dy] of D42) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (!inMap2(nx, ny)) continue;
+        const n = idx2(nx, ny);
+        const bi = occ[n];
+        if (bi < 0 || s.buildings[bi].kind !== "road" || d[n] >= 0) continue;
+        d[n] = d[c] + 1;
+        q.push(n);
+      }
+    }
+  }
+  function countNear(s, x, y, r, what) {
+    let n = 0;
+    for (let yy = y - r; yy <= y + r; yy++)
+      for (let xx = x - r; xx <= x + r; xx++) {
+        if (!inMap2(xx, yy) || xx === x && yy === y) continue;
+        const t = s.tiles[idx2(xx, yy)];
+        if (what === "tree") n += !t.open ? TUNE.fogTree : t.t === "tree" ? 1 : 0;
+        else if (t.open && t.t === "bush") n++;
+      }
+    return n;
+  }
+  function fogDist(s, x, y) {
+    let bd = 99;
+    for (let yy = Math.max(0, y - 4); yy <= Math.min(H - 1, y + 4); yy++)
+      for (let xx = Math.max(0, x - 4); xx <= Math.min(W - 1, x + 4); xx++) if (!s.tiles[idx2(xx, yy)].open) bd = Math.min(bd, Math.hypot(xx - x, yy - y));
+    return bd;
+  }
+  function affordable(s, kind, extra = {}) {
+    const c = COST[kind];
+    return GOODS.every((g) => (c[g] ?? 0) + (extra[g] ?? 0) <= s.stock[g]);
+  }
+  function siteOk(s, occ, kind, x, y) {
+    if (!inMap2(x, y)) return false;
+    const t = s.tiles[idx2(x, y)];
+    if (!t.open || occ[idx2(x, y)] >= 0) return false;
+    if (kind === "pit") return t.t === "clay";
+    if (t.t !== "ground" && !(t.t === "tree" && kind !== "cutter")) return false;
+    if (kind === "cutter") return countNear(s, x, y, 2, "tree") >= 1;
+    if (kind === "gather") return countNear(s, x, y, 2, "bush") > 0;
+    return true;
+  }
+  function roadPlan(s, occ, rd, x, y, block) {
+    const start = idx2(x, y);
+    const prev = new Int32Array(W * H).fill(-2);
+    prev[start] = -1;
+    const q = [start];
+    for (let i = 0; i < q.length; i++) {
+      const c = q[i];
+      const cx = c % W;
+      const cy = c / W | 0;
+      for (const [dx, dy] of D42) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (!inMap2(nx, ny)) continue;
+        const n = idx2(nx, ny);
+        if (prev[n] !== -2) continue;
+        if (rd[n] >= 0) {
+          const out = [];
+          let k = c;
+          while (k !== start && k >= 0) {
+            out.push(k);
+            k = prev[k];
+          }
+          return out.reverse();
+        }
+        const t = s.tiles[n];
+        if (!t.open || t.t !== "ground" && t.t !== "tree" || occ[n] >= 0 || block.has(n)) continue;
+        prev[n] = c;
+        q.push(n);
+      }
+    }
+    return null;
+  }
+  var Bot = class {
+    constructor(p, seed = 1) {
+      this.p = p;
+      this.roads = [];
+      this.reserve = /* @__PURE__ */ new Set();
+      this.cool = 0;
+      /** 区画を開く。need: その建物の置き場所（粘土・藪・空き地）が欲しい */
+      this.lastOpen = -9999;
+      this.rng = mulberry32(seed * 31 + 5);
+    }
+    decide(s) {
+      if (this.cool > 0) {
+        this.cool--;
+        return { type: "wait" };
+      }
+      const a = this.p.random ? this.randomAct(s) : this.think(s);
+      if (a.type !== "wait") this.cool = this.p.lag - 1;
+      return a;
+    }
+    randomAct(s) {
+      const r = this.rng;
+      const k = r();
+      if (k < 0.3) {
+        for (const slot of [0, 1]) {
+          const o = s.orders[slot];
+          if (o && o.need.every((n) => s.stock[n.g] >= n.n)) return { type: "deliver", slot };
+        }
+      }
+      if (k < 0.45) {
+        const seen = s.glades.filter((g) => g.seen && !g.open);
+        if (seen.length && s.stock.wood >= s.openCost + 4) {
+          const g = seen[Math.floor(r() * seen.length)];
+          return { type: "open", gx: g.gx, gy: g.gy };
+        }
+      }
+      const kinds = ["road", "road", "road", "cutter", "pit", "gather", "saw", "kiln", "bake", "fire"];
+      const kind = kinds[Math.floor(r() * kinds.length)];
+      const occ = occupied(s);
+      for (let t = 0; t < 20; t++) {
+        const x = Math.floor(r() * W);
+        const y = Math.floor(r() * H);
+        if (siteOk(s, occ, kind, x, y) && affordable(s, kind)) return { type: "build", kind, x, y };
+      }
+      for (const b of s.buildings) if (b.wither && s.stock.wood >= 3 && s.stock.plank >= 1) return { type: "repair", x: b.x, y: b.y };
+      return { type: "wait" };
+    }
+    shouldDeliver(s, slot) {
+      const o = s.orders[slot];
+      if (!o || !o.need.every((n) => s.stock[n.g] >= n.n)) return false;
+      const p = this.p;
+      if (s.rep + o.rep >= s.repWin) return true;
+      if (p.deliver === "rush") return true;
+      if (p.deliver === "hoard") {
+        let sum = 0;
+        for (const q of s.orders) if (q && q.need.every((n) => s.stock[n.g] >= n.n)) sum += q.rep;
+        return s.imp >= s.impMax - p.margin || s.rep + sum >= s.repWin;
+      }
+      if (s.imp < s.impMax - p.margin - 2) {
+        const w = o.need.find((n) => n.g === "wood");
+        if (w && s.stock.wood - w.n < 8 && this.wanted(s).length) return false;
+      }
+      if (p.deliver === "nowait") return true;
+      if (s.imp >= s.impMax - p.margin) return true;
+      const after = s.host + s.repHeat * o.rep * (s.heatMul ?? 1);
+      const lvAfter = Math.floor(after / 100);
+      const lvNow = Math.floor(s.host / 100);
+      if (lvAfter < s.shadowLv) return true;
+      if (lvAfter <= lvNow) return true;
+      const exposed = this.exposed(s);
+      if (!exposed.length && !(TUNE.scar > 0 && !this.p.legacy)) return true;
+      const over = after - lvAfter * 100 + 1;
+      if (s.heat < over + 8) return true;
+      return false;
+    }
+    think(s) {
+      const p = this.p;
+      const occ = occupied(s);
+      const rd = roadDist(s, occ);
+      for (const slot of [0, 1]) if (this.shouldDeliver(s, slot)) return { type: "deliver", slot };
+      while (this.roads.length) {
+        const c = this.roads[0];
+        if (occ[c] >= 0 || !s.tiles[c].open || s.tiles[c].t !== "ground" && s.tiles[c].t !== "tree") {
+          this.roads.shift();
+          this.reserve.delete(c);
+          continue;
+        }
+        if (s.stock.wood < 1) return { type: "wait" };
+        this.roads.shift();
+        this.reserve.delete(c);
+        return { type: "build", kind: "road", x: c % W, y: c / W | 0 };
+      }
+      for (const b of s.buildings) if (b.wither && s.stock.wood >= 2 && b.kind !== "fire") return { type: "repair", x: b.x, y: b.y };
+      const pz = this.pauses(s);
+      if (pz) return pz;
+      const fireAct = this.fire(s, occ, rd);
+      if (fireAct) return fireAct;
+      const dep = this.depotAct(s, occ, rd);
+      if (dep) return dep;
+      const producers = s.buildings.filter((b) => PRODUCERS.includes(b.kind) && !b.paused).length;
+      let blocked = false;
+      const wants = this.wanted(s);
+      if (producers < s.folk) {
+        for (const want of wants) {
+          if (!affordable(s, want, { wood: 2 })) break;
+          const site = this.site(s, occ, rd, want);
+          if (site === "poor") break;
+          if (site) return site;
+          const op = this.openFor(s, want);
+          if (op) return op;
+          blocked = true;
+        }
+      }
+      const opened = s.glades.filter((g) => g.open).length;
+      const goal = 2 + p.expand + Math.floor(s.tick / 1800);
+      if ((opened < goal && (!wants.length || producers >= s.folk) || blocked) && s.stock.wood >= s.openCost + 6) {
+        const op = this.openFor(s, null);
+        if (op) return op;
+      }
+      return { type: "wait" };
+    }
+    /** 注文（今の2つと次）に要る量。中間の材料も足す */
+    demand(s) {
+      const d = { wood: 0, clay: 0, berry: 0, plank: 0, brick: 0, pie: 0 };
+      for (const o of [...s.orders, s.next]) if (o) for (const n of o.need) d[n.g] += n.n;
+      d.plank += 4;
+      const lack = (g) => Math.max(0, d[g] - s.stock[g]);
+      d.clay += lack("brick");
+      d.wood += lack("brick") + 2 * lack("plank") + 8;
+      d.berry += 2 * lack("pie");
+      return d;
+    }
+    pauses(s) {
+      const d = this.demand(s);
+      for (const b of s.buildings) {
+        const rc = RECIPE[b.kind];
+        if (!rc || b.build > 0 || b.wither) continue;
+        const sur = s.stock[rc.out] - d[rc.out];
+        const buf = b.kind === "cutter" ? 30 : 3;
+        if (!b.paused && sur >= buf + 2) return { type: "pause", x: b.x, y: b.y };
+        if (b.paused && sur < buf) return { type: "pause", x: b.x, y: b.y };
+      }
+      return null;
+    }
+    /** 次に建てたい物（今の注文と次の注文から） */
+    wanted(s) {
+      const have = {};
+      for (const b of s.buildings) have[b.kind] = (have[b.kind] ?? 0) + 1;
+      const goods = /* @__PURE__ */ new Set();
+      for (const o of [...s.orders, s.next]) if (o) for (const n of o.need) goods.add(n.g);
+      const list = ["cutter", "cutter"];
+      if (goods.has("berry") || goods.has("pie")) list.push("gather");
+      list.push("saw", "cutter");
+      if (goods.has("clay") || goods.has("brick")) list.push("pit");
+      if (goods.has("brick")) list.push("kiln");
+      if (goods.has("pie")) list.push("gather", "bake");
+      list.push("cutter");
+      if (goods.has("plank") || goods.has("brick")) list.push("saw", "cutter");
+      if (goods.has("brick")) list.push("pit");
+      list.push("cutter");
+      const cnt = {};
+      const out = [];
+      for (const k of list) {
+        cnt[k] = (cnt[k] ?? 0) + 1;
+        if ((have[k] ?? 0) < cnt[k]) out.push(k);
+      }
+      return out;
+    }
+    site(s, occ, rd, kind) {
+      const cands = [];
+      let poor = false;
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          if (!siteOk(s, occ, kind, x, y) || this.reserve.has(idx2(x, y))) continue;
+          if (Math.abs(x - HEARTH.x) + Math.abs(y - HEARTH.y) === 1) continue;
+          if (this.p.avenue && (x === HEARTH.x || y === HEARTH.y)) continue;
+          const plan = roadPlan(s, occ, rd, x, y, this.reserve);
+          if (!plan) continue;
+          if (plan.length + (COST[kind].wood ?? 0) > s.stock.wood) {
+            poor = true;
+            continue;
+          }
+          let link = 99;
+          const last = plan.length ? plan[plan.length - 1] : idx2(x, y);
+          const lx = last % W;
+          const ly = last / W | 0;
+          for (const [dx, dy] of D42) if (inMap2(lx + dx, ly + dy) && rd[idx2(lx + dx, ly + dy)] >= 0) link = Math.min(link, rd[idx2(lx + dx, ly + dy)]);
+          const dist = plan.length + link + 1;
+          const p = this.p;
+          let chainSc = 0;
+          if (TUNE.chain > 0 && CHAIN[kind]) {
+            const want = CHAIN[kind];
+            if (s.buildings.some((q) => want.includes(q.kind) && Math.abs(q.x - x) <= 1 && Math.abs(q.y - y) <= 1)) chainSc = 1;
+          }
+          if (p.rate) {
+            let per = RECIPE[kind]?.t ?? 60;
+            if (kind === "cutter") per = 480 / (3 + Math.min(12, countNear(s, x, y, 2, "tree")));
+            if (kind === "gather") per = 320 / (1 + 2 * Math.min(5, countNear(s, x, y, 2, "bush")));
+            const cyc = per + 2 * Math.max(1, dist - 1) * TUNE.carry;
+            let score2 = 600 / cyc * (p.rate ?? 1) * (1 + (p.wChain ?? 1) * TUNE.chain * chainSc) - plan.length * 0.6;
+            score2 -= Math.max(0, 2.5 - fogDist(s, x, y)) * (p.wFog ?? 1);
+            cands.push({ x, y, score: score2, plan });
+            continue;
+          }
+          let score = -dist * (p.wDist ?? 1) - plan.length * (p.wPlan ?? 1.5) - (s.tiles[idx2(x, y)].t === "tree" ? 1.5 : 0);
+          if (kind === "cutter") score += Math.min(12, countNear(s, x, y, 2, "tree")) * 1.2 * (p.wRes ?? 1);
+          if (kind === "gather") score += Math.min(5, countNear(s, x, y, 2, "bush")) * 3 * (p.wRes ?? 1);
+          score += Math.min(3, fogDist(s, x, y)) * (kind === "cutter" ? 0.3 : 0.8) * (p.wFog ?? 1);
+          score += chainSc * TUNE.chain * 8 * (p.wChain ?? 1);
+          cands.push({ x, y, score, plan });
+        }
+      if (!cands.length) return poor ? "poor" : null;
+      let pick = cands[0];
+      if (this.p.legacy) {
+        if (this.p.near) for (const c of cands) if (c.score > pick.score) pick = c;
+        else pick = cands[Math.floor(this.rng() * cands.length)];
+      } else if (this.p.near && this.p.topK) {
+        const top = cands.slice().sort((a, b) => b.score - a.score).slice(0, this.p.topK);
+        pick = top[Math.floor(this.rng() * top.length)];
+      } else if (this.p.near) {
+        for (const c of cands) if (c.score > pick.score) pick = c;
+      } else pick = cands[Math.floor(this.rng() * cands.length)];
+      this.roads = pick.plan.slice();
+      for (const c of this.roads) this.reserve.add(c);
+      return { type: "build", kind, x: pick.x, y: pick.y };
+    }
+    /** 倉庫: 置くと小屋の運搬が合わせて depotGain マス以上短くなる所に置く（近くに置く型だけ） */
+    depotAct(s, occ, rd) {
+      const p = this.p;
+      if (!TUNE.depot || p.depot === 0 || !p.near || p.random) return null;
+      if (s.buildings.filter((b) => b.kind === "depot").length >= 3 || !affordable(s, "depot", { wood: 4 })) return null;
+      const prods = s.buildings.filter((b) => PRODUCERS.includes(b.kind) && !b.paused);
+      if (prods.length < 3) return null;
+      const linkOf = (dd, x, y) => {
+        let best2 = 999;
+        for (const [dx, dy] of D42) if (inMap2(x + dx, y + dy) && dd[idx2(x + dx, y + dy)] >= 0) best2 = Math.min(best2, dd[idx2(x + dx, y + dy)] + 1);
+        return best2;
+      };
+      const cur = prods.map((b) => linkOf(rd, b.x, b.y));
+      let best = null;
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          if (!siteOk(s, occ, "depot", x, y) || this.reserve.has(idx2(x, y)) || Math.abs(x - HEARTH.x) + Math.abs(y - HEARTH.y) <= 2) continue;
+          const plan = roadPlan(s, occ, rd, x, y, this.reserve);
+          if (!plan || plan.length > 2) continue;
+          const d = new Int16Array(W * H).fill(-1);
+          const o2 = occ.slice();
+          const st = { ...s, buildings: [...s.buildings, ...plan.map((c) => ({ kind: "road", x: c % W, y: c / W | 0 }))] };
+          plan.forEach((c, i) => o2[c] = s.buildings.length + i);
+          const q = [idx2(HEARTH.x, HEARTH.y), idx2(x, y)];
+          for (const b of s.buildings) if (b.kind === "depot" && rd[idx2(b.x, b.y)] === 0) q.push(idx2(b.x, b.y));
+          for (const c of q) d[c] = 0;
+          roadBfs(st, o2, d, q);
+          let g = 0;
+          prods.forEach((b, i) => g += Math.max(0, cur[i] - linkOf(d, b.x, b.y)));
+          g -= plan.length;
+          if (!best || g > best.g) best = { x, y, plan, g };
+        }
+      if (!best || best.g < (p.depotGain ?? 4)) return null;
+      this.roads = best.plan.slice();
+      for (const c of this.roads) this.reserve.add(c);
+      return { type: "build", kind: "depot", x: best.x, y: best.y };
+    }
+    openFor(s, need) {
+      if (s.stock.wood < s.openCost || s.tick - this.lastOpen < 300) return null;
+      const seen = s.glades.filter((g) => g.seen && !g.open);
+      if (!seen.length) return null;
+      if (!this.p.read) {
+        const g = seen[Math.floor(this.rng() * seen.length)];
+        this.lastOpen = s.tick;
+        return { type: "open", gx: g.gx, gy: g.gy };
+      }
+      let best = null;
+      let bs = -1e9;
+      for (const g of seen) {
+        let sc = 0;
+        if (need === "pit") sc += g.clay * 4;
+        else if (need === "gather") sc += g.bush * 3;
+        else if (need === "cutter") sc += g.trees;
+        else sc += g.clay * 1.5 + g.bush * 1.2 + (9 - g.trees - g.clay - g.bush) * 0.5;
+        if (g.danger) sc += this.p.danger && s.level < 2 ? 3 : -20;
+        sc -= Math.abs(g.gx - 2) + Math.abs(g.gy - 2);
+        if (sc > bs) {
+          bs = sc;
+          best = g;
+        }
+      }
+      if (!best) return null;
+      if (need && bs < 1) {
+        return null;
+      }
+      this.lastOpen = s.tick;
+      return { type: "open", gx: best.gx, gy: best.gy };
+    }
+    /** 篝火に守られていない、霧の近くの建物 */
+    exposed(s) {
+      const fires = s.buildings.filter((b) => b.kind === "fire");
+      return s.buildings.filter(
+        (b) => b.kind !== "road" && b.kind !== "hearth" && b.kind !== "fire" && !fires.some((f) => Math.hypot(f.x - b.x, f.y - b.y) <= s.fireR - 0.5) && fogDist(s, b.x, b.y) <= 3
+      );
+    }
+    fire(s, occ, rd) {
+      const p = this.p;
+      const lvHere = Math.floor(s.host / 100);
+      const soon = p.deliver === "smart" && p.fireLv < 9 && s.orders.some((o) => o && o.need.every((n) => s.stock[n.g] >= n.n) && Math.floor((s.host + s.repHeat * o.rep * (s.heatMul ?? 1)) / 100) >= s.shadowLv);
+      if (!soon && (lvHere < p.fireLv || s.host < (s.shadowLv - 0.5) * 100) || !affordable(s, "fire", { wood: 2 })) return null;
+      const fires = s.buildings.filter((b) => b.kind === "fire");
+      if (fires.length >= 4) return null;
+      const exposed = this.exposed(s);
+      if (!exposed.length) return null;
+      let best = null;
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          if (!siteOk(s, occ, "fire", x, y) || this.reserve.has(idx2(x, y)) || Math.abs(x - HEARTH.x) + Math.abs(y - HEARTH.y) === 1) continue;
+          const cov = exposed.filter((b) => Math.hypot(b.x - x, b.y - y) <= s.fireR - 0.5).length;
+          if (!cov) continue;
+          const plan = roadPlan(s, occ, rd, x, y, this.reserve);
+          if (!plan || plan.length > 4) continue;
+          const sc = cov * 3 - plan.length - Math.max(0, 3 - fogDist(s, x, y)) * 0.5;
+          if (!best || sc > best.sc) best = { x, y, plan, sc };
+        }
+      if (!best) return null;
+      this.roads = best.plan.slice();
+      for (const c of this.roads) this.reserve.add(c);
+      return { type: "build", kind: "fire", x: best.x, y: best.y };
+    }
+  };
+  var lastReadyWait = 0;
+  function runOne(p, seed, maxTicks = 2e4) {
+    const g = new Game(seed);
+    const bot = new Bot(p, seed);
+    lastReadyWait = 0;
+    while (!g.over && g.peek().tick < maxTicks) {
+      const s = g.peek();
+      const a = bot.decide(s);
+      if (a.type !== "deliver" && s.orders.some((o) => o && o.need.every((n) => s.stock[n.g] >= n.n))) lastReadyWait++;
+      g.step(a);
+    }
+    return g.getState();
+  }
+  function parseRange(v) {
+    const out = [];
+    for (const part of v.split(",")) {
+      const [a, b] = part.split("-").map(Number);
+      for (let i = a; i <= (b ?? a); i++) out.push(i);
+    }
+    return out;
+  }
+  function main() {
+    const args = process.argv.slice(2);
+    const get = (k, d) => {
+      const i = args.indexOf(k);
+      return i >= 0 ? args[i + 1] : d;
+    };
+    const seeds = parseRange(get("--seeds", "1-40"));
+    const names = get("--strategies", PERSONAS.map((p) => p.name).join(",")).split(",");
+    applyPreset(get("--preset", "") || null);
+    for (const kv of get("--tune", "").split(",").filter(Boolean)) {
+      const [k, v] = kv.split("=");
+      if (!(k in TUNE)) throw new Error(`unknown tune ${k}`);
+      TUNE[k] = Number(v);
+    }
+    const botKv = get("--bot", "").split(",").filter(Boolean).map((kv) => kv.split("="));
+    const jsonOut = get("--json", "");
+    const result = {};
+    const raw = {};
+    for (const name of names) {
+      const p0 = PERSONAS.find((q) => q.name === name);
+      if (!p0) throw new Error(`unknown strategy ${name}`);
+      const p = { ...p0 };
+      for (const [k, v] of botKv) p[k] = isNaN(Number(v)) ? v === "true" ? true : v === "false" ? false : v : Number(v);
+      const rows = seeds.map((sd) => {
+        const s = runOne(p, sd);
+        const m = s.metrics;
+        return {
+          seed: sd,
+          score: m.score,
+          win: m.win ? 1 : 0,
+          rep: m.rep,
+          winSec: m.winTick / 10,
+          sec: s.tick / 10,
+          delivered: m.delivered,
+          holdSec: m.delivered ? m.holdTicks / m.delivered / 10 : 0,
+          maxLevel: m.maxLevel,
+          lv2Sec: m.lv2Ticks / 10,
+          firstLv2: m.firstLv2 / 10,
+          shadows: m.shadows,
+          withered: m.withered,
+          dispelled: m.dispelled,
+          glades: m.glades,
+          danger: m.dangerGlades,
+          buildings: m.buildings,
+          roads: m.roads,
+          meanDist: m.meanDist,
+          pushUps: m.pushUps,
+          maxImp: m.maxImp,
+          waitSec: lastReadyWait / 10,
+          depots: s.buildings.filter((b) => b.kind === "depot").length
+        };
+      });
+      raw[name] = rows;
+      const mean = (k) => rows.reduce((a, r) => a + r[k], 0) / rows.length;
+      const se = (k) => {
+        const m = mean(k);
+        return Math.sqrt(rows.reduce((a, r) => a + (r[k] - m) ** 2, 0) / Math.max(1, rows.length - 1) / rows.length);
+      };
+      const wins = rows.filter((r) => r.win);
+      const agg = {
+        n: rows.length,
+        score: +mean("score").toFixed(2),
+        scoreSe: +se("score").toFixed(2),
+        win: +mean("win").toFixed(3),
+        rep: +mean("rep").toFixed(2),
+        winSec: wins.length ? +(wins.reduce((a, r) => a + r.winSec, 0) / wins.length).toFixed(0) : -1,
+        sec: +mean("sec").toFixed(0),
+        delivered: +mean("delivered").toFixed(2),
+        holdSec: +mean("holdSec").toFixed(1),
+        maxLevel: +mean("maxLevel").toFixed(2),
+        lv2Sec: +mean("lv2Sec").toFixed(0),
+        firstLv2: +(rows.filter((r) => r.firstLv2 > 0).reduce((a, r) => a + r.firstLv2, 0) / Math.max(1, rows.filter((r) => r.firstLv2 > 0).length)).toFixed(0),
+        shadows: +mean("shadows").toFixed(2),
+        withered: +mean("withered").toFixed(2),
+        dispelled: +mean("dispelled").toFixed(2),
+        glades: +mean("glades").toFixed(2),
+        danger: +mean("danger").toFixed(2),
+        buildings: +mean("buildings").toFixed(1),
+        roads: +mean("roads").toFixed(1),
+        meanDist: +mean("meanDist").toFixed(2),
+        pushUps: +mean("pushUps").toFixed(2),
+        waitSec: +mean("waitSec").toFixed(1),
+        maxImp: +mean("maxImp").toFixed(2)
+      };
+      result[name] = agg;
+      console.log(JSON.stringify({ strategy: name, ...agg }));
+    }
+    if (jsonOut) {
+      import("node:fs").then((fs) => fs.writeFileSync(jsonOut, JSON.stringify({ tune: TUNE, result, raw }, null, 1)));
+    }
+  }
+  if (typeof process !== "undefined" && process.argv?.[1]?.includes("simulate")) main();
+  return __toCommonJS(simulate_exports);
+})();
+
+</script>
+<script>
+(() => {
+  const CFG = {"name":"060-building-orderwood","title":"Orderwood (060)","version":"0.3.0","strategies":["hint","p02","p01","rush","hoard","nowait","noread","far","nofire","bare","random"],"maxTicks":20000,"actions":[{"label":"置く・開く","key":" ","text":"'置く・開く'"},{"label":"届ける1","key":"z","when":"!!s.orders[0] && s.orders[0].need.every((n) => s.stock[n.g] >= n.n)","text":"(() => { const o = s.orders[0]; if (!o) return '届ける1（注文なし）'; const J = ({ wood: '木', clay: '粘土', berry: '実', plank: '板', brick: 'レンガ', pie: 'パイ' }); const ok = o.need.every((n) => s.stock[n.g] >= n.n); return 'Z 届ける1: ' + o.need.map((n) => J[n.g] + s.stock[n.g] + '/' + n.n).join(' ') + ' 熱×' + s.heatMul.toFixed(1) + (ok ? '' : ' 不足'); })()"},{"label":"届ける2","key":"x","when":"!!s.orders[1] && s.orders[1].need.every((n) => s.stock[n.g] >= n.n)","text":"(() => { const o = s.orders[1]; if (!o) return '届ける2（注文なし）'; const J = ({ wood: '木', clay: '粘土', berry: '実', plank: '板', brick: 'レンガ', pie: 'パイ' }); const ok = o.need.every((n) => s.stock[n.g] >= n.n); return 'X 届ける2: ' + o.need.map((n) => J[n.g] + s.stock[n.g] + '/' + n.n).join(' ') + ' 熱×' + s.heatMul.toFixed(1) + (ok ? '' : ' 不足'); })()"},{"label":"道","key":"1","text":"'1 道 木1'"},{"label":"木こり","key":"2","text":"'2 木こり 木3'"},{"label":"粘土","key":"3","text":"'3 粘土 木4'"},{"label":"摘み","key":"4","text":"'4 摘み 木3'"},{"label":"製材","key":"5","text":"'5 製材 木6'"},{"label":"窯","key":"6","text":"'6 窯 木5板1'"},{"label":"パン窯","key":"7","text":"'7 パン 木5板2'"},{"label":"篝火","key":"8","text":"'8 篝火 木2板2'"},{"label":"倉庫","key":"9","text":"'9 倉庫 木6'"},{"label":"開く","key":"0","text":"'0 開く 木' + s.openCost"},{"label":"直す","key":"f","when":"s.buildings.some((b) => b.wither)","text":"'F 直す'"},{"label":"取り消し","key":"Escape","text":"'道を取消'"}],"shop":[{"label":"もう1回（R）","key":"r"}],"help":"霧の森の開拓地（15×15、3×3 の区画が 5×5）。女王の注文（木・粘土・木の実・板・レンガ・パイ）を届けて評判を 20 にすれば勝ち。女王の苛立ちは時間で上がり、届けた評判の分だけ下がる（14 で負け）。ただし届けるたびに森の敵意（熱）が上がり、Lv2 を越えると森の影が出て小屋を枯らす。注文カードの点線が「届けたら越える」の予告で、熱は時間で冷める＝少し待ってから届けるか、篝火（8）で影を払うかを選ぶ。序盤（6 分まで）と、直前の届けから 30 秒以内の届けは熱が重い（ためて一気に出すと危ない）。十字の矢印でカーソル、1〜9 で置く物（9 は倉庫＝運び先）、0 で区画を開く、「置く・開く」で決定（道は始点と終点で2回）。同じ鎖の小屋（木こり↔製材所・粘土↔窯・摘み↔パン窯）を隣に置くと作業 ×2。観戦: hint はおすすめ（待つ＋篝火＋読む＋倉庫）、p02 は慎重、p01 は広げたがり・揃ったらすぐ出す、rush は揃ったらすぐ、hoard はためて一気に、nowait は敵意を見ない、noread は区画を読まない、far は遠くに置く、nofire は篝火なし、bare は待たない＋篝火なし、random はでたらめ（対照）。","hud":["(() => { const m = s.metrics; if (s.over) return (s.win ? '勝ち！ 評判 ' + s.rep + '/' + s.repWin + '　' + Math.round(m.winTick / 10) + ' 秒' : '負け（女王の苛立ちが満ちた）　評判 ' + s.rep + '/' + s.repWin) + '　届けた ' + m.delivered + '　影 ' + m.shadows; return Math.floor(s.tick / 600) + '分' + String(Math.floor(s.tick / 10) % 60).padStart(2, '0') + '秒　評判 ' + s.rep + '/' + s.repWin + '　苛立ち ' + s.imp.toFixed(1) + '/' + s.impMax; })()","(() => { return '森の敵意 Lv' + s.level + '（' + Math.round(s.host) + '）' + (s.level >= s.shadowLv ? '　影が出る！' : '') + '　次に届けた時の熱 ×' + s.heatMul.toFixed(1) + '　影 ' + s.shadows.length + '体'; })()","(() => { const J = ({ wood: '木', clay: '粘土', berry: '実', plank: '板', brick: 'レンガ', pie: 'パイ' }); return '材料: ' + Object.keys(J).map((g) => J[g] + ' ' + Math.floor(s.stock[g])).join('　') + '　人手 ' + s.busy + '/' + s.folk; })()","(() => { const J = ({ wood: '木', clay: '粘土', berry: '実', plank: '板', brick: 'レンガ', pie: 'パイ' }); const R = { folk: '入植者+2', crate: '木と板', calm: '森を鎮める' }; const n = s.next; return n ? '次の注文: ' + n.need.map((q) => J[q.g] + q.n).join(' ') + '（評判+' + n.rep + '・' + R[n.reward] + '）' : ''; })()"],"stick":false,"wide":true,"hasBot":true,"botSeed":true};
+  const $ = (id) => document.getElementById(id);
+  // 055: 数字キーは code（Digit1 など）も付ける（e.code で数字を読むゲームがある）
+  const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, code: /^[0-9]$/.test(k) ? 'Digit' + k : k === ' ' ? 'Space' : k === 'Enter' ? 'Enter' : '', bubbles: true }));
+  let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null, realRate = 0;
+
+  function aip() { return window.__AIP__; }
+  const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
+  const actFns = CFG.actions.map((a) => {
+    const mk = (e) => { if (!e) return null; try { return new Function('s', 'return (' + e + ');'); } catch { return null; } };
+    return { when: mk(a.when), text: mk(a.text), show: mk(a.show) };
+  });
+  const actBtns = [];
+  function acts(s) {
+    actBtns.forEach((b, i) => {
+      const f = actFns[i];
+      if (!f) return;
+      if (f.show) { let v = true; try { v = !!f.show(s); } catch { v = true; } if (b.hidden === v) b.hidden = !v; }
+      if (f.when) { let on = false; try { on = !!f.when(s); } catch { on = false; } b.classList.toggle('off', !on); b.classList.toggle('on', on); }
+      if (f.text) { let t = CFG.actions[i].label; try { t = String(f.text(s) ?? t); } catch { /* 字はそのまま */ } if (b.textContent !== t) b.textContent = t; }
+    });
+  }
+  function hud(s) {
+    if (!hudFns.length) return;
+    const box = $('hud');
+    box.hidden = false;
+    while (box.children.length < hudFns.length) box.appendChild(document.createElement('div'));
+    hudFns.forEach((f, i) => { let t = ''; try { t = String(f(s) ?? ''); } catch { t = ''; } if (box.children[i].textContent !== t) box.children[i].textContent = t; });
+  }
+  function status(s) {
+    if (!s) return;
+    hud(s);
+    acts(s);
+    const m = s.metrics || {}, p = s.player || {};
+    const parts = ['tick <b>' + s.tick + '</b>'];
+    if (m.score !== undefined) parts.push('score <b>' + Math.round(m.score) + '</b>');
+    if (p.hp !== undefined) parts.push('HP <b>' + Math.round(p.hp) + '</b>');
+    if (m.moneyEarned !== undefined) parts.push('稼ぎ <b>' + Math.round(m.moneyEarned) + '</b>');
+    if (m.rescues !== undefined) parts.push('救助 <b>' + m.rescues + '</b>');
+    if (mode === 'watch' && running) parts.push('実速 ×' + realRate.toFixed(1));
+    if (s.over) parts.push('<b>終了</b>');
+    else if (mode === 'watch' && s.tick >= CFG.maxTicks) parts.push('<b>' + CFG.maxTicks + 'tickで終了</b>');
+    $('status').innerHTML = parts.join('　');
+  }
+  function seed() { return Math.max(1, Number($('seed').value) || 1); }
+  function reset() {
+    state = aip().reset(seed());
+    // Bot の作り方はゲームで違う: 名前を渡す型（036など）と、PERSONAS／STRATEGIES の要素を渡す型（027〜037の戦闘・046 の採掘など）
+    // 046: PERSONAS に無い戦略（banker・prep など）は STRATEGIES の設定（BotConfig）から探す
+    // 050: STRATEGIES が名前→設定のオブジェクト（配列でない）のゲームもある。その時は名前の文字列で Bot を作る
+    const asList = (v) => (Array.isArray(v) ? v : []);
+    const pool = CFG.hasBot ? [...asList(__BOTLIB__.PERSONAS), ...asList(__BOTLIB__.STRATEGIES)] : [];
+    const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
+    // 055: botSeed=true のゲームは Bot の第2引数にシードを渡す（random の型がヘッドレスと同じ持ち込みを引く。054 final の残り#8）
+    bot = CFG.hasBot ? (CFG.botSeed ? new __BOTLIB__.Bot(per ?? $('strategy').value, seed()) : new __BOTLIB__.Bot(per ?? $('strategy').value)) : null;
+    status(state);
+  }
+  function setRunning(on) { running = on && !!bot; $('playpause').textContent = running ? '⏸ 一時停止' : '▶ 再生'; last = performance.now(); acc = 0; }
+  function frame(now) {
+    if (mode === 'watch' && running && state) {
+      acc += Math.min(250, now - last) / 100 * speed;
+      const t0 = performance.now();
+      // 049: 1フレームの step は 7ms まで（×16 でも描画の 60fps を保つ。追いつけない分は捨て、実際の速さを出す）
+      let n = 0;
+      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide(state)); acc -= 1; n++; }
+      realRate = realRate * 0.95 + (n / Math.max(1, now - last) * 100) * 0.05;
+      if (acc > 2 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
+      if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
+      status(state);
+    } else if (mode === 'play') {
+      status(aip().getState());
+    }
+    last = now;
+    requestAnimationFrame(frame);
+  }
+  function setMode(m) {
+    mode = m;
+    $('tabWatch').setAttribute('aria-pressed', String(m === 'watch'));
+    $('tabPlay').setAttribute('aria-pressed', String(m === 'play'));
+    $('watch').hidden = m !== 'watch';
+    $('play').hidden = m !== 'play';
+    document.body.classList.toggle('padspace', m === 'play' && CFG.stick);
+    if (m === 'watch') { aip().takeControl(); } else { setRunning(false); aip().release(); }
+  }
+  function holdButton(btn, k) {
+    const down = (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; btn.classList.add('down'); key('keydown', k); };
+    const up = (e) => { e.preventDefault(); if (!btn.classList.contains('down')) return; btn.classList.remove('down'); key('keyup', k); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  }
+  function tapButton(btn, k) {
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; key('keydown', k); setTimeout(() => key('keyup', k), 120); });
+  }
+  function toggleButton(btn, k) {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const on = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', String(on));
+      key(on ? 'keydown' : 'keyup', k);
+    });
+  }
+  // 仮想スティック: 中心から 14px 以上離れたら 8方向に量子化し、必要な矢印キーだけ押し続ける（離すと全部離す）
+  function setupStick() {
+    $('dpad').hidden = true;
+    $('dpad').parentElement.classList.add('float');
+    const el = $('stick'), knob = $('knob');
+    el.hidden = false;
+    const held = new Set();
+    const R = 40;
+    const set = (want) => {
+      for (const k of [...held]) if (!want.has(k)) { held.delete(k); key('keyup', k); }
+      for (const k of want) if (!held.has(k)) { held.add(k); key('keydown', k); }
+    };
+    const move = (e) => {
+      const r = el.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
+      knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      const want = new Set();
+      if (d >= 14) {
+        const oct = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+        const ux = Math.round(Math.cos(oct * Math.PI / 4)), uy = Math.round(Math.sin(oct * Math.PI / 4));
+        if (ux > 0) want.add('ArrowRight'); if (ux < 0) want.add('ArrowLeft');
+        if (uy > 0) want.add('ArrowDown'); if (uy < 0) want.add('ArrowUp');
+      }
+      set(want);
+    };
+    const end = (e) => { e.preventDefault(); el.classList.remove('on'); knob.style.transform = ''; set(new Set()); };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); move(e); });
+    el.addEventListener('pointermove', (e) => { if (el.classList.contains('on')) { e.preventDefault(); move(e); } });
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+  function build() {
+    for (const s of CFG.strategies) { const o = document.createElement('option'); o.value = o.textContent = s; $('strategy').appendChild(o); }
+    for (const v of [1, 4, 16]) {
+      const b = document.createElement('button'); b.textContent = '×' + v; b.setAttribute('aria-pressed', String(v === speed));
+      b.onclick = () => { speed = v; for (const x of $('speeds').children) x.setAttribute('aria-pressed', String(x === b)); };
+      $('speeds').appendChild(b);
+    }
+    for (const b of $('dpad').querySelectorAll('button')) holdButton(b, b.dataset.key);
+    if (CFG.wide) $('dpad').parentElement.classList.add('wide');
+    if (CFG.stick) setupStick();
+    for (const a of CFG.actions) {
+      const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
+      (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
+    }
+    for (const a of CFG.shop) { const b = document.createElement('button'); b.textContent = a.label; $('shop').appendChild(b); tapButton(b, a.key); }
+    $('help').textContent = CFG.help;
+    if (!CFG.hasBot) { $('tabWatch').disabled = true; }
+    $('playpause').onclick = () => setRunning(!running);
+    $('reset').onclick = () => { reset(); if (mode === 'watch') setRunning(false); };
+    $('strategy').onchange = () => { reset(); setRunning(false); };
+    $('tabWatch').onclick = () => setMode('watch');
+    $('tabPlay').onclick = () => { setMode('play'); reset(); };
+  }
+  function start() {
+    if (!window.__AIP__) return setTimeout(start, 30);
+    build();
+    setMode(CFG.hasBot ? 'watch' : 'play');
+    reset();
+    requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
+  }
+  start();
+})();
+</script>

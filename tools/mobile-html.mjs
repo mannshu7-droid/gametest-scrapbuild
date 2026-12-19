@@ -50,6 +50,8 @@ const config = {
   hud: cfg.hud ?? [],
   // 052: true なら十字の代わりに仮想スティック（指を置いてドラッグ、8方向に量子化して矢印キーの組を押す）
   stick: cfg.stick === true,
+  // 060: true ならパッドを縦に積み（十字の下に全幅のボタン）、ボタンを3列の格子に並べる。置く物が多い建築のゲームで、ボタンが1列に縦に伸びないように
+  wide: cfg.wide === true,
   hasBot: botCode.length > 0,
   // 055: true なら Bot をシードつきで作る（new Bot(cfg, seed)）。ヘッドレスの runOne と同じ作り方のゲームだけ
   botSeed: cfg.botSeed === true,
@@ -111,6 +113,10 @@ input[type=number] { width: 6.5em; font-family: var(--mono); }
 body.padspace { padding-bottom: 180px; }
 .acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
 .acts button { min-width: 64px; }
+.pad.wide { grid-template-columns: 1fr; }
+.pad.wide .dpad { justify-self: center; }
+.pad.wide .acts { display: grid; grid-template-columns: repeat(3, 1fr); }
+.pad.wide .acts button { min-width: 0; padding: 8px 4px; font-size: 14px; }
 .shop { display: flex; flex-wrap: wrap; gap: 6px; }
 .shop button { padding: 6px 10px; min-height: 36px; font-size: 13px; }
 .down { background: var(--accent) !important; color: #062026 !important; }
@@ -306,6 +312,7 @@ ${safe(botCode)}
       $('speeds').appendChild(b);
     }
     for (const b of $('dpad').querySelectorAll('button')) holdButton(b, b.dataset.key);
+    if (CFG.wide) $('dpad').parentElement.classList.add('wide');
     if (CFG.stick) setupStick();
     for (const a of CFG.actions) {
       const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
