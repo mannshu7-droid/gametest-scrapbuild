@@ -68,6 +68,19 @@ export const TUNE = {
   warm: 0,
   nearMul: 0.6,
   farMul: 1.3,
+  /** v0.3.0: ドリルの電力（置ける台数の上限）。0 で上限なし。コアを強くすると +powUp */
+  powOn: 0,
+  pow0: 10,
+  powUp: 2,
+  /** 電力の上限を越えて置ける予備の台数（組み立て中・電力待ち。尽きたドリルは電力を使わない） */
+  powSpare: 2,
+  /** ドリルの組み立て: コアからのマス数（縦＋横）× buildPer tick（遠いほど資材を運ぶのに時間がかかる。電力は使わない）。buildFree マス以内は無し */
+  buildPer: 0,
+  buildFree: 3,
+  /** v0.3.0: 延期（1 ランに 1 回、今の便を delayT tick 遅らせる。その便の点は −delayPen） */
+  delayOn: 1,
+  delayT: 450,
+  delayPen: 2,
 };
 /** 試し用: 注文の表2 を外から差し替える（simulate の --orders） */
 export const ORDER_EDIT: { table: [number, number, number][] | null } = { table: null };
@@ -75,7 +88,11 @@ export const ORDER_EDIT: { table: [number, number, number][] | null } = { table:
 export function applyPreset(name: string | null): void {
   if (!name) return;
   if (name === 'v1') {
-    Object.assign(TUNE, V1);
+    Object.assign(TUNE, V1, V2);
+    return;
+  }
+  if (name === 'v2') {
+    Object.assign(TUNE, V2);
     return;
   }
   throw new Error(`unknown preset ${name}`);
@@ -83,6 +100,8 @@ export function applyPreset(name: string | null): void {
 
 /** v0.1.0 の数値（--preset v1 で戻す） */
 const V1: Partial<typeof TUNE> = { orderV: 1, boxMode: 1, boxCost: 12, nearMul: 1, farMul: 1 };
+/** v0.2.0 の数値（--preset v2 で戻す。電力の上限・延期なし） */
+const V2: Partial<typeof TUNE> = { powOn: 0, delayOn: 0, buildPer: 0 };
 
 const DX = [0, 1, 0, -1];
 const DY = [-1, 0, 1, 0];
@@ -289,7 +308,8 @@ export class Game {
       tiles,
       buildings: [],
       player: { x: cx, y: cy + 2, mx: -1, my: -1, digQ: [], job: 'idle', carry: null, n: 0, work: 0, face: 1 },
-      core: { stock: { cu: TUNE.startCu, fe: 0 }, cap: TUNE.cap0, lv: 0, x: cx, y: cy },
+      core: { stock: { cu: TUNE.startCu, fe: 0 }, cap: TUNE.cap0, lv: 0, x: cx, y: cy, pow: TUNE.powOn ? TUNE.pow0 : 999 },
+      delayed: -1,
       pad: { x: cx, y: cy - 4 },
       rocket: orders[0] ? { order: orders[0], loaded: { cu: 0, fe: 0 } } : null,
       next: orders[1] ?? null,
@@ -331,6 +351,7 @@ export class Game {
         flow5: 0,
         results: [],
         slack: [],
+        delayed: -1,
       },
     };
   }
@@ -361,6 +382,33 @@ export class Game {
     const b = this.bAtXY(x, y);
     return !!b && b.kind === 'box' && b.linked;
   }
+  /** ドリルの組み立ての tick（コアからのマス数に比例） */
+  buildTicks(x: number, y: number): number {
+    const c = this.s.core;
+    const d = Math.abs(x + 0.5 - (c.x + 1)) + Math.abs(y + 0.5 - (c.y + 1));
+    return Math.max(0, Math.round((d - TUNE.buildFree) * TUNE.buildPer));
+  }
+  /** つながった倉庫に預けてある鉱石の数 */
+  boxHas(o: Ore): number {
+    let n = 0;
+    for (const b of this.s.buildings) if (b.kind === 'box' && b.linked) for (const q of b.buf) if (q === o) n++;
+    return n;
+  }
+  drillCount(): number {
+    let n = 0;
+    for (const b of this.s.buildings) if (b.kind === 'drill') n++;
+    return n;
+  }
+  /** 延期できるか（できない理由、できるなら null） */
+  canDelay(): string | null {
+    const s = this.s;
+    if (!TUNE.delayOn) return '延期なし';
+    if (s.delayed >= 0) return 'もう使った（1回だけ）';
+    const r = s.rocket;
+    if (!r) return '便がない';
+    if (s.next && r.order.at + TUNE.delayT > s.next.at - 150) return '次の便に近すぎる';
+    return null;
+  }
   capOf(): number {
     return TUNE.capOn ? this.s.core.cap : 1e9;
   }
@@ -368,7 +416,7 @@ export class Game {
     const st = this.s.core.stock;
     if (st[ore] >= this.capOf()) {
       // v0.2.0: つながった倉庫が満杯の鉱石を預かる（空くとコアへ戻す）
-      if (TUNE.boxMode === 2 && TUNE.capOn) {
+      if (TUNE.boxMode >= 2 && TUNE.capOn) {
         for (const b of this.s.buildings)
           if (b.kind === 'box' && b.linked && b.buf.length < TUNE.boxCap) {
             b.buf.push(ore);
@@ -384,7 +432,7 @@ export class Game {
   }
   /** 倉庫に預けた鉱石を、コアが空いたら 1 tick に倉庫ごと 1 個戻す */
   private drainBoxes(): void {
-    if (TUNE.boxMode !== 2) return;
+    if (TUNE.boxMode !== 2) return; // 3: 戻さない（ロケットへ直接積む）
     const st = this.s.core.stock;
     const cap = this.capOf();
     for (const b of this.s.buildings) {
@@ -434,6 +482,7 @@ export class Game {
     const live = t.t === 'ore' && t.amt > 0;
     if (kind === 'drill') {
       if (!live) return '鉱石の上だけ';
+      if (TUNE.powOn && this.drillCount() >= this.s.core.pow + TUNE.powSpare) return `電力が足りない（${this.s.core.pow}台＋予備${TUNE.powSpare}まで）`;
     } else if (live) return '鉱石の上はドリルだけ';
     if (b && kind === 'belt') return null; // 向きを変える
     const cost = kind === 'drill' ? TUNE.drillCost : kind === 'box' ? TUNE.boxCost : TUNE.beltCost;
@@ -501,6 +550,7 @@ export class Game {
           linked: false,
           out: 0,
           why: null,
+          bt: a.kind === 'drill' ? this.buildTicks(a.x, a.y) : 0,
         };
         s.buildings.push(b);
         this.bAt[a.y * W + a.x] = b;
@@ -552,9 +602,21 @@ export class Game {
         const r = s.rocket;
         if (!r) return;
         const room = r.order.need[a.ore] * 2 + 20 - r.loaded[a.ore];
-        const n = Math.max(0, Math.min(a.n ?? 10, s.core.stock[a.ore], room));
+        const inBox = TUNE.boxMode === 3 ? this.boxHas(a.ore) : 0;
+        const n = Math.max(0, Math.min(a.n ?? 10, s.core.stock[a.ore] + inBox, room));
         if (n <= 0) return;
-        s.core.stock[a.ore] -= n;
+        // v0.3.0（boxMode 3）: 倉庫に預けた分から先に積む（倉庫は積み込み口）、足りない分をコアから
+        let fromBox = Math.min(n, inBox);
+        for (const b of s.buildings) {
+          if (fromBox <= 0) break;
+          if (b.kind !== 'box' || !b.linked) continue;
+          for (let k = b.buf.length - 1; k >= 0 && fromBox > 0; k--)
+            if (b.buf[k] === a.ore) {
+              b.buf.splice(k, 1);
+              fromBox--;
+            }
+        }
+        s.core.stock[a.ore] -= n - Math.min(n, inBox);
         r.loaded[a.ore] += n;
         m.loaded += n;
         if (r.order.at - s.tick <= 300) m.lateLoad += n;
@@ -566,9 +628,19 @@ export class Game {
         if (s.core.lv >= TUNE.upMax || s.core.stock.fe < TUNE.upCost) return;
         s.core.stock.fe -= TUNE.upCost;
         s.core.lv++;
+        if (TUNE.powOn) s.core.pow = TUNE.pow0 + s.core.lv * TUNE.powUp;
         m.upgrades++;
         this.recalcCap();
         this.ev({ k: 'upgrade', lv: s.core.lv });
+        return;
+      }
+      case 'delay': {
+        if (this.canDelay()) return;
+        const r = s.rocket!;
+        r.order.at += TUNE.delayT;
+        s.delayed = r.order.idx;
+        m.delayed = r.order.idx;
+        this.ev({ k: 'delay', idx: r.order.idx, at: r.order.at });
         return;
       }
       default:
@@ -787,8 +859,16 @@ export class Game {
     const s = this.s;
     const m = s.metrics;
     const anyCap = TUNE.capOn && (s.core.stock.cu >= s.core.cap || s.core.stock.fe >= s.core.cap);
+    // 電力: 組み立て済みで掘る所の残っているドリルが、置いた順に電力を使う
+    let powLeft = TUNE.powOn ? s.core.pow : 1e9;
     for (const b of s.buildings) {
       if (b.kind !== 'drill') continue;
+      if (b.prog < b.bt) {
+        b.prog++;
+        b.st = 'build';
+        if (b.prog >= b.bt) this.ev({ k: 'built', x: b.x, y: b.y });
+        continue;
+      }
       // 出す
       if (b.buf.length) {
         let done = false;
@@ -821,6 +901,12 @@ export class Game {
         m.emptyTicks++;
         continue;
       }
+      if (powLeft <= 0) {
+        b.st = 'nopow';
+        b.why = null;
+        continue;
+      }
+      powLeft--;
       if (b.buf.length >= 2) {
         if (b.st !== 'full') this.ev({ k: 'jam', x: b.x, y: b.y });
         b.st = 'full';
@@ -832,9 +918,9 @@ export class Game {
       b.st = 'run';
       b.why = null;
       m.runTicks++;
-      if (TUNE.warm > 0 && b.prog < TUNE.warm) {
+      if (TUNE.warm > 0 && b.prog < TUNE.warm + b.bt) {
         b.prog++;
-        b.work += b.prog / TUNE.warm;
+        b.work += (b.prog - b.bt) / TUNE.warm;
       } else b.work++;
       if (b.work >= TUNE.drillT) {
         b.work = 0;
@@ -986,7 +1072,7 @@ export class Game {
       }
       const ore = s.tiles[list[0]].ore!;
       let drills = 0;
-      for (const b of s.buildings) if (b.kind === 'drill' && b.st !== 'empty' && s.tiles[b.y * W + b.x].vein === v) drills++;
+      for (const b of s.buildings) if (b.kind === 'drill' && (b.st === 'run' || b.st === 'full') && s.tiles[b.y * W + b.x].vein === v) drills++;
       const r = this.veinRing[v];
       const rate = r.length ? r.reduce((a, q) => a + q, 0) / (r.length / 10) : 0;
       const amt = this.veinAmt[v];
@@ -1078,7 +1164,7 @@ export class Game {
     for (const id of [...this.outletRing.keys()]) if (!lines.has(id)) this.outletRing.delete(id);
     const drillRate = 10 / TUNE.drillT;
     for (const d of s.buildings) {
-      if (d.kind !== 'drill' || d.st === 'empty') continue;
+      if (d.kind !== 'drill' || d.st === 'empty' || d.st === 'nopow') continue;
       const ts = new Set<Building>();
       let direct = false;
       for (let k = 0; k < 4; k++) {
@@ -1144,7 +1230,8 @@ export class Game {
     const m = s.metrics;
     const ok = ORES.every((o) => r.loaded[o] >= r.order.need[o]);
     const extra = ORES.reduce((a, o) => a + Math.max(0, r.loaded[o] - r.order.need[o]), 0);
-    const pts = ok ? r.order.pts + extra * TUNE.extraPt : 0;
+    const pen = s.delayed === r.order.idx ? TUNE.delayPen : 0;
+    const pts = ok ? Math.max(0, r.order.pts - pen) + extra * TUNE.extraPt : 0;
     m.launches++;
     m.results.push(ok ? 1 : 0);
     m.slack.push(ok ? Math.round((r.order.at - (this.fullAt >= 0 ? this.fullAt : r.order.at)) / 10) : -1);

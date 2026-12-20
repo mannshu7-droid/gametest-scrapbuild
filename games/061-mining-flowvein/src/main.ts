@@ -75,6 +75,7 @@ canvas.addEventListener('pointerdown', (e) => {
       else if (b.act === 'loadcu') input.push({ type: 'load', ore: 'cu' });
       else if (b.act === 'loadfe') input.push({ type: 'load', ore: 'fe' });
       else if (b.act === 'upgrade') input.push({ type: 'upgrade' });
+      else if (b.act === 'delay') input.push({ type: 'delay' });
       return;
     }
   const t = renderer.toTile(q.x, q.y);
