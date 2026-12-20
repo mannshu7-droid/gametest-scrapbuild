@@ -1,7 +1,7 @@
 /**
  * ヘッドレスのボット（061-mining-flowvein）。`npm run simulate -- --seeds 1-40 --strategies hint,late --json out.json`
  * 型: hint（先に見る・線を分ける・使う分を残して早めに積む・残りの見積もりを見て余分を送る）／late（今の鉱脈が尽きるまで次へ行かない）／
- * noahead（尽きる 60 秒前の先引きだけを禁じる）／noextra（余分を送らない＝v0.1.0 の hint）／blindext（見積もりを見ずに余分を送る）／
+ * noahead（尽きる 60 秒前の先引きだけを禁じる、電力が上限なら尽きて外すまで置かない）／nodelay（延期を使わない）／noextra（余分を送らない＝v0.1.0 の hint）／blindext（見積もりを見ずに余分を送る）／
  * lateload（打ち上げの 20 秒前まで積まない）／sendall（掘った物を全部すぐ積む）／rand（乱数の置き方、線の上限なし）／
  * oneline（全部を1本の線に合流させる）／manual（手で掘るだけ）／p01・p02（ペルソナ）／random
  */
@@ -34,6 +34,12 @@ export interface Persona {
   hand: boolean;
   /** 遠い・多い鉱脈を好む度合い（量の重み） */
   greed: number;
+  /** v0.3.0: 電力が上限の時、尽きる swapSec 秒前のドリルを外して次の鉱脈へ先に移す（0 で尽きるまで待つ） */
+  swapSec: number;
+  /** v0.3.0: 締め切りに足りない見込みの時に延期を使うか */
+  delay: boolean;
+  /** v0.3.0: 銅が足りない時に倉庫を畳む（全額返る） */
+  fold: boolean;
   random?: boolean;
 }
 
@@ -53,17 +59,22 @@ const base: Persona = {
   boxes: true,
   hand: true,
   greed: 1,
+  swapSec: 25,
+  delay: true,
+  fold: true,
 };
 
 export const PERSONAS: Persona[] = [
   base,
-  { ...base, name: 'late', expand: 'late' },
+  { ...base, name: 'late', expand: 'late', swapSec: 0 },
   { ...base, name: 'lateload', load: 'late' },
   // 余分を送らない（v0.1.0 の hint）・見積もりを見ずに余分を送る
   { ...base, name: 'noextra', extras: false },
   { ...base, name: 'blindext', extras: true },
   // 先引きだけを禁じる（尽きる 60 秒前に次の鉱脈へ線を引かない。それ以外は hint と同じ）
-  { ...base, name: 'noahead', noAhead: true, ahead: 1 },
+  { ...base, name: 'noahead', noAhead: true, ahead: 1, swapSec: 0 },
+  // 延期を使わない
+  { ...base, name: 'nodelay', delay: false },
   { ...base, name: 'sendall', load: 'all', reserve: 6 },
   { ...base, name: 'rand', place: 'rand', lineCap: 99 },
   { ...base, name: 'oneline', place: 'oneline', lineCap: 99 },
@@ -159,6 +170,10 @@ export class Bot {
 
   decide(s: GameState): Action {
     if (this.p.random) return this.randomAct(s);
+    const dl = this.delayAct(s);
+    if (dl) return dl;
+    const fold = this.foldAct(s);
+    if (fold) return fold;
     const ld = this.loadAct(s);
     if (ld) return ld;
     const up = this.upgradeAct(s);
@@ -234,7 +249,9 @@ export class Bot {
     const r = s.rocket;
     if (!r) return null;
     const left = (r.order.at - s.tick) / 10;
-    const st = s.core.stock;
+    const st0 = s.core.stock;
+    // boxMode 3: 倉庫に預けた分もそのまま積める
+    const st = TUNE.boxMode === 3 ? { cu: st0.cu + this.g.boxHas('cu'), fe: st0.fe + this.g.boxHas('fe') } : st0;
     const cap = TUNE.capOn ? s.core.cap : 1e9;
     for (const o of ['fe', 'cu'] as Ore[]) {
       const need = this.needLeft(s, o);
@@ -256,7 +273,7 @@ export class Bot {
     }
     // 詰まりをほどく: 要らない方の鉱石が満杯で、混ざった線が全部止まった時だけ（流れが 0）、その鉱石を余分として積む
     for (const o of ORES) {
-      if (this.needLeft(s, o) > 0 || cap > 1e8 || st[o] < cap - 2 || s.flow.cu + s.flow.fe > 0.3) continue;
+      if (this.needLeft(s, o) > 0 || cap > 1e8 || st0[o] < cap - 2 || s.flow.cu + s.flow.fe > 0.3) continue;
       if (this.wantUpgrade(s) && o === 'fe' && st.fe >= TUNE.upCost) continue; // 強化で空ける
       const room = r.order.need[o] * 2 + 20 - r.loaded[o];
       if (room > 0) return { type: 'load', ore: o, n: Math.min(10, room) };
@@ -267,12 +284,38 @@ export class Bot {
         if (this.needLeft(s, o) > 0) continue;
         const room = r.order.need[o] * 2 + 20 - r.loaded[o];
         if (room <= 0) continue;
-        let lim = Math.min(10, room, st[o] - (o === 'cu' ? this.p.reserve : 0));
+        let lim = Math.min(10, room, st0[o] - (o === 'cu' ? this.p.reserve : 0));
         // safe: 掘れる残りが残りの注文（と建てる分）を越える分だけ送る
         if (this.p.extras === 'safe' && this.p.load !== 'all') lim = Math.min(lim, s.budget[o].have - s.budget[o].need - (o === 'cu' ? 40 : 10));
         if (lim <= 0) continue;
-        if (this.p.load === 'all' ? st[o] > (o === 'cu' ? this.p.reserve : 0) : st[o] >= cap - 6 && cap < 1e8) return { type: 'load', ore: o, n: lim };
+        if (this.p.load === 'all' ? st0[o] > (o === 'cu' ? this.p.reserve : 0) : st0[o] >= cap - 6 && cap < 1e8) return { type: 'load', ore: o, n: lim };
       }
+    }
+    return null;
+  }
+
+  /** 倉庫を畳む: 締め切り 40 秒前で銅が足りない見込みなら、倉庫を外して銅（と中身）をコアへ返す */
+  private foldAct(s: GameState): Action | null {
+    if (!this.p.fold) return null;
+    const r = s.rocket;
+    if (!r) return null;
+    const left = (r.order.at - s.tick) / 10;
+    if (left > 40) return null;
+    const short = r.order.need.cu - r.loaded.cu - s.core.stock.cu - s.flow.cu * left;
+    if (short <= 0) return null;
+    const b = s.buildings.find((q) => q.kind === 'box');
+    return b ? { type: 'remove', x: b.x, y: b.y } : null;
+  }
+
+  /** 延期: 締め切り 10 秒前で、今の流れのままだと足りない見込みなら使う */
+  private delayAct(s: GameState): Action | null {
+    if (!this.p.delay || this.g.canDelay()) return null;
+    const r = s.rocket!;
+    const left = (r.order.at - s.tick) / 10;
+    if (left > 10) return null;
+    for (const o of ORES) {
+      const short = r.order.need[o] - r.loaded[o] - s.core.stock[o];
+      if (short > 0 && short > s.flow[o] * left) return { type: 'delay' };
     }
     return null;
   }
@@ -438,6 +481,22 @@ export class Bot {
     if (st.cu < TUNE.drillCost) return;
     const remain = s.rocket ? Math.max(30, (TUNE.launch0 + TUNE.launchDt * (TUNE.nLaunch - 1) - s.tick) / 10) : 0;
     if (remain <= 30) return;
+    // 電力が上限: 先に見る型は、尽きる swapSec 秒以内のドリルがある時だけ予備を先に組み立てる。待つ型は尽きて外すまで置かない
+    if (TUNE.powOn) {
+      const drs = s.buildings.filter((b) => b.kind === 'drill');
+      const live = drs.filter((b) => b.st !== 'empty').length;
+      if (drs.length >= s.core.pow + TUNE.powSpare) return;
+      if (live >= s.core.pow) {
+        if (!p.swapSec) return;
+        const waiting = drs.filter((b) => b.st === 'build' || b.st === 'nopow').length;
+        let dying = 0;
+        for (const b of drs) {
+          if (b.st !== 'run' && b.st !== 'full') continue;
+          if (this.crossLeft(s, b.x, b.y) / (10 / TUNE.drillT) <= p.swapSec + 2 * Math.max(0, Math.abs(b.x - s.core.x - 0.5) + Math.abs(b.y - s.core.y - 0.5) - 3)) dying++;
+        }
+        if (dying <= waiting) return;
+      }
+    }
     const want = this.wantOre(s);
     const runningVeins = new Set<number>();
     for (const b of s.buildings) if (b.kind === 'drill' && b.st !== 'empty') runningVeins.add(s.tiles[b.y * W + b.x].vein);
@@ -533,6 +592,22 @@ export class Bot {
     if (p.expand === 'late' && !runningVeins.has(s.tiles[pick.i].vein) && runningVeins.size) this.lateTokens--;
     this.usedVeins.add(s.tiles[pick.i].vein);
     this.plan.push(...pick.acts);
+  }
+
+  /** ドリルの十字（と足元）に残っている同じ鉱石の量（隣のドリルの足元は除く） */
+  private crossLeft(s: GameState, x: number, y: number): number {
+    const ore = s.tiles[y * W + x].ore;
+    let n = 0;
+    for (let d = -1; d < 4; d++) {
+      const X = d < 0 ? x : x + DX[d];
+      const Y = d < 0 ? y : y + DY[d];
+      if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+      const q = s.tiles[Y * W + X];
+      if (q.t !== 'ore' || q.ore !== ore || q.amt <= 0) continue;
+      if (d >= 0 && this.bAt(X, Y)?.kind === 'drill') continue;
+      n += q.amt;
+    }
+    return n;
   }
 
   private lineActs(s: GameState, x: number, y: number, info: ReturnType<typeof lineInfo>): { acts: Plan[]; cost: number } | null {

@@ -1,5 +1,5 @@
 import { TUNE, type Game } from '../core/game';
-import { H, ORE_JA, W, type Building, type GameState, type Kind, type Ore } from '../core/types';
+import { H, ORE_JA, ORES, W, type Building, type GameState, type Kind, type Ore } from '../core/types';
 import {
   BannerQueue,
   Flash,
@@ -229,6 +229,14 @@ export class Renderer {
           }
           break;
         }
+        case 'delay':
+          this.banners.push(`打ち上げ ${e.idx + 1} を ${TUNE.delayT / 10} 秒延期 — この便は −${TUNE.delayPen} 点`, '#ffb04a', 'delay', now, at);
+          this.floats.add((s.pad.x + 1) * T, (s.pad.y - 0.2) * T, `延期 +${TUNE.delayT / 10}秒`, '#ffb04a', 15, 1.2);
+          this.shake.add(0.2);
+          break;
+        case 'built':
+          this.parts.emit(e.x * T + T / 2, e.y * T + T / 2, { count: 12, colors: ['#ffd34a', '#fff'], shape: 'spark', speed: [40, 120], life: [0.3, 0.6] });
+          break;
         case 'end':
           this.banners.push(e.win ? `全部の打ち上げを終えた！ ${s.metrics.score.toFixed(1)}点` : `打ち上げ失敗が ${TUNE.maxStrikes} 回 — 終わり`, e.win ? '#7dffa0' : '#ff5a4a', 'end', now, at);
           break;
@@ -354,7 +362,25 @@ export class Renderer {
         ctx.fillRect(px + T * 1.1, yy, T * 1.6, 9);
         ctx.fillStyle = k >= 1 ? '#7dffa0' : ORE_GEM[o];
         ctx.fillRect(px + T * 1.1, yy, T * 1.6 * k, 9);
+        // 送る判断をする所で見えるように、最後の便までの余分（足りなければ赤）を帯の右に
+        const sp = s.budget[o].have - s.budget[o].need;
+        ctx.font = 'bold 10px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        const lab = sp >= 0 ? `${ORE_JA[o]} 余分${sp}まで` : `${ORE_JA[o]} ${-sp}足りない`;
+        const lw = ctx.measureText(lab).width + 6;
+        ctx.fillStyle = 'rgba(0,0,0,0.65)';
+        ctx.fillRect(px + T * 2.75, yy - 1, lw, 11);
+        ctx.fillStyle = sp < 0 ? `rgb(255,${110 + 40 * Math.sin(now / 160)},90)` : sp < 60 ? '#ffd34a' : '#a8e6b8';
+        ctx.fillText(lab, px + T * 2.75 + 3, yy + 4.5);
+        ctx.textBaseline = 'alphabetic';
         yy += 12;
+      }
+      if (s.delayed === r.order.idx) {
+        ctx.font = 'bold 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffb04a';
+        ctx.fillText(`延期中 −${TUNE.delayPen}点`, px, py + T * 1.35);
       }
     }
     // コア
@@ -417,14 +443,18 @@ export class Renderer {
       ctx.textBaseline = 'alphabetic';
     }
     // 線ごとの流れと上限（出口のベルトの上）
+    const nLines = s.lines.filter((L) => L.drills > 0 || L.rate > 0).length;
     for (const L of s.lines) {
       if (L.drills <= 0 && L.rate <= 0) continue;
       const over = L.want > L.cap + 0.01;
+      // 線が 6 本を越えたら、カーソルの近く（2 マス）と止まった・溢れた線だけ詳しく、他は使っている割合の数字だけ
+      const near = Math.abs(this.cursor.x - L.x) + Math.abs(this.cursor.y - L.y) <= 2;
+      const brief = nLines > 6 && !near && !L.jam && !over;
       // コアの周りで重ならないよう、出口から流れと逆の向きへ少しずらす
       const bd = game.bAtXY(L.x, L.y)?.dir ?? 0;
       const lx = L.x * T + T / 2 - DX[bd] * T * 0.75;
       const ly = L.y * T + T * 0.5 - DY[bd] * T * 0.75;
-      const txt = L.jam === 'cap' ? (L.ore === 'mix' ? '混ざり・満杯で全部止' : '満杯で止') : `${L.rate.toFixed(1)}/${L.cap.toFixed(1)}秒 ド${L.drills}${over ? ' 溢れ' : ''}`;
+      const txt = L.jam === 'cap' ? (L.ore === 'mix' ? '混ざり・満杯で全部止' : '満杯で止') : brief ? `${Math.round((100 * L.want) / L.cap)}%` : `${L.rate.toFixed(1)}/${L.cap.toFixed(1)}秒 ド${L.drills}${over ? ' 溢れ' : ''}`;
       ctx.font = 'bold 10px sans-serif';
       const w = ctx.measureText(txt).width + 8;
       ctx.fillStyle = L.jam === 'cap' ? 'rgba(150,90,10,0.88)' : over || L.jam === 'line' ? 'rgba(150,30,30,0.85)' : 'rgba(10,30,20,0.8)';
@@ -523,7 +553,7 @@ export class Renderer {
       ctx.font = '13px sans-serif';
       ctx.fillText('N でもう一度', BW / 2, BH / 2 + 92);
     }
-    this.drawPanel(ctx, s, now);
+    this.drawPanel(ctx, s, game, now);
     this.drawLegendBar(ctx);
   }
 
@@ -559,7 +589,7 @@ export class Renderer {
       if (b.st !== 'run') {
         // 止まった理由を分ける: 尽（灰）・満（コアが満杯、橙）・詰（線が溢れた、赤）
         const capWhy = b.st === 'full' && b.why === 'cap';
-        ctx.fillStyle = b.st === 'empty' ? 'rgba(40,40,40,0.85)' : capWhy ? `rgba(220,140,30,${0.8 + 0.15 * Math.sin(now / 130)})` : `rgba(200,50,40,${0.75 + 0.2 * Math.sin(now / 130)})`;
+        ctx.fillStyle = b.st === 'build' ? 'rgba(60,90,140,0.9)' : b.st === 'nopow' ? 'rgba(120,60,150,0.9)' : b.st === 'empty' ? 'rgba(40,40,40,0.85)' : capWhy ? `rgba(220,140,30,${0.8 + 0.15 * Math.sin(now / 130)})` : `rgba(200,50,40,${0.75 + 0.2 * Math.sin(now / 130)})`;
         ctx.beginPath();
         ctx.arc(x + T - 8, y + 8, 8, 0, Math.PI * 2);
         ctx.fill();
@@ -567,7 +597,13 @@ export class Renderer {
         ctx.font = 'bold 10px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(b.st === 'empty' ? '尽' : capWhy ? '満' : '詰', x + T - 8, y + 8);
+        ctx.fillText(b.st === 'build' ? '組' : b.st === 'nopow' ? '電' : b.st === 'empty' ? '尽' : capWhy ? '満' : '詰', x + T - 8, y + 8);
+        if (b.st === 'build' && b.bt > 0) {
+          ctx.fillStyle = 'rgba(0,0,0,0.6)';
+          ctx.fillRect(x + 4, y + T - 7, T - 8, 4);
+          ctx.fillStyle = '#9ad8ff';
+          ctx.fillRect(x + 4, y + T - 7, (T - 8) * clamp01(b.prog / b.bt), 4);
+        }
         ctx.textBaseline = 'alphabetic';
       }
     } else {
@@ -649,7 +685,7 @@ export class Renderer {
     ctx.fillText(label, lx + 5, ly + 13);
   }
 
-  private drawPanel(ctx: CanvasRenderingContext2D, s: GameState, now: number): void {
+  private drawPanel(ctx: CanvasRenderingContext2D, s: GameState, game: Game, now: number): void {
     const X = BW + 10;
     let y = 12;
     const w = PANEL - 20;
@@ -667,7 +703,7 @@ export class Renderer {
       const left = (r.order.at - s.tick) / 10;
       const ok = r.order.need.cu <= r.loaded.cu && r.order.need.fe <= r.loaded.fe;
       ctx.fillStyle = ok ? 'rgba(40,90,50,0.8)' : left < 30 ? `rgba(110,30,30,${0.75 + 0.2 * Math.sin(now / 160)})` : 'rgba(30,38,52,0.9)';
-      ctx.fillRect(X, y, w, 96);
+      ctx.fillRect(X, y, w, TUNE.delayOn ? 118 : 96);
       ctx.fillStyle = '#fff';
       ctx.font = 'bold 15px sans-serif';
       ctx.fillText(`打ち上げ ${r.order.idx + 1}/${TUNE.nLaunch}  あと ${fmtT(Math.max(0, left))}`, X + 8, y + 20);
@@ -706,7 +742,19 @@ export class Renderer {
         ctx.fillText(`${i === 0 ? 'Z' : 'X'} ${ORE_JA[o]}を10積む`, bx + 6, yy + 13);
         this.buttons.push({ x: bx, y: yy, w: bw, h: 18, act: 'load' + o });
       }
-      y += 104;
+      // 延期（1 ランに 1 回）
+      if (TUNE.delayOn) {
+        const why = game.canDelay();
+        const used = s.delayed >= 0;
+        const yb = yy + 22;
+        ctx.fillStyle = why ? '#333a44' : left < 30 ? `rgba(150,90,20,${0.8 + 0.2 * Math.sin(now / 140)})` : '#5a4a2a';
+        ctx.fillRect(X + 8, yb, w - 16, 18);
+        ctx.fillStyle = why ? '#8a93a0' : '#fff';
+        ctx.font = '12px sans-serif';
+        ctx.fillText(used ? (s.delayed === r.order.idx ? `延期した便（成功で ${Math.max(0, r.order.pts - TUNE.delayPen)} 点）` : '延期は使った（1 ランに 1 回）') : `V 延期 +${TUNE.delayT / 10}秒（この便 −${TUNE.delayPen}点・1 回だけ）${why && !used ? ' ' + why : ''}`, X + 14, yb + 13);
+        this.buttons.push({ x: X + 8, y: yb, w: w - 16, h: 18, act: 'delay' });
+      }
+      y += TUNE.delayOn ? 126 : 104;
     }
     // 次の注文
     if (s.next) {
@@ -741,19 +789,27 @@ export class Renderer {
       y += 22;
     }
     // 掘れる残り／残りの注文（余分を送ると最後の便が足りなくなるかの見積もり）
-    ctx.fillStyle = '#8a93a0';
-    ctx.font = '11px sans-serif';
-    ctx.fillText('最後の便までの見積もり（鉱脈の残り＋コア＋倉庫）', X + 4, y + 10);
-    y += 13;
+    // 「最後の便まで」のカード（今の便のカードと分ける）
+    const nB = ORES.filter((o) => s.budget[o].need > 0 || s.budget[o].have > 0).length;
+    ctx.fillStyle = 'rgba(40,34,60,0.75)';
+    ctx.fillRect(X, y + 2, w, 18 + nB * 16);
+    ctx.strokeStyle = 'rgba(180,160,255,0.5)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(X + 0.5, y + 2.5, w - 1, 17 + nB * 16);
+    ctx.fillStyle = '#c9bfff';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText('最後の便まで（鉱脈の残り＋コア＋倉庫）', X + 6, y + 15);
+    y += 18;
     for (const o of ['cu', 'fe'] as Ore[]) {
       const bg = s.budget[o];
       if (bg.need <= 0 && bg.have <= 0) continue;
       const spare = bg.have - bg.need;
       ctx.fillStyle = spare < 0 ? `rgb(255,${110 + 40 * Math.sin(now / 160)},90)` : spare < 60 ? '#ffd34a' : '#a8e6b8';
       ctx.font = '12px sans-serif';
-      ctx.fillText(`${ORE_JA[o]} 残り ${bg.have}／注文 ${bg.need} → ${spare >= 0 ? `余分 ${spare} まで` : `${-spare} 足りない！`}`, X + 4, y + 12);
+      ctx.fillText(`${ORE_JA[o]} 残り ${bg.have}／注文 ${bg.need} → ${spare >= 0 ? `余分 ${spare} まで` : `${-spare} 足りない！`}`, X + 8, y + 12);
       y += 16;
     }
+    y += 4;
     // 鉱脈の一覧（残りの秒の短い順）
     y += 4;
     ctx.fillStyle = '#e8ecf2';

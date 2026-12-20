@@ -40,7 +40,7 @@ export interface Building {
   /** ドリル: 次の1個までの tick */
   work: number;
   /** ドリル: 'run' 動いている・'full' 出口が詰まって止まった・'empty' 掘る所が尽きた／ベルト: 'run'・'full'（先が詰まった） */
-  st: 'run' | 'full' | 'empty';
+  st: 'run' | 'full' | 'empty' | 'build' | 'nopow';
   /** ドリル: 掘った数 */
   made: number;
   /** 倉庫: コアにつながっているか */
@@ -49,6 +49,8 @@ export interface Building {
   out: number;
   /** 止まった理由（ドリル・ベルトが 'full' の時）: 'cap' コアが満杯・'line' 線の詰まり */
   why: 'cap' | 'line' | null;
+  /** ドリル: 組み立ての tick（prog がこれに届くと掘り始める） */
+  bt: number;
 }
 
 /** 線（コアか倉庫へ入るベルトの出口ごと） */
@@ -157,6 +159,8 @@ export type GameEvent =
   | { k: 'full'; ore: Ore }
   | { k: 'load'; ore: Ore; n: number }
   | { k: 'upgrade'; lv: number }
+  | { k: 'delay'; idx: number; at: number }
+  | { k: 'built'; x: number; y: number }
   | { k: 'launch'; idx: number; ok: boolean; pts: number; extra: number }
   | { k: 'end'; win: boolean };
 
@@ -203,6 +207,8 @@ export interface Metrics {
   results: number[];
   /** 打ち上げごとの余裕（積み終わった時から打ち上げまでの秒、足りなければ -1） */
   slack: number[];
+  /** 延期した便（-1 は使わず） */
+  delayed: number;
 }
 
 export interface GameState {
@@ -211,7 +217,10 @@ export interface GameState {
   tiles: Tile[];
   buildings: Building[];
   player: Player;
-  core: { stock: Record<Ore, number>; cap: number; lv: number; x: number; y: number };
+  /** pow: ドリルを置ける台数（電力、v0.3.0） */
+  core: { stock: Record<Ore, number>; cap: number; lv: number; x: number; y: number; pow: number };
+  /** 延期した便の番号（-1 はまだ） */
+  delayed: number;
   pad: { x: number; y: number };
   rocket: Rocket | null;
   /** 次の打ち上げの注文（先に見える） */
@@ -240,7 +249,8 @@ export type Action =
   | { type: 'dig'; x: number; y: number }
   | { type: 'stop' }
   | { type: 'load'; ore: Ore; n?: number }
-  | { type: 'upgrade' };
+  | { type: 'upgrade' }
+  | { type: 'delay' };
 
 export interface ActionSpecEntry {
   type: string;
@@ -250,11 +260,12 @@ export interface ActionSpecEntry {
 
 export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'wait', params: {}, desc: '何もしない（1tick）' },
-  { type: 'build', params: { kind: "'belt'|'drill'|'box'", x: '0..23', y: '0..15', dir: '0上 1右 2下 3左（ベルト）' }, desc: 'コアの銅を払って置く。ベルト 銅1・ドリル 銅6（鉱石の上）・倉庫 銅10（コアか倉庫の隣でつながる。コアが満杯の鉱石を30個まで預かり、空くとコアへ戻す＝混ざった線が止まらない）。同じマスのベルトに別の向きで置くと向きだけ変える' },
+  { type: 'build', params: { kind: "'belt'|'drill'|'box'", x: '0..23', y: '0..15', dir: '0上 1右 2下 3左（ベルト）' }, desc: 'コアの銅を払って置く。ベルト 銅1・ドリル 銅6（鉱石の上。組み立てはコアからのマス数 −3 ×2 秒＝その間は電力を使わない。電力 10 台＋予備 2、強化で電力 +2。尽きたドリルは電力を使わない）・倉庫 銅10（コアか倉庫の隣でつながる。コアが満杯の鉱石を30個まで預かり、空くとコアへ戻す＝混ざった線が止まらない）。同じマスのベルトに別の向きで置くと向きだけ変える' },
   { type: 'remove', params: { x: 'int', y: 'int' }, desc: '撤去（全額返す）' },
   { type: 'mine', params: { x: 'int', y: 'int' }, desc: '自分がその鉱石のマスへ歩いて手で掘り、10 個でコアへ運ぶのを繰り返す' },
   { type: 'dig', params: { x: 'int', y: 'int' }, desc: '岩を崩す列に足す（自分が隣へ歩いて崩す、1.5 秒）' },
   { type: 'stop', params: {}, desc: '手を止める（掘る・崩すの列を消す）' },
   { type: 'load', params: { ore: "'cu'|'fe'", n: '既定 10' }, desc: 'コアからロケットへ積む（積んだ物はもう使えない。注文より多い分は 1 個 0.02 点）' },
-  { type: 'upgrade', params: {}, desc: 'コアを強くする（鉄 25、容量 +60、3 段まで）' },
+  { type: 'upgrade', params: {}, desc: 'コアを強くする（鉄 25、容量 +60・電力 +2、3 段まで）' },
+  { type: 'delay', params: {}, desc: '今の便を 45 秒遅らせる（1 ランに 1 回。その便の点 −2。次の便の 15 秒前を越えては遅らせられない）' },
 ];
