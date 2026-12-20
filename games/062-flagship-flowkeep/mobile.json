@@ -1,0 +1,99 @@
+{
+  "strategies": [
+    "hint",
+    "p02",
+    "p01",
+    "coretur",
+    "noammo",
+    "notur",
+    "sendall",
+    "nofix",
+    "blindext",
+    "nodelay",
+    "manual",
+    "random"
+  ],
+  "maxTicks": 20000,
+  "botShadow": true,
+  "wide": true,
+  "actions": [
+    {
+      "label": "置く・掘る",
+      "key": " ",
+      "text": "'置く・掘る'"
+    },
+    {
+      "label": "銅を積む",
+      "key": "z",
+      "when": "!!s.rocket && s.core.stock.cu >= 1",
+      "text": "(() => { const r = s.rocket; if (!r) return 'Z 銅を積む（便なし）'; return 'Z 銅を積む ' + Math.floor(r.loaded.cu) + '/' + r.order.need.cu + '（熱 +0.35）'; })()"
+    },
+    {
+      "label": "鉄を積む",
+      "key": "x",
+      "when": "!!s.rocket && s.core.stock.fe >= 1",
+      "text": "(() => { const r = s.rocket; if (!r) return 'X 鉄を積む（便なし）'; return 'X 鉄を積む ' + Math.floor(r.loaded.fe) + '/' + r.order.need.fe + '（コア ' + Math.floor(s.core.stock.fe) + '）'; })()"
+    },
+    {
+      "label": "ベルト",
+      "key": "1",
+      "text": "'1 ベルト 銅1'"
+    },
+    {
+      "label": "ドリル",
+      "key": "2",
+      "text": "'2 ドリル 銅6'"
+    },
+    {
+      "label": "倉庫",
+      "key": "3",
+      "text": "'3 倉庫 銅10'"
+    },
+    {
+      "label": "砲台",
+      "key": "4",
+      "text": "'4 砲台 銅8'"
+    },
+    {
+      "label": "手",
+      "key": "5",
+      "text": "'5 手で掘る'"
+    },
+    {
+      "label": "向き",
+      "key": "r",
+      "text": "'R 向きを回す'"
+    },
+    {
+      "label": "強化",
+      "key": "u",
+      "when": "s.core.stock.fe >= 25 && s.core.lv < 3",
+      "text": "'U 強化 鉄25（Lv' + s.core.lv + '）'"
+    },
+    {
+      "label": "延期",
+      "key": "v",
+      "when": "s.delayed < 0 && !!s.rocket",
+      "text": "s.delayed >= 0 ? 'V 延期（使った）' : 'V 延期 +45秒（波は先に来て +4）'"
+    },
+    {
+      "label": "撤去",
+      "key": "Delete",
+      "text": "'撤去（全額戻る）'"
+    },
+    {
+      "label": "手を止める",
+      "key": "Escape",
+      "text": "'手を止める'"
+    }
+  ],
+  "shop": [],
+  "help": "横長の谷（30×14）。左にコアと発射台、右に敵の口が2つ。手で鉱石を掘り、ドリル（銅6）とベルト（銅1）で鉱石をコアへ流し、2:00 から 75 秒ごとに 7 回のロケットの注文（銅・鉄）を積む。積むほど熱が上がり、打ち上げの 30 秒後に右の口から熱の分だけ強い波が来る。コアの砲はコアの在庫を弾にして撃つ＝送るほど守りが減る。砲台（銅8）は流れてきた鉱石を弾にする（コアの隣ならコアから取る）。大きい敵は通ったベルトを踏み壊す。コアが壊れるか失敗 2 回で終わり。観戦: hint はおすすめ、p02 は慎重（砲台多め）、p01 は多い鉱脈から欲張る、coretur はコアの隣だけに砲台、noammo は弾の分を残さない、notur は砲台なし、sendall は全部すぐ送る、nofix は壊れた線を直さない、blindext は熱を読まずに余分を送る、nodelay は延期しない、manual は手だけ、random はでたらめ。",
+  "hud": [
+    "(() => { const m = s.metrics; const t = (k) => Math.floor(k / 600) + ':' + String(Math.floor(k / 10) % 60).padStart(2, '0'); if (s.over) return (m.win ? '完走！ ' : m.end === 'core' ? 'コアが壊された ' : '終わり（失敗 ' + s.strikes + ' 回）') + '点 ' + m.score.toFixed(1) + '　成功 ' + m.met + '/' + m.launches; return t(s.tick) + '　点 ' + m.score.toFixed(1) + '　打ち上げ ' + m.launches + '/7　失敗 ' + s.strikes + '/2　コア ' + Math.ceil(s.coreHp) + '/' + s.coreHpMax; })()",
+    "(() => { const r = s.rocket; if (!r) return '便なし'; const sec = Math.max(0, Math.ceil((r.order.at - s.tick) / 10)); return '今の便 ' + (r.order.idx + 1) + '（あと ' + sec + ' 秒）　銅 ' + Math.floor(r.loaded.cu) + '/' + r.order.need.cu + '　鉄 ' + Math.floor(r.loaded.fe) + '/' + r.order.need.fe; })()",
+    "(() => { const w = s.wave; if (!w) return s.enemies.length ? '最後の波の残り ' + s.enemies.length : 'もう波は来ない'; const sec = Math.max(0, Math.ceil((w.at - s.tick) / 10)); return '次の波 ' + (w.idx + 1) + ' あと ' + sec + ' 秒 ' + (w.lane ? '下' : '上') + 'の口　強さ ' + (w.base + w.heat + w.pen) + '＝基本 ' + w.base + '＋熱 ' + w.heat + (w.pen ? '＋延期 ' + w.pen : '') + '　小 ' + w.bugs + ' 大 ' + w.brutes; })()",
+    "(() => { const st = s.core.stock; const w = s.wave; const pow = Math.round(s.ammoPow.tur + s.ammoPow.core); return 'コア 銅 ' + Math.floor(st.cu) + '　鉄 ' + Math.floor(st.fe) + '（容量 ' + s.core.cap + '）　熱 ' + s.heat.toFixed(1) + '　弾の見積もり ' + pow + (w ? (pow >= w.hp * 1.2 ? ' 足りる' : ' 足りない！') : ''); })()"
+  ],
+  "search": "横長の谷で鉱石を掘ってドリルとベルトでコアへ流し、7 回のロケットの締め切りに積む。積むほど熱が上がって次の波が強くなり、コアの在庫を弾にするコアの砲と、流れてきた鉱石を撃つ砲台で凌ぐ、採掘・物流と防衛の統合プロトタイプ。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の採掘者・ドリル・ベルト・砲台・虫の群れと大きい敵・コアとロケットと、大きな字の HUD。"
+}

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Flowkeep (062)</title>
+    <style>
+      body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #444; max-width: 100%; touch-action: none; }
+      .help { max-width: 1100px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>流れの砦（062-flagship-flowkeep）</b>: 谷の左にコアと発射台。手で鉱石を掘り、ドリルとベルトで鉱石をコアへ流し、<b>予告された打ち上げの注文（銅・鉄）を締め切りまでにロケットへ積む</b>。
+      <b>積むほど熱が上がり</b>（1 個 +0.035、毎秒 0.1 冷める）、打ち上げの 30 秒後に谷の右の口から<b>熱の分だけ強い波</b>が来る。コアの砲はコアの在庫を弾にして撃つ——<b>送るほど守りの弾が減る</b>。
+      砲台（銅8）はベルトかドリルから流れてきた鉱石を弾にする（コアの隣ならコアから取る）。銅は 1・鉄は 2.5 の傷。大きい敵は通ったベルトを踏み壊す。コアが壊されるか、失敗 2 回で終わり。7 回の打ち上げを終えれば完走。<br />
+      矢印/WASD: カーソル ｜ 1〜5: ベルト・ドリル・倉庫・砲台・手 ｜ R: ベルトの向き ｜ Space・クリック: 置く/掘る/崩す（ベルトはドラッグで線）｜ Z・X: 銅・鉄を10積む ｜ U: コア強化（鉄25）｜ V: 今の便を45秒延期（1回だけ・その後の波は元の時刻のまま先に来て強さ +4）｜ Del・右クリック: 撤去（全額返る）｜ Esc: 手を止める ｜ N: もう一度。?seed=N、?tune=waveOn=0,…
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
