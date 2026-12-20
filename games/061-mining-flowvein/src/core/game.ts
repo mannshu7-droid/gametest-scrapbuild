@@ -1,6 +1,8 @@
 import { mulberry32, randInt, type Rng } from './rng';
 import {
   H,
+  type Budget,
+  type LineInfo,
   ORES,
   W,
   type Action,
@@ -26,6 +28,8 @@ export const TUNE = {
   cap0: 60,
   capUp: 60,
   boxCap: 30,
+  /** 倉庫の型: 1 = v0.1.0（容量 +30）、2 = v0.2.0（満杯の鉱石を預かる受け皿、空くとコアへ戻す） */
+  boxMode: 2,
   /** ドリルの1個の tick */
   drillT: 25,
   /** ベルト1マスの tick（1マス1個） */
@@ -39,7 +43,7 @@ export const TUNE = {
   playerT: 2,
   drillCost: 6,
   beltCost: 1,
-  boxCost: 12,
+  boxCost: 10,
   upCost: 25,
   upMax: 3,
   /** 最初の打ち上げ・間隔・回数 */
@@ -57,19 +61,34 @@ export const TUNE = {
   startCu: 12,
   /** 0 で鉱脈の残りの秒を出さない（描画の対照、core の結果は変わらない） */
   reveal: 1,
+  /** 注文の表の版（1 = v0.1.0 の倍々、2 = v0.2.0 の途中に山がある表） */
+  orderV: 2,
+  /** 近い鉱脈（コアまで岩を除いた3本）・遠い鉱脈の量の倍率 */
+  /** ドリルの立ち上がり（置いてから全速になるまでの tick、0 で無し） */
+  warm: 0,
+  nearMul: 0.6,
+  farMul: 1.3,
 };
+/** 試し用: 注文の表2 を外から差し替える（simulate の --orders） */
+export const ORDER_EDIT: { table: [number, number, number][] | null } = { table: null };
 
 export function applyPreset(name: string | null): void {
   if (!name) return;
-  // 今後の版で過去の版の数値を再現する時に使う
+  if (name === 'v1') {
+    Object.assign(TUNE, V1);
+    return;
+  }
   throw new Error(`unknown preset ${name}`);
 }
+
+/** v0.1.0 の数値（--preset v1 で戻す） */
+const V1: Partial<typeof TUNE> = { orderV: 1, boxMode: 1, boxCost: 12, nearMul: 1, farMul: 1 };
 
 const DX = [0, 1, 0, -1];
 const DY = [-1, 0, 1, 0];
 
 /** 注文の表（k 回目: 銅・鉄・点） */
-const ORDER_TABLE: [number, number, number][] = [
+const ORDER_TABLE_V1: [number, number, number][] = [
   [30, 0, 2],
   [60, 20, 3],
   [90, 40, 4],
@@ -77,6 +96,16 @@ const ORDER_TABLE: [number, number, number][] = [
   [170, 90, 6],
   [220, 120, 7],
   [270, 150, 8],
+];
+/** v0.2.0: 近い鉱脈が尽きる 3〜5 分に山を置き、最後は倍々にしない */
+const ORDER_TABLE_V2: [number, number, number][] = [
+  [30, 0, 2],
+  [90, 30, 3],
+  [120, 50, 4],
+  [140, 65, 5],
+  [165, 85, 6],
+  [190, 100, 7],
+  [215, 115, 8],
 ];
 
 /** 鉱脈の作り方: 鉱石・コアからの距離の幅・マス数・1マスの量 */
@@ -219,7 +248,8 @@ export class Game {
         const t = tiles[i];
         t.t = 'ore';
         t.ore = sp.ore;
-        t.amt = Math.round(sp.amt * TUNE.oreMul * (0.85 + rng() * 0.3));
+        const vm = sp.carve ? TUNE.nearMul : vi >= 6 ? TUNE.farMul : 1;
+        t.amt = Math.round(sp.amt * TUNE.oreMul * vm * (0.85 + rng() * 0.3));
         t.amt0 = t.amt;
         t.vein = vi;
       }
@@ -245,7 +275,8 @@ export class Game {
     // 注文
     const order = (k: number): Order | null => {
       if (k >= TUNE.nLaunch) return null;
-      const row = ORDER_TABLE[Math.min(k, ORDER_TABLE.length - 1)];
+      const T = TUNE.orderV === 1 ? ORDER_TABLE_V1 : ORDER_EDIT.table ?? ORDER_TABLE_V2;
+      const row = T[Math.min(k, T.length - 1)];
       const r5 = (v: number) => Math.max(0, Math.round((v * TUNE.orderMul * (0.9 + rng() * 0.2)) / 5) * 5);
       return { idx: k, at: TUNE.launch0 + k * TUNE.launchDt, need: { cu: r5(row[0]), fe: r5(row[1]) }, pts: row[2] };
     };
@@ -264,6 +295,9 @@ export class Game {
       next: orders[1] ?? null,
       flow: { cu: 0, fe: 0 },
       veins: [],
+      lines: [],
+      budget: { cu: { have: 0, need: 0 }, fe: { have: 0, need: 0 } },
+      card: null,
       strikes: 0,
       over: false,
       events: [],
@@ -301,6 +335,7 @@ export class Game {
     };
   }
   private orders: (Order | null)[] = [];
+  private cardMark = { mined: 0, cap: 0, flow: 0 };
 
   // ─────────── 助け ───────────
 
@@ -331,14 +366,38 @@ export class Game {
   }
   private store(ore: Ore): boolean {
     const st = this.s.core.stock;
-    if (st[ore] >= this.capOf()) return false;
+    if (st[ore] >= this.capOf()) {
+      // v0.2.0: つながった倉庫が満杯の鉱石を預かる（空くとコアへ戻す）
+      if (TUNE.boxMode === 2 && TUNE.capOn) {
+        for (const b of this.s.buildings)
+          if (b.kind === 'box' && b.linked && b.buf.length < TUNE.boxCap) {
+            b.buf.push(ore);
+            this.flowAcc[ore]++;
+            return true;
+          }
+      }
+      return false;
+    }
     st[ore]++;
     this.flowAcc[ore]++;
     return true;
   }
+  /** 倉庫に預けた鉱石を、コアが空いたら 1 tick に倉庫ごと 1 個戻す */
+  private drainBoxes(): void {
+    if (TUNE.boxMode !== 2) return;
+    const st = this.s.core.stock;
+    const cap = this.capOf();
+    for (const b of this.s.buildings) {
+      if (b.kind !== 'box' || !b.buf.length) continue;
+      const k = b.buf.findIndex((o) => st[o] < cap);
+      if (k < 0) continue;
+      st[b.buf[k]]++;
+      b.buf.splice(k, 1);
+    }
+  }
   private recalcCap(): void {
     const boxes = this.s.buildings.filter((b) => b.kind === 'box' && b.linked).length;
-    this.s.core.cap = TUNE.cap0 + this.s.core.lv * TUNE.capUp + boxes * TUNE.boxCap;
+    this.s.core.cap = TUNE.cap0 + this.s.core.lv * TUNE.capUp + (TUNE.boxMode === 1 ? boxes * TUNE.boxCap : 0);
   }
   private relink(): void {
     const boxes = this.s.buildings.filter((b) => b.kind === 'box');
@@ -396,9 +455,14 @@ export class Game {
     this.tickPlayer();
     this.tickDrills();
     this.tickBelts();
+    this.drainBoxes();
     this.tickFlow();
     s.tick++;
-    if (s.tick % 10 === 0) this.updateVeins();
+    if (s.tick % 10 === 0) {
+      this.updateVeins();
+      this.updateLines();
+      this.updateBudget();
+    }
     if (s.tick === 3000) {
       s.metrics.drills5 = s.buildings.filter((b) => b.kind === 'drill').length;
       s.metrics.flow5 = Math.round((s.flow.cu + s.flow.fe) * 60);
@@ -436,6 +500,7 @@ export class Game {
           made: 0,
           linked: false,
           out: 0,
+          why: null,
         };
         s.buildings.push(b);
         this.bAt[a.y * W + a.x] = b;
@@ -455,6 +520,7 @@ export class Game {
         if (!b) return;
         const cost = b.kind === 'drill' ? TUNE.drillCost : b.kind === 'box' ? TUNE.boxCost : TUNE.beltCost;
         s.core.stock.cu += cost; // 全額返す（上限は越えてよい）
+        for (const o of b.kind === 'box' ? b.buf : []) s.core.stock[o]++; // 倉庫の中身もコアへ（上限は越えてよい）
         s.buildings = s.buildings.filter((q) => q !== b);
         this.bAt[b.y * W + b.x] = null;
         this.dirty = true;
@@ -758,13 +824,18 @@ export class Game {
       if (b.buf.length >= 2) {
         if (b.st !== 'full') this.ev({ k: 'jam', x: b.x, y: b.y });
         b.st = 'full';
+        b.why = this.drillWhy(b);
         if (anyCap) m.fullTicks++;
         else m.beltJamTicks++;
         continue;
       }
       b.st = 'run';
+      b.why = null;
       m.runTicks++;
-      b.work++;
+      if (TUNE.warm > 0 && b.prog < TUNE.warm) {
+        b.prog++;
+        b.work += b.prog / TUNE.warm;
+      } else b.work++;
       if (b.work >= TUNE.drillT) {
         b.work = 0;
         this.take(src.t, src.x, src.y);
@@ -814,9 +885,14 @@ export class Game {
       if (this.isSink(x, y)) {
         if (this.store(b.item)) {
           this.ev({ k: 'store', x, y, ore: b.item });
+          this.outletAcc.set(b.id, (this.outletAcc.get(b.id) ?? 0) + 1);
           b.item = null;
           b.st = 'run';
-        } else b.st = 'full';
+          b.why = null;
+        } else {
+          b.st = 'full';
+          b.why = 'cap';
+        }
         continue;
       }
       const o = this.bAtXY(x, y);
@@ -825,7 +901,11 @@ export class Game {
         o.prog = 0;
         b.item = null;
         b.st = 'run';
-      } else b.st = 'full';
+        b.why = null;
+      } else {
+        b.st = 'full';
+        b.why = o && o.kind === 'belt' && o.st === 'full' && o.why ? o.why : 'line';
+      }
     }
   }
 
@@ -927,6 +1007,134 @@ export class Game {
     s.veins = out;
   }
 
+  /** 詰まったドリルの理由: 出口の先が満杯のコア（か、満杯で止まった線）なら 'cap'、それ以外は 'line' */
+  private drillWhy(b: Building): 'cap' | 'line' {
+    for (let d = 0; d < 4; d++) {
+      const x = b.x + DX[d];
+      const y = b.y + DY[d];
+      if (this.isSink(x, y)) return 'cap';
+      const o = this.bAtXY(x, y);
+      if (o && o.kind === 'belt' && o.dir !== (d + 2) % 4 && o.why === 'cap') return 'cap';
+    }
+    return 'line';
+  }
+
+  // ─────────── 線の流れ・残りの見積もり ───────────
+
+  private outletAcc = new Map<number, number>();
+  private outletRing = new Map<number, number[]>();
+
+  /** 線（出口のベルト）ごとの流れ・ドリルの数・上限 */
+  private updateLines(): void {
+    const s = this.s;
+    const term = new Map<number, number>();
+    const termOf = (b0: Building): Building | null => {
+      let b: Building | null = b0;
+      const seen: Building[] = [];
+      let res: Building | null = null;
+      while (b && b.kind === 'belt') {
+        if (term.has(b.id)) {
+          const id = term.get(b.id)!;
+          res = id < 0 ? null : s.buildings.find((q) => q.id === id) ?? null;
+          break;
+        }
+        if (seen.includes(b)) break;
+        seen.push(b);
+        const x = b.x + DX[b.dir];
+        const y = b.y + DY[b.dir];
+        if (this.isSink(x, y)) {
+          res = b;
+          break;
+        }
+        b = this.bAtXY(x, y);
+      }
+      for (const q of seen) term.set(q.id, res ? res.id : -1);
+      return res;
+    };
+    const lines = new Map<number, LineInfo & { ores: Set<string> }>();
+    const outlets: Building[] = [];
+    for (const b of s.buildings) if (b.kind === 'belt') {
+      const t = termOf(b);
+      if (t && t === b) outlets.push(b);
+    }
+    for (const b of outlets) {
+      const ring = this.outletRing.get(b.id) ?? [];
+      ring.push(this.outletAcc.get(b.id) ?? 0);
+      if (ring.length > 10) ring.shift();
+      this.outletRing.set(b.id, ring);
+      lines.set(b.id, {
+        x: b.x,
+        y: b.y,
+        drills: 0,
+        rate: Math.round((ring.reduce((a, v) => a + v, 0) / ring.length) * 100) / 100,
+        cap: Math.round((10 / TUNE.beltT) * 100) / 100,
+        want: 0,
+        jam: null,
+        ore: null,
+        ores: new Set(),
+      });
+    }
+    this.outletAcc.clear();
+    for (const id of [...this.outletRing.keys()]) if (!lines.has(id)) this.outletRing.delete(id);
+    const drillRate = 10 / TUNE.drillT;
+    for (const d of s.buildings) {
+      if (d.kind !== 'drill' || d.st === 'empty') continue;
+      const ts = new Set<Building>();
+      let direct = false;
+      for (let k = 0; k < 4; k++) {
+        const x = d.x + DX[k];
+        const y = d.y + DY[k];
+        if (this.isSink(x, y)) direct = true;
+        const o = this.bAtXY(x, y);
+        if (o && o.kind === 'belt' && o.dir !== (k + 2) % 4) {
+          const t = termOf(o);
+          if (t) ts.add(t);
+        }
+      }
+      if (direct || !ts.size) continue;
+      const ore = s.tiles[d.y * W + d.x].ore;
+      for (const t of ts) {
+        const L = lines.get(t.id);
+        if (!L) continue;
+        L.drills += 1 / ts.size;
+        L.want += drillRate / ts.size;
+        if (ore) L.ores.add(ore);
+      }
+    }
+    for (const b of s.buildings) if (b.kind === 'belt' && b.st === 'full') {
+      const t = termOf(b);
+      const L = t ? lines.get(t.id) : null;
+      if (L && L.jam !== 'cap') L.jam = b.why ?? 'line';
+    }
+    s.lines = [...lines.values()].map(({ ores, ...L }) => ({
+      ...L,
+      drills: Math.round(L.drills * 10) / 10,
+      want: Math.round(L.want * 100) / 100,
+      ore: ores.size > 1 ? 'mix' : ores.size ? ([...ores][0] as Ore) : null,
+    }));
+  }
+
+  /** 鉱石ごとに: 掘れる残り（鉱脈＋コア＋倉庫＋ベルトの上）と、まだ積んでいない残りの注文 */
+  private updateBudget(): void {
+    const s = this.s;
+    const b: Record<Ore, Budget> = { cu: { have: 0, need: 0 }, fe: { have: 0, need: 0 } };
+    for (const v of s.veins) b[v.ore].have += v.amt;
+    for (const o of ORES) b[o].have += s.core.stock[o];
+    for (const q of s.buildings) {
+      if (q.kind === 'belt' && q.item) b[q.item].have++;
+      if (q.kind === 'box' || q.kind === 'drill') for (const o of q.buf) b[o].have++;
+    }
+    const r = s.rocket;
+    if (r) {
+      for (const o of ORES) b[o].need += Math.max(0, r.order.need[o] - r.loaded[o]);
+      for (let k = r.order.idx + 1; k < this.orders.length; k++) {
+        const od = this.orders[k];
+        if (od) for (const o of ORES) b[o].need += od.need[o];
+      }
+    }
+    s.budget = b;
+  }
+
   // ─────────── 打ち上げ ───────────
 
   private tickRocket(): void {
@@ -949,6 +1157,21 @@ export class Game {
       s.strikes++;
     }
     this.ev({ k: 'launch', idx: r.order.idx, ok, pts, extra });
+    const mined = m.handMined + m.drillMined;
+    const flowNow = Math.round((s.flow.cu + s.flow.fe) * 60);
+    s.card = {
+      idx: r.order.idx,
+      ok,
+      pts,
+      extra,
+      mined: mined - this.cardMark.mined,
+      loaded: ORES.reduce((a, o) => a + r.loaded[o], 0),
+      capSec: Math.round((m.capTicks - this.cardMark.cap) / 10),
+      flow: flowNow,
+      flowPrev: this.cardMark.flow,
+      tick: s.tick,
+    };
+    this.cardMark = { mined, cap: m.capTicks, flow: flowNow };
     this.fullAt = -1;
     const nextIdx = r.order.idx + 1;
     s.rocket = this.orders[nextIdx] ? { order: this.orders[nextIdx]!, loaded: { cu: 0, fe: 0 } } : null;

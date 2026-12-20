@@ -39,7 +39,7 @@ const LEG = 56;
 export const ORE_GEM: Record<Ore, string> = { cu: '#e08a48', fe: '#a9c4dc' };
 export type Tool = Kind | 'hand';
 export const TOOLS: Tool[] = ['belt', 'drill', 'box', 'hand'];
-const TOOL_JA: Record<Tool, string> = { belt: 'ベルト 銅1', drill: 'ドリル 銅6', box: '倉庫 銅12', hand: '手（掘る・崩す）' };
+const TOOL_JA: Record<Tool, string> = { belt: 'ベルト 銅1', drill: 'ドリル 銅6', box: '倉庫 銅10', hand: '手（掘る・崩す）' };
 const DX = [0, 1, 0, -1];
 const DY = [-1, 0, 1, 0];
 const fmtT = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
@@ -416,6 +416,31 @@ export class Renderer {
       ctx.fillText(txt, lx, ly);
       ctx.textBaseline = 'alphabetic';
     }
+    // 線ごとの流れと上限（出口のベルトの上）
+    for (const L of s.lines) {
+      if (L.drills <= 0 && L.rate <= 0) continue;
+      const over = L.want > L.cap + 0.01;
+      // コアの周りで重ならないよう、出口から流れと逆の向きへ少しずらす
+      const bd = game.bAtXY(L.x, L.y)?.dir ?? 0;
+      const lx = L.x * T + T / 2 - DX[bd] * T * 0.75;
+      const ly = L.y * T + T * 0.5 - DY[bd] * T * 0.75;
+      const txt = L.jam === 'cap' ? (L.ore === 'mix' ? '混ざり・満杯で全部止' : '満杯で止') : `${L.rate.toFixed(1)}/${L.cap.toFixed(1)}秒 ド${L.drills}${over ? ' 溢れ' : ''}`;
+      ctx.font = 'bold 10px sans-serif';
+      const w = ctx.measureText(txt).width + 8;
+      ctx.fillStyle = L.jam === 'cap' ? 'rgba(150,90,10,0.88)' : over || L.jam === 'line' ? 'rgba(150,30,30,0.85)' : 'rgba(10,30,20,0.8)';
+      ctx.fillRect(lx - w / 2, ly - 7, w, 14);
+      // 使っている割合（ドリル全部の流れ／上限）の細い棒
+      const k = clamp01(L.want / L.cap);
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(lx - w / 2, ly + 7, w, 3);
+      ctx.fillStyle = over ? '#ff5a4a' : k > 0.85 ? '#ffd34a' : '#7dffa0';
+      ctx.fillRect(lx - w / 2, ly + 7, w * k, 3);
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, lx, ly);
+      ctx.textBaseline = 'alphabetic';
+    }
     // コア→ロケットの運び
     this.flies = this.flies.filter((f) => now - f.t0 < 500);
     for (const f of this.flies) {
@@ -455,6 +480,37 @@ export class Renderer {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(bn.b.text + (bn.b.n > 1 ? ` ×${bn.b.n}` : ''), BW / 2, BH / 2);
+      ctx.restore();
+    }
+    // 打ち上げの後の戦績カード（6 秒）
+    const cd = s.card;
+    if (cd && s.tick - cd.tick < 60 && !s.over) {
+      const k = (s.tick - cd.tick) / 60;
+      const a = k < 0.08 ? easeOutBack(k / 0.08) : k > 0.85 ? 1 - (k - 0.85) / 0.15 : 1;
+      const cw = 300;
+      const chh = 96;
+      const cx0 = 10;
+      const cy0 = 10 - (1 - clamp01(a)) * 30;
+      ctx.save();
+      ctx.globalAlpha = clamp01(a);
+      ctx.fillStyle = 'rgba(12,16,24,0.9)';
+      ctx.fillRect(cx0, cy0, cw, chh);
+      ctx.strokeStyle = cd.ok ? '#7dffa0' : '#ff5a4a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(cx0, cy0, cw, chh);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = cd.ok ? '#7dffa0' : '#ff7a6a';
+      ctx.font = 'bold 15px sans-serif';
+      ctx.fillText(`打ち上げ ${cd.idx + 1} ${cd.ok ? `成功 +${cd.pts.toFixed(1)}点` : '積み不足'}`, cx0 + 10, cy0 + 20);
+      ctx.font = '12px sans-serif';
+      ctx.fillStyle = '#e8ecf2';
+      ctx.fillText(`この便の間: 掘った ${cd.mined}・積んだ ${cd.loaded}${cd.extra ? `（余分 ${cd.extra}）` : ''}`, cx0 + 10, cy0 + 40);
+      ctx.fillStyle = cd.capSec > 15 ? '#ffb04a' : '#cfd6e0';
+      ctx.fillText(`コアが満杯で止まった ${cd.capSec} 秒`, cx0 + 10, cy0 + 58);
+      const ratio = cd.flowPrev > 0 ? cd.flow / cd.flowPrev : 0;
+      ctx.fillStyle = ratio >= 1.5 ? '#ffd34a' : ratio > 0 && ratio < 0.8 ? '#ff8a6a' : '#cfd6e0';
+      ctx.font = ratio >= 1.5 ? 'bold 13px sans-serif' : '12px sans-serif';
+      ctx.fillText(`流れ ${cd.flow}/分${ratio > 0 ? `（前の便の ×${ratio.toFixed(1)}）` : ''}`, cx0 + 10, cy0 + 78);
       ctx.restore();
     }
     if (s.over) {
@@ -501,7 +557,9 @@ export class Renderer {
       drawDrill(ctx, x, y, T, aim, b.st === 'run' ? now : 0, b.st === 'run', b.buf.length / 2);
       ctx.restore();
       if (b.st !== 'run') {
-        ctx.fillStyle = b.st === 'empty' ? 'rgba(40,40,40,0.85)' : `rgba(200,50,40,${0.75 + 0.2 * Math.sin(now / 130)})`;
+        // 止まった理由を分ける: 尽（灰）・満（コアが満杯、橙）・詰（線が溢れた、赤）
+        const capWhy = b.st === 'full' && b.why === 'cap';
+        ctx.fillStyle = b.st === 'empty' ? 'rgba(40,40,40,0.85)' : capWhy ? `rgba(220,140,30,${0.8 + 0.15 * Math.sin(now / 130)})` : `rgba(200,50,40,${0.75 + 0.2 * Math.sin(now / 130)})`;
         ctx.beginPath();
         ctx.arc(x + T - 8, y + 8, 8, 0, Math.PI * 2);
         ctx.fill();
@@ -509,7 +567,7 @@ export class Renderer {
         ctx.font = 'bold 10px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(b.st === 'empty' ? '尽' : '詰', x + T - 8, y + 8);
+        ctx.fillText(b.st === 'empty' ? '尽' : capWhy ? '満' : '詰', x + T - 8, y + 8);
         ctx.textBaseline = 'alphabetic';
       }
     } else {
@@ -518,6 +576,20 @@ export class Renderer {
         ctx.strokeStyle = 'rgba(255,211,74,0.7)';
         ctx.lineWidth = 2;
         ctx.strokeRect(x + 2, y + 2, T - 4, T - 4);
+        if (TUNE.boxMode === 2) {
+          // 預かっている数（満杯の鉱石の受け皿）
+          const k = b.buf.length / TUNE.boxCap;
+          ctx.fillStyle = 'rgba(0,0,0,0.6)';
+          ctx.fillRect(x + 3, y + T - 7, T - 6, 4);
+          ctx.fillStyle = k >= 1 ? '#ff6a4a' : '#ffd34a';
+          ctx.fillRect(x + 3, y + T - 7, (T - 6) * k, 4);
+          if (b.buf.length) {
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 10px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(`預${b.buf.length}`, x + T / 2, y + 10);
+          }
+        }
       } else {
         ctx.fillStyle = '#ff9a6a';
         ctx.font = 'bold 10px sans-serif';
@@ -552,6 +624,7 @@ export class Renderer {
     // 札
     let label = TOOL_JA[this.tool];
     if (this.tool === 'hand') label = t.t === 'rock' ? '崩す（1.5秒）' : '手で掘る';
+    if (this.tool === 'box' && ok) label += TUNE.boxMode === 2 ? `（満杯の鉱石を${TUNE.boxCap}個まで預かる）` : `（容量 +${TUNE.boxCap}）`;
     if (this.tool === 'drill' && ok) {
       // 十字の残り
       let n = 0;
@@ -666,6 +739,20 @@ export class Renderer {
       ctx.font = 'bold 12px sans-serif';
       ctx.fillText(`${ORE_JA[o]} ${s.core.stock[o]}${TUNE.capOn ? '/' + s.core.cap : ''}   流れ ${(s.flow[o] * 60).toFixed(0)}/分${k >= 1 ? '  満杯！' : ''}`, X + 6, y + 13);
       y += 22;
+    }
+    // 掘れる残り／残りの注文（余分を送ると最後の便が足りなくなるかの見積もり）
+    ctx.fillStyle = '#8a93a0';
+    ctx.font = '11px sans-serif';
+    ctx.fillText('最後の便までの見積もり（鉱脈の残り＋コア＋倉庫）', X + 4, y + 10);
+    y += 13;
+    for (const o of ['cu', 'fe'] as Ore[]) {
+      const bg = s.budget[o];
+      if (bg.need <= 0 && bg.have <= 0) continue;
+      const spare = bg.have - bg.need;
+      ctx.fillStyle = spare < 0 ? `rgb(255,${110 + 40 * Math.sin(now / 160)},90)` : spare < 60 ? '#ffd34a' : '#a8e6b8';
+      ctx.font = '12px sans-serif';
+      ctx.fillText(`${ORE_JA[o]} 残り ${bg.have}／注文 ${bg.need} → ${spare >= 0 ? `余分 ${spare} まで` : `${-spare} 足りない！`}`, X + 4, y + 12);
+      y += 16;
     }
     // 鉱脈の一覧（残りの秒の短い順）
     y += 4;

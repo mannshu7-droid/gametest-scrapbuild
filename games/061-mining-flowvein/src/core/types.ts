@@ -47,6 +47,51 @@ export interface Building {
   linked: boolean;
   /** ドリルの出口の回し順 */
   out: number;
+  /** 止まった理由（ドリル・ベルトが 'full' の時）: 'cap' コアが満杯・'line' 線の詰まり */
+  why: 'cap' | 'line' | null;
+}
+
+/** 線（コアか倉庫へ入るベルトの出口ごと） */
+export interface LineInfo {
+  /** 出口のベルトのマス */
+  x: number;
+  y: number;
+  /** この線に出しているドリルの数（2本に出すドリルは半分） */
+  drills: number;
+  /** この 10 秒の流れ（個/秒） */
+  rate: number;
+  /** 1本の上限（個/秒） */
+  cap: number;
+  /** ドリルが全部動いた時の流れ（個/秒） */
+  want: number;
+  /** 線の上に止まったベルトがあるか、その理由 */
+  jam: 'cap' | 'line' | null;
+  /** 流れている鉱石（混ざっていれば 'mix'） */
+  ore: 'cu' | 'fe' | 'mix' | null;
+}
+
+/** 掘れる残りと、残りの注文（「余分を送ると最後の便が足りなくなる」の見積もり） */
+export interface Budget {
+  /** 鉱脈に残っている量＋コア＋倉庫＋ベルトの上（置いたドリルの返る銅は数えない） */
+  have: number;
+  /** まだ積んでいない残りの注文（今の便の残り＋次から最後まで） */
+  need: number;
+}
+
+/** 打ち上げの後の戦績（描画のカード用） */
+export interface LaunchCard {
+  idx: number;
+  ok: boolean;
+  pts: number;
+  extra: number;
+  /** この便の間（前の打ち上げから）に掘った数・積んだ数・満杯で止まった秒 */
+  mined: number;
+  loaded: number;
+  capSec: number;
+  /** 流れ（個/分）の前の便との比 */
+  flow: number;
+  flowPrev: number;
+  tick: number;
 }
 
 export interface Player {
@@ -176,6 +221,12 @@ export interface GameState {
   veins: VeinInfo[];
   strikes: number;
   over: boolean;
+  /** 線ごとの流れと上限（10 tick ごと） */
+  lines: LineInfo[];
+  /** 鉱石ごとの掘れる残りと残りの注文 */
+  budget: Record<Ore, Budget>;
+  /** 最後の打ち上げの戦績 */
+  card: LaunchCard | null;
   /** この tick の出来事（描画用） */
   events: GameEvent[];
   metrics: Metrics;
@@ -199,7 +250,7 @@ export interface ActionSpecEntry {
 
 export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'wait', params: {}, desc: '何もしない（1tick）' },
-  { type: 'build', params: { kind: "'belt'|'drill'|'box'", x: '0..23', y: '0..15', dir: '0上 1右 2下 3左（ベルト）' }, desc: 'コアの銅を払って置く。ベルト 銅1・ドリル 銅6（鉱石の上）・倉庫 銅12（コアか倉庫の隣でつながる）。同じマスのベルトに別の向きで置くと向きだけ変える' },
+  { type: 'build', params: { kind: "'belt'|'drill'|'box'", x: '0..23', y: '0..15', dir: '0上 1右 2下 3左（ベルト）' }, desc: 'コアの銅を払って置く。ベルト 銅1・ドリル 銅6（鉱石の上）・倉庫 銅10（コアか倉庫の隣でつながる。コアが満杯の鉱石を30個まで預かり、空くとコアへ戻す＝混ざった線が止まらない）。同じマスのベルトに別の向きで置くと向きだけ変える' },
   { type: 'remove', params: { x: 'int', y: 'int' }, desc: '撤去（全額返す）' },
   { type: 'mine', params: { x: 'int', y: 'int' }, desc: '自分がその鉱石のマスへ歩いて手で掘り、10 個でコアへ運ぶのを繰り返す' },
   { type: 'dig', params: { x: 'int', y: 'int' }, desc: '岩を崩す列に足す（自分が隣へ歩いて崩す、1.5 秒）' },

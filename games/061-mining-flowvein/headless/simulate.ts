@@ -1,10 +1,11 @@
 /**
  * ヘッドレスのボット（061-mining-flowvein）。`npm run simulate -- --seeds 1-40 --strategies hint,late --json out.json`
- * 型: hint（先に見る・線を分ける・使う分を残して早めに積む）／late（今の鉱脈が尽きるまで次へ行かない）／
+ * 型: hint（先に見る・線を分ける・使う分を残して早めに積む・残りの見積もりを見て余分を送る）／late（今の鉱脈が尽きるまで次へ行かない）／
+ * noahead（尽きる 60 秒前の先引きだけを禁じる）／noextra（余分を送らない＝v0.1.0 の hint）／blindext（見積もりを見ずに余分を送る）／
  * lateload（打ち上げの 20 秒前まで積まない）／sendall（掘った物を全部すぐ積む）／rand（乱数の置き方、線の上限なし）／
  * oneline（全部を1本の線に合流させる）／manual（手で掘るだけ）／p01・p02（ペルソナ）／random
  */
-import { Game, TUNE, applyPreset } from '../src/core/game';
+import { Game, TUNE, applyPreset, ORDER_EDIT } from '../src/core/game';
 import { H, ORES, W, type Action, type GameState, type Ore } from '../src/core/types';
 
 export interface Persona {
@@ -20,8 +21,12 @@ export interface Persona {
   /** 積み方: early（使う分を残して早めに）・late（打ち上げの lateSec 秒前から）・all（全部すぐ） */
   load: 'early' | 'late' | 'all';
   lateSec: number;
-  /** 注文を満たした後、コアが満杯に近い時に余分を送るか */
-  extras: boolean;
+  /** 注文を満たした後、コアが満杯に近い時に余分を送るか（'safe' は掘れる残りが残りの注文より多い分だけ送る） */
+  extras: boolean | 'safe';
+  /** 先に見る: 掘っている鉱脈が 60 秒以内に尽きる時、同じ鉱石の新しい鉱脈の値打ちに掛ける倍率 */
+  ahead: number;
+  /** 先引きを禁じる: 掘っている鉱脈のどれかが 60 秒以内に尽きる間は、新しい鉱脈へ線を引かない（尽きてからは良い） */
+  noAhead: boolean;
   /** 建てる分として残す銅 */
   reserve: number;
   upgrade: boolean;
@@ -40,7 +45,9 @@ const base: Persona = {
   expand: 'ahead',
   load: 'early',
   lateSec: 20,
-  extras: false,
+  extras: 'safe',
+  ahead: 1.6,
+  noAhead: false,
   reserve: 8,
   upgrade: true,
   boxes: true,
@@ -52,15 +59,20 @@ export const PERSONAS: Persona[] = [
   base,
   { ...base, name: 'late', expand: 'late' },
   { ...base, name: 'lateload', load: 'late' },
+  // 余分を送らない（v0.1.0 の hint）・見積もりを見ずに余分を送る
+  { ...base, name: 'noextra', extras: false },
+  { ...base, name: 'blindext', extras: true },
+  // 先引きだけを禁じる（尽きる 60 秒前に次の鉱脈へ線を引かない。それ以外は hint と同じ）
+  { ...base, name: 'noahead', noAhead: true, ahead: 1 },
   { ...base, name: 'sendall', load: 'all', reserve: 6 },
   { ...base, name: 'rand', place: 'rand', lineCap: 99 },
   { ...base, name: 'oneline', place: 'oneline', lineCap: 99 },
-  { ...base, name: 'manual', build: false, upgrade: false, boxes: false },
+  { ...base, name: 'manual', build: false, upgrade: false, boxes: false, extras: false },
   // P01 野望型: 多い鉱脈へ真っ先に・線に詰め込む・余分を送って点を伸ばす・積むのは遅め（建てるのに使いたい）
   { ...base, name: 'p01', greed: 2.2, lineCap: 6, load: 'late', lateSec: 30, reserve: 14, extras: true },
   // P02 あき型: 慎重。線は少なめ・早めに積む・倉庫で余裕を作る・余分は送らない
   { ...base, name: 'p02', lineCap: 3, reserve: 6, extras: false, greed: 0.7 },
-  { ...base, name: 'random', random: true },
+  { ...base, name: 'random', random: true, extras: false },
 ];
 
 const DX = [0, 1, 0, -1];
@@ -255,7 +267,11 @@ export class Bot {
         if (this.needLeft(s, o) > 0) continue;
         const room = r.order.need[o] * 2 + 20 - r.loaded[o];
         if (room <= 0) continue;
-        if (this.p.load === 'all' ? st[o] > (o === 'cu' ? this.p.reserve : 0) : st[o] >= cap - 6 && cap < 1e8) return { type: 'load', ore: o, n: Math.min(10, room, st[o] - (o === 'cu' ? this.p.reserve : 0)) };
+        let lim = Math.min(10, room, st[o] - (o === 'cu' ? this.p.reserve : 0));
+        // safe: 掘れる残りが残りの注文（と建てる分）を越える分だけ送る
+        if (this.p.extras === 'safe' && this.p.load !== 'all') lim = Math.min(lim, s.budget[o].have - s.budget[o].need - (o === 'cu' ? 40 : 10));
+        if (lim <= 0) continue;
+        if (this.p.load === 'all' ? st[o] > (o === 'cu' ? this.p.reserve : 0) : st[o] >= cap - 6 && cap < 1e8) return { type: 'load', ore: o, n: lim };
       }
     }
     return null;
@@ -425,6 +441,9 @@ export class Bot {
     const want = this.wantOre(s);
     const runningVeins = new Set<number>();
     for (const b of s.buildings) if (b.kind === 'drill' && b.st !== 'empty') runningVeins.add(s.tiles[b.y * W + b.x].vein);
+    // 60 秒以内に尽きる、掘っている鉱脈の鉱石
+    const soonOre = new Set<Ore>();
+    for (const v of s.veins) if (runningVeins.has(v.id) && v.eta > 0 && v.eta <= 60) soonOre.add(v.ore);
     // 候補: 掘れる鉱石のマス（ドリル無し）
     type Cand = { i: number; score: number; acts: Plan[] };
     const cands: Cand[] = [];
@@ -458,8 +477,10 @@ export class Bot {
         }
         val += q.amt / (1 + shared);
       }
+      const isNew = !runningVeins.has(t.vein);
+      if (p.noAhead && soonOre.size && isNew && runningVeins.size) continue;
       const useful = Math.min(val, drillRate * remain);
-      const oreW = t.ore === want ? 1.6 : 1;
+      const oreW = (t.ore === want ? 1.6 : 1) * (isNew && t.ore && soonOre.has(t.ore) ? p.ahead : 1);
       // 出口: 隣が流し先、隣のベルト（線の上限の内）、新しい線
       let acts: Plan[] | null = null;
       let extraCost = 0;
@@ -618,6 +639,8 @@ function main(): void {
   const seeds = parseRange(get('--seeds', '1-40'));
   const names = get('--strategies', PERSONAS.map((p) => p.name).join(',')).split(',');
   applyPreset(get('--preset', '') || null);
+  const ord = get('--orders', '');
+  if (ord) ORDER_EDIT.table = ord.split('/').map((r, k) => { const [c, f] = r.split(':').map(Number); return [c, f, k + 2] as [number, number, number]; });
   for (const kv of get('--tune', '').split(',').filter(Boolean)) {
     const [k, v] = kv.split('=');
     if (!(k in TUNE)) throw new Error(`unknown tune ${k}`);
