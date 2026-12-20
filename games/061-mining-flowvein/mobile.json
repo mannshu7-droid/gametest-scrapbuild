@@ -1,0 +1,29 @@
+{
+  "strategies": ["hint", "p02", "p01", "noahead", "nodelay", "lateload", "noextra", "blindext", "sendall", "rand", "oneline", "late", "manual", "random"],
+  "maxTicks": 20000,
+  "botShadow": true,
+  "wide": true,
+  "actions": [
+    { "label": "置く・掘る", "key": " ", "text": "'置く・掘る'" },
+    { "label": "銅を積む", "key": "z", "when": "!!s.rocket && s.core.stock.cu >= 1", "text": "(() => { const r = s.rocket; if (!r) return 'Z 銅を積む（便なし）'; return 'Z 銅を積む ' + Math.floor(r.loaded.cu) + '/' + r.order.need.cu + '（コア ' + Math.floor(s.core.stock.cu) + '）'; })()" },
+    { "label": "鉄を積む", "key": "x", "when": "!!s.rocket && s.core.stock.fe >= 1", "text": "(() => { const r = s.rocket; if (!r) return 'X 鉄を積む（便なし）'; return 'X 鉄を積む ' + Math.floor(r.loaded.fe) + '/' + r.order.need.fe + '（コア ' + Math.floor(s.core.stock.fe) + '）'; })()" },
+    { "label": "ベルト", "key": "1", "text": "'1 ベルト 銅1'" },
+    { "label": "ドリル", "key": "2", "text": "'2 ドリル 銅6'" },
+    { "label": "倉庫", "key": "3", "text": "'3 倉庫 銅10'" },
+    { "label": "手", "key": "4", "text": "'4 手で掘る'" },
+    { "label": "向き", "key": "r", "text": "'R 向きを回す'" },
+    { "label": "強化", "key": "u", "when": "s.core.stock.fe >= 25 && s.core.lv < 3", "text": "'U 強化 鉄25（Lv' + s.core.lv + '）'" },
+    { "label": "延期", "key": "v", "when": "s.delayed < 0 && !!s.rocket", "text": "s.delayed >= 0 ? 'V 延期（使った）' : 'V 延期 +45秒 −2点'" },
+    { "label": "撤去", "key": "Delete", "text": "'撤去（全額戻る）'" },
+    { "label": "手を止める", "key": "Escape", "text": "'手を止める'" }
+  ],
+  "shop": [],
+  "help": "真上から見た岩盤（24×16）。手で鉱石を掘り始め、ドリル（銅6、十字の5マスを掘る）を鉱脈に置き、ベルト（銅1）で鉱石をコアへ流す。2:00 から 75 秒ごとに 7 回ロケットが打ち上がり、その時までに注文（銅・鉄）を積めば点。失敗 2 回で終わり。コアには容量の上限があり、満杯になると線が止まる＝今ドリルに使うか、ロケットへ送るかを選ぶ。紫の「最後の便まで」のカードの「余分 n まで」の範囲なら余分に送って点を稼げる（越えると最後の便が足りなくなる）。鉱脈は掘ると尽きる。倉庫は満杯の鉱石を 30 個まで預かり、撤去すると銅と中身が戻る。延期は 1 ランに 1 回、今の便を 45 秒遅らせる（その便 −2 点）。十字の矢印でカーソル、1〜4 で道具、「置く・掘る」で決定、R でベルトの向き。観戦: hint はおすすめ（見積もりを読んで余分を送る）、p02 は慎重、p01 は遠い大鉱脈から・線に 6 台、noahead は尽きる前に次を引かない、nodelay は延期しない、lateload は締め切り前まで積まない、noextra は余分を送らない、blindext は見積もりを見ずに送る、sendall は全部すぐ送る、rand・oneline は置き方が下手、late は尽きるまで次へ行かない、manual は手だけ、random はでたらめ（対照）。",
+  "hud": [
+    "(() => { const m = s.metrics; const t = (k) => Math.floor(k / 600) + ':' + String(Math.floor(k / 10) % 60).padStart(2, '0'); if (s.over) return (m.win ? '完走！ ' : '終わり（失敗 ' + s.strikes + ' 回）') + '点 ' + m.score.toFixed(1) + '　成功 ' + m.met + '/' + m.launches; return t(s.tick) + '　点 ' + m.score.toFixed(1) + '　打ち上げ済 ' + m.launches + '/7（成功 ' + m.met + '）　失敗 ' + s.strikes + '/2'; })()",
+    "(() => { const r = s.rocket; if (!r) return '便なし'; const sec = Math.max(0, Math.ceil((r.order.at - s.tick) / 10)); return '今の便 ' + (r.order.idx + 1) + '（あと ' + sec + ' 秒）　銅 ' + Math.floor(r.loaded.cu) + '/' + r.order.need.cu + '　鉄 ' + Math.floor(r.loaded.fe) + '/' + r.order.need.fe + '　' + r.order.pts + '点' + (s.delayed === r.order.idx ? '　延期中 −2点' : ''); })()",
+    "(() => { const st = s.core.stock; return 'コア 銅 ' + Math.floor(st.cu) + '　鉄 ' + Math.floor(st.fe) + '　（容量 ' + s.core.cap + '）' + ((st.cu >= s.core.cap - 3 || st.fe >= s.core.cap - 3) ? '　満杯！' : '') + '　流れ 銅 ' + (s.flow.cu * 60).toFixed(0) + '/分 鉄 ' + (s.flow.fe * 60).toFixed(0) + '/分'; })()",
+    "(() => { const b = s.budget; const f = (o, J) => { const d = Math.floor(b[o].have - b[o].need); return J + (d >= 0 ? ' 余分 ' + d + ' まで' : ' ' + (-d) + ' 足りない！'); }; return '最後の便まで: ' + f('cu', '銅') + '　' + f('fe', '鉄'); })()"
+  ],
+  "search": "真上から見た岩盤で鉱石を手で掘り、ドリルとベルトで自動で流してコアに集め、7 回のロケットの締め切りに積む採掘のプロトタイプ。コアの容量の上限で「今使うか送るか」を選び、最後の便までの見積もりを読んで余分を送る。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の採掘者・ドリル・ベルトを流れる鉱石・銅と鉄の鉱脈・岩のタイル・コアとロケットと、大きな字の HUD。"
+}

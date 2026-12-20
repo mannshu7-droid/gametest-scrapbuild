@@ -1,0 +1,2213 @@
+<title>Flowvein (061)</title>
+<meta name="claude:search" content="真上から見た岩盤で鉱石を手で掘り、ドリルとベルトで自動で流してコアに集め、7 回のロケットの締め切りに積む採掘のプロトタイプ。コアの容量の上限で「今使うか送るか」を選び、最後の便までの見積もりを読んで余分を送る。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の採掘者・ドリル・ベルトを流れる鉱石・銅と鉄の鉱脈・岩のタイル・コアとロケットと、大きな字の HUD。">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+[hidden] { display: none !important; }
+/* 1画面のアプリ: 上に盤面（横幅いっぱい）、下に観戦／操作の切り替えパネル。ゲーム画面に合わせて暗い1色の世界にする */
+:root {
+  --ground: #0e1116; --panel: #171c24; --line: #2a3340; --ink: #e3e7ee; --muted: #8b96a8;
+  --accent: #5fc4d6; --warn: #e0a84a;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--sans); -webkit-tap-highlight-color: transparent;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 8px;
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bar h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+.ver { color: var(--muted); font: 12px var(--mono); }
+#stage { width: 100%; max-width: 960px; align-self: center; }
+#game { display: block; width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; background: #000; }
+.status { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.status b { color: var(--ink); font-weight: 600; }
+.hud { font: 600 16px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.hud div { min-height: 1.5em; overflow-wrap: anywhere; }
+.acts button.off { opacity: 0.4; filter: grayscale(0.8); }
+.acts button.on { border-color: #6fb6ff; box-shadow: 0 0 0 2px rgba(111,182,255,0.45); }
+.tabs { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
+.tabs button { border: 0; border-radius: 0; background: transparent; }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: #062026; }
+button, select, input { font: 14px var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 40px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+input[type=number] { width: 6.5em; font-family: var(--mono); }
+.panel { display: flex; flex-direction: column; gap: 10px; }
+.pad { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 4px; }
+.dpad button { padding: 0; font-size: 20px; min-height: 0; }
+.dpad .c { visibility: hidden; }
+.stick { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--line); background: radial-gradient(circle, var(--panel) 0 55%, transparent 56%); position: relative; touch-action: none; }
+.stick .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); opacity: .85; transition: transform 60ms ease-out; pointer-events: none; }
+.stick.on .knob { transition: none; }
+/* 052: スティック型は操作パッドを画面の下に固定する（縦画面で盤面とスティックを同時に見る） */
+.pad.float { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); }
+.pad.float .stick { width: 120px; height: 120px; }
+.pad.float .stick .knob { left: 35px; top: 35px; }
+.pad.float .acts button { min-height: 36px; padding: 6px 10px; }
+body.padspace { padding-bottom: 180px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
+.acts button { min-width: 64px; }
+.pad.wide { grid-template-columns: 1fr; }
+.pad.wide .dpad { justify-self: center; }
+.pad.wide .acts { display: grid; grid-template-columns: repeat(3, 1fr); }
+.pad.wide .acts button { min-width: 0; padding: 8px 4px; font-size: 14px; }
+.shop { display: flex; flex-wrap: wrap; gap: 6px; }
+.shop button { padding: 6px 10px; min-height: 36px; font-size: 13px; }
+.down { background: var(--accent) !important; color: #062026 !important; }
+.help { color: var(--muted); font-size: 12px; line-height: 1.6; max-width: 65ch; }
+.note { color: var(--warn); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<div class="bar"><h1>Flowvein (061)</h1><span class="ver">v0.3.0</span></div>
+<div id="stage"><canvas id="game"></canvas></div>
+<div class="hud" id="hud" hidden></div>
+<div class="status" id="status">読み込み中…</div>
+<div class="bar">
+  <div class="tabs" role="group" aria-label="モード">
+    <button id="tabWatch" aria-pressed="true">ボット観戦</button>
+    <button id="tabPlay" aria-pressed="false">自分で操作</button>
+  </div>
+  <label class="ver" for="seed">シード</label><input id="seed" type="number" min="1" value="501">
+  <button id="reset">最初から</button>
+</div>
+<section class="panel" id="watch">
+  <div class="bar">
+    <label class="ver" for="strategy">戦略</label><select id="strategy"></select>
+    <button id="playpause">▶ 再生</button>
+    <span class="ver">速度</span>
+    <span class="bar" id="speeds"></span>
+  </div>
+  <p class="help">検証ボットが遊ぶ様子を見ます。p01＝野望型、p02＝あき型のペルソナを真似たボットです。同じシードと戦略なら毎回同じ展開になります（ヘッドレスの simulate と一致）。</p>
+</section>
+<section class="panel" id="play" hidden>
+  <div class="pad">
+    <div class="dpad" id="dpad">
+      <span class="c"></span><button data-key="ArrowUp" aria-label="上">▲</button><span class="c"></span>
+      <button data-key="ArrowLeft" aria-label="左">◀</button><span class="c"></span><button data-key="ArrowRight" aria-label="右">▶</button>
+      <span class="c"></span><button data-key="ArrowDown" aria-label="下">▼</button><span class="c"></span>
+    </div>
+    <div class="stick" id="stick" hidden aria-label="仮想スティック"><div class="knob" id="knob"></div></div>
+    <div class="acts" id="acts"></div>
+  </div>
+  <div class="shop" id="shop"></div>
+  <p class="help" id="help"></p>
+  <p class="note">タッチ操作は動作確認用の仮のボタンです（キーボードがあればそのままキーでも遊べます）。</p>
+</section>
+<script type="module">
+(function(){const e=document.createElement("link").relList;if(e&&e.supports&&e.supports("modulepreload"))return;for(const n of document.querySelectorAll('link[rel="modulepreload"]'))i(n);new MutationObserver(n=>{for(const s of n)if(s.type==="childList")for(const o of s.addedNodes)o.tagName==="LINK"&&o.rel==="modulepreload"&&i(o)}).observe(document,{childList:!0,subtree:!0});function t(n){const s={};return n.integrity&&(s.integrity=n.integrity),n.referrerPolicy&&(s.referrerPolicy=n.referrerPolicy),n.crossOrigin==="use-credentials"?s.credentials="include":n.crossOrigin==="anonymous"?s.credentials="omit":s.credentials="same-origin",s}function i(n){if(n.ep)return;n.ep=!0;const s=t(n);fetch(n.href,s)}})();function Be(l){let e=l>>>0;return function(){e|=0,e=e+1831565813|0;let t=Math.imul(e^e>>>15,1|e);return t=t+Math.imul(t^t>>>7,61|t)^t,((t^t>>>14)>>>0)/4294967296}}function se(l,e){return Math.floor(l()*e)}const g=24,A=16,U=["cu","fe"],j={cu:"銅",fe:"鉄"},je=[{type:"wait",params:{},desc:"何もしない（1tick）"},{type:"build",params:{kind:"'belt'|'drill'|'box'",x:"0..23",y:"0..15",dir:"0上 1右 2下 3左（ベルト）"},desc:"コアの銅を払って置く。ベルト 銅1・ドリル 銅6（鉱石の上。組み立てはコアからのマス数 −3 ×2 秒＝その間は電力を使わない。電力 10 台＋予備 2、強化で電力 +2。尽きたドリルは電力を使わない）・倉庫 銅10（コアか倉庫の隣でつながる。コアが満杯の鉱石を30個まで預かり、空くとコアへ戻す＝混ざった線が止まらない）。同じマスのベルトに別の向きで置くと向きだけ変える"},{type:"remove",params:{x:"int",y:"int"},desc:"撤去（全額返す）"},{type:"mine",params:{x:"int",y:"int"},desc:"自分がその鉱石のマスへ歩いて手で掘り、10 個でコアへ運ぶのを繰り返す"},{type:"dig",params:{x:"int",y:"int"},desc:"岩を崩す列に足す（自分が隣へ歩いて崩す、1.5 秒）"},{type:"stop",params:{},desc:"手を止める（掘る・崩すの列を消す）"},{type:"load",params:{ore:"'cu'|'fe'",n:"既定 10"},desc:"コアからロケットへ積む（積んだ物はもう使えない。注文より多い分は 1 個 0.02 点）"},{type:"upgrade",params:{},desc:"コアを強くする（鉄 25、容量 +60・電力 +2、3 段まで）"},{type:"delay",params:{},desc:"今の便を 45 秒遅らせる（1 ランに 1 回。その便の点 −2。次の便の 15 秒前を越えては遅らせられない）"}],b={capOn:1,cap0:60,capUp:60,boxCap:30,boxMode:2,drillT:25,beltT:6,handT:10,carry:10,digT:15,playerT:2,drillCost:6,beltCost:1,boxCost:10,upCost:25,upMax:3,launch0:1200,launchDt:750,nLaunch:7,maxStrikes:2,extraPt:.01,orderMul:1.4,oreMul:1,startCu:12,reveal:1,orderV:2,warm:0,nearMul:.6,farMul:1.3,powOn:0,pow0:10,powUp:2,powSpare:2,buildPer:0,buildFree:3,delayOn:1,delayT:450,delayPen:2};function Le(l){if(l){if(l==="v1"){Object.assign(b,De,Se);return}if(l==="v2"){Object.assign(b,Se);return}throw new Error(`unknown preset ${l}`)}}const De={orderV:1,boxMode:1,boxCost:12,nearMul:1,farMul:1},Se={powOn:0,delayOn:0,buildPer:0},N=[0,1,0,-1],z=[-1,0,1,0],Fe=[[30,0,2],[60,20,3],[90,40,4],[130,65,5],[170,90,6],[220,120,7],[270,150,8]],Ee=[[30,0,2],[90,30,3],[120,50,4],[140,65,5],[165,85,6],[190,100,7],[215,115,8]],qe=[{ore:"cu",d0:3,d1:5,n:6,amt:25,carve:!0},{ore:"cu",d0:4,d1:6,n:5,amt:25,carve:!0},{ore:"fe",d0:5,d1:8,n:6,amt:35,carve:!0},{ore:"cu",d0:7,d1:10,n:8,amt:40,carve:!1},{ore:"cu",d0:8,d1:11,n:8,amt:40,carve:!1},{ore:"fe",d0:8,d1:11,n:7,amt:40,carve:!1},{ore:"cu",d0:11,d1:30,n:9,amt:70,carve:!1},{ore:"fe",d0:11,d1:30,n:9,amt:60,carve:!1}];class ke{constructor(e){this.bAt=[],this.beltOrder=[],this.dirty=!0,this.nextId=1,this.veinAmt=[],this.veinTiles=[],this.flowRing={cu:[],fe:[]},this.flowAcc={cu:0,fe:0},this.fullAt=-1,this.veinRing=[],this.veinTickCount=[],this.veinDistCache=[],this.orders=[],this.cardMark={mined:0,cap:0,flow:0},this.outletAcc=new Map,this.outletRing=new Map,this.seed=e,this.rng=Be(e*7919+13),this.s=this.makeWorld(),this.rebuildIndex(),this.updateVeins()}get over(){return this.s.over}peek(){return this.s}getState(){return JSON.parse(JSON.stringify(this.s))}makeWorld(){const e=this.rng,t=11,i=8,n=[];for(let h=0;h<g*A;h++)n.push({t:"floor",ore:null,amt:0,amt0:0,vein:-1});const s=(h,c)=>n[c*g+h],o=(h,c)=>Math.abs(h+.5-(t+1))+Math.abs(c+.5-(i+1));let r=[];for(let h=0;h<A;h++)for(let c=0;c<g;c++)r.push(o(c,h)>4&&e()<.47);for(let h=0;h<3;h++){const c=[];for(let m=0;m<A;m++)for(let k=0;k<g;k++){let w=0;for(let M=-1;M<=1;M++)for(let v=-1;v<=1;v++){if(!v&&!M)continue;const T=k+v,C=m+M;(T<0||C<0||T>=g||C>=A||r[C*g+T])&&w++}c.push(o(k,m)>4&&(w>=5||r[m*g+k]&&w>=4))}r=c}for(let h=0;h<g*A;h++)r[h]&&(n[h].t="rock");for(let h=0;h<2;h++)for(let c=0;c<2;c++)s(t+c,i+h).t="core",s(t+c,i-4+h).t="pad";for(let h=i-5;h<=i-2;h++)for(let c=t-1;c<=t+2;c++)s(c,h).t==="rock"&&(s(c,h).t="floor");const a=new Set,d=[];qe.forEach((h,c)=>{let m=-1;for(let M=0;M<400&&m<0;M++){const v=1+se(e,g-2),T=1+se(e,A-2),C=o(v,T);if(C<h.d0||C>h.d1)continue;const X=s(v,T);if(X.t==="core"||X.t==="pad"||X.t==="ore")continue;let _=!1;for(const Y of a){const P=Y%g,ie=Math.floor(Y/g);Math.abs(P-v)+Math.abs(ie-T)<3&&(_=!0)}Math.abs(v-(t+.5))<2.5&&T<i&&T>i-6&&(_=!0),_||(m=T*g+v)}if(m<0){d.push([]);return}const k=[m];a.add(m);let w=0;for(;k.length<h.n&&w++<200;){const M=k[se(e,k.length)],v=se(e,4),T=M%g+N[v],C=Math.floor(M/g)+z[v];if(T<0||C<0||T>=g||C>=A)continue;const X=C*g+T,_=n[X];if(_.t==="core"||_.t==="pad"||a.has(X)||o(T,C)<2.5)continue;let Y=!1;for(const P of a)k.includes(P)||Math.abs(P%g-T)+Math.abs(Math.floor(P/g)-C)<2&&(Y=!0);Y||(k.push(X),a.add(X))}for(const M of k){const v=n[M];v.t="ore",v.ore=h.ore;const T=h.carve?b.nearMul:c>=6?b.farMul:1;v.amt=Math.round(h.amt*b.oreMul*T*(.85+e()*.3)),v.amt0=v.amt,v.vein=c}if(d.push(k),h.carve){let M=m%g,v=Math.floor(m/g);const T=t+(M>t?1:0),C=i+(v>i?1:0);let X=0;for(;(M!==T||v!==C)&&X++<60;)s(M,v).t==="rock"&&(s(M,v).t="floor"),M!==T&&(v===C||e()<.5)?M+=M<T?1:-1:v+=v<C?1:-1}}),this.veinTiles=d,this.veinAmt=d.map(h=>h.reduce((c,m)=>c+n[m].amt,0)),this.veinRing=d.map(()=>[]),this.veinTickCount=d.map(()=>0);const u=h=>{if(h>=b.nLaunch)return null;const c=b.orderV===1?Fe:Ee,m=c[Math.min(h,c.length-1)],k=w=>Math.max(0,Math.round(w*b.orderMul*(.9+e()*.2)/5)*5);return{idx:h,at:b.launch0+h*b.launchDt,need:{cu:k(m[0]),fe:k(m[1])},pts:m[2]}},p=[];for(let h=0;h<b.nLaunch;h++)p.push(u(h));return this.orders=p,{tick:0,seed:this.seed,tiles:n,buildings:[],player:{x:t,y:i+2,mx:-1,my:-1,digQ:[],job:"idle",carry:null,n:0,work:0,face:1},core:{stock:{cu:b.startCu,fe:0},cap:b.cap0,lv:0,x:t,y:i,pow:b.powOn?b.pow0:999},delayed:-1,pad:{x:t,y:i-4},rocket:p[0]?{order:p[0],loaded:{cu:0,fe:0}}:null,next:p[1]??null,flow:{cu:0,fe:0},veins:[],lines:[],budget:{cu:{have:0,need:0},fe:{have:0,need:0}},card:null,strikes:0,over:!1,events:[],metrics:{score:0,win:!1,met:0,missed:0,launches:0,extra:0,handMined:0,drillMined:0,firstDrill:-1,autoOver:-1,fullTicks:0,emptyTicks:0,runTicks:0,beltJamTicks:0,capTicks:0,dug:0,built:0,removed:0,upgrades:0,boxes:0,maxDrills:0,depleted:0,firstDeplete:-1,lateLoad:0,loaded:0,drills5:0,flow5:0,results:[],slack:[],delayed:-1}}}tile(e,t){return e<0||t<0||e>=g||t>=A?null:this.s.tiles[t*g+e]}bAtXY(e,t){return e<0||t<0||e>=g||t>=A?null:this.bAt[t*g+e]}rebuildIndex(){this.bAt=new Array(g*A).fill(null);for(const e of this.s.buildings)this.bAt[e.y*g+e.x]=e;this.nextId=Math.max(this.nextId,...this.s.buildings.map(e=>e.id+1),1),this.dirty=!0}isSink(e,t){const i=this.tile(e,t);if(!i)return!1;if(i.t==="core")return!0;const n=this.bAtXY(e,t);return!!n&&n.kind==="box"&&n.linked}buildTicks(e,t){const i=this.s.core,n=Math.abs(e+.5-(i.x+1))+Math.abs(t+.5-(i.y+1));return Math.max(0,Math.round((n-b.buildFree)*b.buildPer))}boxHas(e){let t=0;for(const i of this.s.buildings)if(i.kind==="box"&&i.linked)for(const n of i.buf)n===e&&t++;return t}drillCount(){let e=0;for(const t of this.s.buildings)t.kind==="drill"&&e++;return e}canDelay(){const e=this.s;if(!b.delayOn)return"延期なし";if(e.delayed>=0)return"もう使った（1回だけ）";const t=e.rocket;return t?e.next&&t.order.at+b.delayT>e.next.at-150?"次の便に近すぎる":null:"便がない"}capOf(){return b.capOn?this.s.core.cap:1e9}store(e){const t=this.s.core.stock;if(t[e]>=this.capOf()){if(b.boxMode>=2&&b.capOn){for(const i of this.s.buildings)if(i.kind==="box"&&i.linked&&i.buf.length<b.boxCap)return i.buf.push(e),this.flowAcc[e]++,!0}return!1}return t[e]++,this.flowAcc[e]++,!0}drainBoxes(){if(b.boxMode!==2)return;const e=this.s.core.stock,t=this.capOf();for(const i of this.s.buildings){if(i.kind!=="box"||!i.buf.length)continue;const n=i.buf.findIndex(s=>e[s]<t);n<0||(e[i.buf[n]]++,i.buf.splice(n,1))}}recalcCap(){const e=this.s.buildings.filter(t=>t.kind==="box"&&t.linked).length;this.s.core.cap=b.cap0+this.s.core.lv*b.capUp+(b.boxMode===1?e*b.boxCap:0)}relink(){const e=this.s.buildings.filter(i=>i.kind==="box");for(const i of e)i.linked=!1;let t=!0;for(;t;){t=!1;for(const i of e)if(!i.linked)for(let n=0;n<4;n++){const s=i.x+N[n],o=i.y+z[n],r=this.tile(s,o),a=this.bAtXY(s,o);if(r&&r.t==="core"||a&&a.kind==="box"&&a.linked){i.linked=!0,t=!0;break}}}this.recalcCap()}canBuild(e,t,i){const n=this.tile(t,i);if(!n)return"盤の外";const s=this.bAtXY(t,i);if(s&&!(e==="belt"&&s.kind==="belt"))return"物がある";if(n.t==="rock")return"岩（手で崩す）";if(n.t==="core"||n.t==="pad")return"コア・発射台";const o=n.t==="ore"&&n.amt>0;if(e==="drill"){if(!o)return"鉱石の上だけ";if(b.powOn&&this.drillCount()>=this.s.core.pow+b.powSpare)return`電力が足りない（${this.s.core.pow}台＋予備${b.powSpare}まで）`}else if(o)return"鉱石の上はドリルだけ";if(s&&e==="belt")return null;const r=e==="drill"?b.drillCost:e==="box"?b.boxCost:b.beltCost;return this.s.core.stock.cu<r?`銅が足りない（${r}）`:null}ev(e){this.s.events.push(e)}step(e={type:"wait"}){const t=this.s;if(t.over)return;t.events=[],this.act(e),this.tickPlayer(),this.tickDrills(),this.tickBelts(),this.drainBoxes(),this.tickFlow(),t.tick++,t.tick%10===0&&(this.updateVeins(),this.updateLines(),this.updateBudget()),t.tick===3e3&&(t.metrics.drills5=t.buildings.filter(n=>n.kind==="drill").length,t.metrics.flow5=Math.round((t.flow.cu+t.flow.fe)*60));const i=t.core.stock;b.capOn&&(i.cu>=t.core.cap||i.fe>=t.core.cap)&&t.metrics.capTicks++,this.tickRocket()}act(e){const t=this.s,i=t.metrics;switch(e.type){case"build":{if(this.canBuild(e.kind,e.x,e.y))return;const n=this.bAtXY(e.x,e.y);if(n){n.dir=((e.dir??0)%4+4)%4,this.dirty=!0;return}const s=e.kind==="drill"?b.drillCost:e.kind==="box"?b.boxCost:b.beltCost;t.core.stock.cu-=s;const o={id:this.nextId++,kind:e.kind,x:e.x,y:e.y,dir:e.kind==="belt"?((e.dir??0)%4+4)%4:0,item:null,prog:0,buf:[],work:0,st:"run",made:0,linked:!1,out:0,why:null,bt:e.kind==="drill"?this.buildTicks(e.x,e.y):0};t.buildings.push(o),this.bAt[e.y*g+e.x]=o,this.dirty=!0,i.built++,e.kind==="drill"&&i.firstDrill<0&&(i.firstDrill=t.tick),e.kind==="box"&&(this.relink(),i.boxes=t.buildings.filter(r=>r.kind==="box").length),i.maxDrills=Math.max(i.maxDrills,t.buildings.filter(r=>r.kind==="drill").length),this.ev({k:"build",x:e.x,y:e.y,kind:e.kind});return}case"remove":{const n=this.bAtXY(e.x,e.y);if(!n)return;const s=n.kind==="drill"?b.drillCost:n.kind==="box"?b.boxCost:b.beltCost;t.core.stock.cu+=s;for(const o of n.kind==="box"?n.buf:[])t.core.stock[o]++;t.buildings=t.buildings.filter(o=>o!==n),this.bAt[n.y*g+n.x]=null,this.dirty=!0,i.removed++,n.kind==="box"&&this.relink(),this.ev({k:"remove",x:e.x,y:e.y,kind:n.kind});return}case"mine":{const n=this.tile(e.x,e.y);if(!n||n.t!=="ore"||n.amt<=0)return;t.player.mx=e.x,t.player.my=e.y;return}case"dig":{const n=this.tile(e.x,e.y);if(!n||n.t!=="rock")return;const s=t.player.digQ;s.length<16&&!s.some(o=>o.x===e.x&&o.y===e.y)&&s.push({x:e.x,y:e.y});return}case"stop":t.player.mx=-1,t.player.my=-1,t.player.digQ=[];return;case"load":{const n=t.rocket;if(!n)return;const s=n.order.need[e.ore]*2+20-n.loaded[e.ore],o=b.boxMode===3?this.boxHas(e.ore):0,r=Math.max(0,Math.min(e.n??10,t.core.stock[e.ore]+o,s));if(r<=0)return;let a=Math.min(r,o);for(const d of t.buildings){if(a<=0)break;if(!(d.kind!=="box"||!d.linked))for(let u=d.buf.length-1;u>=0&&a>0;u--)d.buf[u]===e.ore&&(d.buf.splice(u,1),a--)}t.core.stock[e.ore]-=r-Math.min(r,o),n.loaded[e.ore]+=r,i.loaded+=r,n.order.at-t.tick<=300&&(i.lateLoad+=r),this.fullAt<0&&U.every(d=>n.loaded[d]>=n.order.need[d])&&(this.fullAt=t.tick),this.ev({k:"load",ore:e.ore,n:r});return}case"upgrade":{if(t.core.lv>=b.upMax||t.core.stock.fe<b.upCost)return;t.core.stock.fe-=b.upCost,t.core.lv++,b.powOn&&(t.core.pow=b.pow0+t.core.lv*b.powUp),i.upgrades++,this.recalcCap(),this.ev({k:"upgrade",lv:t.core.lv});return}case"delay":{if(this.canDelay())return;const n=t.rocket;n.order.at+=b.delayT,t.delayed=n.order.idx,i.delayed=n.order.idx,this.ev({k:"delay",idx:n.order.idx,at:n.order.at});return}default:return}}stepToward(e){const t=this.s.player;if(e(t.x,t.y))return"here";const i=new Int16Array(g*A).fill(-1),n=t.y*g+t.x;i[n]=n;const s=[n];for(let o=0;o<s.length;o++){const r=s[o],a=r%g,d=r/g|0;for(let u=0;u<4;u++){const p=a+N[u],h=d+z[u];if(p<0||h<0||p>=g||h>=A)continue;const c=h*g+p;if(!(i[c]>=0)&&this.s.tiles[c].t!=="rock"){if(i[c]=r,e(p,h)){let m=c;for(;i[m]!==n;)m=i[m];return{x:m%g,y:m/g|0}}s.push(c)}}}return null}moveWalk(e){const t=this.s.player,i=this.stepToward(e);return i==="here"?"here":i?(t.work++,t.work>=b.playerT&&(t.work=0,i.x!==t.x&&(t.face=i.x>t.x?1:-1),t.x=i.x,t.y=i.y),"moving"):"none"}mineValid(e,t){const i=this.tile(e,t);return!!i&&i.t==="ore"&&i.amt>0&&!this.bAtXY(e,t)}tickPlayer(){var r;const e=this.s,t=e.player;for(;t.digQ.length&&((r=this.tile(t.digQ[0].x,t.digQ[0].y))==null?void 0:r.t)!=="rock";)t.digQ.shift();if(t.digQ.length){const a=t.digQ[0],d=(u,p)=>Math.abs(u-a.x)+Math.abs(p-a.y)===1;if(t.job!=="dig"||!d(t.x,t.y)){const u=this.moveWalk(d);if(u==="none"){t.digQ.shift();return}if(u==="moving"){t.job="walk";return}t.job="dig",t.work=0,a.x!==t.x&&(t.face=a.x>t.x?1:-1)}if(t.work++,this.ev({k:"dig",x:a.x,y:a.y,done:!1}),t.work>=b.digT){const u=this.tile(a.x,a.y);u.t="floor",e.metrics.dug++,t.digQ.shift(),t.work=0,t.job="idle",this.veinDistCache=[],this.ev({k:"dig",x:a.x,y:a.y,done:!0})}return}if(t.mx>=0&&!this.mineValid(t.mx,t.my)){const a=this.tile(t.mx,t.my),d=a?a.vein:-1;let u=-1,p=1e9;if(d>=0)for(const h of this.veinTiles[d]){const c=h%g,m=h/g|0;if(!this.mineValid(c,m))continue;const k=Math.abs(c-t.mx)+Math.abs(m-t.my);k<p&&(p=k,u=h)}u>=0?(t.mx=u%g,t.my=u/g|0):(t.mx=-1,t.my=-1)}const i=t.mx>=0,n=i?this.tile(t.mx,t.my).ore:null;if(t.n>0&&(t.n>=b.carry||!i||t.carry!==n)){const a=(p,h)=>{var c;return((c=this.tile(p,h))==null?void 0:c.t)==="core"},d=this.moveWalk(a);if(d==="moving"){t.job="home";return}if(d==="none"){t.job="wait";return}let u=0;for(;t.n>0&&t.carry&&this.store(t.carry);)t.n--,u++;if(u&&this.ev({k:"deposit",ore:t.carry,n:u}),t.n>0){t.job="wait";return}t.carry=null,t.job="idle";return}if(!i){t.job="idle";return}const o=this.moveWalk((a,d)=>a===t.mx&&d===t.my);if(o==="moving"){t.job="walk";return}if(o==="none"){t.mx=-1,t.my=-1,t.job="idle";return}if(t.job!=="mine"&&(t.job="mine",t.work=0),t.work++,t.work>=b.handT){t.work=0;const a=this.tile(t.mx,t.my);this.take(a,t.mx,t.my),t.carry=a.ore,t.n++,e.metrics.handMined++,this.ev({k:"mine",x:t.mx,y:t.my,ore:a.ore})}}take(e,t,i){e.amt--,e.vein>=0&&(this.veinAmt[e.vein]--,this.veinTickCount[e.vein]++,this.veinAmt[e.vein]===0&&(this.s.metrics.depleted++,this.s.metrics.firstDeplete<0&&(this.s.metrics.firstDeplete=this.s.tick),this.ev({k:"deplete",vein:e.vein,ore:e.ore,x:t,y:i}))),e.amt===0&&(this.dirty=!0)}drillSource(e){var s;const i=this.tile(e.x,e.y).ore;let n=null;for(let o=-1;o<4;o++){const r=o<0?e.x:e.x+N[o],a=o<0?e.y:e.y+z[o],d=this.tile(r,a);!d||d.t!=="ore"||d.ore!==i||d.amt<=0||o>=0&&((s=this.bAtXY(r,a))==null?void 0:s.kind)==="drill"||(!n||d.amt>n.t.amt)&&(n={t:d,x:r,y:a})}return n}tickDrills(){const e=this.s,t=e.metrics,i=b.capOn&&(e.core.stock.cu>=e.core.cap||e.core.stock.fe>=e.core.cap);let n=b.powOn?e.core.pow:1e9;for(const s of e.buildings){if(s.kind!=="drill")continue;if(s.prog<s.bt){s.prog++,s.st="build",s.prog>=s.bt&&this.ev({k:"built",x:s.x,y:s.y});continue}if(s.buf.length){let r=!1;for(let a=0;a<4&&!r;a++){const d=(s.out+a)%4,u=s.x+N[d],p=s.y+z[d];if(this.isSink(u,p)){this.store(s.buf[0])&&(this.ev({k:"store",x:u,y:p,ore:s.buf[0]}),s.buf.shift(),r=!0,s.out=(d+1)%4);continue}const h=this.bAtXY(u,p);h&&h.kind==="belt"&&!h.item&&h.dir!==(d+2)%4&&(h.item=s.buf.shift(),h.prog=0,r=!0,s.out=(d+1)%4)}}const o=this.drillSource(s);if(!o){s.st!=="empty"&&(this.dirty=!0),s.st="empty",t.emptyTicks++;continue}if(n<=0){s.st="nopow",s.why=null;continue}if(n--,s.buf.length>=2){s.st!=="full"&&this.ev({k:"jam",x:s.x,y:s.y}),s.st="full",s.why=this.drillWhy(s),i?t.fullTicks++:t.beltJamTicks++;continue}s.st="run",s.why=null,t.runTicks++,b.warm>0&&s.prog<b.warm+s.bt?(s.prog++,s.work+=(s.prog-s.bt)/b.warm):s.work++,s.work>=b.drillT&&(s.work=0,this.take(o.t,o.x,o.y),s.buf.push(o.t.ore),s.made++,t.drillMined++,t.autoOver<0&&t.drillMined>t.handMined&&(t.autoOver=e.tick),this.ev({k:"drill",x:s.x,y:s.y,ore:o.t.ore}))}}sortBelts(){const e=this.s.buildings.filter(n=>n.kind==="belt"),t=new Map,i=n=>{const s=new Set;let o=n,r=0;for(;o&&!s.has(o);){if(t.has(o))return t.get(o)+r;s.add(o);const a=o.x+N[o.dir],d=o.y+z[o.dir];if(this.isSink(a,d))break;const u=this.bAtXY(a,d);o=u&&u.kind==="belt"?u:null,r++}return r+(o?1e3:0)};for(const n of e)t.set(n,i(n));e.sort((n,s)=>t.get(n)-t.get(s)||n.id-s.id),this.beltOrder=e,this.dirty=!1}tickBelts(){this.dirty&&this.sortBelts();for(const e of this.beltOrder)e.item&&e.prog++;for(const e of this.beltOrder){if(!e.item||e.prog<b.beltT)continue;const t=e.x+N[e.dir],i=e.y+z[e.dir];if(this.isSink(t,i)){this.store(e.item)?(this.ev({k:"store",x:t,y:i,ore:e.item}),this.outletAcc.set(e.id,(this.outletAcc.get(e.id)??0)+1),e.item=null,e.st="run",e.why=null):(e.st="full",e.why="cap");continue}const n=this.bAtXY(t,i);n&&n.kind==="belt"&&!n.item&&n.dir!==(e.dir+2)%4?(n.item=e.item,n.prog=0,e.item=null,e.st="run",e.why=null):(e.st="full",e.why=n&&n.kind==="belt"&&n.st==="full"&&n.why?n.why:"line")}}tickFlow(){for(const e of U){const t=this.flowRing[e];t.push(this.flowAcc[e]),this.flowAcc[e]=0,t.length>100&&t.shift(),this.s.flow[e]=t.reduce((i,n)=>i+n,0)/(t.length/10)}for(let e=0;e<this.veinRing.length;e++){const t=this.veinRing[e];t.push(this.veinTickCount[e]),this.veinTickCount[e]=0,t.length>100&&t.shift()}}veinDist(e){if(this.veinDistCache[e]!==void 0)return this.veinDistCache[e];const t=new Int32Array(g*A).fill(1e9),i=[];for(let s=0;s<g*A;s++)this.s.tiles[s].t==="core"&&(t[s]=0,i.push(s));const n=new Uint8Array(g*A);for(;;){let s=-1,o=1e9;for(const d of i)!n[d]&&t[d]<o&&(o=t[d],s=d);if(s<0)break;if(n[s]=1,this.s.tiles[s].vein===e)return this.veinDistCache[e]=o,o;const r=s%g,a=s/g|0;for(let d=0;d<4;d++){const u=r+N[d],p=a+z[d];if(u<0||p<0||u>=g||p>=A)continue;const h=p*g+u,c=o+(this.s.tiles[h].t==="rock"?4:1);c<t[h]&&(t[h]=c,i.push(h))}}return this.veinDistCache[e]=99,99}updateVeins(){const e=this.s,t=[];for(let i=0;i<this.veinTiles.length;i++){const n=this.veinTiles[i];if(!n.length)continue;let s=0,o=0,r=0;for(const c of n)s+=c%g,o+=c/g|0,r+=e.tiles[c].amt0;const a=e.tiles[n[0]].ore;let d=0;for(const c of e.buildings)c.kind==="drill"&&(c.st==="run"||c.st==="full")&&e.tiles[c.y*g+c.x].vein===i&&d++;const u=this.veinRing[i],p=u.length?u.reduce((c,m)=>c+m,0)/(u.length/10):0,h=this.veinAmt[i];t.push({id:i,ore:a,cx:s/n.length,cy:o/n.length,tiles:n.length,amt:h,amt0:r,drills:d,rate:Math.round(p*100)/100,eta:p>.01&&h>0?Math.round(h/p):-1,dist:this.veinDist(i)})}e.veins=t}drillWhy(e){for(let t=0;t<4;t++){const i=e.x+N[t],n=e.y+z[t];if(this.isSink(i,n))return"cap";const s=this.bAtXY(i,n);if(s&&s.kind==="belt"&&s.dir!==(t+2)%4&&s.why==="cap")return"cap"}return"line"}updateLines(){const e=this.s,t=new Map,i=r=>{let a=r;const d=[];let u=null;for(;a&&a.kind==="belt";){if(t.has(a.id)){const c=t.get(a.id);u=c<0?null:e.buildings.find(m=>m.id===c)??null;break}if(d.includes(a))break;d.push(a);const p=a.x+N[a.dir],h=a.y+z[a.dir];if(this.isSink(p,h)){u=a;break}a=this.bAtXY(p,h)}for(const p of d)t.set(p.id,u?u.id:-1);return u},n=new Map,s=[];for(const r of e.buildings)if(r.kind==="belt"){const a=i(r);a&&a===r&&s.push(r)}for(const r of s){const a=this.outletRing.get(r.id)??[];a.push(this.outletAcc.get(r.id)??0),a.length>10&&a.shift(),this.outletRing.set(r.id,a),n.set(r.id,{x:r.x,y:r.y,drills:0,rate:Math.round(a.reduce((d,u)=>d+u,0)/a.length*100)/100,cap:Math.round(10/b.beltT*100)/100,want:0,jam:null,ore:null,ores:new Set})}this.outletAcc.clear();for(const r of[...this.outletRing.keys()])n.has(r)||this.outletRing.delete(r);const o=10/b.drillT;for(const r of e.buildings){if(r.kind!=="drill"||r.st==="empty"||r.st==="nopow")continue;const a=new Set;let d=!1;for(let p=0;p<4;p++){const h=r.x+N[p],c=r.y+z[p];this.isSink(h,c)&&(d=!0);const m=this.bAtXY(h,c);if(m&&m.kind==="belt"&&m.dir!==(p+2)%4){const k=i(m);k&&a.add(k)}}if(d||!a.size)continue;const u=e.tiles[r.y*g+r.x].ore;for(const p of a){const h=n.get(p.id);h&&(h.drills+=1/a.size,h.want+=o/a.size,u&&h.ores.add(u))}}for(const r of e.buildings)if(r.kind==="belt"&&r.st==="full"){const a=i(r),d=a?n.get(a.id):null;d&&d.jam!=="cap"&&(d.jam=r.why??"line")}e.lines=[...n.values()].map(({ores:r,...a})=>({...a,drills:Math.round(a.drills*10)/10,want:Math.round(a.want*100)/100,ore:r.size>1?"mix":r.size?[...r][0]:null}))}updateBudget(){const e=this.s,t={cu:{have:0,need:0},fe:{have:0,need:0}};for(const n of e.veins)t[n.ore].have+=n.amt;for(const n of U)t[n].have+=e.core.stock[n];for(const n of e.buildings)if(n.kind==="belt"&&n.item&&t[n.item].have++,n.kind==="box"||n.kind==="drill")for(const s of n.buf)t[s].have++;const i=e.rocket;if(i){for(const n of U)t[n].need+=Math.max(0,i.order.need[n]-i.loaded[n]);for(let n=i.order.idx+1;n<this.orders.length;n++){const s=this.orders[n];if(s)for(const o of U)t[o].need+=s.need[o]}}e.budget=t}tickRocket(){const e=this.s,t=e.rocket;if(!t||e.tick<t.order.at)return;const i=e.metrics,n=U.every(p=>t.loaded[p]>=t.order.need[p]),s=U.reduce((p,h)=>p+Math.max(0,t.loaded[h]-t.order.need[h]),0),o=e.delayed===t.order.idx?b.delayPen:0,r=n?Math.max(0,t.order.pts-o)+s*b.extraPt:0;i.launches++,i.results.push(n?1:0),i.slack.push(n?Math.round((t.order.at-(this.fullAt>=0?this.fullAt:t.order.at))/10):-1),n?(i.met++,i.extra+=s,i.score=Math.round((i.score+r)*100)/100):(i.missed++,e.strikes++),this.ev({k:"launch",idx:t.order.idx,ok:n,pts:r,extra:s});const a=i.handMined+i.drillMined,d=Math.round((e.flow.cu+e.flow.fe)*60);e.card={idx:t.order.idx,ok:n,pts:r,extra:s,mined:a-this.cardMark.mined,loaded:U.reduce((p,h)=>p+t.loaded[h],0),capSec:Math.round((i.capTicks-this.cardMark.cap)/10),flow:d,flowPrev:this.cardMark.flow,tick:e.tick},this.cardMark={mined:a,cap:i.capTicks,flow:d},this.fullAt=-1;const u=t.order.idx+1;e.rocket=this.orders[u]?{order:this.orders[u],loaded:{cu:0,fe:0}}:null,e.next=this.orders[u+1]??null,(e.strikes>=b.maxStrikes||!e.rocket)&&(e.over=!0,i.win=e.strikes<b.maxStrikes&&!e.rocket,this.ev({k:"end",win:i.win}))}}const O=l=>l<0?0:l>1?1:l,le=(l,e,t)=>l+(e-l)*t,Xe=l=>1-Math.pow(1-O(l),3),Ye=l=>-(Math.cos(Math.PI*O(l))-1)/2,re=l=>{const i=O(l);return 1+2.70158*Math.pow(i-1,3)+1.70158*Math.pow(i-1,2)};let de=1234567;function Oe(){return de=de*1664525+1013904223>>>0,de/4294967296}const Q=(l,e)=>l+(e-l)*Oe();class Ne{constructor(e=100,t=2.5){this.dur=e,this.jump=t,this.m=new Map}get(e,t,i,n){let s=this.m.get(e);if(s||(s={fx:t,fy:i,tx:t,ty:i,t0:n,moving:-1e9,face:1},this.m.set(e,s)),s.tx!==t||s.ty!==i){const a=O((n-s.t0)/this.dur),d=le(s.fx,s.tx,a),u=le(s.fy,s.ty,a),p=Math.abs(t-d)>this.jump||Math.abs(i-u)>this.jump;t!==s.tx&&(s.face=t>s.tx?1:-1),s.fx=p?t:d,s.fy=p?i:u,s.tx=t,s.ty=i,s.t0=n,s.moving=n}const o=Ye((n-s.t0)/this.dur),r=n-s.moving<this.dur*1.6;return{x:le(s.fx,s.tx,o),y:le(s.fy,s.ty,o),walk:r?(n-s.moving)/(this.dur*2)%1:0,moving:r,face:s.face}}keep(e){const t=new Set(e);for(const i of this.m.keys())t.has(i)||this.m.delete(i)}}class ze{constructor(e=900){this.cap=e,this.ps=[]}clear(){this.ps=[]}emit(e,t,i={}){const n=i.count??8,s=i.colors??["#ffffff"];for(let o=0;o<n;o++){this.ps.length>=this.cap&&this.ps.shift();const r=i.angle!==void 0?i.angle+Q(-(i.spread??Math.PI),i.spread??Math.PI):Q(0,Math.PI*2),a=Q(...i.speed??[40,160]),d=Q(...i.life??[.3,.7]),u=i.jitter??0;this.ps.push({x:e+Q(-u,u),y:t+Q(-u,u),vx:Math.cos(r)*a,vy:Math.sin(r)*a,life:d,max:d,size:Q(...i.size??[2,4]),color:s[Math.floor(Oe()*s.length)],shape:i.shape??"square",g:i.gravity??420,drag:i.drag??1.5,spin:Q(-8,8),rot:Q(0,Math.PI),floor:i.floor??null})}}update(e){for(const t of this.ps){t.life-=e,t.vy+=t.g*e;const i=Math.exp(-t.drag*e);t.vx*=i,t.vy*=i,t.x+=t.vx*e,t.y+=t.vy*e,t.rot+=t.spin*e,t.floor!==null&&t.y>t.floor&&(t.y=t.floor,t.vy*=-.35,t.vx*=.6,t.spin*=.5)}this.ps=this.ps.filter(t=>t.life>0)}draw(e,t,i=0){e.save();for(const n of this.ps){const s=O(n.life/n.max),o=n.x-t,r=n.y-i;switch(e.globalAlpha=n.shape==="smoke"?s*.45:Math.min(1,s*1.6),e.fillStyle=n.color,e.strokeStyle=n.color,n.shape){case"circle":e.beginPath(),e.arc(o,r,n.size*(.5+.5*s),0,Math.PI*2),e.fill();break;case"smoke":e.beginPath(),e.arc(o,r,n.size*(1.8-s),0,Math.PI*2),e.fill();break;case"ring":e.lineWidth=Math.max(1,n.size*.4*s),e.beginPath(),e.arc(o,r,n.size*(1+(1-s)*4),0,Math.PI*2),e.stroke();break;case"spark":{e.lineWidth=Math.max(1,n.size*.5),e.lineCap="round",e.beginPath(),e.moveTo(o,r),e.lineTo(o-n.vx*.04,r-n.vy*.04),e.stroke();break}case"drop":e.lineWidth=1.2,e.beginPath(),e.moveTo(o,r),e.lineTo(o-n.vx*.025,r-n.vy*.025),e.stroke();break;default:e.translate(o,r),e.rotate(n.rot),e.fillRect(-n.size/2,-n.size/2,n.size,n.size),e.setTransform(1,0,0,1,0,0)}}e.restore()}get count(){return this.ps.length}}class Ve{constructor(){this.fs=[],this.avoid=null}clear(){this.fs=[]}add(e,t,i,n="#fff",s=14,o=.9){const r=this.fs.filter(a=>Math.abs(a.x-e)<20&&a.t<.3).length;this.fs.push({x:e+r*6,y:t-r*10,text:i,color:n,t:0,max:o,size:s}),this.fs.length>60&&this.fs.shift()}addMerge(e,t,i,n="#fff",s=14,o=.9,r=70){const a=this.fs.find(d=>d.base===i&&d.t<d.max*.6&&Math.abs(d.x-e)<r&&Math.abs(d.y-t)<r);if(!a){this.add(e,t,i,n,s,o);const d=this.fs[this.fs.length-1];d.base=i,d.n=1;return}a.n=(a.n??1)+1,a.text=`${i} ×${a.n}`,a.size=Math.min(s*1.8,s+a.n*.6),a.t=Math.min(a.t,a.max*.2)}addSum(e,t,i,n,s="#fff",o=12,r=.7,a=60,d=u=>`${Math.round(u)}`){const u="sum:"+i,p=this.fs.find(h=>h.base===u&&h.t<h.max*.6&&Math.abs(h.x-e)<a&&Math.abs(h.y-t)<a);if(!p){this.add(e,t,d(n),s,o,r);const h=this.fs[this.fs.length-1];h.base=u,h.sum=n,h.n=1,h.fmt=d;return}p.sum=(p.sum??0)+n,p.n=(p.n??1)+1,p.text=(p.fmt??d)(p.sum),p.size=Math.min(o*1.9,o+Math.sqrt(p.n)*1.2),p.t=Math.min(p.t,p.max*.2)}update(e){for(const t of this.fs)t.t+=e;this.fs=this.fs.filter(t=>t.t<t.max)}draw(e,t,i=0){e.save(),e.textAlign="center";let n=0;const s=[];for(const o of this.fs){const r=o.t/o.max,a=r<.18?re(r/.18):1,d=Xe(r)*26;let u=o.y-i-d;const p=this.avoid;p&&u>p.y0-o.size*.4&&u-o.size<p.y1&&(u=p.y1+o.size+2+n,n+=o.size+4),e.font=`bold ${Math.round(o.size*(.6+.4*a))}px sans-serif`;const h=e.measureText(o.text).width/2+2,c=o.x-t;for(let m=0;m<5;m++){const k=s.find(w=>c+h>w.x0&&c-h<w.x1&&u>w.y0&&u-o.size<w.y1);if(!k)break;u=k.y0-1}p&&u>p.y0-o.size*.4&&u-o.size<p.y1&&(u=p.y1+o.size+2+n,n+=o.size+4),s.push({x0:c-h,x1:c+h,y0:u-o.size,y1:u+1}),e.globalAlpha=r>.7?1-(r-.7)/.3:1,e.lineWidth=3,e.strokeStyle="rgba(0,0,0,0.8)",e.strokeText(o.text,o.x-t,u),e.fillStyle=o.color,e.fillText(o.text,o.x-t,u)}e.restore()}}class Ge{constructor(){this.trauma=0}add(e){this.trauma=Math.min(1,this.trauma+e)}update(e){this.trauma=Math.max(0,this.trauma-e*1.6)}offset(e,t=10){const i=this.trauma*this.trauma*t;return{x:i*Math.sin(e*.061+1.3)*Math.cos(e*.023),y:i*Math.sin(e*.047+.4)*Math.cos(e*.031+2)}}}class _e{constructor(){this.m=new Map}hit(e,t,i=120){this.m.set(e,t+i)}level(e,t,i=120){const n=this.m.get(e);if(n===void 0)return 0;const s=n-t;return s<=0?(this.m.delete(e),0):O(s/i)}}class Qe{constructor(e=.5){this.scale=e,this.cv=null}draw(e,t,i,n,s,o,r,a,d){if(o<=.01)return;const u=this.scale,p=Math.max(1,Math.round(n*u)),h=Math.max(1,Math.round(s*u));(!this.cv||this.cv.width!==p||this.cv.height!==h)&&(this.cv=Object.assign(document.createElement("canvas"),{width:p,height:h}));const c=this.cv.getContext("2d");c.globalCompositeOperation="source-over",c.clearRect(0,0,p,h),c.fillStyle=r,c.globalAlpha=o,c.fillRect(0,0,p,h),c.globalAlpha=1,c.globalCompositeOperation="destination-out";for(const m of a){const k=m.flicker?1+Math.sin(d*.013+m.x)*m.flicker*.5+Math.sin(d*.031+m.y)*m.flicker*.5:1,w=m.r*k*u,M=m.x*u,v=m.y*u;if(!Number.isFinite(M)||!Number.isFinite(v)||!Number.isFinite(w)||w<=0)continue;const T=c.createRadialGradient(M,v,w*.15,M,v,w);T.addColorStop(0,`rgba(0,0,0,${m.power??1})`),T.addColorStop(1,"rgba(0,0,0,0)"),c.fillStyle=T,c.fillRect(M-w,v-w,w*2,w*2)}c.globalCompositeOperation="source-over",e.drawImage(this.cv,t,i,n,s)}}function Te(l,e,t,i,n,s,o,r=!1){l.save(),r?(l.globalAlpha=.75,l.strokeStyle=s,l.setLineDash([3,3]),l.lineWidth=1.5,l.strokeRect(e+.5,t+.5,i-1,n-1)):(l.shadowColor=s,l.shadowBlur=6+8*O(o),l.globalAlpha=.55+.4*O(o),l.strokeStyle=s,l.lineWidth=2,l.strokeRect(e,t,i,n)),l.restore()}function Ue(l){let e=performance.now(),t=0;const i=n=>{var o;const s=Math.min(.1,(n-e)/1e3);if(e=n,!((o=l.paused)!=null&&o.call(l))){t+=s*1e3;let r=0;for(;t>=l.tickMs&&r<(l.maxCatchUp??5);)l.step(),t-=l.tickMs,r++;r>=(l.maxCatchUp??5)&&(t=0)}l.draw(s,n),requestAnimationFrame(i)};requestAnimationFrame(i)}function Ke(l,e,t,i,n,s="#ffd84a"){l.save();const o=l.createRadialGradient(e,t-i*.45,2,e,t-i*.45,i*.9);o.addColorStop(0,"rgba(255,240,200,0.35)"),o.addColorStop(1,"rgba(255,240,200,0)"),l.fillStyle=o,l.fillRect(e-i,t-i*1.4,i*2,i*1.6),l.strokeStyle="rgba(255,230,150,0.85)",l.lineWidth=2,l.beginPath(),l.ellipse(e,t-1,i*.42,i*.13,0,0,Math.PI*2),l.stroke();const r=t-i-14+Math.sin(n/180)*2;l.fillStyle=s,l.strokeStyle="#000",l.lineWidth=1.5,l.beginPath(),l.moveTo(e-6,r-7),l.lineTo(e+6,r-7),l.lineTo(e,r),l.closePath(),l.fill(),l.stroke(),l.restore()}class He{constructor(){this.cur=null,this.wait=[]}push(e,t,i=e,n=0,s=n){if(this.cur&&this.cur.key===i&&i!==e){this.cur.n++,this.cur.text=e,this.cur.t0=Math.max(this.cur.t0,n-300);return}const o=this.wait.find(r=>r.key===i&&i!==e);if(o){o.n++,o.text=e,o.at=s;return}this.wait.push({text:e,color:t,key:i,n:1,t0:0,at:s}),this.wait.length>6&&this.wait.shift()}get(e,t=2200,i=0,n=e){if(i>0&&this.wait.length>1){const o=this.wait[this.wait.length-1];this.wait=this.wait.filter(r=>r===o||r.key==="end"||n-(r.at??n)<=i)}const s=this.wait.length>2?t*.55:t;return this.cur&&e-this.cur.t0>=s&&(this.cur=null),!this.cur&&this.wait.length&&(this.cur=this.wait.shift(),this.cur.t0=e),this.cur?{b:this.cur,k:(e-this.cur.t0)/s}:null}clear(){this.cur=null,this.wait=[]}}function K(l,e,t=0){let i=l*374761393+e*668265263+t*1442695041|0;return i=Math.imul(i^i>>>13,1274126177),i^=i>>>16,(i>>>0)/4294967296}function Z(l,e){const t=parseInt(l.slice(1),16),i=n=>Math.max(0,Math.min(255,Math.round(e>=0?n+(255-n)*e:n*(1+e))));return`rgb(${i(t>>16&255)},${i(t>>8&255)},${i(t&255)})`}function oe(l,e){return e>0?Z(l,Math.min(1,e)):l}function fe(l,e,t,i,n=.35){l.save(),l.fillStyle=`rgba(0,0,0,${n})`,l.beginPath(),l.ellipse(e,t,i/2,i/7,0,0,Math.PI*2),l.fill(),l.restore()}function $e(l,e,t,i,n,s){l.fillStyle="#6b4a2f",l.fillRect(e,t,i,i);for(let o=0;o<7;o++){const r=e+K(n,s,o)*(i-3),a=t+K(n,s,o+20)*(i-3);l.fillStyle=o%2?"#553821":"#85603e",l.fillRect(r,a,2+(o%3===0?1:0),2)}l.fillStyle="rgba(255,220,170,0.10)",l.fillRect(e,t,i,2),l.strokeStyle="rgba(0,0,0,0.35)",l.strokeRect(e+.5,t+.5,i-1,i-1)}function me(l,e,t,i,n,s,o="#707070"){l.fillStyle=o,l.fillRect(e,t,i,i),l.strokeStyle=Z(o,-.45),l.lineWidth=1;const r=i/2,a=(s+n)%2?i*.5:i*.25;if(l.beginPath(),l.moveTo(e,t+r+.5),l.lineTo(e+i,t+r+.5),l.moveTo(e+a+.5,t),l.lineTo(e+a+.5,t+r),l.moveTo(e+(a+i*.5)%i+.5,t+r),l.lineTo(e+(a+i*.5)%i+.5,t+i),l.stroke(),l.fillStyle=Z(o,.25),l.fillRect(e,t,i,1.5),l.fillRect(e,t,1.5,i),l.fillStyle=Z(o,-.5),l.fillRect(e,t+i-1.5,i,1.5),l.fillRect(e+i-1.5,t,1.5,i),K(n,s,77)<.4){l.strokeStyle=Z(o,-.55),l.beginPath();const d=e+i*(.3+.4*K(n,s,5));l.moveTo(d,t+3),l.lineTo(d+i*.12,t+i*.3),l.lineTo(d-i*.05,t+i*.42),l.stroke()}}function he(l,e,t,i,n,s,o){me(l,e,t,i,n,s,"#5c5c5c");const r=3;for(let a=0;a<r;a++){const d=e+i*(.22+.56*K(n,s,a+30)),u=t+i*(.22+.56*K(n,s,a+40)),p=i*(.13+.06*K(n,s,a+50));l.fillStyle=o,l.beginPath(),l.moveTo(d,u-p),l.lineTo(d+p*.75,u),l.lineTo(d,u+p),l.lineTo(d-p*.75,u),l.closePath(),l.fill(),l.strokeStyle=Z(o,-.5),l.stroke(),l.fillStyle="rgba(255,255,255,0.75)",l.fillRect(d-p*.3,u-p*.5,2,2)}}function Pe(l,e,t,i,n={}){const s=n.face??1,o=i/10,r=n.walk??0,a=r*Math.PI*2,d=r>0?Math.sin(a):0,u=r>0?-Math.abs(Math.sin(a))*o*.9:n.idle!==void 0?Math.sin(n.idle/420)*o*.25:0,p=(n.squash??0)+(n.idle!==void 0&&r===0?Math.sin(n.idle/420)*.02:0),h=n.flash??0;l.save(),n.glow&&(l.fillStyle=n.glow,l.beginPath(),l.arc(e,t,i*.62,0,Math.PI*2),l.fill());const c=t+o*4.6;l.translate(e,c+u),l.scale(1-p*.5,1+p),l.translate(-e,-c),l.lineJoin="round",l.lineCap="round";const m=n.swing??0,k=m>0?m<.35?-(m/.35)*1.1:-1.1+(m-.35)/.65*2.3:r>0?d*.15:0;if(l.save(),l.translate(e+s*o*1.6,t+o*.2),l.rotate(s*k),l.translate(-(e+s*o*1.6),-(t+o*.2)),l.strokeStyle="#8a5a2b",l.lineWidth=Math.max(1.5,o*.8),l.beginPath(),l.moveTo(e+s*o*2,t+o*1.5),l.lineTo(e+s*o*4.2,t-o*2.5),l.stroke(),(n.tool??"pick")==="pick")l.strokeStyle=oe("#d8dde3",h),l.lineWidth=Math.max(1.5,o*.9),l.beginPath(),l.moveTo(e+s*o*2.6,t-o*3.6),l.quadraticCurveTo(e+s*o*4.4,t-o*3.4,e+s*o*5.6,t-o*1.6),l.stroke();else if(n.tool==="gun"){const w=m>0?(1-m)*o*.8:0;l.fillStyle="#2a2f36",l.strokeStyle="#c9d2dc",l.lineWidth=1,l.beginPath(),l.rect(Math.min(e+s*o*2.4,e+s*(o*7-w)),t-o*3.2-w*.4,Math.abs(o*4.6-w),o*1.3),l.fill(),l.stroke(),l.fillStyle="#5a4630",l.fillRect(Math.min(e+s*o*1.2,e+s*o*2.6),t-o*2.6,o*1.4,o*1.6)}else l.strokeStyle="#e8eef5",l.lineWidth=Math.max(1.5,o*.9),l.beginPath(),l.moveTo(e+s*o*4.2,t-o*2.5),l.lineTo(e+s*o*5.4,t-o*5),l.stroke();if(m>.35&&m<.9&&(l.strokeStyle="rgba(255,255,255,0.35)",l.lineWidth=o*1.2,l.beginPath(),l.arc(e+s*o*1.6,t+o*.2,o*5.2,s>0?-1.9:Math.PI+1.9-1.4,s>0?-1.9+1.4:Math.PI+1.9),l.stroke()),l.restore(),l.strokeStyle="#2b2f3a",l.lineWidth=Math.max(1.5,o*1.1),l.beginPath(),l.moveTo(e-o*1,t+o*2),l.lineTo(e-o*1.3+d*o*1.4,t+o*4.6-Math.max(0,d)*o*.6),l.moveTo(e+o*1,t+o*2),l.lineTo(e+o*1.3-d*o*1.4,t+o*4.6-Math.max(0,-d)*o*.6),l.stroke(),l.fillStyle=oe(n.body??"#2f7fd8",h),l.strokeStyle="#ffffff",l.lineWidth=Math.max(1,o*.5),l.beginPath(),l.moveTo(e-o*2.2,t+o*2.4),l.lineTo(e-o*1.8,t-o*1.2),l.lineTo(e+o*1.8,t-o*1.2),l.lineTo(e+o*2.2,t+o*2.4),l.closePath(),l.fill(),l.stroke(),l.fillStyle=oe("#f2c9a0",h),l.beginPath(),l.arc(e,t-o*2.8,o*1.9,0,Math.PI*2),l.fill(),l.stroke(),l.fillStyle=oe("#f1c40f",h),l.beginPath(),l.arc(e,t-o*3.1,o*2.05,Math.PI,0),l.closePath(),l.fill(),(n.lamp??!0)&&(l.fillStyle="#fffbe0",l.beginPath(),l.arc(e+s*o*1.2,t-o*4.1,o*.6,0,Math.PI*2),l.fill()),l.fillStyle="#1a1a1a",h>.3){l.strokeStyle="#1a1a1a",l.lineWidth=Math.max(1,o*.4);for(const w of[e+s*o*.4,e+s*o*1.3])l.beginPath(),l.moveTo(w-o*.35,t-o*2.8),l.lineTo(w+o*.35,t-o*2.4),l.moveTo(w-o*.35,t-o*2),l.lineTo(w+o*.35,t-o*2.4),l.stroke()}else{const M=n.idle!==void 0&&n.idle%3100<110?o*.15:o*.8;l.fillRect(e+s*o*.4-o*.35,t-o*2.7+(o*.8-M)/2,o*.7,M),l.fillRect(e+s*o*1.3-o*.35,t-o*2.7+(o*.8-M)/2,o*.7,M)}l.restore()}function Je(l,e,t,i,n,s=1/0){l.save(),l.font=`${Math.max(10,Math.round(i*.62))}px sans-serif`,l.textBaseline="middle";let o=e,r=t;for(const a of n){const d=i+4+l.measureText(a.label).width+10;o+d-e>s&&o>e&&(o=e,r+=i+4),a.draw(l,o,r,i),l.fillStyle="#cfd6e0",l.fillText(a.label,o+i+4,r+i/2),o+=d}return l.restore(),r+i-t}function ce(l,e,t,i,n){l.fillStyle="#4a4a4a",l.beginPath(),l.moveTo(e-i,t+i*.3),l.lineTo(e-i*.4,t-i*.8),l.lineTo(e+i*.7,t-i*.6),l.lineTo(e+i,t+i*.4),l.lineTo(e+i*.2,t+i*.9),l.closePath(),l.fill(),l.strokeStyle="#1a1a1a",l.stroke(),l.fillStyle=n,l.beginPath(),l.moveTo(e,t-i*.55),l.lineTo(e+i*.45,t),l.lineTo(e,t+i*.5),l.lineTo(e-i*.45,t),l.closePath(),l.fill(),l.fillStyle="rgba(255,255,255,0.8)",l.fillRect(e-i*.2,t-i*.35,Math.max(1,i*.2),Math.max(1,i*.2))}function ue(l,e,t,i,n,s=0,o=0){l.save(),l.translate(e+i/2,t+i/2),l.rotate((n-1)*(Math.PI/2));const r=i*.62;l.fillStyle="#3b3b40",l.fillRect(-i/2,-r/2,i,r),l.fillStyle="#8a8f99",l.fillRect(-i/2,-r/2-2,i,3),l.fillRect(-i/2,r/2-1,i,3),l.strokeStyle=o>0?`rgba(255,${120-o*80},90,0.95)`:"#f2c14e",l.lineWidth=2;const a=(s%1+1)%1;for(let d=-1;d<2;d++){const u=(d+a)*(i/2);u<-i/2+2||u>i/2-2||(l.beginPath(),l.moveTo(u-r*.18,-r*.28),l.lineTo(u+r*.1,0),l.lineTo(u-r*.18,r*.28),l.stroke())}o>0&&(l.fillStyle=`rgba(255,60,40,${.25*o})`,l.fillRect(-i/2,-r/2,i,r)),l.restore()}function pe(l,e,t,i,n,s,o,r=0){const a=e+i/2,d=t+i/2;l.save(),l.save(),l.translate(a,d),l.rotate(n),l.fillStyle="#6d6d6d",l.fillRect(0,-i*.07,i*.42,i*.14);const u=i*.42;if(l.fillStyle=o?"#cfd6de":"#8a8f96",l.beginPath(),l.moveTo(u,-i*.16),l.lineTo(u+i*.3,0),l.lineTo(u,i*.16),l.closePath(),l.fill(),l.strokeStyle="#333",l.stroke(),o){l.strokeStyle="#555";const h=s/60%1;for(let c=0;c<3;c++){const m=u+(c/3+h)%1*i*.28,k=i*.16*(1-(m-u)/(i*.3));l.beginPath(),l.moveTo(m,-k),l.lineTo(m+i*.04,k),l.stroke()}}l.restore();const p=o?Math.sin(s/25)*.8:0;l.fillStyle=o?"#f0b429":"#9c8a5a",l.strokeStyle="#3a2a08",l.lineWidth=2,l.beginPath(),l.roundRect(e+i*.16+p,t+i*.28,i*.68,i*.56,4),l.fill(),l.stroke(),l.fillStyle="#2b2b2b";for(let h=0;h<3;h++)l.fillRect(e+i*(.22+h*.2)+p,t+i*.72,i*.08,i*.1);l.fillStyle="#555",l.fillRect(e+i*.62+p,t+i*.1,i*.12,i*.2),l.fillStyle=o?"#fff2a8":"#555",l.beginPath(),l.arc(a+p,t+i*.5,i*.1,0,Math.PI*2),l.fill(),l.stroke(),r>0&&(l.fillStyle="#111",l.fillRect(e+i*.16,t+i*.9,i*.68,i*.08),l.fillStyle=r>=1?"#ff5a4a":"#7fe07f",l.fillRect(e+i*.16,t+i*.9,i*.68*Math.min(1,r),i*.08)),l.restore(),l.lineWidth=1}function be(l,e,t,i,n=0){l.save(),fe(l,e,t+i*.32,i*.9);const s=i*.7,o=i*.55;l.shadowColor="#4ae07a",l.shadowBlur=6+4*Math.sin(n/220),l.fillStyle="#5a6b3a",l.strokeStyle="#1e2614",l.lineWidth=1.5,l.beginPath(),l.roundRect(e-s/2,t-o/2,s,o,3),l.fill(),l.stroke(),l.shadowBlur=0,l.fillStyle="#e8f5e0",l.fillRect(e-s*.08,t-o*.36,s*.16,o*.72),l.fillRect(e-s*.28,t-o*.1,s*.56,o*.2),l.restore()}function Ze(l,e,t,i,n,s=0){l.save(),l.fillStyle="#3a3f46",l.strokeStyle=n?"#6cff9a":"#8a929c",l.lineWidth=3,l.beginPath(),l.ellipse(e,t,i*1.4,i*1,0,0,Math.PI*2),l.fill(),l.stroke(),l.fillStyle=n?"#c8ffd8":"#aab2bc",l.font=`bold ${Math.round(i*.9)}px sans-serif`,l.textAlign="center",l.textBaseline="middle",l.fillText("H",e,t+1);for(let o=0;o<8;o++){const r=o/8*Math.PI*2,a=n&&Math.floor(s/150)%8===o;l.fillStyle=a?"#ffffff":n?"#3cd070":"#555c66",l.beginPath(),l.arc(e+Math.cos(r)*i*1.25,t+Math.sin(r)*i*.88,3,0,Math.PI*2),l.fill()}l.restore()}function ye(l,e,t,i,n=0,s=0){l.save(),fe(l,e,t+i*.5,i*2.4*(1-n*.5),.45*(1-n*.6));const o=t-n*i*5-i*.3;l.fillStyle="#56606c",l.strokeStyle="#1d2228",l.lineWidth=2,l.beginPath(),l.roundRect(e-i*.9,o-i*1.1,i*1.8,i*2,i*.3),l.fill(),l.stroke(),l.fillStyle="#8fd0ff",l.beginPath(),l.roundRect(e-i*.5,o-i*1,i*1,i*.45,4),l.fill();for(const r of[-1,1]){l.fillStyle="#3c444e",l.beginPath(),l.roundRect(e+r*i*1.25-i*.35,o-i*.5,i*.7,i*1.1,5),l.fill(),l.stroke();const a=.6+.4*Math.sin(s/50+r);l.fillStyle=`rgba(255,${150+Math.round(a*80)},60,${.5+n*.4})`,l.beginPath(),l.ellipse(e+r*i*1.25,o+i*.7,i*.25,i*(.3+a*.3),0,0,Math.PI*2),l.fill()}l.fillStyle="#ffd84a",l.fillRect(e-i*.9,o+i*.6,i*1.8,i*.12),l.restore()}function xe(l,e,t,i,n,s,o){if(n<=0)return;l.save(),l.strokeStyle=`rgba(0,0,0,${.5+.4*n})`,l.lineWidth=1+n*1.5;const r=1+Math.round(n*4);for(let a=0;a<r;a++){const d=K(s,o,a+90)*Math.PI*2;let u=e+i/2,p=t+i/2;l.beginPath(),l.moveTo(u,p);for(let h=0;h<3;h++){const c=d+(K(s,o,a*7+h)-.5)*1.2;u+=Math.cos(c)*i*.16*(.5+n),p+=Math.sin(c)*i*.16*(.5+n),l.lineTo(u,p)}l.stroke()}l.restore(),l.lineWidth=1}const f=36,E=g*f,q=A*f,ne=316,Re=56,I={cu:"#e08a48",fe:"#a9c4dc"},ae=["belt","drill","box","hand"],Ae={belt:"ベルト 銅1",drill:"ドリル 銅6",box:"倉庫 銅10",hand:"手（掘る・崩す）"},x=[0,1,0,-1],ee=[-1,0,1,0],te=l=>`${Math.floor(l/60)}:${String(Math.floor(l%60)).padStart(2,"0")}`;function Ce(l,e,t,i,n,s,o,r){const a=i*2;l.save(),fe(l,e+a/2,t+a*.98,a*.9,.4),l.fillStyle="#4a5260",l.fillRect(e+2,t+2,a-4,a-4),l.fillStyle="#6b7685",l.fillRect(e+6,t+6,a-12,a-12),l.fillStyle="#2e333c";for(const[p,h]of[[8,8],[a-12,8],[8,a-12],[a-12,a-12]])l.fillRect(e+p,t+h,4,4);for(let p=0;p<n;p++)l.fillStyle="#ffd34a",l.fillRect(e+10+p*9,t+a-9,6,4);const d=i*.42*(1+s*.12),u=l.createRadialGradient(e+a/2,t+a/2,2,e+a/2,t+a/2,d);u.addColorStop(0,"#fff6c8"),u.addColorStop(.5,o>0?`rgb(255,${120-60*Math.abs(Math.sin(r/160))},80)`:"#ffb347"),u.addColorStop(1,"rgba(120,60,20,0.2)"),l.fillStyle=u,l.beginPath(),l.arc(e+a/2,t+a/2,d,0,Math.PI*2),l.fill(),l.strokeStyle="#2e333c",l.lineWidth=3,l.stroke(),l.fillStyle="rgba(255,220,120,0.55)";for(let p=0;p<4;p++)l.save(),l.translate(e+a/2,t+a/2),l.rotate(p*Math.PI/2),l.beginPath(),l.moveTo(-5,-a/2+3),l.lineTo(5,-a/2+3),l.lineTo(0,-a/2+9),l.fill(),l.restore();l.restore()}class et{constructor(e){this.canvas=e,this.cursor={x:10,y:10},this.cursorT=0,this.tool="belt",this.dir=1,this.buttons=[],this.parts=new ze(700),this.floats=new Ve,this.shake=new Ge,this.flash=new _e,this.light=new Qe(.5),this.banners=new He,this.interp=new Ne(200,2.5),this.prev=null,this.tileCache=null,this.tileSig="",this.corePulse=0,this.launchAnim=null,this.lastNow=0,this.digK=new Map,this.flies=[],this.log=[],this.tickAt=0,e.width=E+ne,e.height=q+Re,this.ctx=e.getContext("2d")}reset(){this.parts.clear(),this.floats.clear(),this.banners.clear(),this.prev=null,this.tileSig="",this.log=[],this.flies=[],this.launchAnim=null}toTile(e,t){return e<0||t<0||e>=E||t>=q?null:{x:Math.floor(e/f),y:Math.floor(t/f)}}consume(e){const t=this.lastNow||performance.now(),i=e.tick*100,n=(e.core.x+1)*f,s=(e.core.y+1)*f;for(const r of e.events)switch(r.k){case"mine":this.parts.emit(r.x*f+f/2,r.y*f+f/2,{count:5,colors:[I[r.ore],"#6b5a48","#fff1c0"],speed:[40,120],life:[.25,.5],size:[2,4],gravity:260,shape:"square"}),this.floats.addSum(r.x*f+f/2,r.y*f,"hand"+r.ore,1,I[r.ore],12,.6,50,a=>`+${a} ${j[r.ore]}`);break;case"drill":this.parts.emit(r.x*f+f/2,r.y*f+f/2,{count:3,colors:[I[r.ore],"#8a7a66"],speed:[30,90],life:[.2,.4],size:[2,3],gravity:200,shape:"square"}),this.flash.hit("d"+r.x+","+r.y,t,90);break;case"store":this.corePulse=1,Math.random()<.35&&this.parts.emit(r.x*f+f/2,r.y*f+f/2,{count:2,colors:[I[r.ore],"#fff6c8"],shape:"spark",speed:[30,80],life:[.2,.35],size:[2,3]}),this.floats.addSum(n,s-f*1.1,"in"+r.ore,1,I[r.ore],13,.7,60,a=>`+${a} ${j[r.ore]}`);break;case"deposit":this.floats.add(n,s-f*.6,`手で +${r.n} ${j[r.ore]}`,I[r.ore],14,1),this.parts.emit(n,s,{count:10,colors:[I[r.ore],"#fff"],shape:"spark",speed:[60,160],life:[.3,.6]});break;case"dig":{const a=r.y*g+r.x;r.done?(this.digK.delete(a),this.parts.emit(r.x*f+f/2,r.y*f+f/2,{count:22,colors:["#8a8a8a","#5e5e5e","#b0a090"],speed:[60,220],life:[.4,.9],size:[3,6],gravity:300,shape:"square"}),this.parts.emit(r.x*f+f/2,r.y*f+f/2,{count:6,colors:["rgba(200,190,170,0.6)"],shape:"smoke",speed:[10,40],life:[.6,1.1],size:[10,18]}),this.floats.add(r.x*f+f/2,r.y*f,"岩を崩した","#e8e0d0",13,.9),this.shake.add(.22)):(this.digK.set(a,(this.digK.get(a)??0)+1/b.digT),e.tick%3===0&&this.parts.emit(r.x*f+f/2,r.y*f+f/2,{count:2,colors:["#9a9a9a","#6e6e6e"],speed:[40,100],life:[.2,.4],size:[2,3],gravity:240,shape:"square"}));break}case"build":this.parts.emit(r.x*f+f/2,r.y*f+f/2,{count:r.kind==="belt"?4:12,colors:["#f2c14e","#ffffff","#9aa3ad"],shape:"spark",speed:[40,140],life:[.2,.45]}),this.flash.hit("b"+r.x+","+r.y,t,160),r.kind!=="belt"&&this.floats.add(r.x*f+f/2,r.y*f,r.kind==="drill"?"−銅6 ドリル":"−銅12 倉庫 容量+30","#ffd34a",12,.8);break;case"remove":this.parts.emit(r.x*f+f/2,r.y*f+f/2,{count:8,colors:["#9aa3ad","#f2c14e"],speed:[40,120],life:[.2,.5],gravity:200,shape:"square"}),r.kind==="drill"&&this.floats.add(r.x*f+f/2,r.y*f,"+銅6 返った","#ffd34a",12,.8);break;case"deplete":this.banners.push(`${j[r.ore]}の鉱脈が尽きた — 次の鉱脈へ`,"#ff9a6a","dep",t,i),this.parts.emit(r.x*f+f/2,r.y*f+f/2,{count:14,colors:["#6b5a48","#3d342a"],shape:"smoke",speed:[10,50],life:[.6,1.2],size:[8,16]}),this.shake.add(.15);break;case"jam":this.floats.addMerge(r.x*f+f/2,r.y*f,"詰まり","#ff7a5a",11,.8,90);break;case"load":{const a=Math.min(6,Math.ceil(r.n/2));for(let d=0;d<a;d++)this.flies.push({x0:n,y0:s,x1:(e.pad.x+1)*f,y1:(e.pad.y+1)*f,t0:t+d*60,ore:r.ore});this.floats.add((e.pad.x+1)*f,(e.pad.y+.3)*f,`積んだ ${j[r.ore]} +${r.n}`,I[r.ore],13,.9);break}case"upgrade":this.banners.push(`コア強化 Lv${r.lv} — 容量 +${b.capUp}`,"#ffd34a","up",t,i),this.parts.emit(n,s,{count:40,colors:["#ffd34a","#fff6c8","#a9c4dc"],shape:"ring",speed:[60,200],life:[.5,1]}),this.shake.add(.3);break;case"launch":{this.launchAnim={t0:t,ok:r.ok};const a=(e.pad.x+1)*f,d=(e.pad.y+1)*f;this.log.push({idx:r.idx,ok:r.ok,pts:r.pts,flow:Math.round((e.flow.cu+e.flow.fe)*60)}),r.ok?(this.banners.push(`打ち上げ ${r.idx+1} 成功 +${r.pts.toFixed(1)}点${r.extra?`（余分 ${r.extra}）`:""}`,"#7dffa0","launch"+r.idx,t,i),this.parts.emit(a,d+f*.6,{count:60,colors:["#ffb347","#fff1a0","#ff6a3a"],shape:"circle",angle:Math.PI/2,spread:.9,speed:[80,260],life:[.4,1],size:[3,7],gravity:-40}),this.parts.emit(a,d+f*.6,{count:20,colors:["rgba(220,220,220,0.6)"],shape:"smoke",speed:[20,90],life:[.8,1.6],size:[14,26]}),this.shake.add(.6)):(this.banners.push(`打ち上げ ${r.idx+1} 積み不足 — 失敗 ${e.strikes}/${b.maxStrikes}`,"#ff5a4a","launch"+r.idx,t,i),this.parts.emit(a,d,{count:30,colors:["#555","#888","#ff5a4a"],shape:"smoke",speed:[20,80],life:[.8,1.4],size:[10,20]}),this.shake.add(.45));break}case"delay":this.banners.push(`打ち上げ ${r.idx+1} を ${b.delayT/10} 秒延期 — この便は −${b.delayPen} 点`,"#ffb04a","delay",t,i),this.floats.add((e.pad.x+1)*f,(e.pad.y-.2)*f,`延期 +${b.delayT/10}秒`,"#ffb04a",15,1.2),this.shake.add(.2);break;case"built":this.parts.emit(r.x*f+f/2,r.y*f+f/2,{count:12,colors:["#ffd34a","#fff"],shape:"spark",speed:[40,120],life:[.3,.6]});break;case"end":this.banners.push(r.win?`全部の打ち上げを終えた！ ${e.metrics.score.toFixed(1)}点`:`打ち上げ失敗が ${b.maxStrikes} 回 — 終わり`,r.win?"#7dffa0":"#ff5a4a","end",t,i);break}const o={cu:b.capOn===1&&e.core.stock.cu>=e.core.cap,fe:b.capOn===1&&e.core.stock.fe>=e.core.cap};if(this.prev){for(const a of["cu","fe"])o[a]&&!this.prev.capFull[a]&&(this.banners.push(`コアの${j[a]}が満杯 — 使うか積むか`,"#ffb04a","full"+a,t,i),this.shake.add(.12));const r=e.rocket;r&&r.order.at-e.tick===300&&this.banners.push(`打ち上げ ${r.order.idx+1} まで 30 秒`,"#9ad8ff","warn",t,i)}this.prev={tick:e.tick,strikes:e.strikes,capFull:o,lastWarn:0}}buildTileCache(e){const t=e.tiles.map(n=>n.t==="rock"?"r":n.t==="ore"?n.amt>0?"o":"x":".").join("");if(t===this.tileSig&&this.tileCache)return;this.tileSig=t,this.tileCache||(this.tileCache=Object.assign(document.createElement("canvas"),{width:E,height:q}));const i=this.tileCache.getContext("2d");for(let n=0;n<A;n++)for(let s=0;s<g;s++){const o=e.tiles[n*g+s],r=s*f,a=n*f;o.t==="rock"?me(i,r,a,f,s,n,"#6c6a66"):o.t==="ore"&&o.amt>0?(he(i,r,a,f,s,n,I[o.ore]),i.fillStyle=o.ore==="cu"?"rgba(224,138,72,0.22)":"rgba(150,190,230,0.22)",i.fillRect(r,a,f,f)):($e(i,r,a,f,s,n),o.t==="ore"&&(i.fillStyle="rgba(30,22,16,0.35)",i.beginPath(),i.ellipse(r+f/2,a+f/2,f*.34,f*.24,0,0,Math.PI*2),i.fill()))}}draw(e,t,i,n){var ie;this.lastNow=i;const s=this.ctx;this.buttons=[],this.parts.update(n),this.floats.update(n),this.shake.update(n),this.corePulse=Math.max(0,this.corePulse-n*4),s.fillStyle="#15171c",s.fillRect(0,0,this.canvas.width,this.canvas.height);const o=this.shake.offset(i,7);s.save(),s.beginPath(),s.rect(0,0,E,q),s.clip(),s.translate(o.x,o.y),this.buildTileCache(e),s.drawImage(this.tileCache,0,0);for(let y=0;y<A;y++)for(let S=0;S<g;S++){const R=e.tiles[y*g+S];if(R.t==="ore"&&R.amt>0&&R.amt<R.amt0){const $=R.amt/R.amt0;s.fillStyle="rgba(0,0,0,0.5)",s.fillRect(S*f+4,y*f+f-6,f-8,3),s.fillStyle=$<.25?"#ff6a4a":I[R.ore],s.fillRect(S*f+4,y*f+f-6,(f-8)*$,3)}if(R.t==="rock"){const $=this.digK.get(y*g+S);$&&xe(s,S*f,y*f,f,Math.min(1,$),S,y)}}for(const y of e.player.digQ)Te(s,y.x*f+2,y.y*f+2,f-4,f-4,"#ffd34a",.5+.5*Math.sin(i/200),!0);const r=(e.pad.x+1)*f,a=(e.pad.y+1)*f,d=e.rocket,u=d?(d.order.at-e.tick)/10:0;Ze(s,r,a+f*.2,f*.75,!!d&&u<30,i);let p=0;if(this.launchAnim){const y=(i-this.launchAnim.t0)/1600;y>1.4?this.launchAnim=null:p=this.launchAnim.ok?O(y):0}if(this.launchAnim&&this.launchAnim.ok&&p<1)s.save(),s.translate(0,-p*p*f*6),ye(s,r,a,f*.8,p,i),s.restore();else if(d&&(!this.launchAnim||i-this.launchAnim.t0>1e3)){const y=this.launchAnim?O((i-this.launchAnim.t0-1e3)/400):1;s.save(),s.translate(0,-(1-re(y))*f*3),ye(s,r,a,f*.8,0,i),s.restore()}if(d){let y=a-f*.9;for(const S of["cu","fe"]){if(d.order.need[S]<=0)continue;const R=O(d.loaded[S]/d.order.need[S]);s.fillStyle="rgba(0,0,0,0.6)",s.fillRect(r+f*1.1,y,f*1.6,9),s.fillStyle=R>=1?"#7dffa0":I[S],s.fillRect(r+f*1.1,y,f*1.6*R,9);const $=e.budget[S].have-e.budget[S].need;s.font="bold 10px sans-serif",s.textAlign="left",s.textBaseline="middle";const F=$>=0?`${j[S]} 余分${$}まで`:`${j[S]} ${-$}足りない`,W=s.measureText(F).width+6;s.fillStyle="rgba(0,0,0,0.65)",s.fillRect(r+f*2.75,y-1,W,11),s.fillStyle=$<0?`rgb(255,${110+40*Math.sin(i/160)},90)`:$<60?"#ffd34a":"#a8e6b8",s.fillText(F,r+f*2.75+3,y+4.5),s.textBaseline="alphabetic",y+=12}e.delayed===d.order.idx&&(s.font="bold 10px sans-serif",s.textAlign="center",s.fillStyle="#ffb04a",s.fillText(`延期中 −${b.delayPen}点`,r,a+f*1.35))}const h={cu:e.core.stock.cu/e.core.cap,fe:e.core.stock.fe/e.core.cap},c=b.capOn===1&&(h.cu>=1||h.fe>=1);Ce(s,e.core.x*f,e.core.y*f,f,e.core.lv,this.corePulse,c?1:0,i);for(const y of e.buildings)this.drawBuilding(s,e,y,i);const m=O((i-this.tickAt)/100);for(const y of e.buildings){if(y.kind!=="belt"||!y.item)continue;const S=Math.min(1,(y.prog+(y.st==="full"?0:m))/b.beltT),R=x[y.dir]*(S-.5)*f,$=ee[y.dir]*(S-.5)*f;ce(s,y.x*f+f/2+R,y.y*f+f/2+$,f*.16,I[y.item])}const k=e.player,w=this.interp.get("me",k.x,k.y,i),M=w.x*f+f/2,v=w.y*f+f/2,T=k.job==="mine"||k.job==="dig",C=T?(k.work/(k.job==="mine"?b.handT:b.digT)+i%300/300)%1:0;if(fe(s,M,v+f*.36,f*.4,.3),Pe(s,M,v,f*.62,{face:k.face,body:"#3a78c8",tool:"pick",lamp:!0,walk:w.walk,swing:C,idle:i,squash:T?Math.sin(C*Math.PI)*.06:0}),k.n>0&&k.carry){for(let y=0;y<Math.min(4,Math.ceil(k.n/3));y++)ce(s,M-8+y*5,v-f*.55-y*2,4,I[k.carry]);s.fillStyle="#fff",s.font="bold 11px sans-serif",s.textAlign="center",s.fillText(`${k.n}/${b.carry}`,M,v-f*.75)}k.job==="wait"&&(s.fillStyle="#ff9a6a",s.font="bold 12px sans-serif",s.textAlign="center",s.fillText("コア満杯で待ち",M,v+f*.75)),Ke(s,M,v+f*.38,f*.6,i),k.mx>=0&&Te(s,k.mx*f+3,k.my*f+3,f-6,f-6,"#9ad8ff",.5+.5*Math.sin(i/250),!0);for(const y of e.veins){const S=y.cx*f+f/2,R=y.cy*f-f*.1,$=y.amt<=0,F=!$&&y.eta>=0&&y.eta<60;s.font="bold 12px sans-serif";const W=$?`${j[y.ore]} 尽きた`:`${j[y.ore]} ${y.amt}`+(b.reveal&&y.eta>=0?y.eta>600?" 10分以上":` あと${te(y.eta)}`:""),B=s.measureText(W).width+10;s.fillStyle=$?"rgba(30,30,30,0.7)":F?`rgba(160,40,30,${.75+.2*Math.sin(i/150)})`:"rgba(10,14,20,0.72)",s.fillRect(S-B/2,R-9,B,18),s.strokeStyle=$?"#555":I[y.ore],s.lineWidth=1,s.strokeRect(S-B/2,R-9,B,18),s.fillStyle=$?"#999":"#fff",s.textAlign="center",s.textBaseline="middle",s.fillText(W,S,R),s.textBaseline="alphabetic"}const X=e.lines.filter(y=>y.drills>0||y.rate>0).length;for(const y of e.lines){if(y.drills<=0&&y.rate<=0)continue;const S=y.want>y.cap+.01,R=Math.abs(this.cursor.x-y.x)+Math.abs(this.cursor.y-y.y)<=2,$=X>6&&!R&&!y.jam&&!S,F=((ie=t.bAtXY(y.x,y.y))==null?void 0:ie.dir)??0,W=y.x*f+f/2-x[F]*f*.75,B=y.y*f+f*.5-ee[F]*f*.75,ve=y.jam==="cap"?y.ore==="mix"?"混ざり・満杯で全部止":"満杯で止":$?`${Math.round(100*y.want/y.cap)}%`:`${y.rate.toFixed(1)}/${y.cap.toFixed(1)}秒 ド${y.drills}${S?" 溢れ":""}`;s.font="bold 10px sans-serif";const J=s.measureText(ve).width+8;s.fillStyle=y.jam==="cap"?"rgba(150,90,10,0.88)":S||y.jam==="line"?"rgba(150,30,30,0.85)":"rgba(10,30,20,0.8)",s.fillRect(W-J/2,B-7,J,14);const Me=O(y.want/y.cap);s.fillStyle="rgba(0,0,0,0.6)",s.fillRect(W-J/2,B+7,J,3),s.fillStyle=S?"#ff5a4a":Me>.85?"#ffd34a":"#7dffa0",s.fillRect(W-J/2,B+7,J*Me,3),s.fillStyle="#fff",s.textAlign="center",s.textBaseline="middle",s.fillText(ve,W,B),s.textBaseline="alphabetic"}this.flies=this.flies.filter(y=>i-y.t0<500);for(const y of this.flies){const S=(i-y.t0)/500;if(S<0)continue;const R=y.x0+(y.x1-y.x0)*S,$=y.y0+(y.y1-y.y0)*S-Math.sin(S*Math.PI)*f*1.2;ce(s,R,$,5,I[y.ore])}this.parts.draw(s,0,0);const _=d&&u<15?.62*O((15-u)/4):0;if(_>0){const y=[{x:r,y:a,r:f*3.2,flicker:.15},{x:(e.core.x+1)*f,y:(e.core.y+1)*f,r:f*2.6},{x:M,y:v,r:f*1.8}];for(const S of e.buildings)S.kind==="drill"&&S.st==="run"&&y.push({x:S.x*f+f/2,y:S.y*f+f/2,r:f*1.1,power:.8});this.light.draw(s,0,0,E,q,_,"#0a0e1e",y,i)}this.floats.draw(s,0,0),this.drawCursor(s,e,t,i),s.restore();const Y=this.banners.get(i,2200,5e3,e.tick*100);if(Y){const y=Y.k,S=y<.15?re(y/.15):y>.8?1-(y-.8)/.2:1;s.save(),s.globalAlpha=O(S),s.fillStyle="rgba(0,0,0,0.6)",s.fillRect(0,q/2-30,E,60),s.fillStyle=Y.b.color,s.font=`bold ${Math.round(26*(.8+.2*O(S)))}px sans-serif`,s.textAlign="center",s.textBaseline="middle",s.fillText(Y.b.text+(Y.b.n>1?` ×${Y.b.n}`:""),E/2,q/2),s.restore()}const P=e.card;if(P&&e.tick-P.tick<60&&!e.over){const y=(e.tick-P.tick)/60,S=y<.08?re(y/.08):y>.85?1-(y-.85)/.15:1,R=300,$=96,F=10,W=10-(1-O(S))*30;s.save(),s.globalAlpha=O(S),s.fillStyle="rgba(12,16,24,0.9)",s.fillRect(F,W,R,$),s.strokeStyle=P.ok?"#7dffa0":"#ff5a4a",s.lineWidth=2,s.strokeRect(F,W,R,$),s.textAlign="left",s.fillStyle=P.ok?"#7dffa0":"#ff7a6a",s.font="bold 15px sans-serif",s.fillText(`打ち上げ ${P.idx+1} ${P.ok?`成功 +${P.pts.toFixed(1)}点`:"積み不足"}`,F+10,W+20),s.font="12px sans-serif",s.fillStyle="#e8ecf2",s.fillText(`この便の間: 掘った ${P.mined}・積んだ ${P.loaded}${P.extra?`（余分 ${P.extra}）`:""}`,F+10,W+40),s.fillStyle=P.capSec>15?"#ffb04a":"#cfd6e0",s.fillText(`コアが満杯で止まった ${P.capSec} 秒`,F+10,W+58);const B=P.flowPrev>0?P.flow/P.flowPrev:0;s.fillStyle=B>=1.5?"#ffd34a":B>0&&B<.8?"#ff8a6a":"#cfd6e0",s.font=B>=1.5?"bold 13px sans-serif":"12px sans-serif",s.fillText(`流れ ${P.flow}/分${B>0?`（前の便の ×${B.toFixed(1)}）`:""}`,F+10,W+78),s.restore()}e.over&&(s.fillStyle="rgba(0,0,0,0.55)",s.fillRect(E/2-250,q/2+40,500,70),s.fillStyle="#fff",s.font="bold 18px sans-serif",s.textAlign="center",s.fillText(`${e.metrics.win?"完走":"失敗"} — ${e.metrics.score.toFixed(1)}点（成功 ${e.metrics.met}/${e.metrics.launches}）`,E/2,q/2+68),s.font="13px sans-serif",s.fillText("N でもう一度",E/2,q/2+92)),this.drawPanel(s,e,t,i),this.drawLegendBar(s)}drawBuilding(e,t,i,n){const s=i.x*f,o=i.y*f,r=this.flash.level("b"+i.x+","+i.y,n,160);if(i.kind==="belt"){const a=i.st==="full"?.5+.5*Math.sin(n/140):0;ue(e,s,o,f,i.dir,i.st==="full"?0:n/(b.beltT*100),a)}else if(i.kind==="drill"){let a=Math.PI/2,d=-1;for(let p=0;p<4;p++){const h=i.x+x[p],c=i.y+ee[p];if(h<0||c<0||h>=g||c>=A)continue;const m=t.tiles[c*g+h];m.t==="ore"&&m.amt>d&&m.ore===t.tiles[i.y*g+i.x].ore&&(d=m.amt,a=Math.atan2(ee[p],x[p]))}const u=this.flash.level("d"+i.x+","+i.y,n,90);if(e.save(),u&&e.translate(Math.sin(n)*1.2,0),pe(e,s,o,f,a,i.st==="run"?n:0,i.st==="run",i.buf.length/2),e.restore(),i.st!=="run"){const p=i.st==="full"&&i.why==="cap";e.fillStyle=i.st==="build"?"rgba(60,90,140,0.9)":i.st==="nopow"?"rgba(120,60,150,0.9)":i.st==="empty"?"rgba(40,40,40,0.85)":p?`rgba(220,140,30,${.8+.15*Math.sin(n/130)})`:`rgba(200,50,40,${.75+.2*Math.sin(n/130)})`,e.beginPath(),e.arc(s+f-8,o+8,8,0,Math.PI*2),e.fill(),e.fillStyle="#fff",e.font="bold 10px sans-serif",e.textAlign="center",e.textBaseline="middle",e.fillText(i.st==="build"?"組":i.st==="nopow"?"電":i.st==="empty"?"尽":p?"満":"詰",s+f-8,o+8),i.st==="build"&&i.bt>0&&(e.fillStyle="rgba(0,0,0,0.6)",e.fillRect(s+4,o+f-7,f-8,4),e.fillStyle="#9ad8ff",e.fillRect(s+4,o+f-7,(f-8)*O(i.prog/i.bt),4)),e.textBaseline="alphabetic"}}else if(be(e,s+f/2,o+f/2,f*.95,n),i.linked){if(e.strokeStyle="rgba(255,211,74,0.7)",e.lineWidth=2,e.strokeRect(s+2,o+2,f-4,f-4),b.boxMode===2){const a=i.buf.length/b.boxCap;e.fillStyle="rgba(0,0,0,0.6)",e.fillRect(s+3,o+f-7,f-6,4),e.fillStyle=a>=1?"#ff6a4a":"#ffd34a",e.fillRect(s+3,o+f-7,(f-6)*a,4),i.buf.length&&(e.fillStyle="#fff",e.font="bold 10px sans-serif",e.textAlign="center",e.fillText(`預${i.buf.length}`,s+f/2,o+10))}}else e.fillStyle="#ff9a6a",e.font="bold 10px sans-serif",e.textAlign="center",e.fillText("つながっていない",s+f/2,o-2);r>0&&(e.fillStyle=`rgba(255,255,255,${.5*r})`,e.fillRect(s,o,f,f))}drawCursor(e,t,i,n){const s=this.cursor,o=s.x*f,r=s.y*f,a=t.tiles[s.y*g+s.x];let d=null;this.tool==="hand"?d=a.t==="rock"||a.t==="ore"&&a.amt>0&&!i.bAtXY(s.x,s.y)?null:"岩か鉱石を選ぶ":d=i.canBuild(this.tool,s.x,s.y);const u=!d;e.save(),e.globalAlpha=.55,u&&this.tool==="belt"?ue(e,o,r,f,this.dir,n/600,0):u&&this.tool==="drill"?pe(e,o,r,f,0,n,!0,0):u&&this.tool==="box"&&be(e,o+f/2,r+f/2,f*.9,n),e.restore(),e.strokeStyle=u?"#7dffa0":"#ff6a5a",e.lineWidth=2,e.strokeRect(o+1,r+1,f-2,f-2);let p=Ae[this.tool];if(this.tool==="hand"&&(p=a.t==="rock"?"崩す（1.5秒）":"手で掘る"),this.tool==="box"&&u&&(p+=b.boxMode===2?`（満杯の鉱石を${b.boxCap}個まで預かる）`:`（容量 +${b.boxCap}）`),this.tool==="drill"&&u){let k=0;for(let w=-1;w<4;w++){const M=w<0?s.x:s.x+x[w],v=w<0?s.y:s.y+ee[w];if(M<0||v<0||M>=g||v>=A)continue;const T=t.tiles[v*g+M];T.t==="ore"&&T.ore===a.ore&&(k+=T.amt)}p+=` 十字に${k}個・${(10/b.drillT).toFixed(1)}個/秒`}d&&(p+=`（${d}）`),e.font="12px sans-serif";const h=e.measureText(p).width+10,c=Math.min(E-h-2,Math.max(2,o+f/2-h/2)),m=r>30?r-20:r+f+4;e.fillStyle="rgba(0,0,0,0.75)",e.fillRect(c,m,h,17),e.fillStyle=u?"#dfffe6":"#ffd0c8",e.textAlign="left",e.fillText(p,c+5,m+13)}drawPanel(e,t,i,n){const s=E+10;let o=12;const r=ne-20;e.textAlign="left",e.fillStyle="#e8ecf2",e.font="bold 16px sans-serif",e.fillText(`流れる鉱脈  ${te(t.tick/10)}`,s,o+12),e.font="13px sans-serif",e.fillStyle="#ffd34a",e.fillText(`点 ${t.metrics.score.toFixed(1)}   失敗 ${t.strikes}/${b.maxStrikes}`,s+170,o+12),o+=26;const a=t.rocket;if(a){const c=(a.order.at-t.tick)/10,m=a.order.need.cu<=a.loaded.cu&&a.order.need.fe<=a.loaded.fe;e.fillStyle=m?"rgba(40,90,50,0.8)":c<30?`rgba(110,30,30,${.75+.2*Math.sin(n/160)})`:"rgba(30,38,52,0.9)",e.fillRect(s,o,r,b.delayOn?118:96),e.fillStyle="#fff",e.font="bold 15px sans-serif",e.fillText(`打ち上げ ${a.order.idx+1}/${b.nLaunch}  あと ${te(Math.max(0,c))}`,s+8,o+20),e.font="12px sans-serif",e.fillStyle="#ffd34a",e.fillText(`成功で ${a.order.pts} 点`,s+220,o+20);let k=o+34;for(const w of["cu","fe"]){const M=a.order.need[w];if(M<=0){e.fillStyle="#8a93a0",e.font="12px sans-serif",e.fillText(`${j[w]} この便は不要`,s+14,k+12),k+=20;continue}const v=O(a.loaded[w]/M);e.fillStyle="rgba(0,0,0,0.5)",e.fillRect(s+8,k,r-16,16),e.fillStyle=v>=1?"#5fdc7f":I[w],e.fillRect(s+8,k,(r-16)*v,16),e.fillStyle="#fff",e.font="bold 12px sans-serif",e.fillText(`${j[w]} 積んだ ${a.loaded[w]} / ${M}`,s+14,k+12),k+=20}for(const[w,M]of["cu","fe"].entries()){const v=s+8+w*((r-16)/2),T=(r-16)/2-4,C=t.core.stock[M]>0;e.fillStyle=C?"#2f5f8f":"#333a44",e.fillRect(v,k,T,18),e.fillStyle="#fff",e.font="12px sans-serif",e.fillText(`${w===0?"Z":"X"} ${j[M]}を10積む`,v+6,k+13),this.buttons.push({x:v,y:k,w:T,h:18,act:"load"+M})}if(b.delayOn){const w=i.canDelay(),M=t.delayed>=0,v=k+22;e.fillStyle=w?"#333a44":c<30?`rgba(150,90,20,${.8+.2*Math.sin(n/140)})`:"#5a4a2a",e.fillRect(s+8,v,r-16,18),e.fillStyle=w?"#8a93a0":"#fff",e.font="12px sans-serif",e.fillText(M?t.delayed===a.order.idx?`延期した便（成功で ${Math.max(0,a.order.pts-b.delayPen)} 点）`:"延期は使った（1 ランに 1 回）":`V 延期 +${b.delayT/10}秒（この便 −${b.delayPen}点・1 回だけ）${w&&!M?" "+w:""}`,s+14,v+13),this.buttons.push({x:s+8,y:v,w:r-16,h:18,act:"delay"})}o+=b.delayOn?126:104}t.next&&(e.fillStyle="rgba(30,38,52,0.6)",e.fillRect(s,o,r,24),e.fillStyle="#9ad8ff",e.font="12px sans-serif",e.fillText(`次 ${t.next.idx+1}: 銅 ${t.next.need.cu}・鉄 ${t.next.need.fe}（${te(t.next.at/10)}）`,s+8,o+16),o+=30),e.fillStyle="#e8ecf2",e.font="bold 13px sans-serif",e.fillText(`コア Lv${t.core.lv}  容量 ${b.capOn?t.core.cap:"∞"}`,s,o+12);const d=t.core.lv<b.upMax&&t.core.stock.fe>=b.upCost;e.fillStyle=d?"#7a5f1a":"#333a44",e.fillRect(s+170,o,r-170,18),e.fillStyle="#fff",e.font="12px sans-serif",e.fillText(t.core.lv<b.upMax?`U 強化 鉄${b.upCost} +${b.capUp}`:"強化 最大",s+176,o+13),this.buttons.push({x:s+170,y:o,w:r-170,h:18,act:"upgrade"}),o+=22;for(const c of["cu","fe"]){const m=b.capOn?O(t.core.stock[c]/t.core.cap):0;e.fillStyle="rgba(0,0,0,0.5)",e.fillRect(s,o,r,18),e.fillStyle=m>=1?`rgb(230,${70+40*Math.sin(n/150)},60)`:I[c],e.fillRect(s,o,r*m,18),e.fillStyle="#fff",e.font="bold 12px sans-serif",e.fillText(`${j[c]} ${t.core.stock[c]}${b.capOn?"/"+t.core.cap:""}   流れ ${(t.flow[c]*60).toFixed(0)}/分${m>=1?"  満杯！":""}`,s+6,o+13),o+=22}const u=U.filter(c=>t.budget[c].need>0||t.budget[c].have>0).length;e.fillStyle="rgba(40,34,60,0.75)",e.fillRect(s,o+2,r,18+u*16),e.strokeStyle="rgba(180,160,255,0.5)",e.lineWidth=1,e.strokeRect(s+.5,o+2.5,r-1,17+u*16),e.fillStyle="#c9bfff",e.font="bold 12px sans-serif",e.fillText("最後の便まで（鉱脈の残り＋コア＋倉庫）",s+6,o+15),o+=18;for(const c of["cu","fe"]){const m=t.budget[c];if(m.need<=0&&m.have<=0)continue;const k=m.have-m.need;e.fillStyle=k<0?`rgb(255,${110+40*Math.sin(n/160)},90)`:k<60?"#ffd34a":"#a8e6b8",e.font="12px sans-serif",e.fillText(`${j[c]} 残り ${m.have}／注文 ${m.need} → ${k>=0?`余分 ${k} まで`:`${-k} 足りない！`}`,s+8,o+12),o+=16}o+=4,o+=4,e.fillStyle="#e8ecf2",e.font="bold 13px sans-serif",e.fillText("掘っている鉱脈（尽きるまで）",s,o+12),o+=18;const p=t.veins.filter(c=>c.drills>0||c.rate>0&&c.amt>0).sort((c,m)=>(c.eta<0?1e9:c.eta)-(m.eta<0?1e9:m.eta));for(const c of p.slice(0,5)){const m=c.eta>=0&&c.eta<60;e.fillStyle=m?"#ff8a6a":"#cfd6e0",e.font="12px sans-serif",e.fillText(`${j[c.ore]} 残り${c.amt}  ドリル${c.drills}  ${c.rate.toFixed(1)}/秒  ${b.reveal&&c.eta>=0?"あと"+te(c.eta):""}`,s+4,o+12),o+=16}p.length||(e.fillStyle="#8a93a0",e.fillText("（まだ無い — 手で掘るかドリルを置く）",s+4,o+12),o+=16),o=Math.max(o+6,q-132),e.fillStyle="#e8ecf2",e.font="bold 13px sans-serif",e.fillText(`置く物（R で向き ${"↑→↓←"[this.dir]}）`,s,o+12),o+=18,ae.forEach((c,m)=>{const k=s+m%2*(r/2),w=o+Math.floor(m/2)*26,M=this.tool===c;e.fillStyle=M?"#3d6a3d":"#2a313c",e.fillRect(k,w,r/2-4,22),e.fillStyle="#fff",e.font="12px sans-serif",e.fillText(`${m+1} ${Ae[c]}`,k+6,w+15),this.buttons.push({x:k,y:w,w:r/2-4,h:22,act:"tool"+m})}),o+=56,e.font="11px sans-serif";let h=s;for(const c of this.log.slice(-7))e.fillStyle=c.ok?"#5fdc7f":"#ff5a4a",e.fillRect(h,o,38,16),e.fillStyle="#111",e.fillText(`${c.idx+1}${c.ok?"○":"×"}${c.ok?c.pts.toFixed(0):""}`,h+4,o+12),h+=41}drawLegendBar(e){const t=q+8;e.fillStyle="#1d2027",e.fillRect(0,q,E+ne,Re),Je(e,8,t,20,[{label:"自分（手で掘る）",draw:(i,n,s,o)=>Pe(i,n+o/2,s+o/2,o,{body:"#3a78c8",tool:"pick"})},{label:"土",draw:(i,n,s,o)=>$e(i,n,s,o,1,1)},{label:"岩（崩せる）",draw:(i,n,s,o)=>me(i,n,s,o,2,1,"#6c6a66")},{label:"銅の鉱石",draw:(i,n,s,o)=>he(i,n,s,o,3,1,I.cu)},{label:"鉄の鉱石",draw:(i,n,s,o)=>he(i,n,s,o,4,1,I.fe)},{label:"ドリル",draw:(i,n,s,o)=>pe(i,n,s,o,0,0,!0,0)},{label:"ベルト",draw:(i,n,s,o)=>ue(i,n,s,o,1,0,0)},{label:"倉庫",draw:(i,n,s,o)=>be(i,n+o/2,s+o/2,o,0)},{label:"コア",draw:(i,n,s,o)=>Ce(i,n,s,o/2,0,0,0,0)},{label:"ロケット",draw:(i,n,s,o)=>ye(i,n+o/2,s+o/2,o*.5,0,0)}],E+ne-16)}}class tt{constructor(e){this.r=e,this.queued=[],this.isRock=()=>!1,window.addEventListener("keydown",t=>{const i=t.key.toLowerCase(),n=e.cursor;e.cursorT=performance.now();const s=(o,r)=>{n.x=Math.max(0,Math.min(g-1,n.x+o)),n.y=Math.max(0,Math.min(A-1,n.y+r))};if(i==="arrowleft"||i==="a")s(-1,0);else if(i==="arrowright"||i==="d")s(1,0);else if(i==="arrowup"||i==="w")s(0,-1);else if(i==="arrowdown"||i==="s")s(0,1);else if(t.code.startsWith("Digit")){const o=Number(t.code.slice(5))-1;o>=0&&o<ae.length&&(e.tool=ae[o])}else i==="r"?e.dir=(e.dir+1)%4:i===" "||i==="enter"?this.apply():i==="z"?this.queued.push({type:"load",ore:"cu"}):i==="x"?this.queued.push({type:"load",ore:"fe"}):i==="u"?this.queued.push({type:"upgrade"}):i==="v"?this.queued.push({type:"delay"}):i==="escape"?this.queued.push({type:"stop"}):(i==="delete"||i==="backspace")&&this.queued.push({type:"remove",x:n.x,y:n.y});["arrowup","arrowdown","arrowleft","arrowright"," "].includes(i)&&t.preventDefault()})}apply(){const e=this.r.cursor,t=this.isRock(e.x,e.y);this.r.tool==="hand"?this.queued.push(t?{type:"dig",x:e.x,y:e.y}:{type:"mine",x:e.x,y:e.y}):this.queued.push({type:"build",kind:this.r.tool,x:e.x,y:e.y,dir:this.r.dir})}push(e){this.queued.push(e)}poll(){return this.queued.shift()??{type:"wait"}}}function it(l){return{version:1,takeControl:()=>l.setAiControlled(!0),release:()=>l.setAiControlled(!1),reset(e){return l.setGame(new ke(e)),l.getGame().getState()},getState:()=>l.getGame().getState(),step(e){return l.getGame().step(e??{type:"wait"}),l.afterStep(),l.getGame().getState()},run(e){const t=l.getGame();for(const i of e)if(t.step(i),l.afterStep(),t.over)break;return t.getState()},getActionSpec:()=>je}}const st=100,ge=new URLSearchParams(location.search);Le(ge.get("preset"));for(const l of(ge.get("tune")??"").split(",").filter(Boolean)){const[e,t]=l.split("=");e in b&&(b[e]=Number(t))}const H=document.getElementById("game"),D=new et(H),G=new tt(D);let V=new ke(Number(ge.get("seed")??1)),we=!1;G.isRock=(l,e)=>V.peek().tiles[e*g+l].t==="rock";const Ie=()=>{D.tickAt=performance.now(),D.consume(V.peek())};window.__AIP__=it({getGame:()=>V,setGame:l=>{V=l,D.reset()},afterStep:Ie,setAiControlled:l=>we=l});window.addEventListener("keydown",l=>{l.key.toLowerCase()==="n"&&V.over&&!we&&(V=new ke(V.seed+1),D.reset())});const We=l=>{const e=H.getBoundingClientRect();return{x:(l.clientX-e.left)/e.width*H.width,y:(l.clientY-e.top)/e.height*H.height}};let L=null;H.addEventListener("pointermove",l=>{const e=We(l),t=D.toTile(e.x,e.y);if(t){if(L&&(t.x!==L.x||t.y!==L.y)&&Math.abs(t.x-L.x)+Math.abs(t.y-L.y)===1){const i=t.x>L.x?1:t.x<L.x?3:t.y>L.y?2:0;D.dir=i,G.push({type:"build",kind:"belt",x:L.x,y:L.y,dir:i}),L={x:t.x,y:t.y}}D.cursor=t,D.cursorT=performance.now()}});H.addEventListener("pointerup",()=>{L&&G.push({type:"build",kind:"belt",x:L.x,y:L.y,dir:D.dir}),L=null});H.addEventListener("pointerdown",l=>{const e=We(l);for(const i of D.buttons)if(e.x>=i.x&&e.x<=i.x+i.w&&e.y>=i.y&&e.y<=i.y+i.h){i.act.startsWith("tool")?D.tool=ae[Number(i.act.slice(4))]:i.act==="loadcu"?G.push({type:"load",ore:"cu"}):i.act==="loadfe"?G.push({type:"load",ore:"fe"}):i.act==="upgrade"?G.push({type:"upgrade"}):i.act==="delay"&&G.push({type:"delay"});return}const t=D.toTile(e.x,e.y);if(t){if(D.cursor=t,l.button===2){G.push({type:"remove",x:t.x,y:t.y});return}if(D.tool==="belt"){L={x:t.x,y:t.y};return}G.apply()}});H.addEventListener("contextmenu",l=>l.preventDefault());Ue({tickMs:st,paused:()=>we||V.over,step:()=>{V.step(G.poll()),Ie()},draw:(l,e)=>D.draw(V.peek(),V,e,l)});
+
+</script>
+<script>
+"use strict";
+var __BOTLIB__ = (() => {
+  var __create = Object.create;
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __getProtoOf = Object.getPrototypeOf;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {
+    get: (a, b) => (typeof require !== "undefined" ? require : a)[b]
+  }) : x)(function(x) {
+    if (typeof require !== "undefined") return require.apply(this, arguments);
+    throw Error('Dynamic require of "' + x + '" is not supported');
+  });
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+    // If the importer is in node compatibility mode or this is not an ESM
+    // file that has been converted to a CommonJS file using a Babel-
+    // compatible transform (i.e. "__esModule" has not been set), then set
+    // "default" to the CommonJS "module.exports" for node compatibility.
+    isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+    mod
+  ));
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // headless/simulate.ts
+  var simulate_exports = {};
+  __export(simulate_exports, {
+    Bot: () => Bot,
+    Game: () => Game,
+    PERSONAS: () => PERSONAS,
+    runOne: () => runOne
+  });
+
+  // src/core/rng.ts
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = a + 1831565813 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function randInt(rng, n) {
+    return Math.floor(rng() * n);
+  }
+
+  // src/core/types.ts
+  var W = 24;
+  var H = 16;
+  var ORES = ["cu", "fe"];
+
+  // src/core/game.ts
+  var TUNE = {
+    /** 0 でコアの容量の上限なし（対照） */
+    capOn: 1,
+    cap0: 60,
+    capUp: 60,
+    boxCap: 30,
+    /** 倉庫の型: 1 = v0.1.0（容量 +30）、2 = v0.2.0（満杯の鉱石を預かる受け皿、空くとコアへ戻す） */
+    boxMode: 2,
+    /** ドリルの1個の tick */
+    drillT: 25,
+    /** ベルト1マスの tick（1マス1個） */
+    beltT: 6,
+    /** 手で1個掘る tick・持てる数 */
+    handT: 10,
+    carry: 10,
+    /** 岩を崩す tick */
+    digT: 15,
+    /** 自分が1マス歩く tick */
+    playerT: 2,
+    drillCost: 6,
+    beltCost: 1,
+    boxCost: 10,
+    upCost: 25,
+    upMax: 3,
+    /** 最初の打ち上げ・間隔・回数 */
+    launch0: 1200,
+    launchDt: 750,
+    nLaunch: 7,
+    /** 何回失敗で終わりか */
+    maxStrikes: 2,
+    /** 注文より多く送った1個の点 */
+    extraPt: 0.01,
+    /** 注文の量・鉱石の量の倍率 */
+    orderMul: 1.4,
+    oreMul: 1,
+    /** 最初の銅 */
+    startCu: 12,
+    /** 0 で鉱脈の残りの秒を出さない（描画の対照、core の結果は変わらない） */
+    reveal: 1,
+    /** 注文の表の版（1 = v0.1.0 の倍々、2 = v0.2.0 の途中に山がある表） */
+    orderV: 2,
+    /** 近い鉱脈（コアまで岩を除いた3本）・遠い鉱脈の量の倍率 */
+    /** ドリルの立ち上がり（置いてから全速になるまでの tick、0 で無し） */
+    warm: 0,
+    nearMul: 0.6,
+    farMul: 1.3,
+    /** v0.3.0: ドリルの電力（置ける台数の上限）。0 で上限なし。コアを強くすると +powUp */
+    powOn: 0,
+    pow0: 10,
+    powUp: 2,
+    /** 電力の上限を越えて置ける予備の台数（組み立て中・電力待ち。尽きたドリルは電力を使わない） */
+    powSpare: 2,
+    /** ドリルの組み立て: コアからのマス数（縦＋横）× buildPer tick（遠いほど資材を運ぶのに時間がかかる。電力は使わない）。buildFree マス以内は無し */
+    buildPer: 0,
+    buildFree: 3,
+    /** v0.3.0: 延期（1 ランに 1 回、今の便を delayT tick 遅らせる。その便の点は −delayPen） */
+    delayOn: 1,
+    delayT: 450,
+    delayPen: 2
+  };
+  var ORDER_EDIT = { table: null };
+  function applyPreset(name) {
+    if (!name) return;
+    if (name === "v1") {
+      Object.assign(TUNE, V1, V2);
+      return;
+    }
+    if (name === "v2") {
+      Object.assign(TUNE, V2);
+      return;
+    }
+    throw new Error(`unknown preset ${name}`);
+  }
+  var V1 = { orderV: 1, boxMode: 1, boxCost: 12, nearMul: 1, farMul: 1 };
+  var V2 = { powOn: 0, delayOn: 0, buildPer: 0 };
+  var DX = [0, 1, 0, -1];
+  var DY = [-1, 0, 1, 0];
+  var ORDER_TABLE_V1 = [
+    [30, 0, 2],
+    [60, 20, 3],
+    [90, 40, 4],
+    [130, 65, 5],
+    [170, 90, 6],
+    [220, 120, 7],
+    [270, 150, 8]
+  ];
+  var ORDER_TABLE_V2 = [
+    [30, 0, 2],
+    [90, 30, 3],
+    [120, 50, 4],
+    [140, 65, 5],
+    [165, 85, 6],
+    [190, 100, 7],
+    [215, 115, 8]
+  ];
+  var VEIN_SPEC = [
+    { ore: "cu", d0: 3, d1: 5, n: 6, amt: 25, carve: true },
+    { ore: "cu", d0: 4, d1: 6, n: 5, amt: 25, carve: true },
+    { ore: "fe", d0: 5, d1: 8, n: 6, amt: 35, carve: true },
+    { ore: "cu", d0: 7, d1: 10, n: 8, amt: 40, carve: false },
+    { ore: "cu", d0: 8, d1: 11, n: 8, amt: 40, carve: false },
+    { ore: "fe", d0: 8, d1: 11, n: 7, amt: 40, carve: false },
+    { ore: "cu", d0: 11, d1: 30, n: 9, amt: 70, carve: false },
+    { ore: "fe", d0: 11, d1: 30, n: 9, amt: 60, carve: false }
+  ];
+  var Game = class {
+    constructor(seed) {
+      this.bAt = [];
+      this.beltOrder = [];
+      this.dirty = true;
+      this.nextId = 1;
+      this.veinAmt = [];
+      this.veinTiles = [];
+      this.flowRing = { cu: [], fe: [] };
+      this.flowAcc = { cu: 0, fe: 0 };
+      this.fullAt = -1;
+      /** 鉱脈ごとの直近 10 秒に掘った数（速さの見積もり） */
+      this.veinRing = [];
+      this.veinTickCount = [];
+      this.veinDistCache = [];
+      this.orders = [];
+      this.cardMark = { mined: 0, cap: 0, flow: 0 };
+      // ─────────── 線の流れ・残りの見積もり ───────────
+      this.outletAcc = /* @__PURE__ */ new Map();
+      this.outletRing = /* @__PURE__ */ new Map();
+      this.seed = seed;
+      this.rng = mulberry32(seed * 7919 + 13);
+      this.s = this.makeWorld();
+      this.rebuildIndex();
+      this.updateVeins();
+    }
+    get over() {
+      return this.s.over;
+    }
+    /** 生の state（読むだけ。ボットと描画が使う） */
+    peek() {
+      return this.s;
+    }
+    getState() {
+      return JSON.parse(JSON.stringify(this.s));
+    }
+    // ─────────── 世界を作る ───────────
+    makeWorld() {
+      const rng = this.rng;
+      const cx = 11;
+      const cy = 8;
+      const tiles = [];
+      for (let i = 0; i < W * H; i++) tiles.push({ t: "floor", ore: null, amt: 0, amt0: 0, vein: -1 });
+      const at = (x, y) => tiles[y * W + x];
+      const cd = (x, y) => Math.abs(x + 0.5 - (cx + 1)) + Math.abs(y + 0.5 - (cy + 1));
+      let rock = [];
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) rock.push(cd(x, y) > 4 && rng() < 0.47);
+      for (let it = 0; it < 3; it++) {
+        const nr = [];
+        for (let y = 0; y < H; y++)
+          for (let x = 0; x < W; x++) {
+            let n = 0;
+            for (let dy = -1; dy <= 1; dy++)
+              for (let dx = -1; dx <= 1; dx++) {
+                if (!dx && !dy) continue;
+                const X = x + dx;
+                const Y = y + dy;
+                if (X < 0 || Y < 0 || X >= W || Y >= H) n++;
+                else if (rock[Y * W + X]) n++;
+              }
+            nr.push(cd(x, y) > 4 && (n >= 5 || rock[y * W + x] && n >= 4));
+          }
+        rock = nr;
+      }
+      for (let i = 0; i < W * H; i++) if (rock[i]) tiles[i].t = "rock";
+      for (let dy = 0; dy < 2; dy++)
+        for (let dx = 0; dx < 2; dx++) {
+          at(cx + dx, cy + dy).t = "core";
+          at(cx + dx, cy - 4 + dy).t = "pad";
+        }
+      for (let y = cy - 5; y <= cy - 2; y++) for (let x = cx - 1; x <= cx + 2; x++) if (at(x, y).t === "rock") at(x, y).t = "floor";
+      const used = /* @__PURE__ */ new Set();
+      const veins = [];
+      VEIN_SPEC.forEach((sp, vi) => {
+        let seedIdx = -1;
+        for (let tries = 0; tries < 400 && seedIdx < 0; tries++) {
+          const x = 1 + randInt(rng, W - 2);
+          const y = 1 + randInt(rng, H - 2);
+          const d = cd(x, y);
+          if (d < sp.d0 || d > sp.d1) continue;
+          const t = at(x, y);
+          if (t.t === "core" || t.t === "pad" || t.t === "ore") continue;
+          let near = false;
+          for (const u of used) {
+            const ux = u % W;
+            const uy = Math.floor(u / W);
+            if (Math.abs(ux - x) + Math.abs(uy - y) < 3) near = true;
+          }
+          if (Math.abs(x - (cx + 0.5)) < 2.5 && y < cy && y > cy - 6) near = true;
+          if (!near) seedIdx = y * W + x;
+        }
+        if (seedIdx < 0) {
+          veins.push([]);
+          return;
+        }
+        const list = [seedIdx];
+        used.add(seedIdx);
+        let guard = 0;
+        while (list.length < sp.n && guard++ < 200) {
+          const from = list[randInt(rng, list.length)];
+          const dir = randInt(rng, 4);
+          const x = from % W + DX[dir];
+          const y = Math.floor(from / W) + DY[dir];
+          if (x < 0 || y < 0 || x >= W || y >= H) continue;
+          const i = y * W + x;
+          const t = tiles[i];
+          if (t.t === "core" || t.t === "pad" || used.has(i)) continue;
+          if (cd(x, y) < 2.5) continue;
+          let otherNear = false;
+          for (const u of used) {
+            if (list.includes(u)) continue;
+            if (Math.abs(u % W - x) + Math.abs(Math.floor(u / W) - y) < 2) otherNear = true;
+          }
+          if (otherNear) continue;
+          list.push(i);
+          used.add(i);
+        }
+        for (const i of list) {
+          const t = tiles[i];
+          t.t = "ore";
+          t.ore = sp.ore;
+          const vm = sp.carve ? TUNE.nearMul : vi >= 6 ? TUNE.farMul : 1;
+          t.amt = Math.round(sp.amt * TUNE.oreMul * vm * (0.85 + rng() * 0.3));
+          t.amt0 = t.amt;
+          t.vein = vi;
+        }
+        veins.push(list);
+        if (sp.carve) {
+          let x = seedIdx % W;
+          let y = Math.floor(seedIdx / W);
+          const tx = cx + (x > cx ? 1 : 0);
+          const ty = cy + (y > cy ? 1 : 0);
+          let guard2 = 0;
+          while ((x !== tx || y !== ty) && guard2++ < 60) {
+            if (at(x, y).t === "rock") at(x, y).t = "floor";
+            if (x !== tx && (y === ty || rng() < 0.5)) x += x < tx ? 1 : -1;
+            else y += y < ty ? 1 : -1;
+          }
+        }
+      });
+      this.veinTiles = veins;
+      this.veinAmt = veins.map((l) => l.reduce((a, i) => a + tiles[i].amt, 0));
+      this.veinRing = veins.map(() => []);
+      this.veinTickCount = veins.map(() => 0);
+      const order = (k) => {
+        if (k >= TUNE.nLaunch) return null;
+        const T = TUNE.orderV === 1 ? ORDER_TABLE_V1 : ORDER_EDIT.table ?? ORDER_TABLE_V2;
+        const row = T[Math.min(k, T.length - 1)];
+        const r5 = (v) => Math.max(0, Math.round(v * TUNE.orderMul * (0.9 + rng() * 0.2) / 5) * 5);
+        return { idx: k, at: TUNE.launch0 + k * TUNE.launchDt, need: { cu: r5(row[0]), fe: r5(row[1]) }, pts: row[2] };
+      };
+      const orders = [];
+      for (let k = 0; k < TUNE.nLaunch; k++) orders.push(order(k));
+      this.orders = orders;
+      return {
+        tick: 0,
+        seed: this.seed,
+        tiles,
+        buildings: [],
+        player: { x: cx, y: cy + 2, mx: -1, my: -1, digQ: [], job: "idle", carry: null, n: 0, work: 0, face: 1 },
+        core: { stock: { cu: TUNE.startCu, fe: 0 }, cap: TUNE.cap0, lv: 0, x: cx, y: cy, pow: TUNE.powOn ? TUNE.pow0 : 999 },
+        delayed: -1,
+        pad: { x: cx, y: cy - 4 },
+        rocket: orders[0] ? { order: orders[0], loaded: { cu: 0, fe: 0 } } : null,
+        next: orders[1] ?? null,
+        flow: { cu: 0, fe: 0 },
+        veins: [],
+        lines: [],
+        budget: { cu: { have: 0, need: 0 }, fe: { have: 0, need: 0 } },
+        card: null,
+        strikes: 0,
+        over: false,
+        events: [],
+        metrics: {
+          score: 0,
+          win: false,
+          met: 0,
+          missed: 0,
+          launches: 0,
+          extra: 0,
+          handMined: 0,
+          drillMined: 0,
+          firstDrill: -1,
+          autoOver: -1,
+          fullTicks: 0,
+          emptyTicks: 0,
+          runTicks: 0,
+          beltJamTicks: 0,
+          capTicks: 0,
+          dug: 0,
+          built: 0,
+          removed: 0,
+          upgrades: 0,
+          boxes: 0,
+          maxDrills: 0,
+          depleted: 0,
+          firstDeplete: -1,
+          lateLoad: 0,
+          loaded: 0,
+          drills5: 0,
+          flow5: 0,
+          results: [],
+          slack: [],
+          delayed: -1
+        }
+      };
+    }
+    // ─────────── 助け ───────────
+    tile(x, y) {
+      if (x < 0 || y < 0 || x >= W || y >= H) return null;
+      return this.s.tiles[y * W + x];
+    }
+    bAtXY(x, y) {
+      if (x < 0 || y < 0 || x >= W || y >= H) return null;
+      return this.bAt[y * W + x];
+    }
+    rebuildIndex() {
+      this.bAt = new Array(W * H).fill(null);
+      for (const b of this.s.buildings) this.bAt[b.y * W + b.x] = b;
+      this.nextId = Math.max(this.nextId, ...this.s.buildings.map((b) => b.id + 1), 1);
+      this.dirty = true;
+    }
+    /** コア・つながった倉庫か */
+    isSink(x, y) {
+      const t = this.tile(x, y);
+      if (!t) return false;
+      if (t.t === "core") return true;
+      const b = this.bAtXY(x, y);
+      return !!b && b.kind === "box" && b.linked;
+    }
+    /** ドリルの組み立ての tick（コアからのマス数に比例） */
+    buildTicks(x, y) {
+      const c = this.s.core;
+      const d = Math.abs(x + 0.5 - (c.x + 1)) + Math.abs(y + 0.5 - (c.y + 1));
+      return Math.max(0, Math.round((d - TUNE.buildFree) * TUNE.buildPer));
+    }
+    /** つながった倉庫に預けてある鉱石の数 */
+    boxHas(o) {
+      let n = 0;
+      for (const b of this.s.buildings) if (b.kind === "box" && b.linked) {
+        for (const q of b.buf) if (q === o) n++;
+      }
+      return n;
+    }
+    drillCount() {
+      let n = 0;
+      for (const b of this.s.buildings) if (b.kind === "drill") n++;
+      return n;
+    }
+    /** 延期できるか（できない理由、できるなら null） */
+    canDelay() {
+      const s = this.s;
+      if (!TUNE.delayOn) return "\u5EF6\u671F\u306A\u3057";
+      if (s.delayed >= 0) return "\u3082\u3046\u4F7F\u3063\u305F\uFF081\u56DE\u3060\u3051\uFF09";
+      const r = s.rocket;
+      if (!r) return "\u4FBF\u304C\u306A\u3044";
+      if (s.next && r.order.at + TUNE.delayT > s.next.at - 150) return "\u6B21\u306E\u4FBF\u306B\u8FD1\u3059\u304E\u308B";
+      return null;
+    }
+    capOf() {
+      return TUNE.capOn ? this.s.core.cap : 1e9;
+    }
+    store(ore) {
+      const st = this.s.core.stock;
+      if (st[ore] >= this.capOf()) {
+        if (TUNE.boxMode >= 2 && TUNE.capOn) {
+          for (const b of this.s.buildings)
+            if (b.kind === "box" && b.linked && b.buf.length < TUNE.boxCap) {
+              b.buf.push(ore);
+              this.flowAcc[ore]++;
+              return true;
+            }
+        }
+        return false;
+      }
+      st[ore]++;
+      this.flowAcc[ore]++;
+      return true;
+    }
+    /** 倉庫に預けた鉱石を、コアが空いたら 1 tick に倉庫ごと 1 個戻す */
+    drainBoxes() {
+      if (TUNE.boxMode !== 2) return;
+      const st = this.s.core.stock;
+      const cap = this.capOf();
+      for (const b of this.s.buildings) {
+        if (b.kind !== "box" || !b.buf.length) continue;
+        const k = b.buf.findIndex((o) => st[o] < cap);
+        if (k < 0) continue;
+        st[b.buf[k]]++;
+        b.buf.splice(k, 1);
+      }
+    }
+    recalcCap() {
+      const boxes = this.s.buildings.filter((b) => b.kind === "box" && b.linked).length;
+      this.s.core.cap = TUNE.cap0 + this.s.core.lv * TUNE.capUp + (TUNE.boxMode === 1 ? boxes * TUNE.boxCap : 0);
+    }
+    relink() {
+      const boxes = this.s.buildings.filter((b) => b.kind === "box");
+      for (const b of boxes) b.linked = false;
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const b of boxes) {
+          if (b.linked) continue;
+          for (let d = 0; d < 4; d++) {
+            const x = b.x + DX[d];
+            const y = b.y + DY[d];
+            const t = this.tile(x, y);
+            const o = this.bAtXY(x, y);
+            if (t && t.t === "core" || o && o.kind === "box" && o.linked) {
+              b.linked = true;
+              changed = true;
+              break;
+            }
+          }
+        }
+      }
+      this.recalcCap();
+    }
+    /** 置けるか（置けない理由、置けるなら null） */
+    canBuild(kind, x, y) {
+      const t = this.tile(x, y);
+      if (!t) return "\u76E4\u306E\u5916";
+      const b = this.bAtXY(x, y);
+      if (b && !(kind === "belt" && b.kind === "belt")) return "\u7269\u304C\u3042\u308B";
+      if (t.t === "rock") return "\u5CA9\uFF08\u624B\u3067\u5D29\u3059\uFF09";
+      if (t.t === "core" || t.t === "pad") return "\u30B3\u30A2\u30FB\u767A\u5C04\u53F0";
+      const live = t.t === "ore" && t.amt > 0;
+      if (kind === "drill") {
+        if (!live) return "\u9271\u77F3\u306E\u4E0A\u3060\u3051";
+        if (TUNE.powOn && this.drillCount() >= this.s.core.pow + TUNE.powSpare) return `\u96FB\u529B\u304C\u8DB3\u308A\u306A\u3044\uFF08${this.s.core.pow}\u53F0\uFF0B\u4E88\u5099${TUNE.powSpare}\u307E\u3067\uFF09`;
+      } else if (live) return "\u9271\u77F3\u306E\u4E0A\u306F\u30C9\u30EA\u30EB\u3060\u3051";
+      if (b && kind === "belt") return null;
+      const cost = kind === "drill" ? TUNE.drillCost : kind === "box" ? TUNE.boxCost : TUNE.beltCost;
+      if (this.s.core.stock.cu < cost) return `\u9285\u304C\u8DB3\u308A\u306A\u3044\uFF08${cost}\uFF09`;
+      return null;
+    }
+    ev(e) {
+      this.s.events.push(e);
+    }
+    // ─────────── 1 tick ───────────
+    step(a = { type: "wait" }) {
+      const s = this.s;
+      if (s.over) return;
+      s.events = [];
+      this.act(a);
+      this.tickPlayer();
+      this.tickDrills();
+      this.tickBelts();
+      this.drainBoxes();
+      this.tickFlow();
+      s.tick++;
+      if (s.tick % 10 === 0) {
+        this.updateVeins();
+        this.updateLines();
+        this.updateBudget();
+      }
+      if (s.tick === 3e3) {
+        s.metrics.drills5 = s.buildings.filter((b) => b.kind === "drill").length;
+        s.metrics.flow5 = Math.round((s.flow.cu + s.flow.fe) * 60);
+      }
+      const st = s.core.stock;
+      if (TUNE.capOn && (st.cu >= s.core.cap || st.fe >= s.core.cap)) s.metrics.capTicks++;
+      this.tickRocket();
+    }
+    act(a) {
+      const s = this.s;
+      const m = s.metrics;
+      switch (a.type) {
+        case "build": {
+          if (this.canBuild(a.kind, a.x, a.y)) return;
+          const old = this.bAtXY(a.x, a.y);
+          if (old) {
+            old.dir = ((a.dir ?? 0) % 4 + 4) % 4;
+            this.dirty = true;
+            return;
+          }
+          const cost = a.kind === "drill" ? TUNE.drillCost : a.kind === "box" ? TUNE.boxCost : TUNE.beltCost;
+          s.core.stock.cu -= cost;
+          const b = {
+            id: this.nextId++,
+            kind: a.kind,
+            x: a.x,
+            y: a.y,
+            dir: a.kind === "belt" ? ((a.dir ?? 0) % 4 + 4) % 4 : 0,
+            item: null,
+            prog: 0,
+            buf: [],
+            work: 0,
+            st: "run",
+            made: 0,
+            linked: false,
+            out: 0,
+            why: null,
+            bt: a.kind === "drill" ? this.buildTicks(a.x, a.y) : 0
+          };
+          s.buildings.push(b);
+          this.bAt[a.y * W + a.x] = b;
+          this.dirty = true;
+          m.built++;
+          if (a.kind === "drill" && m.firstDrill < 0) m.firstDrill = s.tick;
+          if (a.kind === "box") {
+            this.relink();
+            m.boxes = s.buildings.filter((q) => q.kind === "box").length;
+          }
+          m.maxDrills = Math.max(m.maxDrills, s.buildings.filter((q) => q.kind === "drill").length);
+          this.ev({ k: "build", x: a.x, y: a.y, kind: a.kind });
+          return;
+        }
+        case "remove": {
+          const b = this.bAtXY(a.x, a.y);
+          if (!b) return;
+          const cost = b.kind === "drill" ? TUNE.drillCost : b.kind === "box" ? TUNE.boxCost : TUNE.beltCost;
+          s.core.stock.cu += cost;
+          for (const o of b.kind === "box" ? b.buf : []) s.core.stock[o]++;
+          s.buildings = s.buildings.filter((q) => q !== b);
+          this.bAt[b.y * W + b.x] = null;
+          this.dirty = true;
+          m.removed++;
+          if (b.kind === "box") this.relink();
+          this.ev({ k: "remove", x: a.x, y: a.y, kind: b.kind });
+          return;
+        }
+        case "mine": {
+          const t = this.tile(a.x, a.y);
+          if (!t || t.t !== "ore" || t.amt <= 0) return;
+          s.player.mx = a.x;
+          s.player.my = a.y;
+          return;
+        }
+        case "dig": {
+          const t = this.tile(a.x, a.y);
+          if (!t || t.t !== "rock") return;
+          const q = s.player.digQ;
+          if (q.length < 16 && !q.some((p) => p.x === a.x && p.y === a.y)) q.push({ x: a.x, y: a.y });
+          return;
+        }
+        case "stop":
+          s.player.mx = -1;
+          s.player.my = -1;
+          s.player.digQ = [];
+          return;
+        case "load": {
+          const r = s.rocket;
+          if (!r) return;
+          const room = r.order.need[a.ore] * 2 + 20 - r.loaded[a.ore];
+          const inBox = TUNE.boxMode === 3 ? this.boxHas(a.ore) : 0;
+          const n = Math.max(0, Math.min(a.n ?? 10, s.core.stock[a.ore] + inBox, room));
+          if (n <= 0) return;
+          let fromBox = Math.min(n, inBox);
+          for (const b of s.buildings) {
+            if (fromBox <= 0) break;
+            if (b.kind !== "box" || !b.linked) continue;
+            for (let k = b.buf.length - 1; k >= 0 && fromBox > 0; k--)
+              if (b.buf[k] === a.ore) {
+                b.buf.splice(k, 1);
+                fromBox--;
+              }
+          }
+          s.core.stock[a.ore] -= n - Math.min(n, inBox);
+          r.loaded[a.ore] += n;
+          m.loaded += n;
+          if (r.order.at - s.tick <= 300) m.lateLoad += n;
+          if (this.fullAt < 0 && ORES.every((o) => r.loaded[o] >= r.order.need[o])) this.fullAt = s.tick;
+          this.ev({ k: "load", ore: a.ore, n });
+          return;
+        }
+        case "upgrade": {
+          if (s.core.lv >= TUNE.upMax || s.core.stock.fe < TUNE.upCost) return;
+          s.core.stock.fe -= TUNE.upCost;
+          s.core.lv++;
+          if (TUNE.powOn) s.core.pow = TUNE.pow0 + s.core.lv * TUNE.powUp;
+          m.upgrades++;
+          this.recalcCap();
+          this.ev({ k: "upgrade", lv: s.core.lv });
+          return;
+        }
+        case "delay": {
+          if (this.canDelay()) return;
+          const r = s.rocket;
+          r.order.at += TUNE.delayT;
+          s.delayed = r.order.idx;
+          m.delayed = r.order.idx;
+          this.ev({ k: "delay", idx: r.order.idx, at: r.order.at });
+          return;
+        }
+        default:
+          return;
+      }
+    }
+    // ─────────── 自分（手で掘る・崩す・運ぶ） ───────────
+    /** 歩ける所を通って、goal(x,y) が真のマスへの最初の一歩（無ければ null、既に居れば 'here'） */
+    stepToward(goal) {
+      const p = this.s.player;
+      if (goal(p.x, p.y)) return "here";
+      const prev = new Int16Array(W * H).fill(-1);
+      const start = p.y * W + p.x;
+      prev[start] = start;
+      const q = [start];
+      for (let h = 0; h < q.length; h++) {
+        const i = q[h];
+        const x = i % W;
+        const y = i / W | 0;
+        for (let d = 0; d < 4; d++) {
+          const X = x + DX[d];
+          const Y = y + DY[d];
+          if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+          const j = Y * W + X;
+          if (prev[j] >= 0) continue;
+          if (this.s.tiles[j].t === "rock") continue;
+          prev[j] = i;
+          if (goal(X, Y)) {
+            let k = j;
+            while (prev[k] !== start) k = prev[k];
+            return { x: k % W, y: k / W | 0 };
+          }
+          q.push(j);
+        }
+      }
+      return null;
+    }
+    moveWalk(goal) {
+      const p = this.s.player;
+      const st = this.stepToward(goal);
+      if (st === "here") return "here";
+      if (!st) return "none";
+      p.work++;
+      if (p.work >= TUNE.playerT) {
+        p.work = 0;
+        if (st.x !== p.x) p.face = st.x > p.x ? 1 : -1;
+        p.x = st.x;
+        p.y = st.y;
+      }
+      return "moving";
+    }
+    mineValid(x, y) {
+      const t = this.tile(x, y);
+      return !!t && t.t === "ore" && t.amt > 0 && !this.bAtXY(x, y);
+    }
+    tickPlayer() {
+      const s = this.s;
+      const p = s.player;
+      while (p.digQ.length && this.tile(p.digQ[0].x, p.digQ[0].y)?.t !== "rock") p.digQ.shift();
+      if (p.digQ.length) {
+        const d = p.digQ[0];
+        const adj = (x, y) => Math.abs(x - d.x) + Math.abs(y - d.y) === 1;
+        if (p.job !== "dig" || !adj(p.x, p.y)) {
+          const r2 = this.moveWalk(adj);
+          if (r2 === "none") {
+            p.digQ.shift();
+            return;
+          }
+          if (r2 === "moving") {
+            p.job = "walk";
+            return;
+          }
+          p.job = "dig";
+          p.work = 0;
+          if (d.x !== p.x) p.face = d.x > p.x ? 1 : -1;
+        }
+        p.work++;
+        this.ev({ k: "dig", x: d.x, y: d.y, done: false });
+        if (p.work >= TUNE.digT) {
+          const t = this.tile(d.x, d.y);
+          t.t = "floor";
+          s.metrics.dug++;
+          p.digQ.shift();
+          p.work = 0;
+          p.job = "idle";
+          this.veinDistCache = [];
+          this.ev({ k: "dig", x: d.x, y: d.y, done: true });
+        }
+        return;
+      }
+      if (p.mx >= 0 && !this.mineValid(p.mx, p.my)) {
+        const t = this.tile(p.mx, p.my);
+        const v = t ? t.vein : -1;
+        let best = -1;
+        let bd = 1e9;
+        if (v >= 0)
+          for (const i of this.veinTiles[v]) {
+            const x = i % W;
+            const y = i / W | 0;
+            if (!this.mineValid(x, y)) continue;
+            const dd = Math.abs(x - p.mx) + Math.abs(y - p.my);
+            if (dd < bd) {
+              bd = dd;
+              best = i;
+            }
+          }
+        if (best >= 0) {
+          p.mx = best % W;
+          p.my = best / W | 0;
+        } else {
+          p.mx = -1;
+          p.my = -1;
+        }
+      }
+      const wantMine = p.mx >= 0;
+      const mineOre = wantMine ? this.tile(p.mx, p.my).ore : null;
+      const mustHome = p.n > 0 && (p.n >= TUNE.carry || !wantMine || p.carry !== mineOre);
+      if (mustHome) {
+        const onCore = (x, y) => this.tile(x, y)?.t === "core";
+        const r2 = this.moveWalk(onCore);
+        if (r2 === "moving") {
+          p.job = "home";
+          return;
+        }
+        if (r2 === "none") {
+          p.job = "wait";
+          return;
+        }
+        let put = 0;
+        while (p.n > 0 && p.carry && this.store(p.carry)) {
+          p.n--;
+          put++;
+        }
+        if (put) this.ev({ k: "deposit", ore: p.carry, n: put });
+        if (p.n > 0) {
+          p.job = "wait";
+          return;
+        }
+        p.carry = null;
+        p.job = "idle";
+        return;
+      }
+      if (!wantMine) {
+        p.job = "idle";
+        return;
+      }
+      const r = this.moveWalk((x, y) => x === p.mx && y === p.my);
+      if (r === "moving") {
+        p.job = "walk";
+        return;
+      }
+      if (r === "none") {
+        p.mx = -1;
+        p.my = -1;
+        p.job = "idle";
+        return;
+      }
+      if (p.job !== "mine") {
+        p.job = "mine";
+        p.work = 0;
+      }
+      p.work++;
+      if (p.work >= TUNE.handT) {
+        p.work = 0;
+        const t = this.tile(p.mx, p.my);
+        this.take(t, p.mx, p.my);
+        p.carry = t.ore;
+        p.n++;
+        s.metrics.handMined++;
+        this.ev({ k: "mine", x: p.mx, y: p.my, ore: t.ore });
+      }
+    }
+    /** 鉱石のマスから1個減らす（鉱脈の残りと尽きたの出来事） */
+    take(t, x, y) {
+      t.amt--;
+      if (t.vein >= 0) {
+        this.veinAmt[t.vein]--;
+        this.veinTickCount[t.vein]++;
+        if (this.veinAmt[t.vein] === 0) {
+          this.s.metrics.depleted++;
+          if (this.s.metrics.firstDeplete < 0) this.s.metrics.firstDeplete = this.s.tick;
+          this.ev({ k: "deplete", vein: t.vein, ore: t.ore, x, y });
+        }
+      }
+      if (t.amt === 0) this.dirty = true;
+    }
+    // ─────────── ドリル ───────────
+    /** ドリルが掘れるマス（自分のマス＋十字の同じ鉱石で残りのある物、多い順） */
+    drillSource(b) {
+      const own = this.tile(b.x, b.y);
+      const ore = own.ore;
+      let best = null;
+      for (let d = -1; d < 4; d++) {
+        const x = d < 0 ? b.x : b.x + DX[d];
+        const y = d < 0 ? b.y : b.y + DY[d];
+        const t = this.tile(x, y);
+        if (!t || t.t !== "ore" || t.ore !== ore || t.amt <= 0) continue;
+        if (d >= 0 && this.bAtXY(x, y)?.kind === "drill") continue;
+        if (!best || t.amt > best.t.amt) best = { t, x, y };
+      }
+      return best;
+    }
+    tickDrills() {
+      const s = this.s;
+      const m = s.metrics;
+      const anyCap = TUNE.capOn && (s.core.stock.cu >= s.core.cap || s.core.stock.fe >= s.core.cap);
+      let powLeft = TUNE.powOn ? s.core.pow : 1e9;
+      for (const b of s.buildings) {
+        if (b.kind !== "drill") continue;
+        if (b.prog < b.bt) {
+          b.prog++;
+          b.st = "build";
+          if (b.prog >= b.bt) this.ev({ k: "built", x: b.x, y: b.y });
+          continue;
+        }
+        if (b.buf.length) {
+          let done = false;
+          for (let k = 0; k < 4 && !done; k++) {
+            const d = (b.out + k) % 4;
+            const x = b.x + DX[d];
+            const y = b.y + DY[d];
+            if (this.isSink(x, y)) {
+              if (this.store(b.buf[0])) {
+                this.ev({ k: "store", x, y, ore: b.buf[0] });
+                b.buf.shift();
+                done = true;
+                b.out = (d + 1) % 4;
+              }
+              continue;
+            }
+            const o = this.bAtXY(x, y);
+            if (o && o.kind === "belt" && !o.item && o.dir !== (d + 2) % 4) {
+              o.item = b.buf.shift();
+              o.prog = 0;
+              done = true;
+              b.out = (d + 1) % 4;
+            }
+          }
+        }
+        const src = this.drillSource(b);
+        if (!src) {
+          if (b.st !== "empty") this.dirty = true;
+          b.st = "empty";
+          m.emptyTicks++;
+          continue;
+        }
+        if (powLeft <= 0) {
+          b.st = "nopow";
+          b.why = null;
+          continue;
+        }
+        powLeft--;
+        if (b.buf.length >= 2) {
+          if (b.st !== "full") this.ev({ k: "jam", x: b.x, y: b.y });
+          b.st = "full";
+          b.why = this.drillWhy(b);
+          if (anyCap) m.fullTicks++;
+          else m.beltJamTicks++;
+          continue;
+        }
+        b.st = "run";
+        b.why = null;
+        m.runTicks++;
+        if (TUNE.warm > 0 && b.prog < TUNE.warm + b.bt) {
+          b.prog++;
+          b.work += (b.prog - b.bt) / TUNE.warm;
+        } else b.work++;
+        if (b.work >= TUNE.drillT) {
+          b.work = 0;
+          this.take(src.t, src.x, src.y);
+          b.buf.push(src.t.ore);
+          b.made++;
+          m.drillMined++;
+          if (m.autoOver < 0 && m.drillMined > m.handMined) m.autoOver = s.tick;
+          this.ev({ k: "drill", x: b.x, y: b.y, ore: src.t.ore });
+        }
+      }
+    }
+    // ─────────── ベルト ───────────
+    sortBelts() {
+      const belts = this.s.buildings.filter((b) => b.kind === "belt");
+      const dist = /* @__PURE__ */ new Map();
+      const get = (b) => {
+        const seen = /* @__PURE__ */ new Set();
+        let cur = b;
+        let n = 0;
+        while (cur && !seen.has(cur)) {
+          if (dist.has(cur)) return dist.get(cur) + n;
+          seen.add(cur);
+          const x = cur.x + DX[cur.dir];
+          const y = cur.y + DY[cur.dir];
+          if (this.isSink(x, y)) break;
+          const o = this.bAtXY(x, y);
+          cur = o && o.kind === "belt" ? o : null;
+          n++;
+        }
+        return n + (cur ? 1e3 : 0);
+      };
+      for (const b of belts) dist.set(b, get(b));
+      belts.sort((a, b) => dist.get(a) - dist.get(b) || a.id - b.id);
+      this.beltOrder = belts;
+      this.dirty = false;
+    }
+    tickBelts() {
+      if (this.dirty) this.sortBelts();
+      for (const b of this.beltOrder) if (b.item) b.prog++;
+      for (const b of this.beltOrder) {
+        if (!b.item || b.prog < TUNE.beltT) continue;
+        const x = b.x + DX[b.dir];
+        const y = b.y + DY[b.dir];
+        if (this.isSink(x, y)) {
+          if (this.store(b.item)) {
+            this.ev({ k: "store", x, y, ore: b.item });
+            this.outletAcc.set(b.id, (this.outletAcc.get(b.id) ?? 0) + 1);
+            b.item = null;
+            b.st = "run";
+            b.why = null;
+          } else {
+            b.st = "full";
+            b.why = "cap";
+          }
+          continue;
+        }
+        const o = this.bAtXY(x, y);
+        if (o && o.kind === "belt" && !o.item && o.dir !== (b.dir + 2) % 4) {
+          o.item = b.item;
+          o.prog = 0;
+          b.item = null;
+          b.st = "run";
+          b.why = null;
+        } else {
+          b.st = "full";
+          b.why = o && o.kind === "belt" && o.st === "full" && o.why ? o.why : "line";
+        }
+      }
+    }
+    tickFlow() {
+      for (const o of ORES) {
+        const r = this.flowRing[o];
+        r.push(this.flowAcc[o]);
+        this.flowAcc[o] = 0;
+        if (r.length > 100) r.shift();
+        this.s.flow[o] = r.reduce((a, v) => a + v, 0) / (r.length / 10);
+      }
+      for (let v = 0; v < this.veinRing.length; v++) {
+        const r = this.veinRing[v];
+        r.push(this.veinTickCount[v]);
+        this.veinTickCount[v] = 0;
+        if (r.length > 100) r.shift();
+      }
+    }
+    // ─────────── 鉱脈の見積もり ───────────
+    veinDist(v) {
+      if (this.veinDistCache[v] !== void 0) return this.veinDistCache[v];
+      const cost = new Int32Array(W * H).fill(1e9);
+      const dq = [];
+      for (let i = 0; i < W * H; i++)
+        if (this.s.tiles[i].t === "core") {
+          cost[i] = 0;
+          dq.push(i);
+        }
+      const done = new Uint8Array(W * H);
+      for (; ; ) {
+        let bi = -1;
+        let bc = 1e9;
+        for (const i of dq) if (!done[i] && cost[i] < bc) {
+          bc = cost[i];
+          bi = i;
+        }
+        if (bi < 0) break;
+        done[bi] = 1;
+        if (this.s.tiles[bi].vein === v) {
+          this.veinDistCache[v] = bc;
+          return bc;
+        }
+        const x = bi % W;
+        const y = bi / W | 0;
+        for (let d = 0; d < 4; d++) {
+          const X = x + DX[d];
+          const Y = y + DY[d];
+          if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+          const j = Y * W + X;
+          const c = bc + (this.s.tiles[j].t === "rock" ? 4 : 1);
+          if (c < cost[j]) {
+            cost[j] = c;
+            dq.push(j);
+          }
+        }
+      }
+      this.veinDistCache[v] = 99;
+      return 99;
+    }
+    updateVeins() {
+      const s = this.s;
+      const out = [];
+      for (let v = 0; v < this.veinTiles.length; v++) {
+        const list = this.veinTiles[v];
+        if (!list.length) continue;
+        let sx = 0;
+        let sy = 0;
+        let a0 = 0;
+        for (const i of list) {
+          sx += i % W;
+          sy += i / W | 0;
+          a0 += s.tiles[i].amt0;
+        }
+        const ore = s.tiles[list[0]].ore;
+        let drills = 0;
+        for (const b of s.buildings) if (b.kind === "drill" && (b.st === "run" || b.st === "full") && s.tiles[b.y * W + b.x].vein === v) drills++;
+        const r = this.veinRing[v];
+        const rate = r.length ? r.reduce((a, q) => a + q, 0) / (r.length / 10) : 0;
+        const amt = this.veinAmt[v];
+        out.push({
+          id: v,
+          ore,
+          cx: sx / list.length,
+          cy: sy / list.length,
+          tiles: list.length,
+          amt,
+          amt0: a0,
+          drills,
+          rate: Math.round(rate * 100) / 100,
+          eta: rate > 0.01 && amt > 0 ? Math.round(amt / rate) : -1,
+          dist: this.veinDist(v)
+        });
+      }
+      s.veins = out;
+    }
+    /** 詰まったドリルの理由: 出口の先が満杯のコア（か、満杯で止まった線）なら 'cap'、それ以外は 'line' */
+    drillWhy(b) {
+      for (let d = 0; d < 4; d++) {
+        const x = b.x + DX[d];
+        const y = b.y + DY[d];
+        if (this.isSink(x, y)) return "cap";
+        const o = this.bAtXY(x, y);
+        if (o && o.kind === "belt" && o.dir !== (d + 2) % 4 && o.why === "cap") return "cap";
+      }
+      return "line";
+    }
+    /** 線（出口のベルト）ごとの流れ・ドリルの数・上限 */
+    updateLines() {
+      const s = this.s;
+      const term = /* @__PURE__ */ new Map();
+      const termOf = (b0) => {
+        let b = b0;
+        const seen = [];
+        let res = null;
+        while (b && b.kind === "belt") {
+          if (term.has(b.id)) {
+            const id = term.get(b.id);
+            res = id < 0 ? null : s.buildings.find((q) => q.id === id) ?? null;
+            break;
+          }
+          if (seen.includes(b)) break;
+          seen.push(b);
+          const x = b.x + DX[b.dir];
+          const y = b.y + DY[b.dir];
+          if (this.isSink(x, y)) {
+            res = b;
+            break;
+          }
+          b = this.bAtXY(x, y);
+        }
+        for (const q of seen) term.set(q.id, res ? res.id : -1);
+        return res;
+      };
+      const lines = /* @__PURE__ */ new Map();
+      const outlets = [];
+      for (const b of s.buildings) if (b.kind === "belt") {
+        const t = termOf(b);
+        if (t && t === b) outlets.push(b);
+      }
+      for (const b of outlets) {
+        const ring = this.outletRing.get(b.id) ?? [];
+        ring.push(this.outletAcc.get(b.id) ?? 0);
+        if (ring.length > 10) ring.shift();
+        this.outletRing.set(b.id, ring);
+        lines.set(b.id, {
+          x: b.x,
+          y: b.y,
+          drills: 0,
+          rate: Math.round(ring.reduce((a, v) => a + v, 0) / ring.length * 100) / 100,
+          cap: Math.round(10 / TUNE.beltT * 100) / 100,
+          want: 0,
+          jam: null,
+          ore: null,
+          ores: /* @__PURE__ */ new Set()
+        });
+      }
+      this.outletAcc.clear();
+      for (const id of [...this.outletRing.keys()]) if (!lines.has(id)) this.outletRing.delete(id);
+      const drillRate = 10 / TUNE.drillT;
+      for (const d of s.buildings) {
+        if (d.kind !== "drill" || d.st === "empty" || d.st === "nopow") continue;
+        const ts = /* @__PURE__ */ new Set();
+        let direct = false;
+        for (let k = 0; k < 4; k++) {
+          const x = d.x + DX[k];
+          const y = d.y + DY[k];
+          if (this.isSink(x, y)) direct = true;
+          const o = this.bAtXY(x, y);
+          if (o && o.kind === "belt" && o.dir !== (k + 2) % 4) {
+            const t = termOf(o);
+            if (t) ts.add(t);
+          }
+        }
+        if (direct || !ts.size) continue;
+        const ore = s.tiles[d.y * W + d.x].ore;
+        for (const t of ts) {
+          const L = lines.get(t.id);
+          if (!L) continue;
+          L.drills += 1 / ts.size;
+          L.want += drillRate / ts.size;
+          if (ore) L.ores.add(ore);
+        }
+      }
+      for (const b of s.buildings) if (b.kind === "belt" && b.st === "full") {
+        const t = termOf(b);
+        const L = t ? lines.get(t.id) : null;
+        if (L && L.jam !== "cap") L.jam = b.why ?? "line";
+      }
+      s.lines = [...lines.values()].map(({ ores, ...L }) => ({
+        ...L,
+        drills: Math.round(L.drills * 10) / 10,
+        want: Math.round(L.want * 100) / 100,
+        ore: ores.size > 1 ? "mix" : ores.size ? [...ores][0] : null
+      }));
+    }
+    /** 鉱石ごとに: 掘れる残り（鉱脈＋コア＋倉庫＋ベルトの上）と、まだ積んでいない残りの注文 */
+    updateBudget() {
+      const s = this.s;
+      const b = { cu: { have: 0, need: 0 }, fe: { have: 0, need: 0 } };
+      for (const v of s.veins) b[v.ore].have += v.amt;
+      for (const o of ORES) b[o].have += s.core.stock[o];
+      for (const q of s.buildings) {
+        if (q.kind === "belt" && q.item) b[q.item].have++;
+        if (q.kind === "box" || q.kind === "drill") for (const o of q.buf) b[o].have++;
+      }
+      const r = s.rocket;
+      if (r) {
+        for (const o of ORES) b[o].need += Math.max(0, r.order.need[o] - r.loaded[o]);
+        for (let k = r.order.idx + 1; k < this.orders.length; k++) {
+          const od = this.orders[k];
+          if (od) for (const o of ORES) b[o].need += od.need[o];
+        }
+      }
+      s.budget = b;
+    }
+    // ─────────── 打ち上げ ───────────
+    tickRocket() {
+      const s = this.s;
+      const r = s.rocket;
+      if (!r || s.tick < r.order.at) return;
+      const m = s.metrics;
+      const ok = ORES.every((o) => r.loaded[o] >= r.order.need[o]);
+      const extra = ORES.reduce((a, o) => a + Math.max(0, r.loaded[o] - r.order.need[o]), 0);
+      const pen = s.delayed === r.order.idx ? TUNE.delayPen : 0;
+      const pts = ok ? Math.max(0, r.order.pts - pen) + extra * TUNE.extraPt : 0;
+      m.launches++;
+      m.results.push(ok ? 1 : 0);
+      m.slack.push(ok ? Math.round((r.order.at - (this.fullAt >= 0 ? this.fullAt : r.order.at)) / 10) : -1);
+      if (ok) {
+        m.met++;
+        m.extra += extra;
+        m.score = Math.round((m.score + pts) * 100) / 100;
+      } else {
+        m.missed++;
+        s.strikes++;
+      }
+      this.ev({ k: "launch", idx: r.order.idx, ok, pts, extra });
+      const mined = m.handMined + m.drillMined;
+      const flowNow = Math.round((s.flow.cu + s.flow.fe) * 60);
+      s.card = {
+        idx: r.order.idx,
+        ok,
+        pts,
+        extra,
+        mined: mined - this.cardMark.mined,
+        loaded: ORES.reduce((a, o) => a + r.loaded[o], 0),
+        capSec: Math.round((m.capTicks - this.cardMark.cap) / 10),
+        flow: flowNow,
+        flowPrev: this.cardMark.flow,
+        tick: s.tick
+      };
+      this.cardMark = { mined, cap: m.capTicks, flow: flowNow };
+      this.fullAt = -1;
+      const nextIdx = r.order.idx + 1;
+      s.rocket = this.orders[nextIdx] ? { order: this.orders[nextIdx], loaded: { cu: 0, fe: 0 } } : null;
+      s.next = this.orders[nextIdx + 1] ?? null;
+      if (s.strikes >= TUNE.maxStrikes || !s.rocket) {
+        s.over = true;
+        m.win = s.strikes < TUNE.maxStrikes && !s.rocket;
+        this.ev({ k: "end", win: m.win });
+      }
+    }
+  };
+
+  // headless/simulate.ts
+  var base = {
+    name: "hint",
+    build: true,
+    lineCap: 4,
+    place: "smart",
+    expand: "ahead",
+    load: "early",
+    lateSec: 20,
+    extras: "safe",
+    ahead: 1.6,
+    noAhead: false,
+    reserve: 8,
+    upgrade: true,
+    boxes: true,
+    hand: true,
+    greed: 1,
+    swapSec: 25,
+    delay: true,
+    fold: true
+  };
+  var PERSONAS = [
+    base,
+    { ...base, name: "late", expand: "late", swapSec: 0 },
+    { ...base, name: "lateload", load: "late" },
+    // 余分を送らない（v0.1.0 の hint）・見積もりを見ずに余分を送る
+    { ...base, name: "noextra", extras: false },
+    { ...base, name: "blindext", extras: true },
+    // 先引きだけを禁じる（尽きる 60 秒前に次の鉱脈へ線を引かない。それ以外は hint と同じ）
+    { ...base, name: "noahead", noAhead: true, ahead: 1, swapSec: 0 },
+    // 延期を使わない
+    { ...base, name: "nodelay", delay: false },
+    { ...base, name: "sendall", load: "all", reserve: 6 },
+    { ...base, name: "rand", place: "rand", lineCap: 99 },
+    { ...base, name: "oneline", place: "oneline", lineCap: 99 },
+    { ...base, name: "manual", build: false, upgrade: false, boxes: false, extras: false },
+    // P01 野望型: 多い鉱脈へ真っ先に・線に詰め込む・余分を送って点を伸ばす・積むのは遅め（建てるのに使いたい）
+    { ...base, name: "p01", greed: 2.2, lineCap: 6, load: "late", lateSec: 30, reserve: 14, extras: true },
+    // P02 あき型: 慎重。線は少なめ・早めに積む・倉庫で余裕を作る・余分は送らない
+    { ...base, name: "p02", lineCap: 3, reserve: 6, extras: false, greed: 0.7 },
+    { ...base, name: "random", random: true, extras: false }
+  ];
+  var DX2 = [0, 1, 0, -1];
+  var DY2 = [-1, 0, 1, 0];
+  function lineInfo(s, bAt) {
+    const term = /* @__PURE__ */ new Map();
+    const isSink = (x, y) => {
+      if (x < 0 || y < 0 || x >= W || y >= H) return false;
+      if (s.tiles[y * W + x].t === "core") return true;
+      const b = bAt(x, y);
+      return !!b && b.kind === "box" && b.linked;
+    };
+    const termOf = (id0) => {
+      if (term.has(id0)) return term.get(id0);
+      let b = s.buildings.find((q) => q.id === id0) ?? null;
+      const seen = [];
+      let res = -1;
+      while (b && b.kind === "belt") {
+        if (term.has(b.id)) {
+          res = term.get(b.id);
+          break;
+        }
+        if (seen.includes(b.id)) break;
+        seen.push(b.id);
+        const x = b.x + DX2[b.dir];
+        const y = b.y + DY2[b.dir];
+        if (isSink(x, y)) {
+          res = b.id;
+          break;
+        }
+        b = bAt(x, y);
+      }
+      for (const i of seen) term.set(i, res);
+      return res;
+    };
+    const load = /* @__PURE__ */ new Map();
+    for (const d of s.buildings) {
+      if (d.kind !== "drill" || d.st === "empty") continue;
+      const terms = /* @__PURE__ */ new Set();
+      let direct = false;
+      for (let k = 0; k < 4; k++) {
+        const x = d.x + DX2[k];
+        const y = d.y + DY2[k];
+        if (isSink(x, y)) direct = true;
+        const o = bAt(x, y);
+        if (o && o.kind === "belt" && o.dir !== (k + 2) % 4) terms.add(termOf(o.id));
+      }
+      if (direct) continue;
+      for (const t of terms) load.set(t, (load.get(t) ?? 0) + 1 / terms.size);
+    }
+    return { termOf, load, isSink };
+  }
+  var Bot = class {
+    constructor(p, seed, g) {
+      this.p = p;
+      this.g = g;
+      this.plan = [];
+      this.lastHand = -999;
+      this.lastThink = -999;
+      /** late 用: 今まで掘った鉱脈 */
+      this.usedVeins = /* @__PURE__ */ new Set();
+      this.lateTokens = 0;
+      this.bAt = (x, y) => this.g.bAtXY(x, y);
+      this.goalDir = 0;
+      this.rngState = seed * 2654435761 >>> 0 || 1;
+    }
+    rnd() {
+      let x = this.rngState;
+      x ^= x << 13;
+      x ^= x >>> 17;
+      x ^= x << 5;
+      this.rngState = x >>> 0;
+      return this.rngState / 4294967296;
+    }
+    decide(s) {
+      if (this.p.random) return this.randomAct(s);
+      const dl = this.delayAct(s);
+      if (dl) return dl;
+      const fold = this.foldAct(s);
+      if (fold) return fold;
+      const ld = this.loadAct(s);
+      if (ld) return ld;
+      const up = this.upgradeAct(s);
+      if (up) return up;
+      while (this.plan.length) {
+        const it = this.plan[0];
+        const a = it.a;
+        if (a.type === "build") {
+          const why = this.g.canBuild(a.kind, a.x, a.y);
+          if (!why) {
+            this.plan.shift();
+            return a;
+          }
+          const t = s.tiles[a.y * W + a.x];
+          if (t.t === "rock" && s.player.digQ.some((q) => q.x === a.x && q.y === a.y)) {
+            if (++it.tries > 900) this.plan = [];
+            break;
+          }
+          if (t.t === "rock") {
+            this.plan = [];
+            break;
+          }
+          if (why.startsWith("\u9285")) {
+            if (++it.tries > 600) this.plan = [];
+            break;
+          }
+          if (why === "\u7269\u304C\u3042\u308B") {
+            const b = this.bAt(a.x, a.y);
+            if (b && b.kind === "belt" && a.kind === "belt") {
+              this.plan.shift();
+              if (b.dir !== a.dir) return a;
+              continue;
+            }
+          }
+          this.plan = [];
+          break;
+        }
+        this.plan.shift();
+        return a;
+      }
+      for (const b of s.buildings)
+        if (b.kind === "drill" && b.st === "empty" && b.buf.length === 0) {
+          this.lateTokens++;
+          return { type: "remove", x: b.x, y: b.y };
+        }
+      if (!this.plan.length && s.tick - this.lastThink >= 5) {
+        this.lastThink = s.tick;
+        if (this.p.build) this.think(s);
+        if (this.plan.length) {
+          const a = this.plan[0].a;
+          if (a.type === "dig") {
+            this.plan.shift();
+            return a;
+          }
+        }
+      }
+      const h = this.handAct(s);
+      if (h) return h;
+      return { type: "wait" };
+    }
+    // ─────────── 積む ───────────
+    needLeft(s, o) {
+      const r = s.rocket;
+      return r ? Math.max(0, r.order.need[o] - r.loaded[o]) : 0;
+    }
+    loadAct(s) {
+      const r = s.rocket;
+      if (!r) return null;
+      const left = (r.order.at - s.tick) / 10;
+      const st0 = s.core.stock;
+      const st = TUNE.boxMode === 3 ? { cu: st0.cu + this.g.boxHas("cu"), fe: st0.fe + this.g.boxHas("fe") } : st0;
+      const cap = TUNE.capOn ? s.core.cap : 1e9;
+      for (const o of ["fe", "cu"]) {
+        const need = this.needLeft(s, o);
+        if (need > 0 && st[o] > 0) {
+          if (this.p.load === "all") {
+            const n = Math.min(10, st[o] - (o === "cu" ? this.p.reserve : 0));
+            if (n > 0) return { type: "load", ore: o, n };
+            continue;
+          }
+          if (this.p.load === "late") {
+            if (left <= this.p.lateSec) return { type: "load", ore: o, n: Math.min(10, need) };
+            continue;
+          }
+          const keep = o === "cu" && left > 25 ? this.p.reserve + (this.plan.length ? 6 : 0) : o === "fe" && left > 25 && this.wantUpgrade(s) ? TUNE.upCost : 0;
+          const can = Math.min(need, st[o] - keep);
+          if (can >= Math.min(10, need) || left <= 25 && st[o] > 0) return { type: "load", ore: o, n: Math.max(1, Math.min(10, can > 0 ? can : st[o])) };
+        }
+      }
+      for (const o of ORES) {
+        if (this.needLeft(s, o) > 0 || cap > 1e8 || st0[o] < cap - 2 || s.flow.cu + s.flow.fe > 0.3) continue;
+        if (this.wantUpgrade(s) && o === "fe" && st.fe >= TUNE.upCost) continue;
+        const room = r.order.need[o] * 2 + 20 - r.loaded[o];
+        if (room > 0) return { type: "load", ore: o, n: Math.min(10, room) };
+      }
+      if (this.p.extras || this.p.load === "all") {
+        for (const o of ORES) {
+          if (this.needLeft(s, o) > 0) continue;
+          const room = r.order.need[o] * 2 + 20 - r.loaded[o];
+          if (room <= 0) continue;
+          let lim = Math.min(10, room, st0[o] - (o === "cu" ? this.p.reserve : 0));
+          if (this.p.extras === "safe" && this.p.load !== "all") lim = Math.min(lim, s.budget[o].have - s.budget[o].need - (o === "cu" ? 40 : 10));
+          if (lim <= 0) continue;
+          if (this.p.load === "all" ? st0[o] > (o === "cu" ? this.p.reserve : 0) : st0[o] >= cap - 6 && cap < 1e8) return { type: "load", ore: o, n: lim };
+        }
+      }
+      return null;
+    }
+    /** 倉庫を畳む: 締め切り 40 秒前で銅が足りない見込みなら、倉庫を外して銅（と中身）をコアへ返す */
+    foldAct(s) {
+      if (!this.p.fold) return null;
+      const r = s.rocket;
+      if (!r) return null;
+      const left = (r.order.at - s.tick) / 10;
+      if (left > 40) return null;
+      const short = r.order.need.cu - r.loaded.cu - s.core.stock.cu - s.flow.cu * left;
+      if (short <= 0) return null;
+      const b = s.buildings.find((q) => q.kind === "box");
+      return b ? { type: "remove", x: b.x, y: b.y } : null;
+    }
+    /** 延期: 締め切り 10 秒前で、今の流れのままだと足りない見込みなら使う */
+    delayAct(s) {
+      if (!this.p.delay || this.g.canDelay()) return null;
+      const r = s.rocket;
+      const left = (r.order.at - s.tick) / 10;
+      if (left > 10) return null;
+      for (const o of ORES) {
+        const short = r.order.need[o] - r.loaded[o] - s.core.stock[o];
+        if (short > 0 && short > s.flow[o] * left) return { type: "delay" };
+      }
+      return null;
+    }
+    wantUpgrade(s) {
+      return this.p.upgrade && TUNE.capOn === 1 && s.core.lv < TUNE.upMax && (s.metrics.launches >= 1 || s.core.stock.fe >= s.core.cap - 5);
+    }
+    upgradeAct(s) {
+      if (!this.wantUpgrade(s)) return null;
+      if (s.core.stock.fe < TUNE.upCost) return null;
+      const r = s.rocket;
+      const left = r ? (r.order.at - s.tick) / 10 : 99;
+      const feNeed = this.needLeft(s, "fe");
+      if (left < 30 && s.core.stock.fe - TUNE.upCost < feNeed) return null;
+      return { type: "upgrade" };
+    }
+    // ─────────── 手で掘る ───────────
+    wantOre(s) {
+      const r = s.rocket;
+      if (!r) return "cu";
+      const feShort = this.needLeft(s, "fe") - s.core.stock.fe;
+      const nextFe = s.next ? s.next.need.fe : 0;
+      const cap = TUNE.capOn ? s.core.cap : 1e9;
+      if ((feShort > 0 || s.flow.fe < 0.2 && nextFe > 0) && s.core.stock.fe < cap - 10) return "fe";
+      return "cu";
+    }
+    handAct(s) {
+      if (!this.p.hand) return null;
+      const p = s.player;
+      if (p.digQ.length) return null;
+      if (s.tick - this.lastHand < 40 && p.mx >= 0) return null;
+      const want = this.wantOre(s);
+      const cur = p.mx >= 0 ? s.tiles[p.my * W + p.mx] : null;
+      if (cur && cur.ore === want && cur.amt > 0) return null;
+      this.lastHand = s.tick;
+      let best = -1;
+      let bd = 1e9;
+      for (let i = 0; i < W * H; i++) {
+        const t = s.tiles[i];
+        if (t.t !== "ore" || t.amt <= 0 || t.ore !== want) continue;
+        const x = i % W;
+        const y = i / W | 0;
+        if (this.bAt(x, y)) continue;
+        const v = s.veins.find((q) => q.id === t.vein);
+        const d = (v ? v.dist : 20) * 2 + Math.abs(x - s.core.x) + Math.abs(y - s.core.y);
+        if (d < bd) {
+          bd = d;
+          best = i;
+        }
+      }
+      if (best < 0) {
+        if (cur && cur.amt > 0) return null;
+        return null;
+      }
+      return { type: "mine", x: best % W, y: best / W | 0 };
+    }
+    // ─────────── 置く ───────────
+    /** 1本の線（新しいベルト）を、start の集合から流し先（コアの面・倉庫の面・合流できるベルト）まで引く */
+    route(s, starts, info, allowMerge) {
+      const N = W * H;
+      const cost = new Float64Array(N).fill(1e9);
+      const prev = new Int32Array(N).fill(-1);
+      const open = [];
+      const passable = (i) => {
+        const t = s.tiles[i];
+        if (t.t === "core" || t.t === "pad") return false;
+        if (t.t === "ore" && t.amt > 0) return false;
+        if (this.bAt(i % W, i / W | 0)) return false;
+        return true;
+      };
+      for (const i of starts) {
+        if (!passable(i)) continue;
+        cost[i] = s.tiles[i].t === "rock" ? 5 : 1;
+        open.push(i);
+      }
+      const done = new Uint8Array(N);
+      let goal = -1;
+      let into = "sink";
+      while (open.length) {
+        let bi = 0;
+        for (let k = 1; k < open.length; k++) if (cost[open[k]] < cost[open[bi]]) bi = k;
+        const i = open[bi];
+        open.splice(bi, 1);
+        if (done[i]) continue;
+        done[i] = 1;
+        const x = i % W;
+        const y = i / W | 0;
+        let found = false;
+        for (let d = 0; d < 4 && !found; d++) {
+          const X = x + DX2[d];
+          const Y = y + DY2[d];
+          if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+          if (info.isSink(X, Y)) {
+            found = true;
+            into = "sink";
+            prev[N - 1] = -1;
+            goal = i;
+            this.goalDir = d;
+          } else {
+            const o = this.bAt(X, Y);
+            if (o && o.kind === "belt" && o.dir !== (d + 2) % 4 && allowMerge(o.id)) {
+              found = true;
+              into = o.id;
+              goal = i;
+              this.goalDir = d;
+            }
+          }
+        }
+        if (found) break;
+        for (let d = 0; d < 4; d++) {
+          const X = x + DX2[d];
+          const Y = y + DY2[d];
+          if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+          const j = Y * W + X;
+          if (done[j] || !passable(j)) continue;
+          const c = cost[i] + (s.tiles[j].t === "rock" ? 5 : 1);
+          if (c < cost[j]) {
+            cost[j] = c;
+            prev[j] = i;
+            open.push(j);
+          }
+        }
+      }
+      if (goal < 0) return null;
+      const path = [];
+      for (let k = goal; k >= 0; k = prev[k]) path.unshift(k);
+      const digs = path.filter((i) => s.tiles[i].t === "rock").length;
+      return { path, into, digs };
+    }
+    think(s) {
+      const p = this.p;
+      const st = s.core.stock;
+      const info = lineInfo(s, this.bAt);
+      if (p.boxes && st.cu >= TUNE.boxCost + 4) {
+        const faces = this.freeFaces(s, info);
+        const crowded = faces.length <= 2;
+        const capFull = TUNE.capOn === 1 && (st.cu >= s.core.cap - 3 || st.fe >= s.core.cap - 3) && s.metrics.launches >= 1;
+        const nBox = s.buildings.filter((b) => b.kind === "box").length;
+        if ((crowded || capFull) && nBox < 4) {
+          const spot = faces.find((i) => !this.nearBeltEnd(s, i));
+          if (spot !== void 0) {
+            this.plan.push({ a: { type: "build", kind: "box", x: spot % W, y: spot / W | 0 }, tries: 0 });
+            return;
+          }
+        }
+      }
+      if (st.cu < TUNE.drillCost) return;
+      const remain = s.rocket ? Math.max(30, (TUNE.launch0 + TUNE.launchDt * (TUNE.nLaunch - 1) - s.tick) / 10) : 0;
+      if (remain <= 30) return;
+      if (TUNE.powOn) {
+        const drs = s.buildings.filter((b) => b.kind === "drill");
+        const live = drs.filter((b) => b.st !== "empty").length;
+        if (drs.length >= s.core.pow + TUNE.powSpare) return;
+        if (live >= s.core.pow) {
+          if (!p.swapSec) return;
+          const waiting = drs.filter((b) => b.st === "build" || b.st === "nopow").length;
+          let dying = 0;
+          for (const b of drs) {
+            if (b.st !== "run" && b.st !== "full") continue;
+            if (this.crossLeft(s, b.x, b.y) / (10 / TUNE.drillT) <= p.swapSec + 2 * Math.max(0, Math.abs(b.x - s.core.x - 0.5) + Math.abs(b.y - s.core.y - 0.5) - 3)) dying++;
+          }
+          if (dying <= waiting) return;
+        }
+      }
+      const want = this.wantOre(s);
+      const runningVeins = /* @__PURE__ */ new Set();
+      for (const b of s.buildings) if (b.kind === "drill" && b.st !== "empty") runningVeins.add(s.tiles[b.y * W + b.x].vein);
+      const soonOre = /* @__PURE__ */ new Set();
+      for (const v of s.veins) if (runningVeins.has(v.id) && v.eta > 0 && v.eta <= 60) soonOre.add(v.ore);
+      const cands = [];
+      const pend = [];
+      const drillRate = 10 / TUNE.drillT;
+      for (let i = 0; i < W * H; i++) {
+        const t = s.tiles[i];
+        if (t.t !== "ore" || t.amt <= 0) continue;
+        const x = i % W;
+        const y = i / W | 0;
+        if (this.bAt(x, y)) continue;
+        if (p.expand === "late") {
+          if (runningVeins.size && !runningVeins.has(t.vein) && this.lateTokens <= 0) continue;
+        }
+        let val = 0;
+        for (let d = -1; d < 4; d++) {
+          const X = d < 0 ? x : x + DX2[d];
+          const Y = d < 0 ? y : y + DY2[d];
+          if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+          const q = s.tiles[Y * W + X];
+          if (q.t !== "ore" || q.ore !== t.ore || q.amt <= 0) continue;
+          if (d >= 0 && this.bAt(X, Y)?.kind === "drill") continue;
+          let shared = 0;
+          for (let e = 0; e < 4; e++) {
+            const b = this.bAt(X + DX2[e], Y + DY2[e]);
+            if (b && b.kind === "drill" && !(X + DX2[e] === x && Y + DY2[e] === y)) shared++;
+          }
+          val += q.amt / (1 + shared);
+        }
+        const isNew = !runningVeins.has(t.vein);
+        if (p.noAhead && soonOre.size && isNew && runningVeins.size) continue;
+        const useful = Math.min(val, drillRate * remain);
+        const oreW = (t.ore === want ? 1.6 : 1) * (isNew && t.ore && soonOre.has(t.ore) ? p.ahead : 1);
+        let acts = null;
+        let extraCost = 0;
+        let direct = false;
+        for (let d = 0; d < 4; d++) {
+          const X = x + DX2[d];
+          const Y = y + DY2[d];
+          if (info.isSink(X, Y)) direct = true;
+        }
+        if (direct) acts = [];
+        if (!acts) {
+          for (let d = 0; d < 4 && !acts; d++) {
+            const o = this.bAt(x + DX2[d], y + DY2[d]);
+            if (!o || o.kind !== "belt" || o.dir === (d + 2) % 4) continue;
+            const term = info.termOf(o.id);
+            if (term < 0) continue;
+            if ((info.load.get(term) ?? 0) + 1 > p.lineCap + 0.01) continue;
+            acts = [];
+          }
+        }
+        if (!acts) {
+          const v = s.veins.find((q) => q.id === t.vein);
+          const est = TUNE.drillCost + (v ? v.dist : 10) * 1.3 + (p.place === "oneline" && s.buildings.some((b) => b.kind === "belt") ? 0 : 0);
+          pend.push({ i, x, y, base: Math.pow(useful, p.greed) * oreW, est });
+          continue;
+        }
+        acts.push({ a: { type: "build", kind: "drill", x, y }, tries: 0 });
+        const score = Math.pow(useful, p.greed) * oreW / (TUNE.drillCost + extraCost);
+        void extraCost;
+        cands.push({ i, score, acts });
+      }
+      pend.sort((a, b) => b.base / b.est - a.base / a.est);
+      const tryN = p.place === "rand" ? 3 : 6;
+      const pool = p.place === "rand" ? pend.sort(() => this.rnd() - 0.5) : pend;
+      for (const c of pool.slice(0, tryN)) {
+        const acts = this.lineActs(s, c.x, c.y, info);
+        if (!acts) continue;
+        acts.acts.push({ a: { type: "build", kind: "drill", x: c.x, y: c.y }, tries: 0 });
+        cands.push({ i: c.i, score: c.base / (TUNE.drillCost + acts.cost), acts: acts.acts });
+      }
+      if (!cands.length) return;
+      let pick;
+      if (p.place === "rand") pick = cands[Math.floor(this.rnd() * cands.length)];
+      else pick = cands.reduce((a, b) => b.score > a.score ? b : a);
+      const beltN = pick.acts.filter((q) => q.a.type === "build" && q.a.kind === "belt").length;
+      if (st.cu < TUNE.drillCost + beltN * TUNE.beltCost && beltN > 0 && st.cu < TUNE.drillCost + Math.min(beltN, 8)) {
+      }
+      if (p.expand === "late" && !runningVeins.has(s.tiles[pick.i].vein) && runningVeins.size) this.lateTokens--;
+      this.usedVeins.add(s.tiles[pick.i].vein);
+      this.plan.push(...pick.acts);
+    }
+    /** ドリルの十字（と足元）に残っている同じ鉱石の量（隣のドリルの足元は除く） */
+    crossLeft(s, x, y) {
+      const ore = s.tiles[y * W + x].ore;
+      let n = 0;
+      for (let d = -1; d < 4; d++) {
+        const X = d < 0 ? x : x + DX2[d];
+        const Y = d < 0 ? y : y + DY2[d];
+        if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+        const q = s.tiles[Y * W + X];
+        if (q.t !== "ore" || q.ore !== ore || q.amt <= 0) continue;
+        if (d >= 0 && this.bAt(X, Y)?.kind === "drill") continue;
+        n += q.amt;
+      }
+      return n;
+    }
+    lineActs(s, x, y, info) {
+      const p = this.p;
+      const starts = [];
+      for (let d = 0; d < 4; d++) {
+        const X = x + DX2[d];
+        const Y = y + DY2[d];
+        if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+        starts.push(Y * W + X);
+      }
+      const allow = (id) => {
+        const term = info.termOf(id);
+        if (term < 0) return false;
+        if (p.place === "oneline" || p.place === "rand") return true;
+        return (info.load.get(term) ?? 0) + 1 <= p.lineCap + 0.01;
+      };
+      const r = this.route(s, starts, info, allow);
+      if (!r) return null;
+      const acts = [];
+      const n = r.path.length;
+      for (let k = 0; k < n; k++) if (s.tiles[r.path[k]].t === "rock") acts.push({ a: { type: "dig", x: r.path[k] % W, y: r.path[k] / W | 0 }, tries: 0 });
+      for (let k = n - 1; k >= 0; k--) {
+        const i2 = r.path[k];
+        let dir = this.goalDir;
+        if (k < n - 1) {
+          const j = r.path[k + 1];
+          const dx = j % W - i2 % W;
+          const dy = (j / W | 0) - (i2 / W | 0);
+          dir = dx === 1 ? 1 : dx === -1 ? 3 : dy === 1 ? 2 : 0;
+        }
+        acts.push({ a: { type: "build", kind: "belt", x: i2 % W, y: i2 / W | 0, dir }, tries: 0 });
+      }
+      let cost = n * TUNE.beltCost + r.digs * 4 + n * 0.3;
+      if (p.place === "oneline" && r.into === "sink" && s.buildings.some((b) => b.kind === "belt")) cost += 40;
+      return { acts, cost };
+    }
+    /** コア（とつながった倉庫）の面で空いているマス */
+    freeFaces(s, info) {
+      const out = [];
+      for (let i = 0; i < W * H; i++) {
+        const t = s.tiles[i];
+        if (t.t !== "floor" && !(t.t === "ore" && t.amt <= 0)) continue;
+        const x = i % W;
+        const y = i / W | 0;
+        if (this.bAt(x, y)) continue;
+        let face = false;
+        for (let d = 0; d < 4; d++) if (info.isSink(x + DX2[d], y + DY2[d])) face = true;
+        if (face) out.push(i);
+      }
+      return out;
+    }
+    nearBeltEnd(s, i) {
+      const x = i % W;
+      const y = i / W | 0;
+      for (let d = 0; d < 4; d++) {
+        const o = this.bAt(x + DX2[d], y + DY2[d]);
+        if (o && o.kind === "belt" && o.x + DX2[o.dir] === x && o.y + DY2[o.dir] === y) return true;
+      }
+      void s;
+      return false;
+    }
+    randomAct(s) {
+      const r = this.rnd();
+      const x = Math.floor(this.rnd() * W);
+      const y = Math.floor(this.rnd() * H);
+      if (r < 0.04) return { type: "build", kind: "drill", x, y };
+      if (r < 0.1) return { type: "build", kind: "belt", x, y, dir: Math.floor(this.rnd() * 4) };
+      if (r < 0.12) return { type: "mine", x, y };
+      if (r < 0.13) return { type: "dig", x, y };
+      if (r < 0.16) return { type: "load", ore: this.rnd() < 0.5 ? "cu" : "fe" };
+      void s;
+      return { type: "wait" };
+    }
+  };
+  function runOne(p, seed, maxTicks = 2e4) {
+    const g = new Game(seed);
+    const bot = new Bot(p, seed, g);
+    while (!g.over && g.peek().tick < maxTicks) g.step(bot.decide(g.peek()));
+    return g.getState();
+  }
+  function parseRange(v) {
+    const out = [];
+    for (const part of v.split(",")) {
+      const [a, b] = part.split("-").map(Number);
+      for (let i = a; i <= (b ?? a); i++) out.push(i);
+    }
+    return out;
+  }
+  function main() {
+    const args = process.argv.slice(2);
+    const get = (k, d) => {
+      const i = args.indexOf(k);
+      return i >= 0 ? args[i + 1] : d;
+    };
+    const seeds = parseRange(get("--seeds", "1-40"));
+    const names = get("--strategies", PERSONAS.map((p) => p.name).join(",")).split(",");
+    applyPreset(get("--preset", "") || null);
+    const ord = get("--orders", "");
+    if (ord) ORDER_EDIT.table = ord.split("/").map((r, k) => {
+      const [c, f] = r.split(":").map(Number);
+      return [c, f, k + 2];
+    });
+    for (const kv of get("--tune", "").split(",").filter(Boolean)) {
+      const [k, v] = kv.split("=");
+      if (!(k in TUNE)) throw new Error(`unknown tune ${k}`);
+      TUNE[k] = Number(v);
+    }
+    const botKv = get("--bot", "").split(",").filter(Boolean).map((kv) => kv.split("="));
+    const jsonOut = get("--json", "");
+    const result = {};
+    const raw = {};
+    for (const name of names) {
+      const p0 = PERSONAS.find((q) => q.name === name);
+      if (!p0) throw new Error(`unknown strategy ${name}`);
+      const p = { ...p0 };
+      for (const [k, v] of botKv) p[k] = isNaN(Number(v)) ? v === "true" ? true : v === "false" ? false : v : Number(v);
+      const rows = seeds.map((sd) => {
+        const s = runOne(p, sd);
+        const m = s.metrics;
+        const dt = m.runTicks + m.fullTicks + m.beltJamTicks + m.emptyTicks;
+        return {
+          seed: sd,
+          score: m.score,
+          win: m.win ? 1 : 0,
+          met: m.met,
+          launches: m.launches,
+          sec: s.tick / 10,
+          extra: m.extra,
+          hand: m.handMined,
+          drill: m.drillMined,
+          firstDrill: m.firstDrill / 10,
+          autoOver: m.autoOver / 10,
+          fullShare: dt ? m.fullTicks / dt : 0,
+          jamShare: dt ? m.beltJamTicks / dt : 0,
+          emptyShare: dt ? m.emptyTicks / dt : 0,
+          capSec: m.capTicks / 10,
+          dug: m.dug,
+          built: m.built,
+          upgrades: m.upgrades,
+          boxes: m.boxes,
+          maxDrills: m.maxDrills,
+          depleted: m.depleted,
+          firstDeplete: m.firstDeplete / 10,
+          lateLoad: m.lateLoad,
+          loaded: m.loaded,
+          drills5: m.drills5,
+          flow5: m.flow5,
+          firstMiss: m.results.indexOf(0),
+          results: m.results.join("")
+        };
+      });
+      raw[name] = rows;
+      const mean = (k) => rows.reduce((a, r) => a + Number(r[k]), 0) / rows.length;
+      const se = (k) => {
+        const m = mean(k);
+        return Math.sqrt(rows.reduce((a, r) => a + (Number(r[k]) - m) ** 2, 0) / Math.max(1, rows.length - 1) / rows.length);
+      };
+      const agg = { n: rows.length, score: +mean("score").toFixed(2), scoreSe: +se("score").toFixed(2) };
+      for (const k of ["win", "met", "launches", "sec", "extra", "hand", "drill", "firstDrill", "autoOver", "fullShare", "jamShare", "emptyShare", "capSec", "dug", "built", "upgrades", "boxes", "maxDrills", "depleted", "lateLoad", "loaded", "drills5", "flow5"])
+        agg[k] = +mean(k).toFixed(3);
+      result[name] = agg;
+      console.log(JSON.stringify({ strategy: name, ...agg }));
+    }
+    if (jsonOut) import("node:fs").then((fs) => fs.writeFileSync(jsonOut, JSON.stringify({ tune: TUNE, result, raw }, null, 1)));
+  }
+  if (typeof process !== "undefined" && process.argv?.[1]?.includes("simulate")) main();
+  return __toCommonJS(simulate_exports);
+})();
+
+</script>
+<script>
+(() => {
+  const CFG = {"name":"061-mining-flowvein","title":"Flowvein (061)","version":"0.3.0","strategies":["hint","p02","p01","noahead","nodelay","lateload","noextra","blindext","sendall","rand","oneline","late","manual","random"],"maxTicks":20000,"actions":[{"label":"置く・掘る","key":" ","text":"'置く・掘る'"},{"label":"銅を積む","key":"z","when":"!!s.rocket && s.core.stock.cu >= 1","text":"(() => { const r = s.rocket; if (!r) return 'Z 銅を積む（便なし）'; return 'Z 銅を積む ' + Math.floor(r.loaded.cu) + '/' + r.order.need.cu + '（コア ' + Math.floor(s.core.stock.cu) + '）'; })()"},{"label":"鉄を積む","key":"x","when":"!!s.rocket && s.core.stock.fe >= 1","text":"(() => { const r = s.rocket; if (!r) return 'X 鉄を積む（便なし）'; return 'X 鉄を積む ' + Math.floor(r.loaded.fe) + '/' + r.order.need.fe + '（コア ' + Math.floor(s.core.stock.fe) + '）'; })()"},{"label":"ベルト","key":"1","text":"'1 ベルト 銅1'"},{"label":"ドリル","key":"2","text":"'2 ドリル 銅6'"},{"label":"倉庫","key":"3","text":"'3 倉庫 銅10'"},{"label":"手","key":"4","text":"'4 手で掘る'"},{"label":"向き","key":"r","text":"'R 向きを回す'"},{"label":"強化","key":"u","when":"s.core.stock.fe >= 25 && s.core.lv < 3","text":"'U 強化 鉄25（Lv' + s.core.lv + '）'"},{"label":"延期","key":"v","when":"s.delayed < 0 && !!s.rocket","text":"s.delayed >= 0 ? 'V 延期（使った）' : 'V 延期 +45秒 −2点'"},{"label":"撤去","key":"Delete","text":"'撤去（全額戻る）'"},{"label":"手を止める","key":"Escape","text":"'手を止める'"}],"shop":[],"help":"真上から見た岩盤（24×16）。手で鉱石を掘り始め、ドリル（銅6、十字の5マスを掘る）を鉱脈に置き、ベルト（銅1）で鉱石をコアへ流す。2:00 から 75 秒ごとに 7 回ロケットが打ち上がり、その時までに注文（銅・鉄）を積めば点。失敗 2 回で終わり。コアには容量の上限があり、満杯になると線が止まる＝今ドリルに使うか、ロケットへ送るかを選ぶ。紫の「最後の便まで」のカードの「余分 n まで」の範囲なら余分に送って点を稼げる（越えると最後の便が足りなくなる）。鉱脈は掘ると尽きる。倉庫は満杯の鉱石を 30 個まで預かり、撤去すると銅と中身が戻る。延期は 1 ランに 1 回、今の便を 45 秒遅らせる（その便 −2 点）。十字の矢印でカーソル、1〜4 で道具、「置く・掘る」で決定、R でベルトの向き。観戦: hint はおすすめ（見積もりを読んで余分を送る）、p02 は慎重、p01 は遠い大鉱脈から・線に 6 台、noahead は尽きる前に次を引かない、nodelay は延期しない、lateload は締め切り前まで積まない、noextra は余分を送らない、blindext は見積もりを見ずに送る、sendall は全部すぐ送る、rand・oneline は置き方が下手、late は尽きるまで次へ行かない、manual は手だけ、random はでたらめ（対照）。","hud":["(() => { const m = s.metrics; const t = (k) => Math.floor(k / 600) + ':' + String(Math.floor(k / 10) % 60).padStart(2, '0'); if (s.over) return (m.win ? '完走！ ' : '終わり（失敗 ' + s.strikes + ' 回）') + '点 ' + m.score.toFixed(1) + '　成功 ' + m.met + '/' + m.launches; return t(s.tick) + '　点 ' + m.score.toFixed(1) + '　打ち上げ済 ' + m.launches + '/7（成功 ' + m.met + '）　失敗 ' + s.strikes + '/2'; })()","(() => { const r = s.rocket; if (!r) return '便なし'; const sec = Math.max(0, Math.ceil((r.order.at - s.tick) / 10)); return '今の便 ' + (r.order.idx + 1) + '（あと ' + sec + ' 秒）　銅 ' + Math.floor(r.loaded.cu) + '/' + r.order.need.cu + '　鉄 ' + Math.floor(r.loaded.fe) + '/' + r.order.need.fe + '　' + r.order.pts + '点' + (s.delayed === r.order.idx ? '　延期中 −2点' : ''); })()","(() => { const st = s.core.stock; return 'コア 銅 ' + Math.floor(st.cu) + '　鉄 ' + Math.floor(st.fe) + '　（容量 ' + s.core.cap + '）' + ((st.cu >= s.core.cap - 3 || st.fe >= s.core.cap - 3) ? '　満杯！' : '') + '　流れ 銅 ' + (s.flow.cu * 60).toFixed(0) + '/分 鉄 ' + (s.flow.fe * 60).toFixed(0) + '/分'; })()","(() => { const b = s.budget; const f = (o, J) => { const d = Math.floor(b[o].have - b[o].need); return J + (d >= 0 ? ' 余分 ' + d + ' まで' : ' ' + (-d) + ' 足りない！'); }; return '最後の便まで: ' + f('cu', '銅') + '　' + f('fe', '鉄'); })()"],"stick":false,"wide":true,"hasBot":true,"botSeed":false,"botShadow":true};
+  const $ = (id) => document.getElementById(id);
+  // 055: 数字キーは code（Digit1 など）も付ける（e.code で数字を読むゲームがある）
+  const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, code: /^[0-9]$/.test(k) ? 'Digit' + k : k === ' ' ? 'Space' : k === 'Enter' ? 'Enter' : '', bubbles: true }));
+  let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null, realRate = 0;
+
+  function aip() { return window.__AIP__; }
+  const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
+  const actFns = CFG.actions.map((a) => {
+    const mk = (e) => { if (!e) return null; try { return new Function('s', 'return (' + e + ');'); } catch { return null; } };
+    return { when: mk(a.when), text: mk(a.text), show: mk(a.show) };
+  });
+  const actBtns = [];
+  function acts(s) {
+    actBtns.forEach((b, i) => {
+      const f = actFns[i];
+      if (!f) return;
+      if (f.show) { let v = true; try { v = !!f.show(s); } catch { v = true; } if (b.hidden === v) b.hidden = !v; }
+      if (f.when) { let on = false; try { on = !!f.when(s); } catch { on = false; } b.classList.toggle('off', !on); b.classList.toggle('on', on); }
+      if (f.text) { let t = CFG.actions[i].label; try { t = String(f.text(s) ?? t); } catch { /* 字はそのまま */ } if (b.textContent !== t) b.textContent = t; }
+    });
+  }
+  function hud(s) {
+    if (!hudFns.length) return;
+    const box = $('hud');
+    box.hidden = false;
+    while (box.children.length < hudFns.length) box.appendChild(document.createElement('div'));
+    hudFns.forEach((f, i) => { let t = ''; try { t = String(f(s) ?? ''); } catch { t = ''; } if (box.children[i].textContent !== t) box.children[i].textContent = t; });
+  }
+  function status(s) {
+    if (!s) return;
+    hud(s);
+    acts(s);
+    const m = s.metrics || {}, p = s.player || {};
+    const parts = ['tick <b>' + s.tick + '</b>'];
+    if (m.score !== undefined) parts.push('score <b>' + Math.round(m.score) + '</b>');
+    if (p.hp !== undefined) parts.push('HP <b>' + Math.round(p.hp) + '</b>');
+    if (m.moneyEarned !== undefined) parts.push('稼ぎ <b>' + Math.round(m.moneyEarned) + '</b>');
+    if (m.rescues !== undefined) parts.push('救助 <b>' + m.rescues + '</b>');
+    if (mode === 'watch' && running) parts.push('実速 ×' + realRate.toFixed(1));
+    if (s.over) parts.push('<b>終了</b>');
+    else if (mode === 'watch' && s.tick >= CFG.maxTicks) parts.push('<b>' + CFG.maxTicks + 'tickで終了</b>');
+    $('status').innerHTML = parts.join('　');
+  }
+  function seed() { return Math.max(1, Number($('seed').value) || 1); }
+  function reset() {
+    state = aip().reset(seed());
+    // Bot の作り方はゲームで違う: 名前を渡す型（036など）と、PERSONAS／STRATEGIES の要素を渡す型（027〜037の戦闘・046 の採掘など）
+    // 046: PERSONAS に無い戦略（banker・prep など）は STRATEGIES の設定（BotConfig）から探す
+    // 050: STRATEGIES が名前→設定のオブジェクト（配列でない）のゲームもある。その時は名前の文字列で Bot を作る
+    const asList = (v) => (Array.isArray(v) ? v : []);
+    const pool = CFG.hasBot ? [...asList(__BOTLIB__.PERSONAS), ...asList(__BOTLIB__.STRATEGIES)] : [];
+    const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
+    // 055: botSeed=true のゲームは Bot の第2引数にシードを渡す（random の型がヘッドレスと同じ持ち込みを引く。054 final の残り#8）
+    if (CFG.hasBot && CFG.botShadow) {
+      const g = new __BOTLIB__.Game(seed());
+      const b = new __BOTLIB__.Bot(per ?? $('strategy').value, seed(), g);
+      bot = { decide: () => { const a = b.decide(g.peek()); g.step(a); return a; } };
+    } else bot = CFG.hasBot ? (CFG.botSeed ? new __BOTLIB__.Bot(per ?? $('strategy').value, seed()) : new __BOTLIB__.Bot(per ?? $('strategy').value)) : null;
+    status(state);
+  }
+  function setRunning(on) { running = on && !!bot; $('playpause').textContent = running ? '⏸ 一時停止' : '▶ 再生'; last = performance.now(); acc = 0; }
+  function frame(now) {
+    if (mode === 'watch' && running && state) {
+      acc += Math.min(250, now - last) / 100 * speed;
+      const t0 = performance.now();
+      // 049: 1フレームの step は 7ms まで（×16 でも描画の 60fps を保つ。追いつけない分は捨て、実際の速さを出す）
+      let n = 0;
+      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide(state)); acc -= 1; n++; }
+      realRate = realRate * 0.95 + (n / Math.max(1, now - last) * 100) * 0.05;
+      if (acc > 2 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
+      if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
+      status(state);
+    } else if (mode === 'play') {
+      status(aip().getState());
+    }
+    last = now;
+    requestAnimationFrame(frame);
+  }
+  function setMode(m) {
+    mode = m;
+    $('tabWatch').setAttribute('aria-pressed', String(m === 'watch'));
+    $('tabPlay').setAttribute('aria-pressed', String(m === 'play'));
+    $('watch').hidden = m !== 'watch';
+    $('play').hidden = m !== 'play';
+    document.body.classList.toggle('padspace', m === 'play' && CFG.stick);
+    if (m === 'watch') { aip().takeControl(); } else { setRunning(false); aip().release(); }
+  }
+  function holdButton(btn, k) {
+    const down = (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; btn.classList.add('down'); key('keydown', k); };
+    const up = (e) => { e.preventDefault(); if (!btn.classList.contains('down')) return; btn.classList.remove('down'); key('keyup', k); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  }
+  function tapButton(btn, k) {
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; key('keydown', k); setTimeout(() => key('keyup', k), 120); });
+  }
+  function toggleButton(btn, k) {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const on = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', String(on));
+      key(on ? 'keydown' : 'keyup', k);
+    });
+  }
+  // 仮想スティック: 中心から 14px 以上離れたら 8方向に量子化し、必要な矢印キーだけ押し続ける（離すと全部離す）
+  function setupStick() {
+    $('dpad').hidden = true;
+    $('dpad').parentElement.classList.add('float');
+    const el = $('stick'), knob = $('knob');
+    el.hidden = false;
+    const held = new Set();
+    const R = 40;
+    const set = (want) => {
+      for (const k of [...held]) if (!want.has(k)) { held.delete(k); key('keyup', k); }
+      for (const k of want) if (!held.has(k)) { held.add(k); key('keydown', k); }
+    };
+    const move = (e) => {
+      const r = el.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
+      knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      const want = new Set();
+      if (d >= 14) {
+        const oct = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+        const ux = Math.round(Math.cos(oct * Math.PI / 4)), uy = Math.round(Math.sin(oct * Math.PI / 4));
+        if (ux > 0) want.add('ArrowRight'); if (ux < 0) want.add('ArrowLeft');
+        if (uy > 0) want.add('ArrowDown'); if (uy < 0) want.add('ArrowUp');
+      }
+      set(want);
+    };
+    const end = (e) => { e.preventDefault(); el.classList.remove('on'); knob.style.transform = ''; set(new Set()); };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); move(e); });
+    el.addEventListener('pointermove', (e) => { if (el.classList.contains('on')) { e.preventDefault(); move(e); } });
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+  function build() {
+    for (const s of CFG.strategies) { const o = document.createElement('option'); o.value = o.textContent = s; $('strategy').appendChild(o); }
+    for (const v of [1, 4, 16]) {
+      const b = document.createElement('button'); b.textContent = '×' + v; b.setAttribute('aria-pressed', String(v === speed));
+      b.onclick = () => { speed = v; for (const x of $('speeds').children) x.setAttribute('aria-pressed', String(x === b)); };
+      $('speeds').appendChild(b);
+    }
+    for (const b of $('dpad').querySelectorAll('button')) holdButton(b, b.dataset.key);
+    if (CFG.wide) $('dpad').parentElement.classList.add('wide');
+    if (CFG.stick) setupStick();
+    for (const a of CFG.actions) {
+      const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
+      (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
+    }
+    for (const a of CFG.shop) { const b = document.createElement('button'); b.textContent = a.label; $('shop').appendChild(b); tapButton(b, a.key); }
+    $('help').textContent = CFG.help;
+    if (!CFG.hasBot) { $('tabWatch').disabled = true; }
+    $('playpause').onclick = () => setRunning(!running);
+    $('reset').onclick = () => { reset(); if (mode === 'watch') setRunning(false); };
+    $('strategy').onchange = () => { reset(); setRunning(false); };
+    $('tabWatch').onclick = () => setMode('watch');
+    $('tabPlay').onclick = () => { setMode('play'); reset(); };
+  }
+  function start() {
+    if (!window.__AIP__) return setTimeout(start, 30);
+    build();
+    setMode(CFG.hasBot ? 'watch' : 'play');
+    reset();
+    requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
+  }
+  start();
+})();
+</script>

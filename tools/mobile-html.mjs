@@ -55,6 +55,9 @@ const config = {
   hasBot: botCode.length > 0,
   // 055: true なら Bot をシードつきで作る（new Bot(cfg, seed)）。ヘッドレスの runOne と同じ作り方のゲームだけ
   botSeed: cfg.botSeed === true,
+  // 061: true なら Bot が Game の影を読む型（new Bot(persona, seed, game)）。ページの中で __BOTLIB__.Game(seed) の影を作り、
+  // ボットが選んだ行動を影にも流す（決定論なので __AIP__ の盤と同じに進む）
+  botShadow: cfg.botShadow === true,
 };
 // </script> がコードの中に出ると壊れるので逃がす
 const safe = (s) => s.replace(/<\/script/gi, '<\\/script');
@@ -221,7 +224,11 @@ ${safe(botCode)}
     const pool = CFG.hasBot ? [...asList(__BOTLIB__.PERSONAS), ...asList(__BOTLIB__.STRATEGIES)] : [];
     const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
     // 055: botSeed=true のゲームは Bot の第2引数にシードを渡す（random の型がヘッドレスと同じ持ち込みを引く。054 final の残り#8）
-    bot = CFG.hasBot ? (CFG.botSeed ? new __BOTLIB__.Bot(per ?? $('strategy').value, seed()) : new __BOTLIB__.Bot(per ?? $('strategy').value)) : null;
+    if (CFG.hasBot && CFG.botShadow) {
+      const g = new __BOTLIB__.Game(seed());
+      const b = new __BOTLIB__.Bot(per ?? $('strategy').value, seed(), g);
+      bot = { decide: () => { const a = b.decide(g.peek()); g.step(a); return a; } };
+    } else bot = CFG.hasBot ? (CFG.botSeed ? new __BOTLIB__.Bot(per ?? $('strategy').value, seed()) : new __BOTLIB__.Bot(per ?? $('strategy').value)) : null;
     status(state);
   }
   function setRunning(on) { running = on && !!bot; $('playpause').textContent = running ? '⏸ 一時停止' : '▶ 再生'; last = performance.now(); acc = 0; }
