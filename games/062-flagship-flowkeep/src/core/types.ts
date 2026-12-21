@@ -275,6 +275,11 @@ export interface Metrics {
   waveLeak: number[];
   /** 送った量で上がった熱の合計 */
   heatAdded: number;
+  /** v0.2.0: 余分で上がった熱・'fix' で置き直したベルトの数 */
+  heatExtra: number;
+  fixed: number;
+  /** v0.2.0: 波 1・2 の間に踏み壊されたベルトの数（最初の 5 分の山場） */
+  cut2: number;
   /** 何で終わったか: 'win' | 'strikes' | 'core' | 'time' */
   end: string;
 }
@@ -315,6 +320,10 @@ export interface GameState {
   wave: WaveInfo | null;
   /** 今の波が出し切るまでの残り（敵の列） */
   spawnQ: { kind: EnemyKind; at: number; lane: number }[];
+  /** v0.2.0: 踏み壊されたベルトの跡（元の向き）。'fix' で 1 手でまとめて置き直す */
+  ghosts: { x: number; y: number; dir: number }[];
+  /** v0.2.0: コアの弾倉（打ち上げの時の在庫。コアの砲と給弾で減る。-1 は閉じていない＝在庫を全部使える） */
+  gunPool: number;
   /** 弾の見積もり: 砲台の弾の傷の合計 ＋ コアから配れる弾の傷 */
   ammoPow: { tur: number; core: number };
   /** この tick の出来事（描画用） */
@@ -331,7 +340,8 @@ export type Action =
   | { type: 'stop' }
   | { type: 'load'; ore: Ore; n?: number }
   | { type: 'upgrade' }
-  | { type: 'delay' };
+  | { type: 'delay' }
+  | { type: 'fix' };
 
 export interface ActionSpecEntry {
   type: string;
@@ -341,12 +351,13 @@ export interface ActionSpecEntry {
 
 export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'wait', params: {}, desc: '何もしない（1tick）' },
-  { type: 'build', params: { kind: "'belt'|'drill'|'box'|'tur'", x: '0..29', y: '0..13', dir: '0上 1右 2下 3左（ベルト）' }, desc: 'コアの銅を払って置く。ベルト 銅1・ドリル 銅6（鉱石の上。組み立てはコアからのマス数 −3 ×2 秒＝その間は電力を使わない。電力 10 台＋予備 2、強化で電力 +2。尽きたドリルは電力を使わない）・倉庫 銅10（コアか倉庫の隣でつながる。コアが満杯の鉱石を30個まで預かり、空くとコアへ戻す＝混ざった線が止まらない）・砲台 銅8（ベルトやドリルから流れてきた鉱石を弾にする。コアかつながった倉庫の隣ならコアから弾を取る。射程 3.5 マス、銅 1・鉄 2.5 の傷）。同じマスのベルトに別の向きで置くと向きだけ変える' },
+  { type: 'build', params: { kind: "'belt'|'drill'|'box'|'tur'", x: '0..29', y: '0..13', dir: '0上 1右 2下 3左（ベルト）' }, desc: 'コアの銅を払って置く。ベルト 銅1・ドリル 銅6（鉱石の上。組み立てはコアからのマス数 −3 ×2 秒＝その間は電力を使わない。電力 10 台＋予備 2、強化で電力 +2。尽きたドリルは電力を使わない）・倉庫 銅10（コアか倉庫の隣でつながる。コアが満杯の鉱石を30個まで預かり、空くとコアへ戻す＝混ざった線が止まらない）・砲台 銅8（ベルトやドリルから流れてきた鉱石を弾にする。コアかつながった倉庫の隣ならコアから弾を取る。射程 3.5 マス、銅 1・鉄 2.5 の傷。コアから弾を取れるのは先に置いた 2 台まで）。同じマスのベルトに別の向きで置くと向きだけ変える' },
   { type: 'remove', params: { x: 'int', y: 'int' }, desc: '撤去（全額返す）' },
   { type: 'mine', params: { x: 'int', y: 'int' }, desc: '自分がその鉱石のマスへ歩いて手で掘り、10 個でコアへ運ぶのを繰り返す' },
   { type: 'dig', params: { x: 'int', y: 'int' }, desc: '岩を崩す列に足す（自分が隣へ歩いて崩す、1.5 秒）' },
   { type: 'stop', params: {}, desc: '手を止める（掘る・崩すの列を消す）' },
-  { type: 'load', params: { ore: "'cu'|'fe'", n: '既定 10' }, desc: 'コアからロケットへ積む（積んだ物はもう使えない。注文より多い分は 1 個 0.02 点。積んだ 1 個ごとに熱 +0.1＝次の波が強くなる）' },
+  { type: 'load', params: { ore: "'cu'|'fe'", n: '既定 10' }, desc: 'コアからロケットへ積む（積んだ物はもう使えない。注文より多い分は 1 個 0.03 点。積んだ 1 個ごとに熱＝次の波が強くなる: 注文の分は 1 個 +0.02、余分は 1 個 +0.15）' },
   { type: 'upgrade', params: {}, desc: 'コアを強くする（鉄 25、容量 +60・電力 +2、3 段まで）' },
-  { type: 'delay', params: {}, desc: '今の便を 45 秒遅らせる（1 ランに 1 回。代わりにその後の波は元の時刻のまま＝打ち上げより先に来て、強さ +4）' },
+  { type: 'delay', params: {}, desc: '今の便を 45 秒遅らせる（1 ランに 1 回。代わりにその後の波は元の時刻のまま＝打ち上げより先に来て、強さ +8）' },
+  { type: 'fix', params: {}, desc: '踏み壊されたベルトの跡を元の向きでまとめて置き直す（1 マス銅 1）' },
 ];

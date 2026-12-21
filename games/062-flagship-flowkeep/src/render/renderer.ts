@@ -467,6 +467,28 @@ export class Renderer {
       const oy = DY[b.dir] * (k - 0.5) * T;
       drawOreChunk(ctx, b.x * T + T / 2 + ox, b.y * T + T / 2 + oy, T * 0.16, ORE_GEM[b.item]);
     }
+    // v0.2.0: 踏み壊されたベルトの跡（点線の枠と元の向き。F かタップでまとめて直す）
+    for (const g of s.ghosts) {
+      const gx = g.x * T;
+      const gy = g.y * T;
+      const pulse = 0.55 + 0.35 * Math.sin(now / 200 + g.x);
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = `rgba(255,190,80,${pulse})`;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(gx + 3, gy + 3, T - 6, T - 6);
+      ctx.setLineDash([]);
+      ctx.fillStyle = `rgba(255,190,80,${pulse * 0.8})`;
+      const cxg = gx + T / 2;
+      const cyg = gy + T / 2;
+      ctx.beginPath();
+      ctx.moveTo(cxg + DX[g.dir] * T * 0.28, cyg + DY[g.dir] * T * 0.28);
+      ctx.lineTo(cxg - DY[g.dir] * T * 0.16 - DX[g.dir] * T * 0.1, cyg + DX[g.dir] * T * 0.16 - DY[g.dir] * T * 0.1);
+      ctx.lineTo(cxg + DY[g.dir] * T * 0.16 - DX[g.dir] * T * 0.1, cyg - DX[g.dir] * T * 0.16 - DY[g.dir] * T * 0.1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
     // 062: 波の予告（口の矢印と、来る道の点線）・敵・弾の軌跡・コアの耐久
     this.drawWaveOnBoard(ctx, s, game, now);
     const eKeys: number[] = [];
@@ -478,6 +500,12 @@ export class Renderer {
       const fl = this.flash.level('e' + e.id, now, 140);
       const hitting = e.hit !== -1;
       const lunge = hitting ? Math.max(0, Math.sin(((now % 1000) / 1000) * Math.PI * 2)) : 0;
+      // v0.2.0: 足元の赤い輪（ベルトの上を歩く敵も見分けられるように）
+      ctx.strokeStyle = `rgba(255,70,50,${0.55 + 0.25 * Math.sin(now / 180 + e.id)})`;
+      ctx.lineWidth = e.kind === 'brute' ? 3 : 2;
+      ctx.beginPath();
+      ctx.ellipse(ex, ey + T * 0.3, T * (e.kind === 'brute' ? 0.55 : 0.38), T * (e.kind === 'brute' ? 0.22 : 0.15), 0, 0, Math.PI * 2);
+      ctx.stroke();
       drawShadow(ctx, ex, ey + T * 0.3, T * (e.kind === 'brute' ? 0.6 : 0.4), 0.35);
       if (e.kind === 'brute') drawEnemy(ctx, ex, ey, T * 1.15, 'brute', '#7a4a8c', ie.face, { bob: ie.walk, flash: fl, lunge, windup: hitting ? 0.5 - lunge / 2 : 0 });
       else drawBug(ctx, ex, ey, T * 0.85, 'mite', ie.face, { bob: ie.walk || (now / 400) % 1, flash: fl, lunge, t: now });
@@ -912,7 +940,8 @@ export class Renderer {
       const ok = pow >= wv.hp * 1.2;
       ctx.fillStyle = ok ? '#a8e6b8' : `rgb(255,${120 + 50 * Math.sin(now / 160)},90)`;
       ctx.font = 'bold 14px sans-serif';
-      ctx.fillText(`弾の見積もり ${Math.round(pow)}（砲台 ${Math.round(s.ammoPow.tur)}＋コア ${Math.round(s.ammoPow.core)}）${ok ? ' 足りる' : ' 足りない！'}`, X + 10, y + 94);
+      const coreLbl = s.gunPool >= 0 ? `コアの弾倉 ${Math.round(s.ammoPow.core)}` : `打ち上げ後に残るコア ${Math.round(s.ammoPow.core)}`;
+      ctx.fillText(`弾の見積もり ${Math.round(pow)}（砲台 ${Math.round(s.ammoPow.tur)}＋${coreLbl}）${ok ? ' 足りる' : ' 足りない！'}`, X + 10, y + 94);
     } else {
       ctx.fillStyle = '#a8e6b8';
       ctx.font = 'bold 16px sans-serif';
@@ -934,9 +963,18 @@ export class Renderer {
     ctx.fillRect(hx, y + 26, hw * hk, 16);
     ctx.fillStyle = '#cfd6e0';
     ctx.font = '12px sans-serif';
-    ctx.fillText(`1 個積むごとに +${TUNE.heatPer}。波が出ると熱は ${Math.round(TUNE.heatKeep * 100)}% に`, hx, y + 58);
+    ctx.fillText(`注文の分 1 個 +${TUNE.heatPer}・余分 1 個 +${TUNE.heatExtra}。波が出ると ${Math.round(TUNE.heatKeep * 100)}% に`, hx, y + 58);
     ctx.fillText(`コア 耐久 ${Math.ceil(s.coreHp)}/${s.coreHpMax}（敵がいない間は少しずつ直る）`, hx, y + 76);
-    ctx.fillText(`倒した ${s.metrics.kills}・壊された建物 ${s.metrics.smashed}`, hx, y + 94);
+    if (s.ghosts.length) {
+      // v0.2.0: 踏み壊された線を 1 手でまとめて直す
+      const n = s.ghosts.length;
+      ctx.fillStyle = `rgba(160,100,20,${0.8 + 0.2 * Math.sin(now / 150)})`;
+      ctx.fillRect(hx, y + 82, hw, 18);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText(`F 壊された線を直す（${n} マス・銅 ${n * TUNE.beltCost}）`, hx + 6, y + 95);
+      this.buttons.push({ x: hx, y: y + 82, w: hw, h: 18, act: 'fix' });
+    } else ctx.fillText(`倒した ${s.metrics.kills}・壊された建物 ${s.metrics.smashed}`, hx, y + 94);
     // 波の記録
     let lx = hx + hw + 20;
     ctx.fillStyle = '#e8ecf2';
@@ -997,7 +1035,8 @@ export class Renderer {
         const b = game.bAtXY(X, Y);
         if (s.tiles[Y * W + X].t === 'core' || (b && b.kind === 'box' && b.linked)) fed = true;
       }
-      label += fed ? '（コアの隣＝コアから弾を取る）' : '（ベルトかドリルで弾を流す）';
+      const fedN = s.buildings.filter((q) => q.kind === 'tur' && game.coreFed(q)).length;
+      label += fed && fedN < TUNE.feedMax ? `（コアの隣＝コアの弾倉から取る ${fedN + 1}/${TUNE.feedMax}台目）` : fed ? `（コアから取れるのは ${TUNE.feedMax} 台まで。隣のベルトから抜く）` : '（隣のベルトを流れる鉱石を抜いて弾にする）';
     }
     if (this.tool === 'drill' && ok) {
       // 十字の残り
@@ -1077,7 +1116,19 @@ export class Renderer {
         ctx.fillRect(bx, yy, bw, 18);
         ctx.fillStyle = '#fff';
         ctx.font = '12px sans-serif';
-        ctx.fillText(`${i === 0 ? 'Z' : 'X'} ${ORE_JA[o]}を10積む`, bx + 6, yy + 13);
+        // v0.2.0: 積む瞬間に熱の値段を見せる（余分は重い）
+        const nn = Math.min(10, s.core.stock[o]);
+        const hh = game.loadHeat(o, nn);
+        const dm = Math.floor(s.heat + hh) - Math.floor(s.heat);
+        const over = r.loaded[o] >= r.order.need[o];
+        ctx.fillText(nn > 0 && hh > 0 ? `${i === 0 ? 'Z' : 'X'} ${ORE_JA[o]}10` : `${i === 0 ? 'Z' : 'X'} ${ORE_JA[o]}を10積む`, bx + 6, yy + 13);
+        if (nn > 0 && hh > 0) {
+          ctx.fillStyle = over ? '#ff9a7a' : '#ffd0a0';
+          ctx.font = over ? 'bold 11px sans-serif' : '11px sans-serif';
+          ctx.textAlign = 'right';
+          ctx.fillText(`熱+${hh.toFixed(1)}${dm > 0 ? `（波+${dm}）` : ''}`, bx + bw - 4, yy + 13);
+          ctx.textAlign = 'left';
+        }
         this.buttons.push({ x: bx, y: yy, w: bw, h: 18, act: 'load' + o });
       }
       // 延期（1 ランに 1 回）

@@ -52,6 +52,8 @@ export interface Persona {
   heatRead: boolean;
   /** 062: 壊れたベルトを直す */
   fix: boolean;
+  /** 062 v0.2.0: 最後の波の後に砲台を畳む */
+  foldTur: boolean;
   random?: boolean;
 }
 
@@ -79,6 +81,7 @@ const base: Persona = {
   ammoKeep: true,
   heatRead: true,
   fix: true,
+  foldTur: true,
 };
 
 export const PERSONAS: Persona[] = [
@@ -197,6 +200,11 @@ export class Bot {
     if (dl) return dl;
     const fold = this.foldAct(s);
     if (fold) return fold;
+    // v0.2.0: 最後の波を凌いだら砲台を畳む（撤去は全額返る＝最後の便の銅に、線の横の砲台が流れを食わない）
+    if (this.p.tur > 0 && this.p.foldTur && TUNE.waveOn && !s.wave && !s.enemies.length && !s.spawnQ.length && s.metrics.launches >= 1) {
+      const t = s.buildings.find((q) => q.kind === 'tur');
+      if (t) return { type: 'remove', x: t.x, y: t.y };
+    }
     const ld = this.loadAct(s);
     if (ld) return ld;
     const up = this.upgradeAct(s);
@@ -326,7 +334,7 @@ export class Bot {
           const hpPer = TUNE.bugHp * 1.15;
           const pow = s.ammoPow.tur + (s.ammoPow.core - (o === 'cu' ? lim : lim * TUNE.dmgFe));
           const margin = pow - s.wave.hp * 1.4;
-          lim = Math.min(lim, Math.floor(margin / (TUNE.heatPer * hpPer * 1.4 + (o === 'cu' ? 1 : TUNE.dmgFe))));
+          lim = Math.min(lim, Math.floor(margin / (TUNE.heatExtra * hpPer * 1.4 + (o === 'cu' ? 1 : TUNE.dmgFe))));
           if (this.ammoNeed(s) > 0) lim = 0;
         }
         if (lim <= 0) continue;
@@ -734,6 +742,8 @@ export class Bot {
   }
 
   private fixAct(s: GameState): Action | null {
+    // v0.2.0: 踏み壊された跡を 1 手でまとめて直す（人の手と同じ）
+    if (s.ghosts.length && s.core.stock.cu >= TUNE.beltCost && s.ghosts.some((q) => !s.enemies.some((e) => e.x === q.x && e.y === q.y))) return { type: 'fix' };
     if (!this.mem.size) return null;
     if (s.core.stock.cu < TUNE.beltCost) return null;
     for (const [i, dir] of this.mem) {
@@ -776,6 +786,8 @@ export class Bot {
     if (sec > 70 && short > 0 && left < 40) return null;
     if (s.core.stock.cu < TUNE.turCost + (sec < 40 ? 0 : 4)) return null;
     const path = this.pathCells(s);
+    // v0.2.0: コアから弾を取れるのは feedMax 台まで。埋まったらコアの隣は「弾が来る所」でなくなる
+    const coreSlots = turs.filter((b) => this.g.coreFed(b)).length < TUNE.feedMax;
     let best = -1;
     let bs = 0;
     for (let i = 0; i < W * H; i++) {
@@ -792,8 +804,9 @@ export class Bot {
         if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
         const tt = s.tiles[Y * W + X];
         const b = this.bAt(X, Y);
-        if (tt.t === 'core' || (b && b.kind === 'box' && b.linked)) fed = Math.max(fed, 3);
+        if ((tt.t === 'core' || (b && b.kind === 'box' && b.linked)) && coreSlots) fed = Math.max(fed, 3);
         else if (p.turPlace === 'zone' && b && b.kind === 'drill' && b.st !== 'empty') fed = Math.max(fed, 2);
+        else if (p.turPlace === 'zone' && TUNE.sidePull && b && b.kind === 'belt') fed = Math.max(fed, 2);
         if (tt.t === 'pad') fed = -9;
       }
       if (fed <= 0) continue;
@@ -916,6 +929,9 @@ function main(): void {
         shots: m.shots,
         heatMax: m.heatMax,
         heatAdded: m.heatAdded,
+        heatExtra: m.heatExtra,
+        fixed: m.fixed,
+        cut2: m.cut2,
         maxTurrets: m.maxTurrets,
         coreLost: m.end === 'core' ? 1 : 0,
         strikeOut: m.end === 'strikes' ? 1 : 0,
@@ -931,7 +947,7 @@ function main(): void {
       return Math.sqrt(rows.reduce((a, r) => a + (Number((r as Record<string, unknown>)[k]) - m) ** 2, 0) / Math.max(1, rows.length - 1) / rows.length);
     };
     const agg: Record<string, number> = { n: rows.length, score: +mean('score').toFixed(2), scoreSe: +se('score').toFixed(2) };
-    for (const k of ['win', 'met', 'launches', 'sec', 'extra', 'hand', 'drill', 'firstDrill', 'autoOver', 'fullShare', 'jamShare', 'emptyShare', 'capSec', 'dug', 'built', 'upgrades', 'boxes', 'maxDrills', 'depleted', 'lateLoad', 'loaded', 'drills5', 'flow5', 'kills', 'coreDmg', 'smashed', 'shots', 'heatMax', 'heatAdded', 'maxTurrets', 'coreLost', 'strikeOut'])
+    for (const k of ['win', 'met', 'launches', 'sec', 'extra', 'hand', 'drill', 'firstDrill', 'autoOver', 'fullShare', 'jamShare', 'emptyShare', 'capSec', 'dug', 'built', 'upgrades', 'boxes', 'maxDrills', 'depleted', 'lateLoad', 'loaded', 'drills5', 'flow5', 'kills', 'coreDmg', 'smashed', 'shots', 'heatMax', 'heatAdded', 'heatExtra', 'fixed', 'cut2', 'maxTurrets', 'coreLost', 'strikeOut'])
       agg[k] = +mean(k).toFixed(3);
     result[name] = agg;
     console.log(JSON.stringify({ strategy: name, ...agg }));
