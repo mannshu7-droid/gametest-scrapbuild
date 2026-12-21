@@ -4,7 +4,7 @@ import { TOOLS, type Renderer } from './renderer';
 /**
  * キーボード → 1tick 分のアクション。10tps の間に押して離したキーも次の tick で1回効かせる（押した瞬間を貯める）。
  * 矢印/WASD＝カーソル、1〜5＝置く物（ベルト・ドリル・倉庫・砲台・手）、R＝ベルトの向きを回す、Space/Enter＝置く・掘る・崩す、
- * Z/X＝銅/鉄を10積む、U＝コア強化、V＝今の便を延期（1回だけ）、Del/Backspace＝撤去（全額返る）、Esc＝手を止める。
+ * Z/X＝銅/鉄を10積む、U＝コア強化、V＝今の便を延期（1回だけ）、F＝踏み壊された線をまとめて直す、Del/Backspace＝撤去（全額返る）、Esc＝手を止める。
  * マウス: マスをクリックで今の道具、ベルトはドラッグで線（なぞった向きに自動で向く）、右クリックで撤去。
  * タッチ（移植時に src/render/ に足す）: マスをタップ＝そこに置く、ベルトは指でなぞる、鉱脈の札をタップ＝そこを手で掘る、
  * ロケットのカードの「積む」をタップ、長押し＝撤去。盤はピンチで拡大。
@@ -35,6 +35,7 @@ export class Input {
       else if (k === 'x') this.queued.push({ type: 'load', ore: 'fe' });
       else if (k === 'u') this.queued.push({ type: 'upgrade' });
       else if (k === 'v') this.queued.push({ type: 'delay' });
+      else if (k === 'f') this.queued.push({ type: 'fix' });
       else if (k === 'escape') this.queued.push({ type: 'stop' });
       else if (k === 'delete' || k === 'backspace') this.queued.push({ type: 'remove', x: c.x, y: c.y });
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();

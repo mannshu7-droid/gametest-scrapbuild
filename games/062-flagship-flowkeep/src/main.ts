@@ -76,11 +76,17 @@ canvas.addEventListener('pointerdown', (e) => {
       else if (b.act === 'loadfe') input.push({ type: 'load', ore: 'fe' });
       else if (b.act === 'upgrade') input.push({ type: 'upgrade' });
       else if (b.act === 'delay') input.push({ type: 'delay' });
+      else if (b.act === 'fix') input.push({ type: 'fix' });
       return;
     }
   const t = renderer.toTile(q.x, q.y);
   if (!t) return;
   renderer.cursor = t;
+  // v0.2.0: 壊された跡をタップ（クリック）すると、跡をまとめて直す
+  if (e.button !== 2 && game.peek().ghosts.some((g) => g.x === t.x && g.y === t.y)) {
+    input.push({ type: 'fix' });
+    return;
+  }
   if (e.button === 2) {
     input.push({ type: 'remove', x: t.x, y: t.y });
     return;
