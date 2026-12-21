@@ -3,13 +3,16 @@
     "hint",
     "p02",
     "p01",
-    "coretur",
     "noammo",
-    "notur",
-    "sendall",
-    "nofix",
     "blindext",
+    "greedext",
+    "noextra",
+    "coretur",
+    "notur",
+    "nofix",
     "nodelay",
+    "lateload",
+    "sendall",
     "manual",
     "random"
   ],
@@ -26,13 +29,19 @@
       "label": "銅を積む",
       "key": "z",
       "when": "!!s.rocket && s.core.stock.cu >= 1",
-      "text": "(() => { const r = s.rocket; if (!r) return 'Z 銅を積む（便なし）'; const ex = r.loaded.cu >= r.order.need.cu; return 'Z 銅を積む ' + Math.floor(r.loaded.cu) + '/' + r.order.need.cu + (ex ? '（余分＝熱 +1.5）' : '（熱 +0.2）'); })()"
+      "text": "(() => { const r = s.rocket; if (!r) return 'Z 銅を積む（便なし）'; const over = r.loaded.cu >= r.order.need.cu; return 'Z 銅 ' + Math.floor(r.loaded.cu) + '/' + r.order.need.cu + (over ? '　余分 熱+1.5' : '　熱+0.2'); })()"
     },
     {
       "label": "鉄を積む",
       "key": "x",
       "when": "!!s.rocket && s.core.stock.fe >= 1",
-      "text": "(() => { const r = s.rocket; if (!r) return 'X 鉄を積む（便なし）'; const ex = r.loaded.fe >= r.order.need.fe; return 'X 鉄を積む ' + Math.floor(r.loaded.fe) + '/' + r.order.need.fe + (ex ? '（余分＝熱 +1.5）' : '（コア ' + Math.floor(s.core.stock.fe) + '）'); })()"
+      "text": "(() => { const r = s.rocket; if (!r) return 'X 鉄を積む（便なし）'; const over = r.loaded.fe >= r.order.need.fe; return 'X 鉄 ' + Math.floor(r.loaded.fe) + '/' + r.order.need.fe + (over ? '　余分 熱+1.5' : '　熱+0.2'); })()"
+    },
+    {
+      "label": "直す",
+      "key": "f",
+      "when": "s.ghosts.length > 0",
+      "text": "s.ghosts.length ? 'F 線を直す ' + s.ghosts.length + 'マス（銅' + s.ghosts.length + '）' : 'F 直す（跡なし）'"
     },
     {
       "label": "ベルト",
@@ -74,13 +83,7 @@
       "label": "延期",
       "key": "v",
       "when": "s.delayed < 0 && !!s.rocket",
-      "text": "s.delayed >= 0 ? 'V 延期（使った）' : 'V 延期 +45秒（波は先に来て +8）'"
-    },
-    {
-      "label": "直す",
-      "key": "f",
-      "when": "s.ghosts.length > 0",
-      "text": "'F 壊された線を直す（' + s.ghosts.length + ' マス）'"
+      "text": "s.delayed >= 0 ? 'V 延期（使った）' : 'V 延期 +45秒（波も）'"
     },
     {
       "label": "撤去",
@@ -94,12 +97,13 @@
     }
   ],
   "shop": [],
-  "help": "横長の谷（30×14）。左にコアと発射台、右に敵の口が2つ。手で鉱石を掘り、ドリル（銅6）とベルト（銅1）で鉱石をコアへ流し、2:00 から 75 秒ごとに 7 回のロケットの注文（銅・鉄）を積む。積むと熱が上がり（注文の分は軽く、注文より多い余分は 1 個 +0.15 と重い）、打ち上げの 12 秒後に右の口から熱の分だけ強い波が来る。コアの砲とコアの隣の砲台（2 台まで）は、打ち上げの時にコアに残っていた在庫（弾倉）だけを撃つ＝送るほど守りが減る。それ以外の砲台（銅8）は隣のベルトを流れる鉱石を抜いて弾にする。大きい敵は通ったベルトを踏み壊す（跡をタップか F でまとめて直す）。コアが壊れるか失敗 2 回で終わり。観戦: hint はおすすめ、p02 は慎重（砲台多め）、p01 は多い鉱脈から欲張る、coretur はコアの隣だけに砲台、noammo は弾の分を残さない、notur は砲台なし、sendall は全部すぐ送る、nofix は壊れた線を直さない、blindext は熱を読まずに余分を送る、nodelay は延期しない、manual は手だけ、random はでたらめ。",
+  "help": "横長の谷（30×14）。左にコアと発射台、右の端の2つの口から敵が来る。鉱石をドリル（銅6）で掘り、ベルト（銅1）でコアへ流し、75 秒ごとの 7 回のロケットに注文を積む。打ち上げの 12 秒後に予告つきの波が来る。積むほど「熱」が上がり次の波が強くなる（注文の分は少し、余分は重い）。打ち上げの時にコアに残っていた在庫が次の波の「弾倉」＝コアの砲と、コアの隣の砲台 2 台の弾。他の砲台（銅8）は隣のベルトを流れる鉱石を抜いて撃つ。大きい敵はベルトを踏み壊すので、点線の跡を F（直す）でまとめて置き直す。コアが壊れるか、注文の失敗 2 回で終わり。延期は 1 ランに 1 回、今の便と後の波を 45 秒遅らせる（波 +8）。十字の矢印でカーソル、1〜5 で道具、「置く・掘る」で決定。観戦: hint はおすすめ（熱と弾倉を読んで余分を送る）、p02 は慎重（砲台多め）、p01 は多い鉱脈から欲張る、noammo は弾の分を残さない、blindext は熱を読まない、greedext は見積もりも見ない、noextra は余分を送らない、coretur は砲台をコアの隣だけ、notur は砲台なし、nofix は直さない、nodelay・lateload・sendall・manual・random は対照。",
   "hud": [
-    "(() => { const m = s.metrics; const t = (k) => Math.floor(k / 600) + ':' + String(Math.floor(k / 10) % 60).padStart(2, '0'); if (s.over) return (m.win ? '完走！ ' : m.end === 'core' ? 'コアが壊された ' : '終わり（失敗 ' + s.strikes + ' 回）') + '点 ' + m.score.toFixed(1) + '　成功 ' + m.met + '/' + m.launches; return t(s.tick) + '　点 ' + m.score.toFixed(1) + '　打ち上げ ' + m.launches + '/7　失敗 ' + s.strikes + '/2　コア ' + Math.ceil(s.coreHp) + '/' + s.coreHpMax; })()",
-    "(() => { const r = s.rocket; if (!r) return '便なし'; const sec = Math.max(0, Math.ceil((r.order.at - s.tick) / 10)); return '今の便 ' + (r.order.idx + 1) + '（あと ' + sec + ' 秒）　銅 ' + Math.floor(r.loaded.cu) + '/' + r.order.need.cu + '　鉄 ' + Math.floor(r.loaded.fe) + '/' + r.order.need.fe; })()",
+    "(() => { const m = s.metrics; const t = (k) => Math.floor(k / 600) + ':' + String(Math.floor(k / 10) % 60).padStart(2, '0'); if (s.over) return (m.win ? '完走！ ' : (s.coreHp <= 0 ? 'コアが壊れた ' : '終わり（失敗 ' + s.strikes + ' 回）')) + '点 ' + m.score.toFixed(1) + '　成功 ' + m.met + '/' + m.launches; return t(s.tick) + '　点 ' + m.score.toFixed(1) + '　便 ' + m.launches + '/7（成功 ' + m.met + '）　失敗 ' + s.strikes + '/2　コア ' + Math.ceil(s.coreHp) + '/' + s.coreHpMax; })()",
+    "(() => { const r = s.rocket; if (!r) return '便なし'; const sec = Math.max(0, Math.ceil((r.order.at - s.tick) / 10)); return '今の便 ' + (r.order.idx + 1) + '（あと ' + sec + ' 秒）　銅 ' + Math.floor(r.loaded.cu) + '/' + r.order.need.cu + '　鉄 ' + Math.floor(r.loaded.fe) + '/' + r.order.need.fe + (s.delayed === r.order.idx ? '　延期中' : ''); })()",
     "(() => { const w = s.wave; if (!w) return s.enemies.length ? '最後の波の残り ' + s.enemies.length : 'もう波は来ない'; const sec = Math.max(0, Math.ceil((w.at - s.tick) / 10)); return '次の波 ' + (w.idx + 1) + ' あと ' + sec + ' 秒 ' + (w.lane ? '下' : '上') + 'の口　強さ ' + (w.base + w.heat + w.pen) + '＝基本 ' + w.base + '＋熱 ' + w.heat + (w.pen ? '＋延期 ' + w.pen : '') + '　小 ' + w.bugs + ' 大 ' + w.brutes; })()",
-    "(() => { const st = s.core.stock; const w = s.wave; const pow = Math.round(s.ammoPow.tur + s.ammoPow.core); return 'コア 銅 ' + Math.floor(st.cu) + '　鉄 ' + Math.floor(st.fe) + '（容量 ' + s.core.cap + '）　熱 ' + s.heat.toFixed(1) + (s.gunPool >= 0 ? '　弾倉 ' + s.gunPool : '') + '　弾の見積もり ' + pow + (w ? (pow >= w.hp * 1.2 ? ' 足りる' : ' 足りない！') : ''); })()"
+    "(() => { const st = s.core.stock; const w = s.wave; const pow = Math.round(s.ammoPow.tur + s.ammoPow.core); return 'コア 銅 ' + Math.floor(st.cu) + '　鉄 ' + Math.floor(st.fe) + '（容量 ' + s.core.cap + '）　熱 ' + s.heat.toFixed(1) + (s.gunPool >= 0 ? '　弾倉 ' + s.gunPool : '') + '　弾の見積もり ' + pow + (w ? (pow >= w.hp * 1.2 ? ' 足りる' : ' 足りない！') : ''); })()",
+    "(() => { const b = s.budget; const f = (o, J) => { const d = Math.floor(b[o].have - b[o].need); return J + (d >= 0 ? ' 余分 ' + d + ' まで' : ' ' + (-d) + ' 足りない！'); }; return '最後の便まで: ' + f('cu', '銅') + '　' + f('fe', '鉄') + (s.ghosts.length ? '　踏み壊された線 ' + s.ghosts.length + ' マス' : ''); })()"
   ],
-  "search": "横長の谷で鉱石を掘ってドリルとベルトでコアへ流し、7 回のロケットの締め切りに積む。積むほど熱が上がって次の波が強くなり、コアの在庫を弾にするコアの砲と、流れてきた鉱石を撃つ砲台で凌ぐ、採掘・物流と防衛の統合プロトタイプ。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の採掘者・ドリル・ベルト・砲台・虫の群れと大きい敵・コアとロケットと、大きな字の HUD。"
+  "search": "横長の谷で鉱石を掘ってベルトでコアへ流し、7 回のロケットの締め切りに積みながら、送った量（熱）で強くなる波を、自分の流れから弾を取る砲台で凌ぐ拠点防衛＋採掘のプロトタイプ。打ち上げの時の在庫が次の波の弾倉になる。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の採掘者・ドリル・ベルトを流れる鉱石・砲台・虫と大きい敵・踏み壊された跡の点線・コアとロケットと、大きな字の HUD。"
 }
