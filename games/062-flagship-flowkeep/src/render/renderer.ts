@@ -134,6 +134,8 @@ export class Renderer {
   private hurtEdge = 0;
   private waveLog: { idx: number; str: number; leak: number }[] = [];
   private waveStart = { idx: -1, dmg: 0, str: 0 };
+  /** 敵の id → 最後に撃った砲のマス（撃破数の札を弾ませる） */
+  private shooter = new Map<number, string>();
   private pathCache: { sig: string; cells: number[] } = { sig: '', cells: [] };
 
   constructor(public canvas: HTMLCanvasElement) {
@@ -246,7 +248,7 @@ export class Renderer {
           break;
         }
         case 'delay':
-          this.banners.push(`打ち上げ ${e.idx + 1} を ${TUNE.delayT / 10} 秒延期 — 波は先に来て強さ +${TUNE.delayWave}`, '#ffb04a', 'delay', now, at);
+          this.banners.push(TUNE.delayLock === 3 ? `打ち上げ ${e.idx + 1} を ${TUNE.delayT / 10} 秒延期 — 波も遅れて強さ +${TUNE.delayWave}` : `打ち上げ ${e.idx + 1} を ${TUNE.delayT / 10} 秒延期 — 波は先に来て強さ +${TUNE.delayWave}`, '#ffb04a', 'delay', now, at);
           this.floats.add((s.pad.x + 1) * T, (s.pad.y - 0.2) * T, `延期 +${TUNE.delayT / 10}秒`, '#ffb04a', 15, 1.2);
           this.shake.add(0.2);
           break;
@@ -268,6 +270,7 @@ export class Renderer {
           const x0 = e.x * T + T / 2;
           const y0 = e.y * T + T / 2;
           this.tracers.push({ x0, y0, x1: e.tx * T + T / 2, y1: e.ty * T + T / 2, t0: now, ore: e.ore });
+          this.shooter.set(e.id, e.x + ',' + e.y);
           this.parts.emit(x0, y0, { count: 3, colors: ['#fff1a0', ORE_GEM[e.ore]], shape: 'spark', speed: [40, 110], life: [0.08, 0.18], size: [2, 3] });
           break;
         }
@@ -277,6 +280,8 @@ export class Renderer {
           this.parts.emit(e.x * T + T / 2, e.y * T + T / 2, { count: 3, colors: ['#ffe08a', '#c8603a'], shape: 'spark', speed: [40, 120], life: [0.1, 0.25], size: [2, 3] });
           break;
         case 'kill':
+          if (this.shooter.has(e.id)) this.flash.hit('k' + this.shooter.get(e.id), now, 400);
+          this.shooter.delete(e.id);
           this.parts.emit(e.x * T + T / 2, e.y * T + T / 2, { count: e.kind === 'brute' ? 30 : 14, colors: ['#7a4a2a', '#c8603a', '#3a2a1a', '#ffd34a'], speed: [60, 200], life: [0.3, 0.8], size: [2, 5], gravity: 220, shape: 'square' });
           this.floats.addMerge(e.x * T + T / 2, e.y * T - 4, e.kind === 'brute' ? '大きいのを撃破' : '撃破', '#ffd34a', e.kind === 'brute' ? 15 : 12, 0.8, 50);
           if (e.kind === 'brute') this.shake.add(0.25);
@@ -301,10 +306,20 @@ export class Renderer {
         case 'heat':
           this.floats.addSum((s.pad.x + 1) * T, (s.pad.y + 1.6) * T, 'heat', e.n, '#ff7a3a', 13, 1, 80, (v) => `熱 +${v.toFixed(1)}（次の波が強く）`);
           break;
+        case 'lock': {
+          // v0.3.0: 弾倉が閉じた瞬間、コアの上に「弾倉 n」が飛ぶ
+          this.floats.add(cx, cy - T * 1.6, `弾倉 ${e.n}${e.delay ? '（延期の在庫）' : ''} で閉じた`, '#9ad8ff', 16, 1.6);
+          this.parts.emit(cx, cy, { count: 24, colors: ['#9ad8ff', '#ffffff', '#ffd34a'], shape: 'ring', speed: [40, 140], life: [0.4, 0.9] });
+          break;
+        }
         case 'cleared': {
           const leak = s.metrics.coreDmg - this.waveStart.dmg;
           this.waveLog.push({ idx: e.idx, str: this.waveStart.str, leak });
-          this.banners.push(leak <= 0 ? `波 ${e.idx + 1} を無傷で凌いだ` : `波 ${e.idx + 1} を凌いだ（コア −${leak}）`, leak <= 0 ? '#7dffa0' : '#ffd34a', 'clr' + e.idx, now, at);
+          // v0.3.0: 凌いだ帯に内訳（砲台 n 体・コアの砲 m 体・コアの傷）
+          this.banners.push(`波 ${e.idx + 1} を${leak <= 0 ? '無傷で' : ''}凌いだ — 砲台 ${e.tur} 体・コアの砲 ${e.core} 体${leak > 0 ? `・コア −${leak}` : ''}`, leak <= 0 ? '#7dffa0' : '#ffd34a', 'clr' + e.idx, now, at);
+          // 最後の波を凌いだら、畳むと銅が戻ることを知らせる
+          const nt = s.buildings.filter((b) => b.kind === 'tur').length;
+          if (!s.wave && nt) this.banners.push(`もう波は来ない — 砲台を畳むと銅 +${nt * TUNE.turCost}（最後の便へ）`, '#9ad8ff', 'foldtip', now, at);
           break;
         }
         default:
@@ -792,6 +807,18 @@ export class Renderer {
         ctx.fillText('空', x + T - 8, y + 8);
         ctx.textBaseline = 'alphabetic';
       }
+      // v0.3.0: 砲台ごとの撃破数（左上の小さな札、倒した瞬間に弾む）
+      if (b.made > 0) {
+        const pop = this.flash.level('k' + b.x + ',' + b.y, now, 400);
+        const lbl = `★${b.made}`;
+        ctx.font = `bold ${10 + Math.round(pop * 4)}px sans-serif`;
+        const tw = ctx.measureText(lbl).width;
+        ctx.fillStyle = 'rgba(20,16,10,0.75)';
+        ctx.fillRect(x + T / 2 - tw / 2 - 3, y - 9, tw + 6, 13);
+        ctx.fillStyle = pop > 0 ? '#fff6c8' : '#ffd34a';
+        ctx.textAlign = 'center';
+        ctx.fillText(lbl, x + T / 2, y + 1);
+      }
       if (fed) {
         ctx.fillStyle = 'rgba(255,211,74,0.9)';
         ctx.font = 'bold 9px sans-serif';
@@ -941,7 +968,13 @@ export class Renderer {
       ctx.fillStyle = ok ? '#a8e6b8' : `rgb(255,${120 + 50 * Math.sin(now / 160)},90)`;
       ctx.font = 'bold 14px sans-serif';
       const coreLbl = s.gunPool >= 0 ? `コアの弾倉 ${Math.round(s.ammoPow.core)}` : `打ち上げ後に残るコア ${Math.round(s.ammoPow.core)}`;
-      ctx.fillText(`弾の見積もり ${Math.round(pow)}（砲台 ${Math.round(s.ammoPow.tur)}＋${coreLbl}）${ok ? ' 足りる' : ' 足りない！'}`, X + 10, y + 94);
+      if (!ok) {
+        // v0.3.0: 足りない時は帯を赤く「弾倉 n ＜ 敵の体力 m」
+        ctx.fillStyle = `rgba(200,40,30,${0.35 + 0.15 * Math.sin(now / 160)})`;
+        ctx.fillRect(X + 4, y + 78, cw - 8, 22);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(`弾 ${Math.round(pow)} ＜ 敵の体力 ${wv.hp}（砲台 ${Math.round(s.ammoPow.tur)}＋${coreLbl}）${s.gunPool >= 0 ? ' 弾倉は閉じた' : ' 積む前に残す？'}`, X + 10, y + 94);
+      } else ctx.fillText(`弾の見積もり ${Math.round(pow)}（砲台 ${Math.round(s.ammoPow.tur)}＋${coreLbl}） 足りる`, X + 10, y + 94);
     } else {
       ctx.fillStyle = '#a8e6b8';
       ctx.font = 'bold 16px sans-serif';
@@ -1140,7 +1173,7 @@ export class Renderer {
         ctx.fillRect(X + 8, yb, w - 16, 18);
         ctx.fillStyle = why ? '#8a93a0' : '#fff';
         ctx.font = '12px sans-serif';
-        ctx.fillText(used ? (s.delayed === r.order.idx ? `延期した便（波が先に来る・強さ +${TUNE.delayWave}）` : '延期は使った（1 ランに 1 回）') : `V 延期 +${TUNE.delayT / 10}秒（波は先に来て +${TUNE.delayWave}・1回）${why && !used ? ' ' + why : ''}`, X + 14, yb + 13);
+        ctx.fillText(used ? (s.delayed === r.order.idx ? `延期した便（波も遅れて来る・強さ +${TUNE.delayWave}）` : '延期は使った（1 ランに 1 回）') : `V 延期 +${TUNE.delayT / 10}秒（波も遅れて +${TUNE.delayWave}・1回）${why && !used ? ' ' + why : ''}`, X + 14, yb + 13);
         this.buttons.push({ x: X + 8, y: yb, w: w - 16, h: 18, act: 'delay' });
       }
       y += TUNE.delayOn ? 126 : 104;
