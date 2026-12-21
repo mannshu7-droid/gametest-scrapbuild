@@ -42,7 +42,7 @@ export interface Building {
   work: number;
   /** ドリル: 'run' 動いている・'full' 出口が詰まって止まった・'empty' 掘る所が尽きた／ベルト: 'run'・'full'（先が詰まった） */
   st: 'run' | 'full' | 'empty' | 'build' | 'nopow';
-  /** ドリル: 掘った数 */
+  /** ドリル: 掘った数／砲台: 倒した数（v0.3.0） */
   made: number;
   /** 倉庫: コアにつながっているか */
   linked: boolean;
@@ -215,7 +215,8 @@ export type GameEvent =
   | { k: 'corehit'; dmg: number }
   | { k: 'feed'; x: number; y: number; ore: Ore }
   | { k: 'heat'; n: number }
-  | { k: 'cleared'; idx: number }
+  | { k: 'cleared'; idx: number; tur: number; core: number; dmg: number }
+  | { k: 'lock'; n: number; delay: boolean }
   | { k: 'end'; win: boolean };
 
 export interface Metrics {
@@ -319,7 +320,7 @@ export interface GameState {
   /** 次の波（先に見える）。null は残り無し */
   wave: WaveInfo | null;
   /** 今の波が出し切るまでの残り（敵の列） */
-  spawnQ: { kind: EnemyKind; at: number; lane: number }[];
+  spawnQ: { kind: EnemyKind; at: number; lane: number; w1?: boolean }[];
   /** v0.2.0: 踏み壊されたベルトの跡（元の向き）。'fix' で 1 手でまとめて置き直す */
   ghosts: { x: number; y: number; dir: number }[];
   /** v0.2.0: コアの弾倉（打ち上げの時の在庫。コアの砲と給弾で減る。-1 は閉じていない＝在庫を全部使える） */
@@ -358,6 +359,6 @@ export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'stop', params: {}, desc: '手を止める（掘る・崩すの列を消す）' },
   { type: 'load', params: { ore: "'cu'|'fe'", n: '既定 10' }, desc: 'コアからロケットへ積む（積んだ物はもう使えない。注文より多い分は 1 個 0.03 点。積んだ 1 個ごとに熱＝次の波が強くなる: 注文の分は 1 個 +0.02、余分は 1 個 +0.15）' },
   { type: 'upgrade', params: {}, desc: 'コアを強くする（鉄 25、容量 +60・電力 +2、3 段まで）' },
-  { type: 'delay', params: {}, desc: '今の便を 45 秒遅らせる（1 ランに 1 回。代わりにその後の波は元の時刻のまま＝打ち上げより先に来て、強さ +8）' },
+  { type: 'delay', params: {}, desc: '今の便を 45 秒遅らせる（1 ランに 1 回。v0.3.0: その便の後の波も一緒に 45 秒遅れ（弾倉は打ち上げで閉じる）、強さ +8）' },
   { type: 'fix', params: {}, desc: '踏み壊されたベルトの跡を元の向きでまとめて置き直す（1 マス銅 1）' },
 ];

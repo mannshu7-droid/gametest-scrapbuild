@@ -149,6 +149,14 @@ export const TUNE = {
   /** 線の横から抜くのは配りの sideEvery 回に 1 回（feedT×sideEvery tick に 1 個） */
   sideEvery: 2,
   coreCd: 3,
+  /** v0.3.0: 延期した便の波（打ち上げより先に来る）も弾倉を閉じる。1 = 延期を押した時の在庫、2 = 在庫から積み残しを引いた分、3 = 波も一緒に遅らせる（打ち上げで閉じる）、0 = v0.2.0（在庫を全部撃てる） */
+  delayLock: 3,
+  /** v0.3.0: 線の横から抜くのは、波の sideWin tick 前から波が終わるまで（0 でいつでも＝v0.2.0） */
+  sideWin: 0,
+  /** v0.3.0: 最初の波の大きい敵の体力（0 で bruteHp と同じ） */
+  w1BruteHp: 0,
+  /** v0.3.0: 最初の波は鉱石の多い側の口から来ない（0 で口はくじのまま） */
+  w1Lane: 0,
 };
 /** 波の強さの基本（波 k、強さ 1 = 小さい敵 1 体＝体力 3） */
 const WAVE_BASE_V1 = [6, 10, 13, 16, 19, 22];
@@ -166,6 +174,10 @@ export function applyPreset(name: string | null): void {
     Object.assign(TUNE, V1, V2);
     return;
   }
+  if (name === 'v02') {
+    Object.assign(TUNE, V02);
+    return;
+  }
   if (name === 'v2') {
     Object.assign(TUNE, V2);
     return;
@@ -174,11 +186,13 @@ export function applyPreset(name: string | null): void {
 }
 
 /** 062 v0.1.0 の数値（--preset v01 で戻す） */
-const V01: Partial<typeof TUNE> = { extraPt: 0.01, delayWave: 4, waveAfter: 300, heatPer: 0.035, heatExtra: 0.035, waveV: 1, wave1Brute: 0, coreRange: 4.5, feedMax: 99, gunLock: 0, sidePull: 0 };
+const V01: Partial<typeof TUNE> = { delayLock: 0, sideWin: 0, w1BruteHp: 0, w1Lane: 0, extraPt: 0.01, delayWave: 4, waveAfter: 300, heatPer: 0.035, heatExtra: 0.035, waveV: 1, wave1Brute: 0, coreRange: 4.5, feedMax: 99, gunLock: 0, sidePull: 0 };
 /** 061 v0.1.0 の数値（--preset v1 で戻す） */
 const V1: Partial<typeof TUNE> = { orderV: 1, boxMode: 1, boxCost: 12, nearMul: 1, farMul: 1 };
 /** v0.2.0 の数値（--preset v2 で戻す。電力の上限・延期なし） */
 const V2: Partial<typeof TUNE> = { powOn: 0, delayOn: 0, buildPer: 0 };
+/** 062 v0.2.0 の数値（--preset v02 で戻す） */
+const V02: Partial<typeof TUNE> = { delayLock: 0, sideWin: 0, w1BruteHp: 0, w1Lane: 0 };
 void V1;
 
 const DX = [0, 1, 0, -1];
@@ -416,7 +430,9 @@ export class Game {
     for (let k = 0; k < TUNE.nLaunch - 1; k++) {
       const o = orders[k];
       if (!o) break;
-      this.waves.push({ at: o.at + TUNE.waveAfter, lane: rng() < 0.5 ? 0 : 1, base: Math.round((TUNE.waveV === 1 ? WAVE_BASE_V1 : WAVE_BASE_V2)[Math.min(k, 5)] * TUNE.waveMul) });
+      let lane = rng() < 0.5 ? 0 : 1;
+      if (k === 0 && TUNE.w1Lane) lane = this.poorSide(tiles);
+      this.waves.push({ at: o.at + TUNE.waveAfter, lane, base: Math.round((TUNE.waveV === 1 ? WAVE_BASE_V1 : WAVE_BASE_V2)[Math.min(k, 5)] * TUNE.waveMul) });
     }
     return {
       tick: 0,
@@ -496,6 +512,10 @@ export class Game {
   private orders: (Order | null)[] = [];
   gates: { x: number; y: number }[] = [];
   private waves: { at: number; lane: number; base: number }[] = [];
+  /** 延期を押した時のコアの在庫（延期した便の波の弾倉） */
+  private delayStock = 0;
+  /** この波の弾倉が延期で閉じたか（描画の札） */
+  delayLocked = false;
   private waveIdx = 0;
   /** 波 k に延期の上乗せがあるか */
   private wavePen: number[] = [];
@@ -834,6 +854,9 @@ export class Game {
         r.order.at += TUNE.delayT;
         s.delayed = r.order.idx;
         this.wavePen[r.order.idx] = TUNE.delayWave;
+        this.delayStock = s.core.stock.cu + s.core.stock.fe;
+        // delayLock 3: その便の波も一緒に遅らせる（波はいつも打ち上げの後＝弾倉は打ち上げで閉じる）
+        if (TUNE.delayLock === 3 && this.waveIdx <= r.order.idx && this.waves[r.order.idx]) this.waves[r.order.idx].at += TUNE.delayT;
         m.delayed = r.order.idx;
         this.ev({ k: 'delay', idx: r.order.idx, at: r.order.at });
         return;
@@ -1459,6 +1482,21 @@ export class Game {
     return this.heatOf(Math.min(n, left), Math.max(0, n - left));
   }
 
+  /** 隣にベルトがあるか（線の横の砲台） */
+  besideBelt(b: { x: number; y: number }): boolean {
+    for (let d = 0; d < 4; d++) {
+      const q = this.bAtXY(b.x + DX[d], b.y + DY[d]);
+      if (q && q.kind === 'belt') return true;
+    }
+    return false;
+  }
+  /** v0.3.0: 線の横の砲台がベルトから抜いてよい時（波の sideWin tick 前から波が終わるまで） */
+  sideOpen(): boolean {
+    if (!TUNE.sideWin) return true;
+    const s = this.s;
+    if (this.liveWave >= 0 || s.enemies.length || s.spawnQ.length) return true;
+    return TUNE.waveOn === 1 && this.waveIdx < this.waves.length && this.waves[this.waveIdx].at - s.tick <= TUNE.sideWin;
+  }
   /** コアの隣の砲台へ弾を配る（鉄が注文より余っていれば鉄、なければ銅） */
   private tickFeed(): void {
     const s = this.s;
@@ -1470,7 +1508,7 @@ export class Game {
       if (b.kind !== 'tur' || b.ammo.length >= TUNE.feedBelow) continue;
       if (!this.coreFed(b)) {
         // v0.2.0: 線の横の砲台は、隣のベルトを流れる鉱石を 1 個ずつ抜いて弾にする（線がそのまま弾の補給路）
-        if (!TUNE.sidePull || this.sideTick !== 0) continue;
+        if (!TUNE.sidePull || this.sideTick !== 0 || !this.sideOpen()) continue;
         for (let d = 0; d < 4; d++) {
           const q = this.bAtXY(b.x + DX[d], b.y + DY[d]);
           if (q && q.kind === 'belt' && q.item) {
@@ -1497,13 +1535,19 @@ export class Game {
   private coreCdLeft = 0;
   /** コアの砲の向き（描画用） */
   coreAim = Math.PI;
-  private hitEnemy(e: Enemy, dmg: number): void {
+  /** 今の波で砲台・コアの砲が倒した数（波を凌いだ帯の内訳） */
+  private waveKills = { tur: 0, core: 0 };
+  private hitEnemy(e: Enemy, dmg: number, by: Building | null = null): void {
     const s = this.s;
     e.hp -= dmg;
     this.ev({ k: 'hurt', id: e.id, x: e.x, y: e.y, dmg });
     if (e.hp <= 0) {
       s.enemies = s.enemies.filter((q) => q !== e);
       s.metrics.kills++;
+      if (by) {
+        by.made++;
+        this.waveKills.tur++;
+      } else this.waveKills.core++;
       this.ev({ k: 'kill', id: e.id, x: e.x, y: e.y, kind: e.kind });
     }
   }
@@ -1566,7 +1610,7 @@ export class Game {
       b.aim = Math.atan2(best.y - b.y, best.x - b.x);
       s.metrics.shots++;
       this.ev({ k: 'shot', x: b.x, y: b.y, tx: best.x, ty: best.y, ore, id: best.id });
-      this.hitEnemy(best, dmg);
+      this.hitEnemy(best, dmg, b);
     }
   }
 
@@ -1700,6 +1744,18 @@ export class Game {
     }
   }
 
+  /** v0.3.0: 鉱石の少ない側（上 = 口 0、下 = 口 1）。谷の真ん中より上と下の鉱石の量で比べる */
+  private poorSide(tiles: { t: string; amt: number }[]): number {
+    let up = 0;
+    let dn = 0;
+    for (let i = 0; i < W * H; i++) {
+      if (tiles[i].t !== 'ore') continue;
+      if (Math.floor(i / W) < H / 2) up += tiles[i].amt;
+      else dn += tiles[i].amt;
+    }
+    return up <= dn ? 0 : 1;
+  }
+
   /** 両方の口からコアへの敵の通り道（マスの番号）。ボットと描画の予告用 */
   enemyPaths(): number[] {
     if (!this.flowDist) this.flowDist = this.buildFlow();
@@ -1742,7 +1798,8 @@ export class Game {
   private compose(str: number, k = -1): { bugs: number; brutes: number; hp: number } {
     const brutes = Math.max(k === 0 && TUNE.wave1Brute ? 1 : 0, Math.floor(str / TUNE.brutePer));
     const bugs = Math.max(0, str - brutes * 4);
-    return { bugs, brutes, hp: bugs * TUNE.bugHp + brutes * TUNE.bruteHp };
+    const bHp = k === 0 && TUNE.w1BruteHp ? TUNE.w1BruteHp : TUNE.bruteHp;
+    return { bugs, brutes, hp: bugs * TUNE.bugHp + brutes * bHp };
   }
 
   /** コアから撃てる弾の傷の見積もり。弾倉が閉じている間はその残り、打ち上げ前は「積み残しを積んだ後に残る在庫」 */
@@ -1767,10 +1824,13 @@ export class Game {
     const s = this.s;
     let pow = 0;
     let fed = false;
+    const closed = TUNE.sidePull && !this.sideOpen();
     for (const b of s.buildings)
       if (b.kind === 'tur') {
         for (const o of b.ammo) pow += o === 'fe' ? TUNE.dmgFe : TUNE.dmgCu;
         if (this.coreFed(b)) fed = true;
+        // v0.3.0: 線の横の砲台は波の前に線から抜く分（feedBelow まで）を見込む
+        else if (closed && b.ammo.length < TUNE.feedBelow && this.besideBelt(b)) pow += (TUNE.feedBelow - b.ammo.length) * TUNE.dmgCu;
       }
     s.ammoPow = { tur: Math.round(pow * 10) / 10, core: fed || TUNE.coreGun ? this.corePow() : 0 };
     if (!TUNE.waveOn || this.waveIdx >= this.waves.length) {
@@ -1800,27 +1860,39 @@ export class Game {
       const list: EnemyKind[] = [];
       for (let i = 0; i < c.brutes; i++) list.push('brute');
       for (let i = 0; i < c.bugs; i++) list.push('bug');
-      list.forEach((kind, i) => s.spawnQ.push({ kind, at: s.tick + i * 6, lane: w.lane }));
+      list.forEach((kind, i) => s.spawnQ.push({ kind, at: s.tick + i * 6, lane: w.lane, w1: k === 0 }));
       s.heat *= TUNE.heatKeep;
-      if (TUNE.gunLock && s.gunPool < 0) s.gunPool = s.core.stock.cu + s.core.stock.fe;
+      if (TUNE.gunLock && s.gunPool < 0) {
+        const all = s.core.stock.cu + s.core.stock.fe;
+        const r = s.rocket;
+        this.delayLocked = false;
+        // v0.3.0: 延期で打ち上げより先に来た波は、延期を押した時の在庫（か積み残しを引いた分）だけ
+        if (TUNE.delayLock && r && s.delayed === k && r.order.idx === k) {
+          this.delayLocked = true;
+          if (TUNE.delayLock === 1) s.gunPool = Math.min(all, this.delayStock);
+          else s.gunPool = Math.max(0, all - ORES.reduce((a, o) => a + Math.max(0, r.order.need[o] - r.loaded[o]), 0));
+          this.ev({ k: 'lock', n: s.gunPool, delay: true });
+        } else s.gunPool = all;
+      }
       this.waveIdx++;
       if (this.liveWave >= 0) m.waveLeak.push(m.coreDmg - this.liveCoreHp);
       this.liveWave = k;
       this.liveCoreHp = m.coreDmg;
+      this.waveKills = { tur: 0, core: 0 };
       this.ev({ k: 'wave', idx: k, lane: w.lane, n: list.length });
       this.updateWaveInfo();
     }
     while (s.spawnQ.length && s.spawnQ[0].at <= s.tick) {
       const q = s.spawnQ.shift()!;
       const g = this.gates[q.lane];
-      const hp = q.kind === 'brute' ? TUNE.bruteHp : TUNE.bugHp;
+      const hp = q.kind === 'brute' ? (q.w1 && TUNE.w1BruteHp ? TUNE.w1BruteHp : TUNE.bruteHp) : TUNE.bugHp;
       const e: Enemy = { id: this.nextEnemy++, kind: q.kind, x: g.x, y: g.y, hp, hpMax: hp, prog: 0, cd: 0, hit: -1 };
       s.enemies.push(e);
       this.ev({ k: 'spawn', id: e.id, x: e.x, y: e.y });
     }
     if (this.liveWave >= 0 && !s.spawnQ.length && !s.enemies.length) {
       m.waveLeak.push(m.coreDmg - this.liveCoreHp);
-      this.ev({ k: 'cleared', idx: this.liveWave });
+      this.ev({ k: 'cleared', idx: this.liveWave, tur: this.waveKills.tur, core: this.waveKills.core, dmg: Math.round(m.coreDmg - this.liveCoreHp) });
       this.liveWave = -1;
       s.gunPool = -1;
     }
@@ -1866,7 +1938,11 @@ export class Game {
     this.cardMark = { mined, cap: m.capTicks, flow: flowNow };
     this.fullAt = -1;
     // 弾倉を閉じる: 打ち上げの時にコアに残っていた在庫だけが、この便の後の波の弾
-    if (TUNE.gunLock && TUNE.waveOn && this.waveIdx < this.waves.length && this.waveIdx <= r.order.idx && this.liveWave < 0) s.gunPool = s.core.stock.cu + s.core.stock.fe;
+    if (TUNE.gunLock && TUNE.waveOn && this.waveIdx < this.waves.length && this.waveIdx <= r.order.idx && this.liveWave < 0) {
+      s.gunPool = s.core.stock.cu + s.core.stock.fe;
+      this.delayLocked = false;
+      this.ev({ k: 'lock', n: s.gunPool, delay: false });
+    }
     const nextIdx = r.order.idx + 1;
     s.rocket = this.orders[nextIdx] ? { order: this.orders[nextIdx]!, loaded: { cu: 0, fe: 0 } } : null;
     s.next = this.orders[nextIdx + 1] ?? null;

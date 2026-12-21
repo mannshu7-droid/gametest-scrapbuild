@@ -54,6 +54,9 @@ export interface Persona {
   fix: boolean;
   /** 062 v0.2.0: 最後の波の後に砲台を畳む */
   foldTur: boolean;
+  /** v0.3.0: 弾の分の見積もりの倍率（敵の体力 × ammoK − 砲台の弾）・余分を絞る余裕（敵の体力 × margK） */
+  ammoK: number;
+  margK: number;
   random?: boolean;
 }
 
@@ -82,6 +85,8 @@ const base: Persona = {
   heatRead: true,
   fix: true,
   foldTur: true,
+  ammoK: 1.2,
+  margK: 1.4,
 };
 
 export const PERSONAS: Persona[] = [
@@ -333,8 +338,8 @@ export class Bot {
         if (this.p.heatRead && s.wave && TUNE.waveOn) {
           const hpPer = TUNE.bugHp * 1.15;
           const pow = s.ammoPow.tur + (s.ammoPow.core - (o === 'cu' ? lim : lim * TUNE.dmgFe));
-          const margin = pow - s.wave.hp * 1.4;
-          lim = Math.min(lim, Math.floor(margin / (TUNE.heatExtra * hpPer * 1.4 + (o === 'cu' ? 1 : TUNE.dmgFe))));
+          const margin = pow - s.wave.hp * this.p.margK;
+          lim = Math.min(lim, Math.floor(margin / (TUNE.heatExtra * hpPer * this.p.margK + (o === 'cu' ? 1 : TUNE.dmgFe))));
           if (this.ammoNeed(s) > 0) lim = 0;
         }
         if (lim <= 0) continue;
@@ -738,7 +743,7 @@ export class Bot {
     const sec = (s.wave.at - s.tick) / 10;
     if (sec > 50) return 0;
     if (!TUNE.coreGun && !s.buildings.some((b) => b.kind === 'tur' && this.g.coreFed(b))) return 0;
-    return Math.max(0, Math.min(45, Math.ceil(s.wave.hp * 1.2 - s.ammoPow.tur)));
+    return Math.max(0, Math.min(45, Math.ceil(s.wave.hp * this.p.ammoK - s.ammoPow.tur)));
   }
 
   private fixAct(s: GameState): Action | null {
