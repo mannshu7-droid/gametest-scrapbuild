@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hushroad (063)</title>
+    <style>
+      body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #444; max-width: 100%; touch-action: none; }
+      .help { max-width: 1280px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>ハッシュロード（063-combat-hushroad）</b>: 横に長い一本道を右へ、安全部屋から安全部屋まで4区間を抜ける。
+      <b>見えない指揮者</b>が「強度」（受けた傷と近くで倒した数）を見ている。強度が満ちると<b>ピーク</b>＝新しい敵が来なくなり、残りを片付けると<b>静けさ 30 秒</b>。
+      静けさの間は敵が出ず、近くに<b>青い扉の物置（静けさの間だけ開く）</b>が開く——前へ進むか（前へ歩くと静けさが 2 倍の速さで減る）、扉を開けて弾・キット・鳴り玉を拾うか。
+      ビルドアップの間に立ち止まると徘徊者が寄ってきて、籠もると次の群れが大きくなる。キットは足りない HP の 80% を戻す（早く使うほど損）。<br />
+      WASD/矢印: 歩く ｜ J・Space・クリック: 撃つ（クリックは自分の右か左へ） ｜ K・右クリック: 押し返し ｜ L: 鳴り玉 ｜ E: 物置を探す（押している間） ｜ H: キット ｜ R: 弾込め／もう一度。?seed=N、?tune=flat=1（指揮者なしの対照）,reveal=0
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
