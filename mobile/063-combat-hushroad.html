@@ -1,0 +1,1593 @@
+<title>Hushroad (063)</title>
+<meta name="claude:search" content="横に長い一本道を安全部屋から安全部屋へ撃ちながら進む、見えない指揮者（強度）が敵の量を上げ下げする戦闘のプロトタイプ。強度が満ちかけると赤い線が出て、越えると最後の大きな群れ。凌いだ後の静けさに進むか拾うかを決める。検証ボットの観戦（×1〜×16）か、スティックと撃つ・探すボタンのタッチ操作で遊べる。人の形の生存者・並の敵と大男・物置の扉（青い扉は静けさの間だけ）・金色の落ちた弾・赤い線と、大きな字の HUD。">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+[hidden] { display: none !important; }
+/* 1画面のアプリ: 上に盤面（横幅いっぱい）、下に観戦／操作の切り替えパネル。ゲーム画面に合わせて暗い1色の世界にする */
+:root {
+  --ground: #0e1116; --panel: #171c24; --line: #2a3340; --ink: #e3e7ee; --muted: #8b96a8;
+  --accent: #5fc4d6; --warn: #e0a84a;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--sans); -webkit-tap-highlight-color: transparent;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 8px;
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bar h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+.ver { color: var(--muted); font: 12px var(--mono); }
+#stage { width: 100%; max-width: 960px; align-self: center; }
+#game { display: block; width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; background: #000; }
+.status { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.status b { color: var(--ink); font-weight: 600; }
+.hud { font: 600 16px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.hud div { min-height: 1.5em; overflow-wrap: anywhere; }
+.acts button.off { opacity: 0.4; filter: grayscale(0.8); }
+.acts button.on { border-color: #6fb6ff; box-shadow: 0 0 0 2px rgba(111,182,255,0.45); }
+.tabs { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
+.tabs button { border: 0; border-radius: 0; background: transparent; }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: #062026; }
+button, select, input { font: 14px var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 40px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+input[type=number] { width: 6.5em; font-family: var(--mono); }
+.panel { display: flex; flex-direction: column; gap: 10px; }
+.pad { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 4px; }
+.dpad button { padding: 0; font-size: 20px; min-height: 0; }
+.dpad .c { visibility: hidden; }
+.stick { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--line); background: radial-gradient(circle, var(--panel) 0 55%, transparent 56%); position: relative; touch-action: none; }
+.stick .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); opacity: .85; transition: transform 60ms ease-out; pointer-events: none; }
+.stick.on .knob { transition: none; }
+/* 052: スティック型は操作パッドを画面の下に固定する（縦画面で盤面とスティックを同時に見る） */
+.pad.float { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); }
+.pad.float .stick { width: 120px; height: 120px; }
+.pad.float .stick .knob { left: 35px; top: 35px; }
+.pad.float .acts button { min-height: 36px; padding: 6px 10px; }
+body.padspace { padding-bottom: 180px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
+.acts button { min-width: 64px; }
+.pad.wide { grid-template-columns: 1fr; }
+.pad.wide .dpad { justify-self: center; }
+.pad.wide .acts { display: grid; grid-template-columns: repeat(3, 1fr); }
+.pad.wide .acts button { min-width: 0; padding: 8px 4px; font-size: 14px; }
+.shop { display: flex; flex-wrap: wrap; gap: 6px; }
+.shop button { padding: 6px 10px; min-height: 36px; font-size: 13px; }
+.down { background: var(--accent) !important; color: #062026 !important; }
+.help { color: var(--muted); font-size: 12px; line-height: 1.6; max-width: 65ch; }
+.note { color: var(--warn); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<div class="bar"><h1>Hushroad (063)</h1><span class="ver">v0.3.0</span></div>
+<div id="stage"><canvas id="game"></canvas></div>
+<div class="hud" id="hud" hidden></div>
+<div class="status" id="status">読み込み中…</div>
+<div class="bar">
+  <div class="tabs" role="group" aria-label="モード">
+    <button id="tabWatch" aria-pressed="true">ボット観戦</button>
+    <button id="tabPlay" aria-pressed="false">自分で操作</button>
+  </div>
+  <label class="ver" for="seed">シード</label><input id="seed" type="number" min="1" value="501">
+  <button id="reset">最初から</button>
+</div>
+<section class="panel" id="watch">
+  <div class="bar">
+    <label class="ver" for="strategy">戦略</label><select id="strategy"></select>
+    <button id="playpause">▶ 再生</button>
+    <span class="ver">速度</span>
+    <span class="bar" id="speeds"></span>
+  </div>
+  <p class="help">検証ボットが遊ぶ様子を見ます。p01＝野望型、p02＝あき型のペルソナを真似たボットです。同じシードと戦略なら毎回同じ展開になります（ヘッドレスの simulate と一致）。</p>
+</section>
+<section class="panel" id="play" hidden>
+  <div class="pad">
+    <div class="dpad" id="dpad">
+      <span class="c"></span><button data-key="ArrowUp" aria-label="上">▲</button><span class="c"></span>
+      <button data-key="ArrowLeft" aria-label="左">◀</button><span class="c"></span><button data-key="ArrowRight" aria-label="右">▶</button>
+      <span class="c"></span><button data-key="ArrowDown" aria-label="下">▼</button><span class="c"></span>
+    </div>
+    <div class="stick" id="stick" hidden aria-label="仮想スティック"><div class="knob" id="knob"></div></div>
+    <div class="acts" id="acts"></div>
+  </div>
+  <div class="shop" id="shop"></div>
+  <p class="help" id="help"></p>
+  <p class="note">タッチ操作は動作確認用の仮のボタンです（キーボードがあればそのままキーでも遊べます）。</p>
+</section>
+<script type="module">
+(function(){const t=document.createElement("link").relList;if(t&&t.supports&&t.supports("modulepreload"))return;for(const s of document.querySelectorAll('link[rel="modulepreload"]'))e(s);new MutationObserver(s=>{for(const r of s)if(r.type==="childList")for(const l of r.addedNodes)l.tagName==="LINK"&&l.rel==="modulepreload"&&e(l)}).observe(document,{childList:!0,subtree:!0});function i(s){const r={};return s.integrity&&(r.integrity=s.integrity),s.referrerPolicy&&(r.referrerPolicy=s.referrerPolicy),s.crossOrigin==="use-credentials"?r.credentials="include":s.crossOrigin==="anonymous"?r.credentials="omit":r.credentials="same-origin",r}function e(s){if(s.ep)return;s.ep=!0;const r=i(s);fetch(s.href,r)}})();function ye(a){let t=a>>>0;return function(){t|=0,t=t+1831565813|0;let i=Math.imul(t^t>>>15,1|t);return i=i+Math.imul(i^i>>>7,61|i)^i,((i^i>>>14)>>>0)/4294967296}}function ee(a,t){return Math.floor(a()*t)}const _=7,R=1,x=5,ge=[{type:"wait",params:{},desc:"何もしない（1tick）"},{type:"move",params:{dx:"-1|0|1",dy:"-1|0|1"},desc:"歩く（dx≠0 で向きも変わる）。手当て・探すは止まる"},{type:"fire",params:{face:"-1|1（省略で今の向き）",dx:"-1|0|1（省略可。撃ちながら半分の速さで歩く。向きは変えない）",dy:"-1|0|1"},desc:"向いている方へ撃つ（扇の中の一番近い敵と、その後ろの1体を貫く）。弾倉が空なら自動で弾込め"},{type:"shove",params:{face:"-1|1"},desc:"押し返し（弾を使わない）: 前の 1.6 マスの敵を 2 マス押して気絶、1 ダメージ"},{type:"throw",params:{face:"-1|1"},desc:"鳴り玉を 5 マス先へ投げる。1.5 秒の間に近くの群れを呼び寄せてから爆発（半径 3）"},{type:"search",params:{},desc:"物置の扉の前で探す（2.5 秒、続けて押す。v0.2.0: 途中で手を離すと進み具合は消える＝探す間は無防備）"},{type:"heal",params:{},desc:"救急キットを使う（3 秒、足りない HP の 80% を戻す）"},{type:"reload",params:{},desc:"弾込め（1.2 秒）"}],w={chapters:4,len:260,safeW:6,flat:0,flatRate:1.25,flatEvery:1e3,reveal:1,pSpeed:.3,hpMax:140,magMax:15,reserveStart:75,reserveMax:150,safeReserve:110,fireCd:3,reloadT:12,coneBase:.7,coneK:.16,range:9,pierce:1,gunDmg:1,shoveCd:8,shoveR:1.6,bombFuse:15,bombR:3,bombDmg:8,lureR:9,bombsStart:1,bombsMax:3,kitsStart:1,kitsMax:2,searchTicks:25,healTicks:30,healFrac:.8,ammoGain:55,cachesPer:2,relaxCaches:3,relaxAhead:20,cHp:2,cSpeed:.27,cDmg:4,cAtkCd:10,cRange:.8,wakeR:5,noiseR:7,bHp:24,bSpeed:.15,bDmg:14,bWindup:8,bRange:1.1,bruteChance:.3,peakAt:40,dmgK:1.5,nearKillK:2,nearR:7,decay:.1,relaxSec:30,relaxBurnMove:2,calmTicks:20,calmR:20,mobFirst:150,mobMin:250,mobMax:400,mobBase:11,mobPerCh:3,maxAlive:32,wanderCap:8,wanderEvery:16,stillTicks:30,stillChance:.7,stillGroup:2,campTicks:150,campBonus:.05,campMax:15,maxTicks:18e3,crescAt:.8,crescWarn:250,crescMul:1.6,mobGrow:2,searchKeep:0,ambushD:0,fireWalk:.5,sideAhead:1,crescClear:2,crescBoth:0,crescHush:0,crescDist:12,shoveMax:0,shoveRegen:25,dropEvery:8,dropAmmo:5,dropLife:120,dropFront:1,relaxTail:6,relaxLead:0,mobClose:0},ke={...w};function ve(a){Object.assign(w,ke),a&&(a==="v01"&&Object.assign(w,te,Me),a==="v02"&&Object.assign(w,te))}const te={dropFront:0,relaxTail:0,relaxLead:0,mobClose:0,dropEvery:6,ammoGain:70},Me={crescAt:0,mobGrow:0,searchKeep:1,ambushD:0,sideAhead:0,peakAt:70,hpMax:100,crescDist:0,flatRate:1.3,dropEvery:0};function se(){return{shots:[],hits:[],kills:[],hurt:[],booms:[],opened:[],picked:[],closed:[],healed:0,phase:null,mob:null,mobWarn:!1,crescWarn:!1,searchLost:!1,shove:!1,reload:!1,chapter:null,survived:null,crossed:null,tail:0}}function Se(){return{score:0,chapters:0,progress:0,won:!1,died:!1,ticks:0,kills:0,bombKills:0,dmgTaken:0,peaks:0,survived:0,firstPeak:-1,relaxTicks:0,relaxAdvance:0,relaxSearch:0,relaxMissed:0,relaxOffered:0,buildSearch:0,cachesTaken:0,medTaken:0,ammoTaken:0,bombTaken:0,wasted:0,kitsUsed:0,healedHp:0,mobs:0,spawned:0,campMobs:0,dryTicks:0,shots:0,dmgWindows:[],quietSpans:0,peakDmg:0,preRelaxDmg:0,crescs:0,ambushes:0,searchLost:0,dropAmmo:0,peakTicks:0,tailSpawned:0,mobClosed:0}}const A=a=>a<R?R:a>x?x:a;class z{constructor(t,i={}){this.nextId=1,this.lastHurt=0,this.winDmg=0,this.lastAdvance=0,this.recentHurt=[],this.searchingAt=-99,this.gunKills=0,this.prevX=0,this.idleAct=!1,this.seed=t,this.t={...w,...i},this.rng=ye(t*7919+13);const e=this.t;this.s={seed:t,tick:0,chapter:0,chapters:e.chapters,len:e.len,player:{x:3,y:3,hp:e.hpMax,maxHp:e.hpMax,face:1,mag:e.magMax,magMax:e.magMax,reserve:e.reserveStart,reserveMax:e.reserveMax,bombs:e.bombsStart,kits:e.kitsStart,reload:0,fireCd:0,shoveCd:0,fatigue:0,healT:0,hurtAt:-999,maxX:3},enemies:[],caches:[],bombsLive:[],drops:[],director:this.freshDirector(e.mobFirst),reveal:e.reveal>0,flat:e.flat>0,events:se(),metrics:Se(),over:!1,won:!1,wave:{dmg:0,kills:0,start:0,gun:0,shove:0,bomb:0}},this.layCaches()}get over(){return this.s.over}get tune(){return this.t}rate(){return this.t.flat>0?this.t.flatRate:1}freshDirector(t){return{phase:"build",intensity:0,relaxLeft:0,relaxLen:0,mobIn:Math.round(t*this.rate()),calm:0,camp:0,mobBonus:0,wanderIn:30,safeLeft:0,bruteOut:0,flatSupply:this.t.flatEvery,crescIn:-1,crescX:-1,leadBank:0,relaxIdle:0,chapterStart:this.s?this.s.tick:0,nextSide:"front"}}layCaches(){const t=this.t,i=this.s;i.caches=[];const e=t.cachesPer,s=["ammo","med","ammo","bomb"].slice(0,e);for(;s.length<e;){const n=this.rng();s.push(n<.5?"ammo":n<.75?"med":"bomb")}for(let n=s.length-1;n>0;n--){const d=ee(this.rng,n+1);[s[n],s[d]]=[s[d],s[n]]}const r=14,o=(t.len-t.safeW-10-r)/e;for(let n=0;n<e;n++){const d=Math.round(r+o*n+this.rng()*o*.7);i.caches.push({id:this.nextId++,x:d,y:this.rng()<.5?0:6,kind:s[n],taken:!1,prog:0,last:-99,relax:!1})}}peek(){return this.s}getState(){return JSON.parse(JSON.stringify(this.s))}spawn(t,i,e,s,r){const l=this.s;if(l.enemies.length>=this.t.maxAlive&&t==="common")return null;const o=this.t,n=t==="brute"?o.bHp:o.cHp,d={id:this.nextId++,kind:t,x:i,y:A(e),hp:n,maxHp:n,state:s?"chase":"idle",atkCd:5,windup:0,stun:0,face:-1,mob:r};return l.enemies.push(d),l.metrics.spawned++,d}hurtPlayer(t,i,e=!1){const s=this.s,r=s.player;r.hp=Math.max(0,r.hp-t),r.hurtAt=s.tick,s.metrics.dmgTaken+=t,s.wave.dmg+=t,this.winDmg+=t,s.director.phase==="peak"&&(s.metrics.peakDmg+=t),this.recentHurt.push({t:s.tick,d:t}),s.tick-this.lastHurt>=150&&s.metrics.quietSpans++,this.lastHurt=s.tick,s.events.hurt.push({dmg:t,x:r.x,y:r.y,by:i}),s.director.phase==="build"&&!e&&(s.director.intensity=Math.min(100,s.director.intensity+t*this.t.dmgK))}killEnemy(t,i){const e=this.s,s=e.player;e.metrics.kills++,e.wave.kills++,e.wave[i]++,i==="gun"&&t.kind==="common"&&this.t.dropEvery>0&&(!this.t.dropFront||t.x>s.x)&&(this.gunKills++,this.gunKills%this.t.dropEvery===0&&e.drops.push({id:this.nextId++,x:t.x,y:t.y,ammo:this.t.dropAmmo,life:this.t.dropLife})),i==="bomb"&&e.metrics.bombKills++,e.events.kills.push({id:t.id,x:t.x,y:t.y,kind:t.kind,by:i});const r=Math.hypot(t.x-s.x,t.y-s.y);e.director.phase==="build"&&r<=this.t.nearR&&!t.tail&&(e.director.intensity=Math.min(100,e.director.intensity+this.t.nearKillK*(t.kind==="brute"?3:1)))}damage(t,i,e){return t.hp-=i,this.s.events.hits.push({id:t.id,x:t.x,y:t.y,dmg:i}),t.state==="idle"&&(t.state="chase"),t.hp<=0?(this.killEnemy(t,e),!0):!1}setPhase(t){this.s.director.phase=t,this.s.events.phase=t}step(t={type:"wait"}){const i=this.s;if(i.over)return;const e=this.t,s=i.player,r=i.director;i.events=se(),i.tick++;const l=i.metrics;if(r.phase==="safe"){r.safeLeft--,r.safeLeft<=0&&this.nextChapter(),this.finishTick();return}if(s.fireCd>0&&s.fireCd--,s.shoveCd>0&&s.shoveCd--,s.fatigue>0&&i.tick%e.shoveRegen===0&&s.fatigue--,s.reload>0&&(s.reload--,s.reload===0)){const f=Math.min(s.magMax-s.mag,s.reserve);s.mag+=f,s.reserve-=f}const o=t.type==="move"||t.type==="fire"||t.type==="shove"||t.type==="throw"||t.type==="search";s.healT>0&&o&&(s.healT=0);const n=s.x;switch(this.prevX=Math.max(s.maxX,n),this.idleAct=t.type==="wait"||t.type==="move"&&!t.dx&&!t.dy,t.type){case"move":{let f=Math.sign(t.dx),h=Math.sign(t.dy);const c=f&&h?.75:1;f&&(s.face=f),s.x=Math.max(1,Math.min(i.len-.5,s.x+f*e.pSpeed*c)),s.y=A(s.y+h*e.pSpeed*c),f=h=0;break}case"fire":if(this.fire(t.face),t.dx||t.dy){const f=Math.sign(t.dx??0),h=Math.sign(t.dy??0),c=(f&&h?.75:1)*e.fireWalk;s.x=Math.max(1,Math.min(i.len-.5,s.x+f*e.pSpeed*c)),s.y=A(s.y+h*e.pSpeed*c)}break;case"reload":s.reload===0&&s.mag<s.magMax&&s.reserve>0&&(s.reload=e.reloadT,i.events.reload=!0);break;case"shove":this.shove(t.face);break;case"throw":t.face&&(s.face=Math.sign(t.face)||s.face),s.bombs>0&&(s.bombs--,i.bombsLive.push({id:this.nextId++,x:Math.max(1,Math.min(i.len-1,s.x+s.face*5)),y:s.y,fuse:e.bombFuse}));break;case"search":this.search();break;case"heal":s.healT===0&&s.kits>0&&s.hp<s.maxHp&&(s.healT=e.healTicks);break}if(s.healT>0&&(s.healT--,s.healT===0&&s.kits>0)){const f=Math.round((s.maxHp-s.hp)*e.healFrac);s.hp+=f,s.kits--,l.kitsUsed++,l.healedHp+=f,i.events.healed=f}const d=s.x>s.maxX+1e-9;if(d&&(this.lastAdvance=i.tick,r.phase==="relax"&&(l.relaxAdvance+=s.x-Math.max(s.maxX,n)),s.maxX=s.x,r.camp=0),s.mag===0&&s.reserve===0&&s.reload===0&&l.dryTicks++,i.drops.length){for(const f of i.drops)if(f.life--,f.life>0&&Math.abs(f.x-s.x)<=.9&&Math.abs(f.y-s.y)<=.9&&s.reserve<s.reserveMax){const h=Math.min(f.ammo,s.reserveMax-s.reserve);s.reserve+=h,l.dropAmmo+=h,f.life=0,i.events.picked.push({x:f.x,y:f.y,ammo:h})}i.drops=i.drops.filter(f=>f.life>0)}for(const f of i.bombsLive)f.fuse--,f.fuse<=0&&this.explode(f.x,f.y);i.bombsLive=i.bombsLive.filter(f=>f.fuse>0),this.moveEnemies(),this.direct(d),s.hp>0&&s.x>=i.len-e.safeW&&this.enterSafe(),s.hp<=0&&(i.over=!0,l.died=!0),i.tick>=e.maxTicks&&(i.over=!0),this.finishTick()}fire(t){const i=this.s,e=this.t,s=i.player;if(t&&(s.face=Math.sign(t)||s.face),s.reload>0||s.fireCd>0)return;if(s.mag<=0){s.reserve>0&&(s.reload=e.reloadT,i.events.reload=!0);return}s.mag--,s.fireCd=e.fireCd,i.metrics.shots++;const r=s.face,o=i.enemies.map(f=>({e:f,dx:(f.x-s.x)*r})).filter(f=>f.dx>-.2&&f.dx<=e.range&&Math.abs(f.e.y-s.y)<=e.coneBase+e.coneK*Math.max(0,f.dx)).sort((f,h)=>f.dx-h.dx).slice(0,1+e.pierce);let n=s.x+r*e.range,d=s.y;for(const f of o)this.damage(f.e,e.gunDmg,"gun");if(o.length){const f=o[o.length-1].e;n=f.x,d=f.y}i.events.shots.push({x1:s.x,y1:s.y,x2:n,y2:d,hits:o.length});for(const f of i.enemies)f.state==="idle"&&Math.hypot(f.x-s.x,f.y-s.y)<=e.noiseR&&(f.state="chase");i.enemies=i.enemies.filter(f=>f.hp>0),s.mag===0&&s.reserve>0&&(s.reload=e.reloadT,i.events.reload=!0)}shove(t){const i=this.s,e=this.t,s=i.player;if(t&&(s.face=Math.sign(t)||s.face),s.shoveCd>0||e.shoveMax>0&&s.fatigue>=e.shoveMax)return;s.shoveCd=e.shoveCd,e.shoveMax>0&&s.fatigue++,i.events.shove=!0;const r=s.face;for(const l of i.enemies)(l.x-s.x)*r>=-.4&&Math.hypot(l.x-s.x,l.y-s.y)<=e.shoveR&&(l.x+=r*(l.kind==="brute"?.6:2),l.stun=l.kind==="brute"?3:8,l.windup=0,l.state="stun",this.damage(l,1,"shove"));i.enemies=i.enemies.filter(l=>l.hp>0)}explode(t,i){const e=this.s,s=this.t;let r=0;for(const o of e.enemies)Math.hypot(o.x-t,o.y-i)<=s.bombR&&this.damage(o,s.bombDmg,"bomb")&&r++;e.enemies=e.enemies.filter(o=>o.hp>0),e.events.booms.push({x:t,y:i,kills:r});const l=e.player;Math.hypot(l.x-t,l.y-i)<=s.bombR*.6&&this.hurtPlayer(10,"common")}nearCache(){const t=this.s.player;let i=null,e=1e9;for(const s of this.s.caches){if(s.taken)continue;const r=Math.abs(s.x-t.x),l=Math.abs(s.y-t.y);r<=1.2&&l<=1.6&&r<e&&(e=r,i=s)}return i}search(){const t=this.s,i=this.t,e=t.player,s=this.nearCache();if(!s||(!i.searchKeep&&s.prog>0&&t.tick-s.last>1&&(s.prog=0,t.metrics.searchLost++,t.events.searchLost=!0),s.last=t.tick,this.searchingAt=t.tick,s.prog++,s.prog<i.searchTicks))return;s.taken=!0;const r=t.metrics;r.cachesTaken++,t.director.phase==="relax"?r.relaxSearch++:r.buildSearch++;let l=0;s.kind==="ammo"?(r.ammoTaken++,l=Math.min(i.ammoGain,e.reserveMax-e.reserve),r.wasted+=(i.ammoGain-l)/i.ammoGain,e.reserve+=l):s.kind==="med"?(r.medTaken++,e.kits<i.kitsMax?(e.kits++,l=1):r.wasted+=1):(r.bombTaken++,e.bombs<i.bombsMax?(e.bombs++,l=1):r.wasted+=1),t.events.opened.push({x:s.x,y:s.y,kind:s.kind,gain:l})}moveEnemies(){const t=this.s,i=this.t,e=t.player,s=t.bombsLive[0],r=t.enemies;for(const l of r){if(l.atkCd>0&&l.atkCd--,l.stun>0){l.stun--,l.stun===0&&(l.state="chase");continue}const o=Math.hypot(e.x-l.x,e.y-l.y);if(l.state==="idle")if(o<=i.wakeR)l.state="chase";else if(s&&l.kind==="common"&&Math.hypot(s.x-l.x,s.y-l.y)<=i.lureR)l.state="chase";else{this.rng()<.05&&(l.face=this.rng()<.5?-1:1),l.x+=l.face*.03;continue}let n=e.x,d=e.y;s&&l.kind==="common"&&Math.hypot(s.x-l.x,s.y-l.y)<=i.lureR+2&&(n=s.x,d=s.y);const f=n-l.x,h=d-l.y,c=Math.hypot(f,h),p=l.kind==="brute"?i.bRange:i.cRange;f!==0&&(l.face=Math.sign(f));const m=n===e.x&&o<=p+(l.windup>0?.4:0);if(l.kind==="brute"){if(l.windup>0){l.windup++,l.windup>=i.bWindup&&(o<=p+.4&&this.hurtPlayer(i.bDmg,"brute"),l.windup=0,l.atkCd=15);continue}if(m&&l.atkCd<=0){l.windup=1;continue}}else if(m){l.atkCd<=0&&(this.hurtPlayer(i.cDmg,"common",!!l.tail),l.atkCd=i.cAtkCd);continue}if(c>.05){const y=l.kind==="brute"?i.bSpeed:i.cSpeed,b=Math.min(y,Math.max(0,c-p*.8));l.x+=f/c*b,l.y=A(l.y+h/c*b)}}for(let l=0;l<r.length;l++)for(let o=l+1;o<r.length;o++){const n=r[l],d=r[o],f=d.x-n.x,h=d.y-n.y;if(Math.abs(f)>.7||Math.abs(h)>.7)continue;const c=f*f+h*h;if(c<.36&&c>1e-6){const p=Math.sqrt(c),m=(.6-p)*.25;n.x-=f/p*m,n.y=A(n.y-h/p*m),d.x+=f/p*m,d.y=A(d.y+h/p*m)}else c<=1e-6&&(d.y=A(d.y+.1))}t.enemies=r.filter(l=>l.x>e.x-28&&l.x<t.len+2)}chaseNear(t){const i=this.s.player;let e=0;for(const s of this.s.enemies)s.state!=="idle"&&Math.hypot(s.x-i.x,s.y-i.y)<=t&&e++;return e}direct(t){const i=this.s,e=this.t,s=i.director,r=i.player,l=i.metrics;if(this.chaseNear(6)===0&&(s.intensity=Math.max(0,s.intensity-e.decay)),s.phase==="build"){if(t||(s.camp++,s.camp>e.campTicks&&(s.mobBonus=Math.min(e.campMax,s.mobBonus+e.campBonus),s.mobIn--)),e.crescHush&&s.crescIn>0||s.wanderIn--,s.wanderIn<=0){s.wanderIn=Math.round(e.wanderEvery*this.rate());const o=i.enemies.filter(n=>n.state==="idle"&&n.x>r.x).length;if(i.tick-this.lastAdvance>e.stillTicks&&this.rng()<e.stillChance){const n=r.x-9>1&&this.rng()<.6;for(let d=0;d<e.stillGroup;d++){const f=n?r.x-9-this.rng()*3:Math.min(i.len-e.safeW-1,r.x+9+this.rng()*3);this.spawn("common",f,this.rng()<.5?R:x,!0,!1)}}else if(o<e.wanderCap){const n=r.x+12+this.rng()*14;n<i.len-e.safeW-1&&this.spawn("common",n,R+this.rng()*(x-R),!1,!1)}}if(s.crescIn>0){if(this.chaseNear(12)<=e.crescClear&&s.crescIn--,e.crescDist>0&&s.crescX>0&&r.x>=s.crescX&&(s.crescIn=0,i.events.crossed={x:s.crescX}),s.crescIn===0){s.crescIn=-1,s.crescX=-1,this.spawnMob(!0),this.setPhase("peak"),l.peaks++,l.firstPeak<0&&(l.firstPeak=i.tick),s.calm=0;return}}else s.mobIn--,s.mobIn===30&&(i.events.mobWarn=!0),s.mobIn<=0&&(this.spawnMob(!1),s.mobIn=Math.round((e.mobMin+ee(this.rng,e.mobMax-e.mobMin+1))*this.rate()),e.sideAhead&&(s.nextSide=this.pickSide()));i.flat&&(s.flatSupply--,s.flatSupply===e.relaxSec*10&&this.offerRelaxCaches(),s.flatSupply<=0&&(this.closeRelaxCaches(),s.flatSupply=e.flatEvery)),!i.flat&&e.crescAt>0&&s.crescIn<0&&s.intensity>=e.peakAt*e.crescAt?(s.crescIn=e.crescWarn+Math.round(s.leadBank),s.leadBank=0,i.events.crescWarn=!0,e.crescDist>0&&(s.crescX=Math.min(i.len-e.safeW-2,r.x+e.crescDist)),e.sideAhead&&(s.nextSide=this.pickSide())):!i.flat&&e.crescAt<=0&&s.intensity>=e.peakAt&&(this.setPhase("peak"),l.peaks++,l.firstPeak<0&&(l.firstPeak=i.tick),s.calm=0)}else if(s.phase==="peak"){if(l.peakTicks++,this.chaseNear(e.calmR)===0?s.calm++:s.calm=0,s.calm>=e.calmTicks){i.enemies=i.enemies.filter(o=>o.state!=="idle"&&Math.hypot(o.x-r.x,o.y-r.y)<=e.calmR),i.events.survived={dmg:i.wave.dmg,kills:i.wave.kills,secs:Math.round((i.tick-i.wave.start)/10),gun:i.wave.gun,shove:i.wave.shove,bomb:i.wave.bomb};for(const o of this.recentHurt)o.t>i.tick-300&&(l.preRelaxDmg+=o.d);l.survived++,s.relaxLen=s.relaxLeft=e.relaxSec*10,i.director.relaxIdle=0,this.setPhase("relax"),this.offerRelaxCaches()}}else if(s.phase==="relax"&&(l.relaxTicks++,s.relaxLeft-=t?e.relaxBurnMove:1,this.idleAct&&r.healT===0&&r.reload===0&&i.director.relaxIdle++,t&&e.relaxLead>0&&(s.leadBank+=e.relaxLead*(r.x-this.prevX)),s.relaxLeft<=0)){s.relaxLeft=0,this.closeRelaxCaches();const o=e.relaxTail>0?Math.floor(i.director.relaxIdle/100*e.relaxTail):0;if(o>0){for(let n=0;n<o;n++){const d=this.spawn("common",Math.max(1,r.x-10-this.rng()*4),R+this.rng()*(x-R),!0,!0);d&&(d.tail=!0)}i.events.tail=o,l.tailSpawned+=o}i.director.relaxIdle=0,s.intensity=0,s.wanderIn=10,s.mobIn=Math.max(s.mobIn,120),i.wave={dmg:0,kills:0,start:i.tick,gun:0,shove:0,bomb:0},this.setPhase("build")}}closeRelaxCaches(){const t=this.s;for(const i of t.caches)i.relax&&!i.taken&&(t.metrics.relaxMissed++,t.events.closed.push({x:i.x,y:i.y,kind:i.kind}));t.caches=t.caches.filter(i=>!i.relax||i.taken)}offerRelaxCaches(){const t=this.s,i=this.t,e=t.player,s=t.len-i.safeW-2,r=t.caches.filter(l=>!l.taken).map(l=>l.x);for(let l=0;l<i.relaxCaches;l++){let o=0;for(let f=0;f<8&&(o=Math.round(e.x+(l===0?-2+this.rng()*6:3+this.rng()*(i.relaxAhead-3))),!!r.some(h=>Math.abs(h-o)<3));f++);o=Math.max(2,Math.min(s,o)),r.push(o);const n=this.rng(),d=n<.45?"ammo":n<.75?"med":"bomb";t.caches.push({id:this.nextId++,x:o,y:this.rng()<.5?0:6,kind:d,taken:!1,prog:0,last:-99,relax:!0}),t.metrics.relaxOffered++}}pickSide(){const t=this.rng();return t<.5?"back":t<.75?"both":"front"}mobSize(t){const i=this.s,e=this.t,s=i.director,r=e.mobGrow*(i.tick-s.chapterStart)/600,l=(e.mobBase+e.mobPerCh*i.chapter+r)*(t?e.crescMul:1)+s.mobBonus;return Math.round(l)}spawnMob(t){const i=this.s,e=this.t,s=i.director,r=i.player,l=s.mobBonus>=2,o=this.mobSize(t);s.mobBonus=0,i.metrics.mobs++,l&&i.metrics.campMobs++,t&&i.metrics.crescs++;const n=r.x-14>1;let d;if(e.sideAhead)d=t&&e.crescBoth?n?"both":"front":n?s.nextSide:"front";else{const m=this.rng();d=n?m<.5?"back":m<.75?"both":"front":"front"}const f=i.tick-this.searchingAt<=2,h=e.ambushD>0&&f;if(h&&i.metrics.ambushes++,!t&&e.mobClose>0&&f){const m=this.nearCache();m&&m.prog>0&&(m.taken=!0,i.metrics.mobClosed++,i.events.closed.push({x:m.x,y:m.y,kind:m.kind}))}const c=h?e.ambushD:10,p=h?e.ambushD:11;for(let m=0;m<o;m++){const b=d==="back"||d==="both"&&m%2===0?Math.max(1,r.x-c-this.rng()*4):Math.min(i.len-e.safeW-1,r.x+p+this.rng()*4);this.spawn("common",b,R+this.rng()*(x-R),!0,!0)}if(i.chapter>=1&&s.bruteOut<1&&(t||this.rng()<e.bruteChance*i.chapter)){s.bruteOut++;const m=d==="front"||!n?r.x+15:r.x-15;this.spawn("brute",m,3,!0,!0)}i.events.mob={size:o,side:d,cresc:t,ambush:h}}enterSafe(){const t=this.s,i=this.t,e=t.player;t.enemies=[],t.bombsLive=[],t.drops=[],t.metrics.chapters++,e.reserve=Math.max(e.reserve,i.safeReserve),e.mag=e.magMax,e.reload=0,e.healT=0,e.kits<1&&(e.kits=1),t.director.phase="safe",t.director.safeLeft=30,t.events.phase="safe",t.metrics.chapters>=t.chapters&&(t.over=!0,t.won=!0,t.metrics.won=!0)}nextChapter(){const t=this.s,i=t.player;t.chapter++,i.x=3,i.y=3,i.maxX=3,i.face=1,t.director=this.freshDirector(this.t.mobFirst),t.wave={dmg:0,kills:0,start:t.tick,gun:0,shove:0,bomb:0},this.layCaches(),t.events.chapter=t.chapter,t.events.phase="build"}finishTick(){const t=this.s,i=t.metrics,e=t.player;i.ticks=t.tick,t.tick%100===0&&(this.recentHurt=this.recentHurt.filter(r=>r.t>t.tick-300),i.dmgWindows.push(this.winDmg),this.winDmg=0);const s=t.director.phase==="safe"||t.won?0:Math.max(0,Math.min(1,(e.x-3)/(t.len-this.t.safeW-3)));i.progress=i.chapters+s,i.score=Math.round((i.progress*25+(t.won?10+e.hp/5:0))*100)/100,t.over&&t.tick-this.lastHurt>=150&&i.quietSpans++}}function $(a,t,i=0){let e=a*374761393+t*668265263+i*1442695041|0;return e=Math.imul(e^e>>>13,1274126177),e^=e>>>16,(e>>>0)/4294967296}function W(a,t){const i=parseInt(a.slice(1),16),e=s=>Math.max(0,Math.min(255,Math.round(t>=0?s+(255-s)*t:s*(1+t))));return`rgb(${e(i>>16&255)},${e(i>>8&255)},${e(i&255)})`}function B(a,t){return t>0?W(a,Math.min(1,t)):a}function X(a,t,i,e,s=.35){a.save(),a.fillStyle=`rgba(0,0,0,${s})`,a.beginPath(),a.ellipse(t,i,e/2,e/7,0,0,Math.PI*2),a.fill(),a.restore()}function Te(a,t,i,e,s,r){a.fillStyle="#1c1a18",a.fillRect(t,i,e,e),a.fillStyle="#2a2622";for(let l=0;l<3;l++){const o=t+$(s,r,l)*(e-3),n=i+$(s,r,l+9)*(e-3);a.fillRect(o,n,2,2)}}function ie(a,t,i,e,s,r,l="#707070"){a.fillStyle=l,a.fillRect(t,i,e,e),a.strokeStyle=W(l,-.45),a.lineWidth=1;const o=e/2,n=(r+s)%2?e*.5:e*.25;if(a.beginPath(),a.moveTo(t,i+o+.5),a.lineTo(t+e,i+o+.5),a.moveTo(t+n+.5,i),a.lineTo(t+n+.5,i+o),a.moveTo(t+(n+e*.5)%e+.5,i+o),a.lineTo(t+(n+e*.5)%e+.5,i+e),a.stroke(),a.fillStyle=W(l,.25),a.fillRect(t,i,e,1.5),a.fillRect(t,i,1.5,e),a.fillStyle=W(l,-.5),a.fillRect(t,i+e-1.5,e,1.5),a.fillRect(t+e-1.5,i,1.5,e),$(s,r,77)<.4){a.strokeStyle=W(l,-.55),a.beginPath();const d=t+e*(.3+.4*$(s,r,5));a.moveTo(d,i+3),a.lineTo(d+e*.12,i+e*.3),a.lineTo(d-e*.05,i+e*.42),a.stroke()}}function ae(a,t,i,e,s={}){const r=s.face??1,l=e/10,o=s.walk??0,n=o*Math.PI*2,d=o>0?Math.sin(n):0,f=o>0?-Math.abs(Math.sin(n))*l*.9:s.idle!==void 0?Math.sin(s.idle/420)*l*.25:0,h=(s.squash??0)+(s.idle!==void 0&&o===0?Math.sin(s.idle/420)*.02:0),c=s.flash??0;a.save(),s.glow&&(a.fillStyle=s.glow,a.beginPath(),a.arc(t,i,e*.62,0,Math.PI*2),a.fill());const p=i+l*4.6;a.translate(t,p+f),a.scale(1-h*.5,1+h),a.translate(-t,-p),a.lineJoin="round",a.lineCap="round";const m=s.swing??0,y=m>0?m<.35?-(m/.35)*1.1:-1.1+(m-.35)/.65*2.3:o>0?d*.15:0;if(a.save(),a.translate(t+r*l*1.6,i+l*.2),a.rotate(r*y),a.translate(-(t+r*l*1.6),-(i+l*.2)),a.strokeStyle="#8a5a2b",a.lineWidth=Math.max(1.5,l*.8),a.beginPath(),a.moveTo(t+r*l*2,i+l*1.5),a.lineTo(t+r*l*4.2,i-l*2.5),a.stroke(),(s.tool??"pick")==="pick")a.strokeStyle=B("#d8dde3",c),a.lineWidth=Math.max(1.5,l*.9),a.beginPath(),a.moveTo(t+r*l*2.6,i-l*3.6),a.quadraticCurveTo(t+r*l*4.4,i-l*3.4,t+r*l*5.6,i-l*1.6),a.stroke();else if(s.tool==="gun"){const b=m>0?(1-m)*l*.8:0;a.fillStyle="#2a2f36",a.strokeStyle="#c9d2dc",a.lineWidth=1,a.beginPath(),a.rect(Math.min(t+r*l*2.4,t+r*(l*7-b)),i-l*3.2-b*.4,Math.abs(l*4.6-b),l*1.3),a.fill(),a.stroke(),a.fillStyle="#5a4630",a.fillRect(Math.min(t+r*l*1.2,t+r*l*2.6),i-l*2.6,l*1.4,l*1.6)}else a.strokeStyle="#e8eef5",a.lineWidth=Math.max(1.5,l*.9),a.beginPath(),a.moveTo(t+r*l*4.2,i-l*2.5),a.lineTo(t+r*l*5.4,i-l*5),a.stroke();if(m>.35&&m<.9&&(a.strokeStyle="rgba(255,255,255,0.35)",a.lineWidth=l*1.2,a.beginPath(),a.arc(t+r*l*1.6,i+l*.2,l*5.2,r>0?-1.9:Math.PI+1.9-1.4,r>0?-1.9+1.4:Math.PI+1.9),a.stroke()),a.restore(),a.strokeStyle="#2b2f3a",a.lineWidth=Math.max(1.5,l*1.1),a.beginPath(),a.moveTo(t-l*1,i+l*2),a.lineTo(t-l*1.3+d*l*1.4,i+l*4.6-Math.max(0,d)*l*.6),a.moveTo(t+l*1,i+l*2),a.lineTo(t+l*1.3-d*l*1.4,i+l*4.6-Math.max(0,-d)*l*.6),a.stroke(),a.fillStyle=B(s.body??"#2f7fd8",c),a.strokeStyle="#ffffff",a.lineWidth=Math.max(1,l*.5),a.beginPath(),a.moveTo(t-l*2.2,i+l*2.4),a.lineTo(t-l*1.8,i-l*1.2),a.lineTo(t+l*1.8,i-l*1.2),a.lineTo(t+l*2.2,i+l*2.4),a.closePath(),a.fill(),a.stroke(),a.fillStyle=B("#f2c9a0",c),a.beginPath(),a.arc(t,i-l*2.8,l*1.9,0,Math.PI*2),a.fill(),a.stroke(),a.fillStyle=B("#f1c40f",c),a.beginPath(),a.arc(t,i-l*3.1,l*2.05,Math.PI,0),a.closePath(),a.fill(),(s.lamp??!0)&&(a.fillStyle="#fffbe0",a.beginPath(),a.arc(t+r*l*1.2,i-l*4.1,l*.6,0,Math.PI*2),a.fill()),a.fillStyle="#1a1a1a",c>.3){a.strokeStyle="#1a1a1a",a.lineWidth=Math.max(1,l*.4);for(const b of[t+r*l*.4,t+r*l*1.3])a.beginPath(),a.moveTo(b-l*.35,i-l*2.8),a.lineTo(b+l*.35,i-l*2.4),a.moveTo(b-l*.35,i-l*2),a.lineTo(b+l*.35,i-l*2.4),a.stroke()}else{const g=s.idle!==void 0&&s.idle%3100<110?l*.15:l*.8;a.fillRect(t+r*l*.4-l*.35,i-l*2.7+(l*.8-g)/2,l*.7,g),a.fillRect(t+r*l*1.3-l*.35,i-l*2.7+(l*.8-g)/2,l*.7,g)}a.restore()}function O(a,t,i,e,s,r,l=-1,o={}){const n=e/10;a.save();{const h=o.bob??0,c=h>0?-Math.abs(Math.sin(h*Math.PI*2))*n*.8:0,p=l*((o.lunge??0)*n*2.2-(o.windup??0)*n*1.2),m=i+n*4.6,y=(o.squash??0)+(h>0?Math.sin(h*Math.PI*4)*.05:0);a.translate(t+p,m+c),a.rotate(-l*(o.windup??0)*.25),a.scale(1-y*.5,1+y),a.translate(-t,-m),o.flash&&(r=B(r,o.flash))}a.lineJoin="round";const d=W(r,-.55);if(a.strokeStyle=d,a.lineWidth=Math.max(1,n*.6),a.beginPath(),a.moveTo(t-n*1.6,i+n*2.6),a.lineTo(t-n*2,i+n*4.6),a.moveTo(t+n*1.6,i+n*2.6),a.lineTo(t+n*2,i+n*4.6),a.stroke(),a.fillStyle=r,s==="brute"){a.strokeStyle="#6b4219",a.lineWidth=Math.max(2,n*1.3),a.beginPath(),a.moveTo(t+l*n*3.4,i+n*1.5),a.lineTo(t+l*n*5.2,i-n*3.5),a.stroke(),a.strokeStyle=d,a.lineWidth=Math.max(1,n*.6),a.beginPath(),a.roundRect(t-n*3.6,i-n*3.6,n*7.2,n*6.6,n*1.6),a.fill(),a.stroke(),a.fillStyle="#efe6d0";for(const h of[-1,1])a.beginPath(),a.moveTo(t+h*n*2.2,i-n*3.4),a.lineTo(t+h*n*3.4,i-n*5.6),a.lineTo(t+h*n*1.2,i-n*3.6),a.closePath(),a.fill()}else if(s==="runner"){a.beginPath(),a.moveTo(t-l*n*3.4,i+n*1.2);for(let h=0;h<=6;h++){const c=Math.PI+h/6*Math.PI,p=h%2?n*3.4:n*2.4;a.lineTo(t+Math.cos(c)*p,i-n*.2+Math.sin(c)*p)}a.lineTo(t+l*n*3.4,i+n*1.2),a.lineTo(t,i+n*2.8),a.closePath(),a.fill(),a.stroke()}else if(s==="archer")a.strokeStyle="#c8a06a",a.lineWidth=Math.max(1.2,n*.6),a.beginPath(),a.arc(t+l*n*2.8,i-n*.5,n*3.2,-Math.PI/2.2,Math.PI/2.2,l<0),a.stroke(),a.strokeStyle=d,a.lineWidth=Math.max(1,n*.6),a.beginPath(),a.moveTo(t,i-n*5),a.lineTo(t+n*2.8,i+n*2.8),a.lineTo(t-n*2.8,i+n*2.8),a.closePath(),a.fill(),a.stroke();else{a.beginPath(),a.arc(t,i,n*3.3,0,Math.PI*2),a.fill(),a.stroke(),a.fillStyle="#efe6d0";for(const h of[-1,1])a.beginPath(),a.moveTo(t+h*n*1.4,i-n*2.8),a.lineTo(t+h*n*2.4,i-n*4.8),a.lineTo(t+h*n*.4,i-n*3.2),a.closePath(),a.fill()}const f=s==="archer"?i-n*1:i-n*1.2;for(const h of[-1,1]){const c=t+h*n*1.2+l*n*.4;a.fillStyle="#fff6d6",a.beginPath(),a.arc(c,f,n*.9,0,Math.PI*2),a.fill(),a.fillStyle="#111",a.beginPath(),a.arc(c+l*n*.3,f+n*.1,n*.45,0,Math.PI*2),a.fill(),a.strokeStyle="#111",a.lineWidth=Math.max(1,n*.45),a.beginPath(),a.moveTo(c-n*.9,f-n*1-h*n*.3),a.lineTo(c+n*.9,f-n*1+h*n*.3),a.stroke()}s!=="archer"&&(a.fillStyle="#2a0c0c",a.fillRect(t-n*1.4,i+n*.6,n*2.8,n*.9),a.fillStyle="#fff",a.beginPath(),a.moveTo(t-n*1.1,i+n*.6),a.lineTo(t-n*.7,i+n*1.4),a.lineTo(t-n*.3,i+n*.6),a.moveTo(t+n*.3,i+n*.6),a.lineTo(t+n*.7,i+n*1.4),a.lineTo(t+n*1.1,i+n*.6),a.fill()),a.restore()}function we(a,t,i,e,s,r=1/0){a.save(),a.font=`${Math.max(10,Math.round(e*.62))}px sans-serif`,a.textBaseline="middle";let l=t,o=i;for(const n of s){const d=e+4+a.measureText(n.label).width+10;l+d-t>r&&l>t&&(l=t,o+=e+4),n.draw(a,l,o,e),a.fillStyle="#cfd6e0",a.fillText(n.label,l+e+4,o+e/2),l+=d}return a.restore(),o+e-i}const v=a=>a<0?0:a>1?1:a,G=(a,t,i)=>a+(t-a)*i,Pe=a=>1-Math.pow(1-v(a),3),Re=a=>-(Math.cos(Math.PI*v(a))-1)/2,de=a=>{const e=v(a);return 1+2.70158*Math.pow(e-1,3)+1.70158*Math.pow(e-1,2)};let N=1234567;function ce(){return N=N*1664525+1013904223>>>0,N/4294967296}const P=(a,t)=>a+(t-a)*ce();class Ie{constructor(t=100,i=2.5){this.dur=t,this.jump=i,this.m=new Map}get(t,i,e,s){let r=this.m.get(t);if(r||(r={fx:i,fy:e,tx:i,ty:e,t0:s,moving:-1e9,face:1},this.m.set(t,r)),r.tx!==i||r.ty!==e){const n=v((s-r.t0)/this.dur),d=G(r.fx,r.tx,n),f=G(r.fy,r.ty,n),h=Math.abs(i-d)>this.jump||Math.abs(e-f)>this.jump;i!==r.tx&&(r.face=i>r.tx?1:-1),r.fx=h?i:d,r.fy=h?e:f,r.tx=i,r.ty=e,r.t0=s,r.moving=s}const l=Re((s-r.t0)/this.dur),o=s-r.moving<this.dur*1.6;return{x:G(r.fx,r.tx,l),y:G(r.fy,r.ty,l),walk:o?(s-r.moving)/(this.dur*2)%1:0,moving:o,face:r.face}}keep(t){const i=new Set(t);for(const e of this.m.keys())i.has(e)||this.m.delete(e)}}class le{constructor(t=10,i=6){this.rate=t,this.snap=i,this.v=null}update(t,i){return this.v===null||Math.abs(t-this.v)>this.snap?this.v=t:this.v+=(t-this.v)*(1-Math.exp(-this.rate*i)),this.v}}class Ce{constructor(t=900){this.cap=t,this.ps=[]}clear(){this.ps=[]}emit(t,i,e={}){const s=e.count??8,r=e.colors??["#ffffff"];for(let l=0;l<s;l++){this.ps.length>=this.cap&&this.ps.shift();const o=e.angle!==void 0?e.angle+P(-(e.spread??Math.PI),e.spread??Math.PI):P(0,Math.PI*2),n=P(...e.speed??[40,160]),d=P(...e.life??[.3,.7]),f=e.jitter??0;this.ps.push({x:t+P(-f,f),y:i+P(-f,f),vx:Math.cos(o)*n,vy:Math.sin(o)*n,life:d,max:d,size:P(...e.size??[2,4]),color:r[Math.floor(ce()*r.length)],shape:e.shape??"square",g:e.gravity??420,drag:e.drag??1.5,spin:P(-8,8),rot:P(0,Math.PI),floor:e.floor??null})}}update(t){for(const i of this.ps){i.life-=t,i.vy+=i.g*t;const e=Math.exp(-i.drag*t);i.vx*=e,i.vy*=e,i.x+=i.vx*t,i.y+=i.vy*t,i.rot+=i.spin*t,i.floor!==null&&i.y>i.floor&&(i.y=i.floor,i.vy*=-.35,i.vx*=.6,i.spin*=.5)}this.ps=this.ps.filter(i=>i.life>0)}draw(t,i,e=0){t.save();for(const s of this.ps){const r=v(s.life/s.max),l=s.x-i,o=s.y-e;switch(t.globalAlpha=s.shape==="smoke"?r*.45:Math.min(1,r*1.6),t.fillStyle=s.color,t.strokeStyle=s.color,s.shape){case"circle":t.beginPath(),t.arc(l,o,s.size*(.5+.5*r),0,Math.PI*2),t.fill();break;case"smoke":t.beginPath(),t.arc(l,o,s.size*(1.8-r),0,Math.PI*2),t.fill();break;case"ring":t.lineWidth=Math.max(1,s.size*.4*r),t.beginPath(),t.arc(l,o,s.size*(1+(1-r)*4),0,Math.PI*2),t.stroke();break;case"spark":{t.lineWidth=Math.max(1,s.size*.5),t.lineCap="round",t.beginPath(),t.moveTo(l,o),t.lineTo(l-s.vx*.04,o-s.vy*.04),t.stroke();break}case"drop":t.lineWidth=1.2,t.beginPath(),t.moveTo(l,o),t.lineTo(l-s.vx*.025,o-s.vy*.025),t.stroke();break;default:t.translate(l,o),t.rotate(s.rot),t.fillRect(-s.size/2,-s.size/2,s.size,s.size),t.setTransform(1,0,0,1,0,0)}}t.restore()}get count(){return this.ps.length}}class $e{constructor(){this.fs=[],this.avoid=null}clear(){this.fs=[]}add(t,i,e,s="#fff",r=14,l=.9){const o=this.fs.filter(n=>Math.abs(n.x-t)<20&&n.t<.3).length;this.fs.push({x:t+o*6,y:i-o*10,text:e,color:s,t:0,max:l,size:r}),this.fs.length>60&&this.fs.shift()}addMerge(t,i,e,s="#fff",r=14,l=.9,o=70){const n=this.fs.find(d=>d.base===e&&d.t<d.max*.6&&Math.abs(d.x-t)<o&&Math.abs(d.y-i)<o);if(!n){this.add(t,i,e,s,r,l);const d=this.fs[this.fs.length-1];d.base=e,d.n=1;return}n.n=(n.n??1)+1,n.text=`${e} ×${n.n}`,n.size=Math.min(r*1.8,r+n.n*.6),n.t=Math.min(n.t,n.max*.2)}addSum(t,i,e,s,r="#fff",l=12,o=.7,n=60,d=f=>`${Math.round(f)}`){const f="sum:"+e,h=this.fs.find(c=>c.base===f&&c.t<c.max*.6&&Math.abs(c.x-t)<n&&Math.abs(c.y-i)<n);if(!h){this.add(t,i,d(s),r,l,o);const c=this.fs[this.fs.length-1];c.base=f,c.sum=s,c.n=1,c.fmt=d;return}h.sum=(h.sum??0)+s,h.n=(h.n??1)+1,h.text=(h.fmt??d)(h.sum),h.size=Math.min(l*1.9,l+Math.sqrt(h.n)*1.2),h.t=Math.min(h.t,h.max*.2)}update(t){for(const i of this.fs)i.t+=t;this.fs=this.fs.filter(i=>i.t<i.max)}draw(t,i,e=0){t.save(),t.textAlign="center";let s=0;const r=[];for(const l of this.fs){const o=l.t/l.max,n=o<.18?de(o/.18):1,d=Pe(o)*26;let f=l.y-e-d;const h=this.avoid;h&&f>h.y0-l.size*.4&&f-l.size<h.y1&&(f=h.y1+l.size+2+s,s+=l.size+4),t.font=`bold ${Math.round(l.size*(.6+.4*n))}px sans-serif`;const c=t.measureText(l.text).width/2+2,p=l.x-i;for(let m=0;m<5;m++){const y=r.find(b=>p+c>b.x0&&p-c<b.x1&&f>b.y0&&f-l.size<b.y1);if(!y)break;f=y.y0-1}h&&f>h.y0-l.size*.4&&f-l.size<h.y1&&(f=h.y1+l.size+2+s,s+=l.size+4),r.push({x0:p-c,x1:p+c,y0:f-l.size,y1:f+1}),t.globalAlpha=o>.7?1-(o-.7)/.3:1,t.lineWidth=3,t.strokeStyle="rgba(0,0,0,0.8)",t.strokeText(l.text,l.x-i,f),t.fillStyle=l.color,t.fillText(l.text,l.x-i,f)}t.restore()}}class Ae{constructor(){this.trauma=0}add(t){this.trauma=Math.min(1,this.trauma+t)}update(t){this.trauma=Math.max(0,this.trauma-t*1.6)}offset(t,i=10){const e=this.trauma*this.trauma*i;return{x:e*Math.sin(t*.061+1.3)*Math.cos(t*.023),y:e*Math.sin(t*.047+.4)*Math.cos(t*.031+2)}}}class We{constructor(){this.m=new Map}hit(t,i,e=120){this.m.set(t,i+e)}level(t,i,e=120){const s=this.m.get(t);if(s===void 0)return 0;const r=s-i;return r<=0?(this.m.delete(t),0):v(r/e)}}class Le{constructor(t=.5){this.scale=t,this.cv=null}draw(t,i,e,s,r,l,o,n,d){if(l<=.01)return;const f=this.scale,h=Math.max(1,Math.round(s*f)),c=Math.max(1,Math.round(r*f));(!this.cv||this.cv.width!==h||this.cv.height!==c)&&(this.cv=Object.assign(document.createElement("canvas"),{width:h,height:c}));const p=this.cv.getContext("2d");p.globalCompositeOperation="source-over",p.clearRect(0,0,h,c),p.fillStyle=o,p.globalAlpha=l,p.fillRect(0,0,h,c),p.globalAlpha=1,p.globalCompositeOperation="destination-out";for(const m of n){const y=m.flicker?1+Math.sin(d*.013+m.x)*m.flicker*.5+Math.sin(d*.031+m.y)*m.flicker*.5:1,b=m.r*y*f,g=m.x*f,M=m.y*f;if(!Number.isFinite(g)||!Number.isFinite(M)||!Number.isFinite(b)||b<=0)continue;const L=p.createRadialGradient(g,M,b*.15,g,M,b);L.addColorStop(0,`rgba(0,0,0,${m.power??1})`),L.addColorStop(1,"rgba(0,0,0,0)"),p.fillStyle=L,p.fillRect(g-b,M-b,b*2,b*2)}p.globalCompositeOperation="source-over",t.drawImage(this.cv,i,e,s,r)}}function xe(a,t,i,e,s,r,l,o=!1){a.save(),o?(a.globalAlpha=.75,a.strokeStyle=r,a.setLineDash([3,3]),a.lineWidth=1.5,a.strokeRect(t+.5,i+.5,e-1,s-1)):(a.shadowColor=r,a.shadowBlur=6+8*v(l),a.globalAlpha=.55+.4*v(l),a.strokeStyle=r,a.lineWidth=2,a.strokeRect(t,i,e,s)),a.restore()}function De(a){let t=performance.now(),i=0;const e=s=>{var l;const r=Math.min(.1,(s-t)/1e3);if(t=s,!((l=a.paused)!=null&&l.call(a))){i+=r*1e3;let o=0;for(;i>=a.tickMs&&o<(a.maxCatchUp??5);)a.step(),i-=a.tickMs,o++;o>=(a.maxCatchUp??5)&&(i=0)}a.draw(r,s),requestAnimationFrame(e)};requestAnimationFrame(e)}function Ee(a,t,i,e,s,r="#ffd84a"){a.save();const l=a.createRadialGradient(t,i-e*.45,2,t,i-e*.45,e*.9);l.addColorStop(0,"rgba(255,240,200,0.35)"),l.addColorStop(1,"rgba(255,240,200,0)"),a.fillStyle=l,a.fillRect(t-e,i-e*1.4,e*2,e*1.6),a.strokeStyle="rgba(255,230,150,0.85)",a.lineWidth=2,a.beginPath(),a.ellipse(t,i-1,e*.42,e*.13,0,0,Math.PI*2),a.stroke();const o=i-e-14+Math.sin(s/180)*2;a.fillStyle=r,a.strokeStyle="#000",a.lineWidth=1.5,a.beginPath(),a.moveTo(t-6,o-7),a.lineTo(t+6,o-7),a.lineTo(t,o),a.closePath(),a.fill(),a.stroke(),a.restore()}class Be{constructor(){this.cur=null,this.wait=[]}push(t,i,e=t,s=0,r=s){if(this.cur&&this.cur.key===e&&e!==t){this.cur.n++,this.cur.text=t,this.cur.t0=Math.max(this.cur.t0,s-300);return}const l=this.wait.find(o=>o.key===e&&e!==t);if(l){l.n++,l.text=t,l.at=r;return}this.wait.push({text:t,color:i,key:e,n:1,t0:0,at:r}),this.wait.length>6&&this.wait.shift()}get(t,i=2200,e=0,s=t){if(e>0&&this.wait.length>1){const l=this.wait[this.wait.length-1];this.wait=this.wait.filter(o=>o===l||o.key==="end"||s-(o.at??s)<=e)}const r=this.wait.length>2?i*.55:i;return this.cur&&t-this.cur.t0>=r&&(this.cur=null),!this.cur&&this.wait.length&&(this.cur=this.wait.shift(),this.cur.t0=t),this.cur?{b:this.cur,k:(t-this.cur.t0)/r}:null}clear(){this.cur=null,this.wait=[]}}const u=56,k=1280,pe=70,S=pe,C=_*u,F=S+C,q=118,re=F+q,E=k/u,He={build:"ビルドアップ",peak:"ピーク（出現が止まった）",relax:"静けさ",safe:"安全部屋"},Xe={build:"#ffb347",peak:"#ff4d5e",relax:"#7fe0ff",safe:"#7dff9a"},ne={ammo:"弾",med:"キット",bomb:"鳴り玉"},oe="#7f9a6b";function j(a,t,i,e){a.save(),a.fillStyle="#f4f1ea",a.strokeStyle="#5a1018",a.lineWidth=Math.max(1,e*.06),a.beginPath(),a.roundRect(t-e*.4,i-e*.3,e*.8,e*.6,e*.08),a.fill(),a.stroke(),a.fillStyle="#e0283a",a.fillRect(t-e*.08,i-e*.22,e*.16,e*.44),a.fillRect(t-e*.22,i-e*.08,e*.44,e*.16),a.restore()}function me(a,t,i,e){a.save(),a.fillStyle="#5d6b34",a.strokeStyle="#1d220f",a.lineWidth=Math.max(1,e*.06),a.beginPath(),a.roundRect(t-e*.42,i-e*.05,e*.84,e*.38,e*.05),a.fill(),a.stroke();for(let s=-1;s<=1;s++){const r=t+s*e*.22;a.fillStyle="#d9a441",a.fillRect(r-e*.06,i-e*.32,e*.12,e*.3),a.fillStyle="#b87333",a.beginPath(),a.moveTo(r-e*.06,i-e*.32),a.lineTo(r,i-e*.44),a.lineTo(r+e*.06,i-e*.32),a.fill()}a.fillStyle="#e8e2c0",a.font=`bold ${Math.round(e*.22)}px sans-serif`,a.textAlign="center",a.textBaseline="middle",a.fillText("AMMO",t,i+e*.14),a.restore()}function fe(a,t,i,e,s=0){a.save();const r=.5+.5*Math.sin(s/180),l=a.createRadialGradient(t,i,0,t,i,e*.9);l.addColorStop(0,`rgba(255,214,90,${.35+.25*r})`),l.addColorStop(1,"rgba(255,214,90,0)"),a.fillStyle=l,a.beginPath(),a.arc(t,i,e*.9,0,Math.PI*2),a.fill(),a.translate(t,i),a.rotate(-.35),a.fillStyle="#2b2f36",a.strokeStyle="#0d0f12",a.lineWidth=Math.max(1,e*.07),a.beginPath(),a.moveTo(-e*.18,-e*.28),a.lineTo(e*.18,-e*.28),a.quadraticCurveTo(e*.26,e*.1,e*.3,e*.42),a.lineTo(-e*.06,e*.42),a.quadraticCurveTo(-e*.12,e*.1,-e*.18,-e*.28),a.fill(),a.stroke(),a.fillStyle="#ffd65a",a.beginPath(),a.moveTo(-e*.1,-e*.28),a.lineTo(-e*.1,-e*.4),a.quadraticCurveTo(0,-e*.56,e*.1,-e*.4),a.lineTo(e*.1,-e*.28),a.fill(),a.fillStyle="rgba(255,255,255,0.7)",a.fillRect(-e*.05,-e*.44,e*.04,e*.12),a.fillStyle="#c99a2e",a.fillRect(-e*.12,e*.02,e*.3,e*.07),a.restore()}function K(a,t,i,e,s=!1,r=0,l=0){if(a.save(),l>0)for(let n=0;n<3;n++){const d=(r/600+n/3)%1;a.strokeStyle=`rgba(255,220,120,${(1-d)*.55*l})`,a.lineWidth=2,a.beginPath(),a.arc(t,i,e*(.4+d*2.4),0,Math.PI*2),a.stroke()}a.fillStyle="#b8323a",a.strokeStyle="#3a0c10",a.lineWidth=Math.max(1,e*.06),a.beginPath(),a.roundRect(t-e*.18,i-e*.3,e*.36,e*.6,e*.08),a.fill(),a.stroke(),a.fillStyle="#d8d8d8",a.fillRect(t-e*.2,i-e*.12,e*.4,e*.06),a.fillRect(t-e*.2,i+e*.08,e*.4,e*.06);const o=s&&Math.sin(r/90)>0;a.fillStyle=o?"#fff26a":"#6a5a20",a.beginPath(),a.arc(t,i-e*.36,e*.08,0,Math.PI*2),a.fill(),a.restore()}function Oe(a,t,i,e,s,r=0){t==="med"?j(a,i,e,s):t==="ammo"?me(a,i,e,s):K(a,i,e,s,!1,r)}function Ge(a,t,i,e,s,r,l,o,n,d,f=0){a.save();const h=t+e*.14,c=e*.72,p=s?i+e*.08:i+e*.2,m=e*.72;a.fillStyle="#2a2622",a.fillRect(h-3,p-3,c+6,m+6),a.fillStyle="#0d0b0a",a.fillRect(h,p,c,m);const b=c*(1-(l?1:o)*.85);a.fillStyle=n?"#3d6a80":"#6a4a2e",a.fillRect(h,p,b,m),a.strokeStyle="rgba(0,0,0,0.5)",a.lineWidth=1;for(let g=1;g<3;g++)a.beginPath(),a.moveTo(h,p+m*g/3),a.lineTo(h+b,p+m*g/3),a.stroke();if(b>6&&(a.fillStyle="#d8b25a",a.beginPath(),a.arc(h+b-5,p+m/2,2.5,0,Math.PI*2),a.fill()),l)a.fillStyle="rgba(255,255,255,0.25)",a.font="11px sans-serif",a.textAlign="center",a.fillText("空",h+c/2,p+m/2+4);else{const g=s?i+e*.92:i-e*.02,M=Math.sin(d/300+t)*2;a.fillStyle="rgba(0,0,0,0.55)",a.beginPath(),a.roundRect(t+e*.12,g-e*.22+M,e*.76,e*.44,6),a.fill(),Oe(a,r,t+e/2,g+M,e*.42,d),n&&(xe(a,h-4,p-4,c+8,m+8,"#7fe0ff",.5+.5*Math.sin(d/200)),f>0&&(a.fillStyle="#bff2ff",a.font="bold 12px sans-serif",a.textAlign="center",a.fillText(`${Math.ceil(f)}秒`,t+e/2,p+m/2+4))),o>0&&(a.fillStyle="rgba(0,0,0,0.6)",a.fillRect(h,s?p+m+4:p-9,c,5),a.fillStyle="#ffe27a",a.fillRect(h,s?p+m+4:p-9,c*o,5))}a.restore()}function Fe(a,t,i,e,s){a.save(),a.fillStyle="#263a2c",a.fillRect(t,i,u*.5,e),a.strokeStyle="#7dff9a",a.lineWidth=3,a.strokeRect(t,i,u*.5,e),a.fillStyle=`rgba(125,255,154,${.5+.3*Math.sin(s/300)})`,a.beginPath(),a.arc(t+u*.25,i+18,7,0,Math.PI*2),a.fill(),a.fillStyle="#d8ffe0",a.font="bold 15px sans-serif",a.textAlign="center",a.save(),a.translate(t+u*.25,i+e/2),a.rotate(-Math.PI/2),a.fillText("安全部屋 SAFE",0,5),a.restore(),a.restore()}function he(a){return`${Math.max(0,Math.ceil(a/10))}秒`}class Ke{constructor(t){this.interp=new Ie(100,3),this.cam=new le(6,30),this.parts=new Ce(700),this.floats=new $e,this.shake=new Ae,this.flash=new We,this.light=new Le(.5),this.banners=new Be,this.tracers=[],this.hurtT=-1e9,this.shoveT=-1e9,this.fireT=-1e9,this.crossT=-1e9,this.lastPhase="build",this.camX=0,this.lastSurvived=null,this.hover=null,t.width=k,t.height=re,this.ctx=t.getContext("2d")}get peakAt(){return w.peakAt}get crescAt(){return w.crescAt}get relaxTail(){return w.relaxTail}get mobGrow(){return w.mobGrow}reset(){this.parts.clear(),this.floats.clear(),this.banners.clear(),this.tracers=[],this.cam=new le(6,30),this.lastSurvived=null}sx(t){return(t-this.camX)*u}sy(t){return S+t*u}toWorld(t,i){return{x:t/u+this.camX,y:(i-S)/u}}consume(t){const i=performance.now(),e=t.events,s=(r,l)=>({x:r*u,y:this.sy(l)});for(const r of e.shots){this.tracers.push({x1:r.x1,y1:r.y1,x2:r.x2,y2:r.y2,t0:i}),this.fireT=i;const l=s(r.x1+Math.sign(r.x2-r.x1)*.45,r.y1-.05);this.parts.emit(l.x,l.y,{count:3,colors:["#fff2a0","#ffb347"],speed:[40,120],life:[.05,.12],size:[2,4],shape:"spark",angle:r.x2>r.x1?0:Math.PI,spread:.5})}this.tracers.length>30&&this.tracers.splice(0,this.tracers.length-30);for(const r of e.hits){const l=s(r.x,r.y-.3);this.flash.hit(r.id,i,110),this.parts.emit(l.x,l.y,{count:4,colors:["#c9f27a","#7a9a40","#fff"],speed:[40,140],life:[.15,.35],size:[2,4],gravity:300})}for(const r of e.kills){const l=s(r.x,r.y-.3),o=r.kind==="brute";this.parts.emit(l.x,l.y,{count:o?34:12,colors:["#5c7a44","#9bbf6a","#3b4a2a","#c0392b"],speed:[60,o?320:200],life:[.3,.8],size:[2,o?7:5],gravity:420,floor:l.y+24}),o?(this.floats.add(l.x,l.y-30,"大男 撃破！","#ffd84a",22,1.4),this.shake.add(.45)):this.floats.addMerge(l.x,l.y-16,"撃破","#e8f5c8",13,.7,90)}for(const r of e.hurt){this.hurtT=i,this.flash.hit("me",i,160),this.shake.add(r.by==="brute"?.55:.18);const l=s(r.x,r.y-.9);this.floats.addSum(l.x,l.y,"hurt",r.dmg,"#ff6b6b",15,.8,60,o=>`-${Math.round(o)}`),this.parts.emit(l.x,l.y+20,{count:6,colors:["#c0392b","#ff6b6b"],speed:[40,160],life:[.2,.5],size:[2,4],gravity:380})}for(const r of e.booms){const l=s(r.x,r.y);this.parts.emit(l.x,l.y,{count:60,colors:["#fff2a0","#ffb347","#ff5a2a","#5a4a40"],speed:[80,420],life:[.3,.9],size:[3,8],gravity:120,drag:2}),this.parts.emit(l.x,l.y,{count:1,colors:["#ffd27a"],speed:[0,0],life:[.45,.45],size:[u*3,u*3],shape:"ring"}),this.parts.emit(l.x,l.y,{count:14,colors:["#4a4038","#6a5a50"],speed:[20,90],life:[.8,1.6],size:[10,22],shape:"smoke",gravity:-30}),this.shake.add(.7),r.kills>0&&this.floats.add(l.x,l.y-50,`鳴り玉 ${r.kills}体まとめて！`,"#ffd84a",r.kills>=6?26:20,1.5)}for(const r of e.opened){const l=s(r.x+.5,r.y===0?1:5.6);this.parts.emit(l.x,l.y,{count:14,colors:["#ffe27a","#fff"],speed:[40,160],life:[.3,.7],size:[2,4],shape:"spark"}),this.floats.add(l.x,l.y-20,r.gain>0?`+${r.kind==="ammo"?r.gain+"発":ne[r.kind]}`:`${ne[r.kind]}は満杯`,r.gain>0?"#ffe27a":"#aaa",17,1.1)}for(const r of e.closed){const l=s(r.x+.5,r.y===0?.6:6.2);this.parts.emit(l.x,l.y,{count:8,colors:["#7fe0ff","#3d6a80"],speed:[20,60],life:[.4,.8],size:[3,6],shape:"smoke"}),this.floats.add(l.x,l.y,"閉まった","#7fe0ff",13,.9)}if(e.healed>0){const r=s(t.player.x,t.player.y-1);this.floats.add(r.x,r.y-10,`+${e.healed} HP`,"#7dff9a",20,1.2),this.parts.emit(r.x,r.y+20,{count:16,colors:["#7dff9a","#fff"],speed:[20,90],life:[.4,.9],size:[2,4],gravity:-60})}if(e.shove){this.shoveT=i;const r=s(t.player.x+t.player.face*.8,t.player.y-.4);this.parts.emit(r.x,r.y,{count:6,colors:["#ffffff","#cfd6e0"],speed:[60,160],life:[.1,.25],size:[2,3],shape:"spark",angle:t.player.face>0?0:Math.PI,spread:1})}if(e.reload&&this.floats.add(t.player.x*u,this.sy(t.player.y)-64,"弾込め","#cfd6e0",12,.8),e.mobWarn&&this.banners.push("遠吠え — 群れが来る（3秒）","#ffb347","mobwarn",i,t.tick*100),e.mob){const r=e.mob.side==="back"?"後ろから":e.mob.side==="front"?"前から":"前と後ろから";e.mob.cresc?(this.banners.push(`最後の大きな群れ ${e.mob.size}体 ${r}！ 凌げば静けさ`,"#ff4d5e","mob",i,t.tick*100),this.shake.add(.6)):(this.banners.push(`群れ ${e.mob.size}体 ${r}！${e.mob.ambush?"（探している所を不意打ち）":""}`,"#ff8a3d","mob",i,t.tick*100),this.shake.add(.25))}if(e.crossed){const r=e.crossed.x;for(let o=0;o<5;o++){const n=s(r,1+o);this.parts.emit(n.x,n.y,{count:10,colors:["#ff4650","#ffb0b6","#ffffff"],speed:[80,320],life:[.35,.9],size:[3,7],gravity:260,drag:1.5})}const l=s(r,3);this.parts.emit(l.x,l.y,{count:1,colors:["#ff4d5e"],speed:[0,0],life:[.5,.5],size:[u*6,u*6],shape:"ring"}),this.crossT=i,this.shake.add(.85),this.banners.push("来るぞ！ 線を越えた — 最後の大きな群れ","#ff4d5e","cross",i,t.tick*100)}e.tail>0&&(this.banners.push(`静けさに立ち止まった — 後ろから ${e.tail}体が追いつく`,"#ff9a7a","tail",i,t.tick*100),this.shake.add(.2)),e.crescWarn&&this.banners.push("指揮者が息をひそめた — 赤い線を越えると最後の大きな群れ","#ff6b6b","cresc",i,t.tick*100),e.searchLost&&this.floats.add(t.player.x*u,this.sy(t.player.y)-64,"探し直し","#ffb347",13,.9);for(const r of e.picked){const l=s(r.x,r.y);this.floats.add(l.x,l.y-20,`+${r.ammo} 弾`,"#e8d27a",14,.9),this.parts.emit(l.x,l.y,{count:6,colors:["#d9a441","#fff2b0"],speed:[30,90],life:[.2,.5],size:[2,3],gravity:80})}if(e.phase&&e.phase!==this.lastPhase&&(e.phase==="peak"&&this.banners.push("ピーク — これが最後。片付ければ静けさ","#ff4d5e","peak",i,t.tick*100),e.phase==="build"&&this.lastPhase==="relax"&&this.banners.push("気配が戻る — ビルドアップ","#ffb347","build",i,t.tick*100),e.phase==="safe"&&this.banners.push(`安全部屋 ${t.metrics.chapters}/${t.chapters} — 弾とキットを補給`,"#7dff9a","safe",i,t.tick*100),this.lastPhase=e.phase),e.survived){const r=e.survived;this.banners.push(`凌いだ！ 銃 ${r.gun}・押し返し ${r.shove}・鳴り玉 ${r.bomb} 体 ／ 傷 ${r.dmg}・${r.secs}秒`,"#7fe0ff","survived",i,t.tick*100),this.banners.push(`静けさ ${t.director.relaxLen/10}秒 — 進むか、物置を開けるか`,"#bff2ff","relax",i,t.tick*100),this.lastSurvived={...e.survived,t0:i}}e.chapter!==null&&(this.parts.clear(),this.tracers=[],this.banners.push(`区間 ${e.chapter+1}/${t.chapters} — 次の安全部屋へ`,"#ffffff","chapter",i,t.tick*100)),t.over&&this.banners.push(t.won?"脱出！ 4区間を抜けた":`倒れた — 区間 ${t.chapter+1}`,t.won?"#7dff9a":"#ff4d5e","end",i,t.tick*100)}draw(t,i,e){const s=this.ctx,r=t.player,l=i-this.crossT<140,o=l?0:e;this.parts.update(o),this.floats.update(o),this.shake.update(e);const n=this.interp.get("me",r.x,r.y,i),d=Math.max(0,Math.min(t.len-E+.5,n.x-E*.38));this.camX=this.cam.update(d,e);const f=this.shake.offset(i,9);s.save(),s.fillStyle="#0c0d10",s.fillRect(0,0,k,re),s.translate(f.x,f.y),s.save(),s.beginPath(),s.rect(0,S,k,C),s.clip(),this.drawRoad(t,i),this.drawWorld(t,i,n);const h=t.director.phase,c=h==="relax"?.18:h==="safe"?.05:h==="peak"?.5:.4,p=[{x:this.sx(n.x)+r.face*u*2.4,y:this.sy(n.y),r:u*4.2,power:.95},{x:this.sx(n.x),y:this.sy(n.y)-u*.4,r:u*2.2,power:1},...t.bombsLive.map(b=>({x:this.sx(b.x),y:this.sy(b.y),r:u*2.6,power:.8,flicker:.4}))];this.light.draw(s,0,S,k,C,c,h==="peak"?"#1a0508":"#05070c",p.map(b=>({...b,y:b.y-S})),i);const m=v(1-(i-this.hurtT)/450);if(m>0||r.hp<35){const b=r.hp<35?.25+.15*Math.sin(i/200):0,g=Math.max(m*.6,b),M=s.createRadialGradient(k/2,S+C/2,C*.45,k/2,S+C/2,k*.62);M.addColorStop(0,"rgba(200,20,30,0)"),M.addColorStop(1,`rgba(200,20,30,${g})`),s.fillStyle=M,s.fillRect(0,S,k,C)}this.parts.draw(s,this.camX*u,0),this.floats.draw(s,this.camX*u,0);const y=v(1-(i-this.crossT)/420);y>0&&(s.fillStyle=l?`rgba(255,240,240,${.55*y})`:`rgba(255,40,60,${.32*y})`,s.fillRect(0,S,k,C)),s.restore(),this.drawHud(t,i),this.drawCard(t,i),this.drawBanner(t,i),t.over&&this.drawEnd(t),s.restore()}drawRoad(t,i){const e=this.ctx,s=Math.floor(this.camX)-1,r=Math.ceil(this.camX+E)+1,l=t.len-6;for(let o=s;o<=r;o++){if(o<0||o>t.len)continue;const n=this.sx(o);for(let d=0;d<_;d++){const f=this.sy(d);if(d===0||d===_-1)ie(e,n,f,u,o,d,"#5b4f4a"),e.strokeStyle="rgba(0,0,0,0.25)",e.lineWidth=1,e.beginPath(),e.moveTo(n,f+u/2),e.lineTo(n+u,f+u/2),e.stroke();else if(o>=l)Te(e,n,f,u,o,d),e.fillStyle="rgba(80,200,120,0.12)",e.fillRect(n,f,u,u);else{const h=$(o,d,3);e.fillStyle=W("#3a3d44",(h-.5)*.12),e.fillRect(n,f,u,u),$(o,d,9)<.12&&(e.strokeStyle="rgba(0,0,0,0.35)",e.beginPath(),e.moveTo(n+u*h,f+4),e.lineTo(n+u*.5,f+u*.5),e.lineTo(n+u*(1-h),f+u-4),e.stroke()),d===3&&o%3===0&&(e.fillStyle="rgba(230,220,160,0.35)",e.fillRect(n+6,f+u/2-2,u-12,4))}}o<l&&$(o,0,21)<.08&&(e.fillStyle="#26282c",e.fillRect(this.sx(o)+8,this.sy(1)+2,u*.6,8)),o<l&&$(o,6,22)<.07&&(e.fillStyle="#4a3020",e.fillRect(this.sx(o)+10,this.sy(6)-12,u*.5,10))}this.camX<6&&(e.fillStyle="rgba(80,200,120,0.10)",e.fillRect(this.sx(0),this.sy(1),u*1.5,u*5)),l-this.camX<E+1&&Fe(e,this.sx(l)-u*.25,this.sy(1),u*5,i)}drawWorld(t,i,e){const s=this.ctx,r=t.player,l=t.director,o=h=>h>this.camX-2&&h<this.camX+E+2,n=t.caches.find(h=>!h.taken&&Math.abs(h.x-r.x)<=1.2&&Math.abs(h.y-r.y)<=1.6);for(const h of t.caches){if(!o(h.x))continue;const c=h.relax?t.flat?0:l.relaxLeft/10:0;Ge(s,this.sx(h.x),this.sy(h.y),u,h.y===0,h.kind,h.taken,h.prog/25,h.relax,i,c),h===n&&!t.over&&(s.fillStyle="#ffe27a",s.font="bold 13px sans-serif",s.textAlign="center",s.fillText("E: 探す",this.sx(h.x+.5),h.y===0?this.sy(1.9):this.sy(5.1)))}if(l.crescIn>0&&l.crescX>0&&o(l.crescX)){const h=this.sx(l.crescX),c=.55+.45*Math.sin(i/160);s.save(),s.fillStyle=`rgba(255,40,60,${.1+.08*c})`,s.fillRect(h,this.sy(.5),u*1.2,u*5),s.strokeStyle=`rgba(255,70,80,${.6+.4*c})`,s.lineWidth=4,s.setLineDash([12,8]),s.beginPath(),s.moveTo(h,this.sy(.5)),s.lineTo(h,this.sy(5.5)),s.stroke(),s.setLineDash([]),s.fillStyle="#ffd0d4",s.font="bold 14px sans-serif",s.textAlign="center";const p=l.nextSide==="back"?"後ろから":l.nextSide==="front"?"前から":"前後から";s.fillText(`ここを越えると 最後の大きな群れ（${p}）`,h,this.sy(.5)-6),s.restore()}for(const h of t.drops){if(!o(h.x)||h.life<30&&Math.floor(i/100)%2===0)continue;const c=this.sx(h.x),p=this.sy(h.y)+6+Math.sin(i/200+h.id)*2;X(s,c,p+10,10),fe(s,c,p,24,i+h.id*97)}for(const h of t.bombsLive){const c=this.sx(h.x),p=this.sy(h.y);X(s,c,p+10,18),K(s,c,p,26,!0,i,1)}for(const h of this.tracers){const c=(i-h.t0)/90;c>1||(s.strokeStyle=`rgba(255,240,170,${1-c})`,s.lineWidth=2.5*(1-c)+.5,s.beginPath(),s.moveTo(this.sx(h.x1)+Math.sign(h.x2-h.x1)*22,this.sy(h.y1)-16),s.lineTo(this.sx(h.x2),this.sy(h.y2)-16),s.stroke())}this.tracers=this.tracers.filter(h=>i-h.t0<90);const d=[],f=[];for(const h of t.enemies){if(!o(h.x))continue;f.push(h.id);const c=this.interp.get(h.id,h.x,h.y,i);d.push({y:c.y,draw:()=>this.drawFoe(h,c,i)})}this.interp.keep([...f,"me"]),d.push({y:e.y,draw:()=>{const h=this.sx(e.x),c=this.sy(e.y)+u*.3;X(s,h,c,u*.5);const p=v(1-(i-this.shoveT)/220),m=v(1-(i-this.fireT)/120);ae(s,h,c-u*.48,u*.95,{face:r.face,tool:"gun",lamp:!0,walk:e.moving?e.walk:0,swing:Math.max(p,m*.25),flash:this.flash.level("me",i,160),squash:m*-.04,idle:i,glow:r.healT>0?"rgba(125,255,154,0.35)":null}),Ee(s,h,c,u*.9,i),r.healT>0&&this.ring(h,c-u*1.25,1-r.healT/30,"#7dff9a","手当て");const y=t.caches.find(b=>!b.taken&&b.prog>0&&Math.abs(b.x-r.x)<=1.2&&Math.abs(b.y-r.y)<=1.6);y&&this.ring(h,c-u*1.25,y.prog/25,"#ffe27a","探す"),r.reload>0&&this.ring(h,c-u*1.25,1-r.reload/12,"#cfd6e0","弾込め")}}),d.sort((h,c)=>h.y-c.y);for(const h of d)h.draw();for(const h of[-1,1]){const c=t.enemies.filter(I=>I.mob&&I.state!=="idle"&&(I.x-r.x)*h>.3&&o(I.x));if(c.length<3)continue;const p=c.reduce((I,be)=>I+be.x,0)/c.length,m=Math.min(...c.map(I=>I.y)),y=this.sx(p),b=this.sy(m)-u*.9;s.save();const g=t.director.phase==="peak",M=v(c.length/20),L=g?M>.5?"#ff4d5e":M>.2?"#ffd84a":"#7dff9a":"#ff9a7a",V=g?96:68,Q=g?34:22,Z=g?b-10:b;s.fillStyle="rgba(30,10,10,0.8)",s.beginPath(),s.roundRect(y-V/2,Z-Q/2,V,Q,8),s.fill(),g&&(s.strokeStyle=L,s.lineWidth=2,s.stroke()),s.fillStyle=L,s.font=g?"bold 24px sans-serif":"bold 14px sans-serif",s.textAlign="center",s.textBaseline="middle",s.fillText(g?`残り ${c.length}`:`群れ ${c.length}`,y,Z+1),s.restore()}}ring(t,i,e,s,r){const l=this.ctx;l.save(),l.lineWidth=4,l.strokeStyle="rgba(0,0,0,0.6)",l.beginPath(),l.arc(t,i,12,0,Math.PI*2),l.stroke(),l.strokeStyle=s,l.beginPath(),l.arc(t,i,12,-Math.PI/2,-Math.PI/2+Math.PI*2*v(e)),l.stroke(),l.fillStyle=s,l.font="bold 11px sans-serif",l.textAlign="center",l.fillText(r,t,i-18),l.restore()}drawFoe(t,i,e){const s=this.ctx,r=this.sx(i.x),l=this.sy(i.y)+u*.3,o=t.kind==="brute",n=o?u*1.5:u*.82;X(s,r,l,n*.5),s.save(),t.state==="idle"&&(s.globalAlpha=.75);const d=o&&t.windup>0?t.windup/8:0;if(d>0&&(s.fillStyle=`rgba(255,40,50,${.15+d*.35})`,s.beginPath(),s.moveTo(r,l-n*.4),s.arc(r,l-n*.4,u*1.5,t.face>0?-.8:Math.PI-.8,t.face>0?.8:Math.PI+.8),s.closePath(),s.fill()),O(s,r,l-n*.45,n,o?"brute":"runner",o?"#8a6a5a":t.mob?oe:"#8e9a84",t.face,{bob:i.moving||t.state==="chase"?(e/380+t.id*.37)%1:0,flash:this.flash.level(t.id,e,110),lunge:!o&&t.atkCd>7?(t.atkCd-7)/3:0,windup:d,squash:t.state==="stun"?-.15:0}),s.restore(),t.state==="idle"){s.fillStyle="rgba(200,220,255,0.8)",s.font="12px sans-serif";const f=(e/900+t.id*.2)%1;s.fillText("z",r+10+f*6,l-n-f*12)}if(t.state==="stun"&&(s.fillStyle="#fff59a",s.font="bold 12px sans-serif",s.fillText("★",r-6+Math.sin(e/80)*5,l-n-4)),o){const f=u*1.1;s.fillStyle="rgba(0,0,0,0.6)",s.fillRect(r-f/2,l-n-14,f,6),s.fillStyle="#ff6b4a",s.fillRect(r-f/2,l-n-14,f*t.hp/t.maxHp,6)}}drawHud(t,i){const e=this.ctx,s=t.player;e.fillStyle="#15171c",e.fillRect(0,0,k,pe),e.textBaseline="middle",e.fillStyle="#cfd6e0",e.font="bold 15px sans-serif",e.textAlign="left",e.fillText("HP",14,22),e.fillStyle="#2a2e36",e.fillRect(44,12,220,20);const r=s.hp/s.maxHp;e.fillStyle=r>.5?"#5ad06a":r>.3?"#ffb347":"#ff4d5e",e.fillRect(44,12,220*r,20),e.fillStyle="#fff",e.fillText(`${s.hp}`,50,22),e.fillStyle="#cfd6e0",e.fillText("弾",284,22);for(let d=0;d<s.magMax;d++)e.fillStyle=d<s.mag?"#d9a441":"#3a3d44",e.fillRect(306+d*9,13,6,18);e.fillStyle=s.reserve+s.mag<30?"#ff6b6b":"#e8e2c0",e.font="bold 16px sans-serif",e.fillText(`${s.mag} / ${s.reserve}`,446,22);for(let d=0;d<2;d++)e.globalAlpha=d<s.kits?1:.2,j(e,560+d*34,22,28);for(let d=0;d<3;d++)e.globalAlpha=d<s.bombs?1:.2,K(e,742+d*22,22,26);e.globalAlpha=1,e.fillStyle="#9aa3b0",e.font="12px sans-serif",e.fillText("キット（足りない HP の 80%）",540,50),e.fillText("鳴り玉",728,50);const l=820,o=440;e.fillStyle="#cfd6e0",e.font="bold 14px sans-serif",e.fillText(`区間 ${Math.min(t.chapters,t.chapter+1)}/${t.chapters}`,l,16),e.fillStyle="#2a2e36",e.fillRect(l,30,o,12);const n=v((s.x-3)/(t.len-9));e.fillStyle="#4a6a8a",e.fillRect(l,30,o*n,12),e.fillStyle="#7dff9a",e.fillRect(l+o-6,26,6,20);for(const d of t.caches){if(d.taken)continue;const f=l+o*v((d.x-3)/(t.len-9));e.fillStyle=d.relax?"#7fe0ff":d.kind==="med"?"#ff6b6b":d.kind==="ammo"?"#d9a441":"#ff8a3d",e.fillRect(f-2,d.y===0?24:44,4,6)}if(e.fillStyle="#ffd84a",e.beginPath(),e.arc(l+o*n,36,6,0,Math.PI*2),e.fill(),e.fillStyle="#9aa3b0",e.font="12px sans-serif",e.fillText(`撃破 ${t.metrics.kills}・凌いだ山場 ${t.metrics.survived}・${Math.floor(t.tick/600)}:${String(Math.floor(t.tick/10)%60).padStart(2,"0")}`,l+110,16),this.mobGrow>0&&t.director.phase!=="safe"){const d=Math.max(0,Math.floor((t.tick-t.director.chapterStart)/10)),f=Math.round(this.mobGrow*d/60);e.fillStyle=f>=4?"#ff8a7a":"#ffb3a0",e.fillText(`区間の時計 ${Math.floor(d/60)}:${String(d%60).padStart(2,"0")} — 群れ +${f}体（長くいるほど大きい）`,l,58)}}drawCard(t,i){const e=this.ctx,s=t.director;e.fillStyle="#121418",e.fillRect(0,F,k,q);const r=14,l=F+10;if(e.textBaseline="middle",e.textAlign="left",!t.reveal)e.fillStyle="#6a7380",e.font="bold 15px sans-serif",e.fillText("指揮者の気配: 見えない（?tune=reveal=0）",r,l+14);else{const o=s.phase;e.fillStyle=Xe[o],e.font="bold 18px sans-serif",e.fillText(`指揮者の気配: ${t.flat?"一定（対照）":He[o]}`,r,l+12);const n=360;e.fillStyle="#2a2e36",e.fillRect(r,l+30,n,16);const d=this.peakAt,f=this.crescAt,h=v(s.intensity/d),c=e.createLinearGradient(r,0,r+n,0);c.addColorStop(0,"#ffd27a"),c.addColorStop(1,"#ff4d5e"),e.fillStyle=o==="build"?c:"#555",e.fillRect(r,l+30,n*(o==="build"?h:o==="peak"?1:0),16),e.strokeStyle="#fff",e.strokeRect(r+n-1,l+26,2,24),f>0&&(e.strokeStyle="#ff6b6b",e.strokeRect(r+n*f-1,l+26,2,24)),e.fillStyle="#e8e8e8",e.font="12px sans-serif",e.fillText(f>0?`強度 ${Math.round(s.intensity)} / ${d}（赤の印 ${Math.round(d*f)} で最後の大きな群れを予告）`:`強度 ${Math.round(s.intensity)} / ${d}（傷を受ける・近くで倒すと上がる。満ちると出現が止まる）`,r,l+60);const p=r+400;e.font="bold 16px sans-serif";const m=s.nextSide==="back"?"後ろから":s.nextSide==="front"?"前から":"前後から";if(o==="build"&&s.crescIn>0){e.fillStyle=Math.sin(i/140)>0?"#ff4d5e":"#ff9a9a";const y=s.crescX>0?Math.max(0,Math.ceil(s.crescX-t.player.x)):0;e.fillText(`最後の大きな群れ（${m}）: 赤い線まで ${y} マス`,p,l+12),e.fillStyle="#ffb3b3",e.font="13px sans-serif",e.fillText(`弾込め・手当てを済ませてから越える。待つと ${he(s.crescIn)} 後に勝手に来る`,p,l+36)}else if(o==="build"){const y=s.mobIn<=50;e.fillStyle=y?Math.sin(i/120)>0?"#ff8a3d":"#ffd27a":"#ffb347",e.fillText(`次の群れ: ${m}（遠吠えが聞こえたら 3 秒）`,p,l+12),s.mobBonus>=1?(e.fillStyle="#ff6b6b",e.font="13px sans-serif",e.fillText(`籠もり: 次の群れ +${Math.round(s.mobBonus)}体（前へ進むと止まる）`,p,l+36)):(e.fillStyle="#9aa3b0",e.font="13px sans-serif",e.fillText("立ち止まると徘徊者が寄ってくる",p,l+36))}else if(o==="peak")e.fillStyle="#ff4d5e",e.fillText("最後の大きな群れ — 片付ければ静けさ（新しい敵は来ない）",p,l+12);else if(o==="relax"){e.fillStyle="#7fe0ff",e.fillText(`静けさ 残り ${he(s.relaxLeft)}`,p,l+12);const y=300;e.fillStyle="#2a2e36",e.fillRect(p,l+26,y,12),e.fillStyle="#7fe0ff",e.fillRect(p,l+26,y*s.relaxLeft/Math.max(1,s.relaxLen),12),e.fillStyle="#bff2ff",e.font="13px sans-serif";const b=Math.floor(s.relaxIdle/100*this.relaxTail);this.relaxTail>0&&b>0?(e.fillStyle=Math.sin(i/160)>0?"#ff9a7a":"#ffc2b0",e.font="bold 13px sans-serif",e.fillText(`立ち止まった分、静けさの終わりに後ろから ${b}体が追いつく — 進むか拾うか`,p,l+52)):e.fillText(this.relaxTail>0?`前へ進むと 2 倍で減る。立ち止まると 10 秒ごとに ${this.relaxTail}体が後ろから追いつく`:"前へ進むと 2 倍の速さで減る。青い扉は静けさの間だけ開いている",p,l+52)}else e.fillStyle="#7dff9a",e.fillText("弾 110 まで・キット 1 まで補給",p,l+12);if(this.lastSurvived&&i-this.lastSurvived.t0<12e3){e.fillStyle="#7fe0ff",e.font="13px sans-serif";const y=this.lastSurvived;e.fillText(`前の山場: 銃 ${y.gun}・押し返し ${y.shove}・鳴り玉 ${y.bomb} 体`,p+470,l+12),e.fillText(`傷 ${y.dmg}・${y.secs}秒`,p+470,l+30)}}we(e,r,F+q-30,22,[{label:"自分",draw:(o,n,d,f)=>ae(o,n+f/2,d+f/2,f,{tool:"gun",lamp:!0})},{label:"群れ",draw:(o,n,d,f)=>O(o,n+f/2,d+f/2,f,"runner",oe)},{label:"眠る徘徊者 z",draw:(o,n,d,f)=>O(o,n+f/2,d+f/2,f,"runner","#8e9a84")},{label:"大男",draw:(o,n,d,f)=>O(o,n+f/2,d+f/2,f,"brute","#8a6a5a")},{label:"弾",draw:(o,n,d,f)=>me(o,n+f/2,d+f/2,f)},{label:"落ちた弾",draw:(o,n,d,f)=>fe(o,n+f/2,d+f/2,f,0)},{label:"キット",draw:(o,n,d,f)=>j(o,n+f/2,d+f/2,f)},{label:"鳴り玉",draw:(o,n,d,f)=>K(o,n+f/2,d+f/2,f)},{label:"物置の扉",draw:(o,n,d,f)=>{o.fillStyle="#6a4a2e",o.fillRect(n+3,d+2,f-6,f-4)}},{label:"静けさだけ開く扉",draw:(o,n,d,f)=>{o.fillStyle="#3d6a80",o.fillRect(n+3,d+2,f-6,f-4),o.strokeStyle="#7fe0ff",o.strokeRect(n+2,d+1,f-4,f-2)}},{label:"壁（レンガ）",draw:(o,n,d,f)=>ie(o,n,d,f,1,0,"#5b4f4a")},{label:"安全部屋",draw:(o,n,d,f)=>{o.fillStyle="#263a2c",o.fillRect(n+4,d,f-8,f),o.strokeStyle="#7dff9a",o.strokeRect(n+4,d,f-8,f)}}],k-28)}drawBanner(t,i){const e=this.ctx,s=this.banners.get(i,2100,6e3,t.tick*100);if(!s)return;const{b:r,k:l}=s,o=l<.15?de(l/.15):l>.85?(1-l)/.15:1,n=S+70;e.save(),e.globalAlpha=v(o),e.fillStyle="rgba(0,0,0,0.6)",e.fillRect(0,n-30,k,60),e.fillStyle=r.color,e.font=`bold ${Math.round(26*(l<.15?.7+.3*o:1))}px sans-serif`,e.textAlign="center",e.textBaseline="middle",e.fillText(r.text+(r.n>1?` ×${r.n}`:""),k/2,n),e.restore()}drawEnd(t){const i=this.ctx,e=t.metrics;i.save(),i.fillStyle="rgba(0,0,0,0.72)";const s=560,r=230,l=(k-s)/2,o=S+90;i.fillRect(l,o,s,r),i.strokeStyle=t.won?"#7dff9a":"#ff4d5e",i.lineWidth=2,i.strokeRect(l,o,s,r),i.textAlign="center",i.fillStyle=t.won?"#7dff9a":"#ff4d5e",i.font="bold 28px sans-serif",i.fillText(t.won?"脱出した！":"倒れた",k/2,o+40),i.fillStyle="#e8e8e8",i.font="16px sans-serif",[`点 ${e.score}（進んだ ${e.progress.toFixed(2)} 区間）・${Math.floor(e.ticks/600)}分${Math.floor(e.ticks/10)%60}秒`,`撃破 ${e.kills}（鳴り玉 ${e.bombKills}）・受けた傷 ${e.dmgTaken}・キット ${e.kitsUsed} 回（+${e.healedHp}）`,`ピーク ${e.peaks} 回・凌いだ ${e.survived} 回・静けさ ${Math.round(e.relaxTicks/10)} 秒（そのうち進んだ ${Math.round(e.relaxAdvance)} マス）`,`物置 ${e.cachesTaken}（静けさに ${e.relaxSearch}・ビルドアップに ${e.buildSearch}）・閉まった青い扉 ${e.relaxMissed}`,"R: もう一度"].forEach((d,f)=>i.fillText(d,k/2,o+80+f*28)),i.restore()}}class Ne{constructor(){this.pressed=new Set,this.tapped=new Set,this.edge=[],window.addEventListener("keydown",t=>{const i=t.key.toLowerCase();t.repeat||(i==="k"&&this.edge.push("shove"),i==="i"&&this.edge.push("throw"),i==="h"&&this.edge.push("heal"),i==="r"&&this.edge.push("reload")),this.pressed.add(i),this.tapped.add(i),["arrowup","arrowdown","arrowleft","arrowright"," "].includes(i)&&t.preventDefault()}),window.addEventListener("keyup",t=>this.pressed.delete(t.key.toLowerCase())),window.addEventListener("blur",()=>this.pressed.clear())}push(t){this.edge.push(t)}poll(t){const i=o=>o.some(n=>this.pressed.has(n)||this.tapped.has(n)),e=(i(["d","arrowright"])?1:0)-(i(["a","arrowleft"])?1:0),s=(i(["s","arrowdown"])?1:0)-(i(["w","arrowup"])?1:0);let r={type:"wait"};const l=this.edge.shift();return l==="shove"||l==="throw"?r={type:l,face:t.player.face}:l==="heal"||l==="reload"?r={type:l}:i(["j"])?r={type:"fire",face:-1,dx:e,dy:s}:i(["l"])?r={type:"fire",face:1,dx:e,dy:s}:i([" "])?r={type:"fire",face:t.player.face,dx:e,dy:s}:i(["e"])?r={type:"search"}:e||s?r={type:"move",dx:e,dy:s}:t.player.healT>0&&(r={type:"heal"}),this.tapped.clear(),r}}function _e(a){return{version:1,takeControl:()=>a.setAiControlled(!0),release:()=>a.setAiControlled(!1),reset(t){return a.setGame(new z(t)),a.getGame().getState()},getState:()=>a.getGame().getState(),step(t){return a.getGame().step(t??{type:"wait"}),a.afterStep(),a.getGame().getState()},run(t){const i=a.getGame();for(const e of t)if(i.step(e),a.afterStep(),i.over)break;return i.getState()},getActionSpec:()=>ge}}const qe=100,U=new URLSearchParams(location.search);ve(U.get("preset"));for(const a of(U.get("tune")??"").split(",").filter(Boolean)){const[t,i]=a.split("=");t in w&&(w[t]=Number(i))}const D=document.getElementById("game"),H=new Ke(D),ue=new Ne;let T=new z(Number(U.get("seed")??1)),Y=!1;const J=()=>H.consume(T.peek());window.__AIP__=_e({getGame:()=>T,setGame:a=>{T=a,H.reset()},afterStep:J,setAiControlled:a=>Y=a});window.addEventListener("keydown",a=>{a.key.toLowerCase()==="r"&&T.over&&!Y&&(T=new z(T.seed+1),H.reset())});D.addEventListener("pointerdown",a=>{const t=D.getBoundingClientRect(),i=(a.clientX-t.left)/t.width*D.width,e=(a.clientY-t.top)/t.height*D.height,s=H.toWorld(i,e),r=T.peek().player;a.button===2?ue.push("shove"):(T.step({type:"fire",face:s.x>=r.x?1:-1}),J())});D.addEventListener("contextmenu",a=>a.preventDefault());De({tickMs:qe,paused:()=>Y||T.over,step:()=>{T.step(ue.poll(T.peek())),J()},draw:(a,t)=>H.draw(T.peek(),t,a)});
+
+</script>
+<script>
+"use strict";
+var __BOTLIB__ = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // headless/simulate.ts
+  var simulate_exports = {};
+  __export(simulate_exports, {
+    Bot: () => Bot,
+    STRATEGIES: () => STRATEGIES,
+    pairDiff: () => pairDiff,
+    runOne: () => runOne,
+    summarize: () => summarize
+  });
+
+  // src/core/rng.ts
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = a + 1831565813 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function randInt(rng, n) {
+    return Math.floor(rng() * n);
+  }
+
+  // src/core/types.ts
+  var YMIN = 1;
+  var YMAX = 5;
+
+  // src/core/game.ts
+  var TUNE = {
+    chapters: 4,
+    len: 260,
+    safeW: 6,
+    /** 一定の量の対照: 1 で指揮者なし（ピークも静けさも無く、いつも build） */
+    flat: 0,
+    /** 対照で出す間隔を何倍に延ばすか */
+    flatRate: 1.25,
+    /** 対照で静けさの物置を開ける間隔（tick） */
+    flatEvery: 1e3,
+    /** 指揮者の気配の札を見せる（ボットの noread は札を見ない型として別に作る） */
+    reveal: 1,
+    pSpeed: 0.3,
+    hpMax: 140,
+    magMax: 15,
+    reserveStart: 75,
+    reserveMax: 150,
+    /** 安全部屋で予備をここまで戻す */
+    safeReserve: 110,
+    fireCd: 3,
+    reloadT: 12,
+    coneBase: 0.7,
+    coneK: 0.16,
+    range: 9,
+    pierce: 1,
+    gunDmg: 1,
+    shoveCd: 8,
+    shoveR: 1.6,
+    bombFuse: 15,
+    bombR: 3,
+    bombDmg: 8,
+    lureR: 9,
+    bombsStart: 1,
+    bombsMax: 3,
+    kitsStart: 1,
+    kitsMax: 2,
+    searchTicks: 25,
+    healTicks: 30,
+    healFrac: 0.8,
+    ammoGain: 55,
+    cachesPer: 2,
+    /** 静けさが始まると指揮者が近くに開ける物置の数 */
+    relaxCaches: 3,
+    relaxAhead: 20,
+    // 敵
+    cHp: 2,
+    cSpeed: 0.27,
+    cDmg: 4,
+    cAtkCd: 10,
+    cRange: 0.8,
+    wakeR: 5,
+    noiseR: 7,
+    bHp: 24,
+    bSpeed: 0.15,
+    bDmg: 14,
+    bWindup: 8,
+    bRange: 1.1,
+    bruteChance: 0.3,
+    // 指揮者
+    peakAt: 40,
+    dmgK: 1.5,
+    nearKillK: 2,
+    nearR: 7,
+    decay: 0.1,
+    relaxSec: 30,
+    relaxBurnMove: 2,
+    calmTicks: 20,
+    calmR: 20,
+    mobFirst: 150,
+    mobMin: 250,
+    mobMax: 400,
+    mobBase: 11,
+    mobPerCh: 3,
+    maxAlive: 32,
+    wanderCap: 8,
+    wanderEvery: 16,
+    /** build で前へ進まずにこの tick を越えると、寄ってくる徘徊者が出る */
+    stillTicks: 30,
+    stillChance: 0.7,
+    stillGroup: 2,
+    campTicks: 150,
+    campBonus: 0.05,
+    campMax: 15,
+    maxTicks: 18e3,
+    // ── v0.2.0 ──
+    /** 最後の大きな群れ（クレッシェンド）: 強度がピークのこの割合を越えると予告し、crescWarn tick 後に出してピーク（0 で無し＝v0.1.0） */
+    crescAt: 0.8,
+    crescWarn: 250,
+    /** 最後の大きな群れの大きさ（並の群れの何倍） */
+    crescMul: 1.6,
+    /** 区間の時計: 区間に入ってから 1 分ごとに群れが何体大きくなるか（0 で無し） */
+    mobGrow: 2,
+    /** 探す途中で手を離すと進み具合が消える（0）／残る（1＝v0.1.0） */
+    searchKeep: 0,
+    /** 探している途中に群れが来ると、群れはこの距離に出る（0 で無し） */
+    ambushD: 0,
+    /** 撃ちながら歩く速さ（歩く速さの何倍） */
+    fireWalk: 0.5,
+    /** 次の群れの向きを先に決めて札に出す（0 で v0.1.0 の決め方） */
+    sideAhead: 1,
+    /** 最後の大きな群れの予告の時計は、近くで追ってくる敵がこの数以下の間だけ進む */
+    crescClear: 2,
+    /** 最後の大きな群れを前後両方から（1）／札に出した向きから（0） */
+    crescBoth: 0,
+    /** 最後の大きな群れの予告の間は徘徊者を足さない（嵐の前の静けさ） */
+    crescHush: 0,
+    /** 最後の大きな群れの「赤い線」: 予告した時の位置からこのマス先。越えるとすぐ来る（0 で線なし＝時計だけ） */
+    crescDist: 12,
+    /** 押し返しの疲れ: 続けて押せる回数（0 で疲れない＝v0.1.0）と、1 回分が戻る tick */
+    shoveMax: 0,
+    shoveRegen: 25,
+    /** 落ちる弾: 銃で倒した並の敵 dropEvery 体ごとに 1 つ（0 で無し）、拾うと dropAmmo 発、dropLife tick で消える */
+    dropEvery: 8,
+    dropAmmo: 5,
+    dropLife: 120,
+    // ── v0.3.0 ──
+    /** 落ちる弾は自分より前（進む向き）で倒した敵だけ（0 で後ろも＝v0.2.0） */
+    dropFront: 1,
+    /** 静けさの間に立ち止まって（進まず・探さず）いた 10 秒ごとに、静けさの終わりに後ろから追いつく徘徊者の数（0 で無し） */
+    relaxTail: 6,
+    /** 静けさに前へ進んだ 1 マスごとに、次の最後の大きな群れの予告の時計（tick）を延ばす（0 で無し） */
+    relaxLead: 0,
+    /** 探している途中に並の群れが来ると、その扉が閉まる（中身を失う、0 で無し） */
+    mobClose: 0
+  };
+  var DEFAULTS = { ...TUNE };
+  function applyPreset(name) {
+    Object.assign(TUNE, DEFAULTS);
+    if (!name) return;
+    if (name === "v01") Object.assign(TUNE, PRESET_V02, PRESET_V01);
+    if (name === "v02") Object.assign(TUNE, PRESET_V02);
+  }
+  var PRESET_V02 = { dropFront: 0, relaxTail: 0, relaxLead: 0, mobClose: 0, dropEvery: 6, ammoGain: 70 };
+  var PRESET_V01 = { crescAt: 0, mobGrow: 0, searchKeep: 1, ambushD: 0, sideAhead: 0, peakAt: 70, hpMax: 100, crescDist: 0, flatRate: 1.3, dropEvery: 0 };
+  function emptyEvents() {
+    return { shots: [], hits: [], kills: [], hurt: [], booms: [], opened: [], picked: [], closed: [], healed: 0, phase: null, mob: null, mobWarn: false, crescWarn: false, searchLost: false, shove: false, reload: false, chapter: null, survived: null, crossed: null, tail: 0 };
+  }
+  function emptyMetrics() {
+    return {
+      score: 0,
+      chapters: 0,
+      progress: 0,
+      won: false,
+      died: false,
+      ticks: 0,
+      kills: 0,
+      bombKills: 0,
+      dmgTaken: 0,
+      peaks: 0,
+      survived: 0,
+      firstPeak: -1,
+      relaxTicks: 0,
+      relaxAdvance: 0,
+      relaxSearch: 0,
+      relaxMissed: 0,
+      relaxOffered: 0,
+      buildSearch: 0,
+      cachesTaken: 0,
+      medTaken: 0,
+      ammoTaken: 0,
+      bombTaken: 0,
+      wasted: 0,
+      kitsUsed: 0,
+      healedHp: 0,
+      mobs: 0,
+      spawned: 0,
+      campMobs: 0,
+      dryTicks: 0,
+      shots: 0,
+      dmgWindows: [],
+      quietSpans: 0,
+      peakDmg: 0,
+      preRelaxDmg: 0,
+      crescs: 0,
+      ambushes: 0,
+      searchLost: 0,
+      dropAmmo: 0,
+      peakTicks: 0,
+      tailSpawned: 0,
+      mobClosed: 0
+    };
+  }
+  var clampY = (y) => y < YMIN ? YMIN : y > YMAX ? YMAX : y;
+  var Game = class {
+    constructor(seed, tune = {}) {
+      this.nextId = 1;
+      this.lastHurt = 0;
+      this.winDmg = 0;
+      this.lastAdvance = 0;
+      /** 直近の傷（tick, dmg）。静けさの前の 30 秒の傷を数える */
+      this.recentHurt = [];
+      this.searchingAt = -99;
+      this.gunKills = 0;
+      this.prevX = 0;
+      this.idleAct = false;
+      this.seed = seed;
+      this.t = { ...TUNE, ...tune };
+      this.rng = mulberry32(seed * 7919 + 13);
+      const t = this.t;
+      this.s = {
+        seed,
+        tick: 0,
+        chapter: 0,
+        chapters: t.chapters,
+        len: t.len,
+        player: {
+          x: 3,
+          y: 3,
+          hp: t.hpMax,
+          maxHp: t.hpMax,
+          face: 1,
+          mag: t.magMax,
+          magMax: t.magMax,
+          reserve: t.reserveStart,
+          reserveMax: t.reserveMax,
+          bombs: t.bombsStart,
+          kits: t.kitsStart,
+          reload: 0,
+          fireCd: 0,
+          shoveCd: 0,
+          fatigue: 0,
+          healT: 0,
+          hurtAt: -999,
+          maxX: 3
+        },
+        enemies: [],
+        caches: [],
+        bombsLive: [],
+        drops: [],
+        director: this.freshDirector(t.mobFirst),
+        reveal: t.reveal > 0,
+        flat: t.flat > 0,
+        events: emptyEvents(),
+        metrics: emptyMetrics(),
+        over: false,
+        won: false,
+        wave: { dmg: 0, kills: 0, start: 0, gun: 0, shove: 0, bomb: 0 }
+      };
+      this.layCaches();
+    }
+    get over() {
+      return this.s.over;
+    }
+    get tune() {
+      return this.t;
+    }
+    /** 一定の量の対照では、出す間隔を flatRate 倍に延ばす（全体の量を指揮者ありに合わせる） */
+    rate() {
+      return this.t.flat > 0 ? this.t.flatRate : 1;
+    }
+    freshDirector(mobIn) {
+      return { phase: "build", intensity: 0, relaxLeft: 0, relaxLen: 0, mobIn: Math.round(mobIn * this.rate()), calm: 0, camp: 0, mobBonus: 0, wanderIn: 30, safeLeft: 0, bruteOut: 0, flatSupply: this.t.flatEvery, crescIn: -1, crescX: -1, leadBank: 0, relaxIdle: 0, chapterStart: this.s ? this.s.tick : 0, nextSide: "front" };
+    }
+    /** 物置を区間に並べる（中身は最初から扉の上に見えている） */
+    layCaches() {
+      const t = this.t;
+      const s = this.s;
+      s.caches = [];
+      const n = t.cachesPer;
+      const kinds = ["ammo", "med", "ammo", "bomb"].slice(0, n);
+      while (kinds.length < n) {
+        const r = this.rng();
+        kinds.push(r < 0.5 ? "ammo" : r < 0.75 ? "med" : "bomb");
+      }
+      for (let i = kinds.length - 1; i > 0; i--) {
+        const j = randInt(this.rng, i + 1);
+        [kinds[i], kinds[j]] = [kinds[j], kinds[i]];
+      }
+      const a = 14;
+      const b = t.len - t.safeW - 10;
+      const span = (b - a) / n;
+      for (let i = 0; i < n; i++) {
+        const x = Math.round(a + span * i + this.rng() * span * 0.7);
+        s.caches.push({ id: this.nextId++, x, y: this.rng() < 0.5 ? 0 : 6, kind: kinds[i], taken: false, prog: 0, last: -99, relax: false });
+      }
+    }
+    peek() {
+      return this.s;
+    }
+    getState() {
+      return JSON.parse(JSON.stringify(this.s));
+    }
+    spawn(kind, x, y, chase, mob) {
+      const s = this.s;
+      if (s.enemies.length >= this.t.maxAlive && kind === "common") return null;
+      const t = this.t;
+      const hp = kind === "brute" ? t.bHp : t.cHp;
+      const e = { id: this.nextId++, kind, x, y: clampY(y), hp, maxHp: hp, state: chase ? "chase" : "idle", atkCd: 5, windup: 0, stun: 0, face: -1, mob };
+      s.enemies.push(e);
+      s.metrics.spawned++;
+      return e;
+    }
+    hurtPlayer(dmg, by, noInt = false) {
+      const s = this.s;
+      const p = s.player;
+      p.hp = Math.max(0, p.hp - dmg);
+      p.hurtAt = s.tick;
+      s.metrics.dmgTaken += dmg;
+      s.wave.dmg += dmg;
+      this.winDmg += dmg;
+      if (s.director.phase === "peak") s.metrics.peakDmg += dmg;
+      this.recentHurt.push({ t: s.tick, d: dmg });
+      if (s.tick - this.lastHurt >= 150) s.metrics.quietSpans++;
+      this.lastHurt = s.tick;
+      s.events.hurt.push({ dmg, x: p.x, y: p.y, by });
+      if (s.director.phase === "build" && !noInt) s.director.intensity = Math.min(100, s.director.intensity + dmg * this.t.dmgK);
+    }
+    killEnemy(e, by) {
+      const s = this.s;
+      const p = s.player;
+      s.metrics.kills++;
+      s.wave.kills++;
+      s.wave[by]++;
+      if (by === "gun" && e.kind === "common" && this.t.dropEvery > 0 && (!this.t.dropFront || e.x > p.x)) {
+        this.gunKills++;
+        if (this.gunKills % this.t.dropEvery === 0) s.drops.push({ id: this.nextId++, x: e.x, y: e.y, ammo: this.t.dropAmmo, life: this.t.dropLife });
+      }
+      if (by === "bomb") s.metrics.bombKills++;
+      s.events.kills.push({ id: e.id, x: e.x, y: e.y, kind: e.kind, by });
+      const d = Math.hypot(e.x - p.x, e.y - p.y);
+      if (s.director.phase === "build" && d <= this.t.nearR && !e.tail) s.director.intensity = Math.min(100, s.director.intensity + this.t.nearKillK * (e.kind === "brute" ? 3 : 1));
+    }
+    damage(e, dmg, by) {
+      e.hp -= dmg;
+      this.s.events.hits.push({ id: e.id, x: e.x, y: e.y, dmg });
+      if (e.state === "idle") e.state = "chase";
+      if (e.hp <= 0) {
+        this.killEnemy(e, by);
+        return true;
+      }
+      return false;
+    }
+    setPhase(ph) {
+      this.s.director.phase = ph;
+      this.s.events.phase = ph;
+    }
+    step(a = { type: "wait" }) {
+      const s = this.s;
+      if (s.over) return;
+      const t = this.t;
+      const p = s.player;
+      const d = s.director;
+      s.events = emptyEvents();
+      s.tick++;
+      const m = s.metrics;
+      if (d.phase === "safe") {
+        d.safeLeft--;
+        if (d.safeLeft <= 0) this.nextChapter();
+        this.finishTick();
+        return;
+      }
+      if (p.fireCd > 0) p.fireCd--;
+      if (p.shoveCd > 0) p.shoveCd--;
+      if (p.fatigue > 0 && s.tick % t.shoveRegen === 0) p.fatigue--;
+      if (p.reload > 0) {
+        p.reload--;
+        if (p.reload === 0) {
+          const n = Math.min(p.magMax - p.mag, p.reserve);
+          p.mag += n;
+          p.reserve -= n;
+        }
+      }
+      const cancelHeal = a.type === "move" || a.type === "fire" || a.type === "shove" || a.type === "throw" || a.type === "search";
+      if (p.healT > 0 && cancelHeal) p.healT = 0;
+      const x0 = p.x;
+      this.prevX = Math.max(p.maxX, x0);
+      this.idleAct = a.type === "wait" || a.type === "move" && !a.dx && !a.dy;
+      switch (a.type) {
+        case "move": {
+          let dx = Math.sign(a.dx);
+          let dy = Math.sign(a.dy);
+          const k = dx && dy ? 0.75 : 1;
+          if (dx) p.face = dx;
+          p.x = Math.max(1, Math.min(s.len - 0.5, p.x + dx * t.pSpeed * k));
+          p.y = clampY(p.y + dy * t.pSpeed * k);
+          dx = dy = 0;
+          break;
+        }
+        case "fire":
+          this.fire(a.face);
+          if (a.dx || a.dy) {
+            const dx = Math.sign(a.dx ?? 0);
+            const dy = Math.sign(a.dy ?? 0);
+            const k = (dx && dy ? 0.75 : 1) * t.fireWalk;
+            p.x = Math.max(1, Math.min(s.len - 0.5, p.x + dx * t.pSpeed * k));
+            p.y = clampY(p.y + dy * t.pSpeed * k);
+          }
+          break;
+        case "reload":
+          if (p.reload === 0 && p.mag < p.magMax && p.reserve > 0) {
+            p.reload = t.reloadT;
+            s.events.reload = true;
+          }
+          break;
+        case "shove":
+          this.shove(a.face);
+          break;
+        case "throw":
+          if (a.face) p.face = Math.sign(a.face) || p.face;
+          if (p.bombs > 0) {
+            p.bombs--;
+            s.bombsLive.push({ id: this.nextId++, x: Math.max(1, Math.min(s.len - 1, p.x + p.face * 5)), y: p.y, fuse: t.bombFuse });
+          }
+          break;
+        case "search":
+          this.search();
+          break;
+        case "heal":
+          if (p.healT === 0 && p.kits > 0 && p.hp < p.maxHp) p.healT = t.healTicks;
+          break;
+        default:
+          break;
+      }
+      if (p.healT > 0) {
+        p.healT--;
+        if (p.healT === 0 && p.kits > 0) {
+          const gain = Math.round((p.maxHp - p.hp) * t.healFrac);
+          p.hp += gain;
+          p.kits--;
+          m.kitsUsed++;
+          m.healedHp += gain;
+          s.events.healed = gain;
+        }
+      }
+      const advanced = p.x > p.maxX + 1e-9;
+      if (advanced) {
+        this.lastAdvance = s.tick;
+        if (d.phase === "relax") m.relaxAdvance += p.x - Math.max(p.maxX, x0);
+        p.maxX = p.x;
+        d.camp = 0;
+      }
+      if (p.mag === 0 && p.reserve === 0 && p.reload === 0) m.dryTicks++;
+      if (s.drops.length) {
+        for (const dr of s.drops) {
+          dr.life--;
+          if (dr.life > 0 && Math.abs(dr.x - p.x) <= 0.9 && Math.abs(dr.y - p.y) <= 0.9 && p.reserve < p.reserveMax) {
+            const g = Math.min(dr.ammo, p.reserveMax - p.reserve);
+            p.reserve += g;
+            m.dropAmmo += g;
+            dr.life = 0;
+            s.events.picked.push({ x: dr.x, y: dr.y, ammo: g });
+          }
+        }
+        s.drops = s.drops.filter((dr) => dr.life > 0);
+      }
+      for (const b of s.bombsLive) {
+        b.fuse--;
+        if (b.fuse <= 0) this.explode(b.x, b.y);
+      }
+      s.bombsLive = s.bombsLive.filter((b) => b.fuse > 0);
+      this.moveEnemies();
+      this.direct(advanced);
+      if (p.hp > 0 && p.x >= s.len - t.safeW) this.enterSafe();
+      if (p.hp <= 0) {
+        s.over = true;
+        m.died = true;
+      }
+      if (s.tick >= t.maxTicks) s.over = true;
+      this.finishTick();
+    }
+    fire(face) {
+      const s = this.s;
+      const t = this.t;
+      const p = s.player;
+      if (face) p.face = Math.sign(face) || p.face;
+      if (p.reload > 0 || p.fireCd > 0) return;
+      if (p.mag <= 0) {
+        if (p.reserve > 0) {
+          p.reload = t.reloadT;
+          s.events.reload = true;
+        }
+        return;
+      }
+      p.mag--;
+      p.fireCd = t.fireCd;
+      s.metrics.shots++;
+      const f = p.face;
+      const cands = s.enemies.map((e) => ({ e, dx: (e.x - p.x) * f })).filter((c) => c.dx > -0.2 && c.dx <= t.range && Math.abs(c.e.y - p.y) <= t.coneBase + t.coneK * Math.max(0, c.dx)).sort((a, b) => a.dx - b.dx);
+      const hit = cands.slice(0, 1 + t.pierce);
+      let endX = p.x + f * t.range;
+      let endY = p.y;
+      for (const c of hit) this.damage(c.e, t.gunDmg, "gun");
+      if (hit.length) {
+        const last = hit[hit.length - 1].e;
+        endX = last.x;
+        endY = last.y;
+      }
+      s.events.shots.push({ x1: p.x, y1: p.y, x2: endX, y2: endY, hits: hit.length });
+      for (const e of s.enemies) if (e.state === "idle" && Math.hypot(e.x - p.x, e.y - p.y) <= t.noiseR) e.state = "chase";
+      s.enemies = s.enemies.filter((e) => e.hp > 0);
+      if (p.mag === 0 && p.reserve > 0) {
+        p.reload = t.reloadT;
+        s.events.reload = true;
+      }
+    }
+    shove(face) {
+      const s = this.s;
+      const t = this.t;
+      const p = s.player;
+      if (face) p.face = Math.sign(face) || p.face;
+      if (p.shoveCd > 0) return;
+      if (t.shoveMax > 0 && p.fatigue >= t.shoveMax) return;
+      p.shoveCd = t.shoveCd;
+      if (t.shoveMax > 0) p.fatigue++;
+      s.events.shove = true;
+      const f = p.face;
+      for (const e of s.enemies) {
+        const dx = (e.x - p.x) * f;
+        if (dx >= -0.4 && Math.hypot(e.x - p.x, e.y - p.y) <= t.shoveR) {
+          e.x += f * (e.kind === "brute" ? 0.6 : 2);
+          e.stun = e.kind === "brute" ? 3 : 8;
+          e.windup = 0;
+          e.state = "stun";
+          this.damage(e, 1, "shove");
+        }
+      }
+      s.enemies = s.enemies.filter((e) => e.hp > 0);
+    }
+    explode(x, y) {
+      const s = this.s;
+      const t = this.t;
+      let k = 0;
+      for (const e of s.enemies) {
+        if (Math.hypot(e.x - x, e.y - y) <= t.bombR) {
+          if (this.damage(e, t.bombDmg, "bomb")) k++;
+        }
+      }
+      s.enemies = s.enemies.filter((e) => e.hp > 0);
+      s.events.booms.push({ x, y, kills: k });
+      const p = s.player;
+      if (Math.hypot(p.x - x, p.y - y) <= t.bombR * 0.6) this.hurtPlayer(10, "common");
+    }
+    /** 物置の扉の前で探す */
+    nearCache() {
+      const p = this.s.player;
+      let best = null;
+      let bd = 1e9;
+      for (const c of this.s.caches) {
+        if (c.taken) continue;
+        const dx = Math.abs(c.x - p.x);
+        const dy = Math.abs(c.y - p.y);
+        if (dx <= 1.2 && dy <= 1.6 && dx < bd) {
+          bd = dx;
+          best = c;
+        }
+      }
+      return best;
+    }
+    search() {
+      const s = this.s;
+      const t = this.t;
+      const p = s.player;
+      const c = this.nearCache();
+      if (!c) return;
+      if (!t.searchKeep && c.prog > 0 && s.tick - c.last > 1) {
+        c.prog = 0;
+        s.metrics.searchLost++;
+        s.events.searchLost = true;
+      }
+      c.last = s.tick;
+      this.searchingAt = s.tick;
+      c.prog++;
+      if (c.prog < t.searchTicks) return;
+      c.taken = true;
+      const m = s.metrics;
+      m.cachesTaken++;
+      if (s.director.phase === "relax") m.relaxSearch++;
+      else m.buildSearch++;
+      let gain = 0;
+      if (c.kind === "ammo") {
+        m.ammoTaken++;
+        gain = Math.min(t.ammoGain, p.reserveMax - p.reserve);
+        m.wasted += (t.ammoGain - gain) / t.ammoGain;
+        p.reserve += gain;
+      } else if (c.kind === "med") {
+        m.medTaken++;
+        if (p.kits < t.kitsMax) {
+          p.kits++;
+          gain = 1;
+        } else m.wasted += 1;
+      } else {
+        m.bombTaken++;
+        if (p.bombs < t.bombsMax) {
+          p.bombs++;
+          gain = 1;
+        } else m.wasted += 1;
+      }
+      s.events.opened.push({ x: c.x, y: c.y, kind: c.kind, gain });
+    }
+    moveEnemies() {
+      const s = this.s;
+      const t = this.t;
+      const p = s.player;
+      const lure = s.bombsLive[0];
+      const es = s.enemies;
+      for (const e of es) {
+        if (e.atkCd > 0) e.atkCd--;
+        if (e.stun > 0) {
+          e.stun--;
+          if (e.stun === 0) e.state = "chase";
+          continue;
+        }
+        const dp = Math.hypot(p.x - e.x, p.y - e.y);
+        if (e.state === "idle") {
+          if (dp <= t.wakeR) e.state = "chase";
+          else if (lure && e.kind === "common" && Math.hypot(lure.x - e.x, lure.y - e.y) <= t.lureR) e.state = "chase";
+          else {
+            if (this.rng() < 0.05) e.face = this.rng() < 0.5 ? -1 : 1;
+            e.x += e.face * 0.03;
+            continue;
+          }
+        }
+        let tx = p.x;
+        let ty = p.y;
+        if (lure && e.kind === "common" && Math.hypot(lure.x - e.x, lure.y - e.y) <= t.lureR + 2) {
+          tx = lure.x;
+          ty = lure.y;
+        }
+        const dx = tx - e.x;
+        const dy = ty - e.y;
+        const dd = Math.hypot(dx, dy);
+        const range = e.kind === "brute" ? t.bRange : t.cRange;
+        if (dx !== 0) e.face = Math.sign(dx);
+        const attacking = tx === p.x && dp <= range + (e.windup > 0 ? 0.4 : 0);
+        if (e.kind === "brute") {
+          if (e.windup > 0) {
+            e.windup++;
+            if (e.windup >= t.bWindup) {
+              if (dp <= range + 0.4) this.hurtPlayer(t.bDmg, "brute");
+              e.windup = 0;
+              e.atkCd = 15;
+            }
+            continue;
+          }
+          if (attacking && e.atkCd <= 0) {
+            e.windup = 1;
+            continue;
+          }
+        } else if (attacking) {
+          if (e.atkCd <= 0) {
+            this.hurtPlayer(t.cDmg, "common", !!e.tail);
+            e.atkCd = t.cAtkCd;
+          }
+          continue;
+        }
+        if (dd > 0.05) {
+          const sp = e.kind === "brute" ? t.bSpeed : t.cSpeed;
+          const step = Math.min(sp, Math.max(0, dd - range * 0.8));
+          e.x += dx / dd * step;
+          e.y = clampY(e.y + dy / dd * step);
+        }
+      }
+      for (let i = 0; i < es.length; i++) {
+        for (let j = i + 1; j < es.length; j++) {
+          const a = es[i];
+          const b = es[j];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          if (Math.abs(dx) > 0.7 || Math.abs(dy) > 0.7) continue;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 0.36 && d2 > 1e-6) {
+            const d = Math.sqrt(d2);
+            const push = (0.6 - d) * 0.25;
+            a.x -= dx / d * push;
+            a.y = clampY(a.y - dy / d * push);
+            b.x += dx / d * push;
+            b.y = clampY(b.y + dy / d * push);
+          } else if (d2 <= 1e-6) {
+            b.y = clampY(b.y + 0.1);
+          }
+        }
+      }
+      s.enemies = es.filter((e) => e.x > p.x - 28 && e.x < s.len + 2);
+    }
+    chaseNear(r) {
+      const p = this.s.player;
+      let n = 0;
+      for (const e of this.s.enemies) if (e.state !== "idle" && Math.hypot(e.x - p.x, e.y - p.y) <= r) n++;
+      return n;
+    }
+    direct(advanced) {
+      const s = this.s;
+      const t = this.t;
+      const d = s.director;
+      const p = s.player;
+      const m = s.metrics;
+      if (this.chaseNear(6) === 0) d.intensity = Math.max(0, d.intensity - t.decay);
+      if (d.phase === "build") {
+        if (!advanced) {
+          d.camp++;
+          if (d.camp > t.campTicks) {
+            d.mobBonus = Math.min(t.campMax, d.mobBonus + t.campBonus);
+            d.mobIn--;
+          }
+        }
+        if (!(t.crescHush && d.crescIn > 0)) d.wanderIn--;
+        if (d.wanderIn <= 0) {
+          d.wanderIn = Math.round(t.wanderEvery * this.rate());
+          const idleAhead = s.enemies.filter((e) => e.state === "idle" && e.x > p.x).length;
+          if (s.tick - this.lastAdvance > t.stillTicks && this.rng() < t.stillChance) {
+            const back = p.x - 9 > 1 && this.rng() < 0.6;
+            for (let i = 0; i < t.stillGroup; i++) {
+              const x = back ? p.x - 9 - this.rng() * 3 : Math.min(s.len - t.safeW - 1, p.x + 9 + this.rng() * 3);
+              this.spawn("common", x, this.rng() < 0.5 ? YMIN : YMAX, true, false);
+            }
+          } else if (idleAhead < t.wanderCap) {
+            const x = p.x + 12 + this.rng() * 14;
+            if (x < s.len - t.safeW - 1) this.spawn("common", x, YMIN + this.rng() * (YMAX - YMIN), false, false);
+          }
+        }
+        if (d.crescIn > 0) {
+          if (this.chaseNear(12) <= t.crescClear) d.crescIn--;
+          const crossed = t.crescDist > 0 && d.crescX > 0 && p.x >= d.crescX;
+          if (crossed) {
+            d.crescIn = 0;
+            s.events.crossed = { x: d.crescX };
+          }
+          if (d.crescIn === 0) {
+            d.crescIn = -1;
+            d.crescX = -1;
+            this.spawnMob(true);
+            this.setPhase("peak");
+            m.peaks++;
+            if (m.firstPeak < 0) m.firstPeak = s.tick;
+            d.calm = 0;
+            return;
+          }
+        } else {
+          d.mobIn--;
+          if (d.mobIn === 30) s.events.mobWarn = true;
+          if (d.mobIn <= 0) {
+            this.spawnMob(false);
+            d.mobIn = Math.round((t.mobMin + randInt(this.rng, t.mobMax - t.mobMin + 1)) * this.rate());
+            if (t.sideAhead) d.nextSide = this.pickSide();
+          }
+        }
+        if (s.flat) {
+          d.flatSupply--;
+          if (d.flatSupply === t.relaxSec * 10) this.offerRelaxCaches();
+          if (d.flatSupply <= 0) {
+            this.closeRelaxCaches();
+            d.flatSupply = t.flatEvery;
+          }
+        }
+        if (!s.flat && t.crescAt > 0 && d.crescIn < 0 && d.intensity >= t.peakAt * t.crescAt) {
+          d.crescIn = t.crescWarn + Math.round(d.leadBank);
+          d.leadBank = 0;
+          s.events.crescWarn = true;
+          if (t.crescDist > 0) d.crescX = Math.min(s.len - t.safeW - 2, p.x + t.crescDist);
+          if (t.sideAhead) d.nextSide = this.pickSide();
+        } else if (!s.flat && t.crescAt <= 0 && d.intensity >= t.peakAt) {
+          this.setPhase("peak");
+          m.peaks++;
+          if (m.firstPeak < 0) m.firstPeak = s.tick;
+          d.calm = 0;
+        }
+      } else if (d.phase === "peak") {
+        m.peakTicks++;
+        if (this.chaseNear(t.calmR) === 0) d.calm++;
+        else d.calm = 0;
+        if (d.calm >= t.calmTicks) {
+          s.enemies = s.enemies.filter((e) => e.state !== "idle" && Math.hypot(e.x - p.x, e.y - p.y) <= t.calmR);
+          s.events.survived = { dmg: s.wave.dmg, kills: s.wave.kills, secs: Math.round((s.tick - s.wave.start) / 10), gun: s.wave.gun, shove: s.wave.shove, bomb: s.wave.bomb };
+          for (const h of this.recentHurt) if (h.t > s.tick - 300) m.preRelaxDmg += h.d;
+          m.survived++;
+          d.relaxLen = d.relaxLeft = t.relaxSec * 10;
+          s.director.relaxIdle = 0;
+          this.setPhase("relax");
+          this.offerRelaxCaches();
+        }
+      } else if (d.phase === "relax") {
+        m.relaxTicks++;
+        d.relaxLeft -= advanced ? t.relaxBurnMove : 1;
+        if (this.idleAct && p.healT === 0 && p.reload === 0) s.director.relaxIdle++;
+        if (advanced && t.relaxLead > 0) d.leadBank += t.relaxLead * (p.x - this.prevX);
+        if (d.relaxLeft <= 0) {
+          d.relaxLeft = 0;
+          this.closeRelaxCaches();
+          const tail = t.relaxTail > 0 ? Math.floor(s.director.relaxIdle / 100 * t.relaxTail) : 0;
+          if (tail > 0) {
+            for (let i = 0; i < tail; i++) {
+              const e = this.spawn("common", Math.max(1, p.x - 10 - this.rng() * 4), YMIN + this.rng() * (YMAX - YMIN), true, true);
+              if (e) e.tail = true;
+            }
+            s.events.tail = tail;
+            m.tailSpawned += tail;
+          }
+          s.director.relaxIdle = 0;
+          d.intensity = 0;
+          d.wanderIn = 10;
+          d.mobIn = Math.max(d.mobIn, 120);
+          s.wave = { dmg: 0, kills: 0, start: s.tick, gun: 0, shove: 0, bomb: 0 };
+          this.setPhase("build");
+        }
+      }
+    }
+    closeRelaxCaches() {
+      const s = this.s;
+      for (const c of s.caches) {
+        if (c.relax && !c.taken) {
+          s.metrics.relaxMissed++;
+          s.events.closed.push({ x: c.x, y: c.y, kind: c.kind });
+        }
+      }
+      s.caches = s.caches.filter((c) => !c.relax || c.taken);
+    }
+    /** 静けさの物置: 自分の少し前（と少し後ろ）の壁に、中身の見える扉を開ける */
+    offerRelaxCaches() {
+      const s = this.s;
+      const t = this.t;
+      const p = s.player;
+      const lim = s.len - t.safeW - 2;
+      const used = s.caches.filter((c) => !c.taken).map((c) => c.x);
+      for (let i = 0; i < t.relaxCaches; i++) {
+        let x = 0;
+        for (let k = 0; k < 8; k++) {
+          x = Math.round(p.x + (i === 0 ? -2 + this.rng() * 6 : 3 + this.rng() * (t.relaxAhead - 3)));
+          if (!used.some((u) => Math.abs(u - x) < 3)) break;
+        }
+        x = Math.max(2, Math.min(lim, x));
+        used.push(x);
+        const r = this.rng();
+        const kind = r < 0.45 ? "ammo" : r < 0.75 ? "med" : "bomb";
+        s.caches.push({ id: this.nextId++, x, y: this.rng() < 0.5 ? 0 : 6, kind, taken: false, prog: 0, last: -99, relax: true });
+        s.metrics.relaxOffered++;
+      }
+    }
+    pickSide() {
+      const r = this.rng();
+      return r < 0.5 ? "back" : r < 0.75 ? "both" : "front";
+    }
+    /** 次の群れの大きさ（区間の時計と籠もりの上乗せを含む） */
+    mobSize(cresc) {
+      const s = this.s;
+      const t = this.t;
+      const d = s.director;
+      const grow = t.mobGrow * (s.tick - d.chapterStart) / 600;
+      const n = (t.mobBase + t.mobPerCh * s.chapter + grow) * (cresc ? t.crescMul : 1) + d.mobBonus;
+      return Math.round(n);
+    }
+    spawnMob(cresc) {
+      const s = this.s;
+      const t = this.t;
+      const d = s.director;
+      const p = s.player;
+      const camp = d.mobBonus >= 2;
+      const n = this.mobSize(cresc);
+      d.mobBonus = 0;
+      s.metrics.mobs++;
+      if (camp) s.metrics.campMobs++;
+      if (cresc) s.metrics.crescs++;
+      const backOk = p.x - 14 > 1;
+      let side;
+      if (!t.sideAhead) {
+        const r = this.rng();
+        side = !backOk ? "front" : r < 0.5 ? "back" : r < 0.75 ? "both" : "front";
+      } else side = cresc && t.crescBoth ? backOk ? "both" : "front" : !backOk ? "front" : d.nextSide;
+      const searching = s.tick - this.searchingAt <= 2;
+      const ambush = t.ambushD > 0 && searching;
+      if (ambush) s.metrics.ambushes++;
+      if (!cresc && t.mobClose > 0 && searching) {
+        const c = this.nearCache();
+        if (c && c.prog > 0) {
+          c.taken = true;
+          s.metrics.mobClosed++;
+          s.events.closed.push({ x: c.x, y: c.y, kind: c.kind });
+        }
+      }
+      const dB = ambush ? t.ambushD : 10;
+      const dF = ambush ? t.ambushD : 11;
+      for (let i = 0; i < n; i++) {
+        const back = side === "back" || side === "both" && i % 2 === 0;
+        const x = back ? Math.max(1, p.x - dB - this.rng() * 4) : Math.min(s.len - t.safeW - 1, p.x + dF + this.rng() * 4);
+        this.spawn("common", x, YMIN + this.rng() * (YMAX - YMIN), true, true);
+      }
+      if (s.chapter >= 1 && d.bruteOut < 1 && (cresc || this.rng() < t.bruteChance * s.chapter)) {
+        d.bruteOut++;
+        const x = side === "front" || !backOk ? p.x + 15 : p.x - 15;
+        this.spawn("brute", x, 3, true, true);
+      }
+      s.events.mob = { size: n, side, cresc, ambush };
+    }
+    enterSafe() {
+      const s = this.s;
+      const t = this.t;
+      const p = s.player;
+      s.enemies = [];
+      s.bombsLive = [];
+      s.drops = [];
+      s.metrics.chapters++;
+      p.reserve = Math.max(p.reserve, t.safeReserve);
+      p.mag = p.magMax;
+      p.reload = 0;
+      p.healT = 0;
+      if (p.kits < 1) p.kits = 1;
+      s.director.phase = "safe";
+      s.director.safeLeft = 30;
+      s.events.phase = "safe";
+      if (s.metrics.chapters >= s.chapters) {
+        s.over = true;
+        s.won = true;
+        s.metrics.won = true;
+      }
+    }
+    nextChapter() {
+      const s = this.s;
+      const p = s.player;
+      s.chapter++;
+      p.x = 3;
+      p.y = 3;
+      p.maxX = 3;
+      p.face = 1;
+      s.director = this.freshDirector(this.t.mobFirst);
+      s.wave = { dmg: 0, kills: 0, start: s.tick, gun: 0, shove: 0, bomb: 0 };
+      this.layCaches();
+      s.events.chapter = s.chapter;
+      s.events.phase = "build";
+    }
+    finishTick() {
+      const s = this.s;
+      const m = s.metrics;
+      const p = s.player;
+      m.ticks = s.tick;
+      if (s.tick % 100 === 0) {
+        this.recentHurt = this.recentHurt.filter((h) => h.t > s.tick - 300);
+        m.dmgWindows.push(this.winDmg);
+        this.winDmg = 0;
+      }
+      const frac = s.director.phase === "safe" || s.won ? 0 : Math.max(0, Math.min(1, (p.x - 3) / (s.len - this.t.safeW - 3)));
+      m.progress = m.chapters + frac;
+      m.score = Math.round((m.progress * 25 + (s.won ? 10 + p.hp / 5 : 0)) * 100) / 100;
+      if (s.over && s.tick - this.lastHurt >= 150) m.quietSpans++;
+    }
+  };
+
+  // headless/simulate.ts
+  var STRATEGIES = [
+    "hint",
+    // おすすめ: 札を読む（静けさの残りで拾えるだけ拾う・ピーク間近は前へ出ない）・要る物だけ拾う
+    "p01",
+    // 効率: 後ろの敵は振り切って前へ・拾うのは足りない時だけ・キットはぎりぎり
+    "p02",
+    // 慎重: 静けさに全部拾う・キットは早め・ピーク間近は待つ
+    "advance",
+    // 進む一択: 物置を探さない（安全部屋の補給だけ）
+    "pickall",
+    // 拾う一択: 静けさの残りに関係なく、見えた物置は全部探す
+    "noread",
+    // 札を見ない: 敵が見えない時に探す（build の中でも）、ピーク間近を読まない
+    "hold",
+    // hint にピーク間近（強度が 8 割）は前へ出ず待つを足す
+    "nobomb",
+    // 鳴り玉を使わない
+    "random"
+  ];
+  var BASE = { read: 1, pick: 1, healAt: 45, healCalm: 62, bombAt: 6, holdAt: 0, ammoNeed: 110, mobMargin: 0, outrun: 0, look: 14, miss: 0.08, prep: 1, relaxWalk: 1 };
+  var DEF = {
+    hint: {},
+    p01: { healAt: 30, healCalm: 40, ammoNeed: 60, outrun: 4, bombAt: 5, holdAt: 0 },
+    p02: { pick: 2, healAt: 60, healCalm: 75, bombAt: 7, holdAt: 0 },
+    advance: { pick: 0 },
+    pickall: { pick: 2 },
+    noread: { read: 0, holdAt: 0, prep: 0 },
+    hold: { holdAt: 0.8 },
+    nobomb: { bombAt: 0 },
+    random: {}
+  };
+  function brng(seed) {
+    let a = seed * 2654435761 >>> 0;
+    return () => {
+      a = a + 1831565813 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  var dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  var Bot = class {
+    constructor(strat, seed = 1, over = {}, tune = {}) {
+      this.strat = strat;
+      this.o = { ...BASE, ...DEF[strat] ?? {}, ...over };
+      this.r = brng(seed + 99);
+      this.tune = { ...TUNE, ...tune };
+    }
+    decide(s) {
+      const p = s.player;
+      const d = s.director;
+      const o = this.o;
+      const T = this.tune;
+      if (s.over || d.phase === "safe") return { type: "wait" };
+      if (this.strat === "random") return this.random();
+      const awake = s.enemies.filter((e) => e.state !== "idle");
+      const near = (r) => awake.filter((e) => dist(e, p) <= r);
+      const threats = near(10);
+      const idleAhead = s.enemies.filter((e) => e.state === "idle" && e.x > p.x && e.x - p.x <= 7.5);
+      const close = near(2.6);
+      if (p.healT > 0 && close.length === 0) return { type: "wait" };
+      if (threats.length && this.r() < o.miss) return { type: "wait" };
+      const crescSoon = o.read > 0 && o.prep > 0 && !s.flat && T.crescAt > 0 && d.phase === "build" && (d.crescIn > 0 || d.intensity >= T.peakAt * T.crescAt * 0.7);
+      if (o.read > 0 && o.prep > 0 && d.crescIn > 0 && threats.length === 0) {
+        if (p.kits > 0 && p.hp <= 75 && p.healT === 0) return { type: "heal" };
+        if (p.reload === 0 && p.mag < p.magMax && p.reserve > 0) return { type: "reload" };
+      }
+      const calm = threats.length === 0;
+      if (p.kits > 0 && near(5).length === 0 && (p.hp <= o.healAt || calm && p.hp <= o.healCalm)) return { type: "heal" };
+      if (o.bombAt > 0 && p.bombs > 0 && s.bombsLive.length === 0) {
+        const need = crescSoon && p.bombs <= 1 ? o.bombAt + 5 : o.bombAt;
+        for (const f of [1, -1]) {
+          const side = awake.filter((e) => (e.x - p.x) * f > 2 && (e.x - p.x) * f < 9);
+          if (side.length >= need) return { type: "throw", face: f };
+        }
+      }
+      if (threats.length) {
+        if (o.outrun > 0 && threats.every((e) => e.x < p.x - o.outrun) && idleAhead.length === 0) return this.advance(s);
+        const tgt = threats.reduce((a, b) => dist(a, p) <= dist(b, p) ? a : b);
+        const f = Math.sign(tgt.x - p.x) || p.face;
+        if (close.length >= 2 && (p.shoveCd === 0 && (T.shoveMax <= 0 || p.fatigue < T.shoveMax))) return { type: "shove", face: Math.sign(close[0].x - p.x) || p.face };
+        if (p.mag === 0 && p.reserve === 0) {
+          if (close.length && (p.shoveCd === 0 && (T.shoveMax <= 0 || p.fatigue < T.shoveMax))) return { type: "shove", face: f };
+          return { type: "move", dx: f > 0 ? -1 : 1, dy: 0 };
+        }
+        if (p.reload > 0) {
+          if (close.length && (p.shoveCd === 0 && (T.shoveMax <= 0 || p.fatigue < T.shoveMax))) return { type: "shove", face: f };
+          if (dist(tgt, p) < 2) return { type: "move", dx: -f, dy: 0 };
+          return { type: "wait" };
+        }
+        return this.aim(s, tgt, f);
+      }
+      if (idleAhead.length && p.reload === 0 && (p.mag > 0 || p.reserve > 0)) {
+        const tgt = idleAhead.reduce((a, b) => a.x <= b.x ? a : b);
+        if (tgt.x - p.x <= T.range - 1) return this.aim(s, tgt, 1);
+      }
+      if (p.reload === 0 && p.mag < p.magMax * 0.5 && p.reserve > 0) return { type: "reload" };
+      const c = this.chooseCache(s);
+      if (c) {
+        const dy = c.y === 0 ? 1 : 5;
+        const atDoor = Math.abs(c.x - p.x) <= 1 && Math.abs(dy - p.y) <= 0.5;
+        if (atDoor) return { type: "search" };
+        return { type: "move", dx: Math.abs(c.x - p.x) > 0.3 ? Math.sign(c.x - p.x) : 0, dy: Math.abs(dy - p.y) > 0.2 ? Math.sign(dy - p.y) : 0 };
+      }
+      if (!o.relaxWalk && d.phase === "relax") return { type: "wait" };
+      if (o.read > 0 && o.prep > 0 && d.crescIn > 0 && d.crescX > 0 && p.x >= d.crescX - 1.5) {
+        if (p.kits > 0 && p.hp <= 70) return { type: "heal" };
+        if (p.reload === 0 && p.mag < p.magMax && p.reserve > 0) return { type: "reload" };
+        if (p.reload > 0 || p.healT > 0) return { type: "wait" };
+      }
+      if (o.read && o.holdAt > 0 && d.phase === "build" && d.intensity >= o.holdAt * T.peakAt) return { type: "wait" };
+      return this.advance(s);
+    }
+    aim(s, tgt, f) {
+      const p = s.player;
+      const T = this.tune;
+      const dx = Math.abs(tgt.x - p.x);
+      if (Math.abs(tgt.y - p.y) <= T.coneBase + T.coneK * dx - 0.1 && dx <= T.range) return { type: "fire", face: f };
+      if (dx < 0.6 && (p.shoveCd === 0 && (T.shoveMax <= 0 || p.fatigue < T.shoveMax))) return { type: "shove", face: f };
+      return { type: "move", dx: 0, dy: Math.sign(tgt.y - p.y) };
+    }
+    advance(s) {
+      const p = s.player;
+      return { type: "move", dx: 1, dy: Math.abs(p.y - 3) > 0.3 ? Math.sign(3 - p.y) : 0 };
+    }
+    wants(s, c) {
+      const p = s.player;
+      const o = this.o;
+      if (o.pick >= 2) return true;
+      if (c.kind === "ammo") return p.reserve + p.mag < o.ammoNeed;
+      if (c.kind === "med") return p.kits === 0 || p.kits < 2 && p.hp < 70;
+      return p.bombs < 2;
+    }
+    chooseCache(s) {
+      const p = s.player;
+      const d = s.director;
+      const o = this.o;
+      const T = this.tune;
+      if (o.pick === 0) return null;
+      let best = null;
+      let bc = 1e9;
+      for (const c of s.caches) {
+        if (c.taken || c.x < p.x - 2 || c.x > p.x + o.look) continue;
+        if (!this.wants(s, c)) continue;
+        const doorY = c.y === 0 ? 1 : 5;
+        const cost = 2 * Math.abs(doorY - 3) / T.pSpeed + (T.searchTicks - c.prog);
+        const walk = Math.max(0, c.x - p.x) / T.pSpeed;
+        if (o.read) {
+          if (d.phase === "relax") {
+            if (o.pick === 1 && d.relaxLeft < cost * 1.2 + walk * T.relaxBurnMove) continue;
+          } else if (d.phase === "build") {
+            if (d.mobIn < cost + walk + o.mobMargin) continue;
+            if (!s.flat && T.crescAt <= 0 && d.intensity >= T.peakAt * 0.85) continue;
+            if (!s.flat && d.crescIn > 0 && d.crescIn < cost + walk + o.mobMargin) continue;
+          }
+        }
+        if (cost + walk < bc) {
+          bc = cost + walk;
+          best = c;
+        }
+      }
+      return best;
+    }
+    random() {
+      const r = this.r();
+      if (r < 0.45) return { type: "move", dx: this.r() < 0.7 ? 1 : -1, dy: Math.floor(this.r() * 3) - 1 };
+      if (r < 0.8) return { type: "fire", face: this.r() < 0.5 ? 1 : -1 };
+      if (r < 0.88) return { type: "shove" };
+      if (r < 0.9) return { type: "throw" };
+      if (r < 0.95) return { type: "search" };
+      if (r < 0.97) return { type: "heal" };
+      return { type: "wait" };
+    }
+  };
+  function runOne(seed, strat, tune = {}, bot = {}) {
+    const g = new Game(seed, tune);
+    const b = new Bot(strat, seed, bot, tune);
+    while (!g.over) g.step(b.decide(g.peek()));
+    const s = g.peek();
+    const m = s.metrics;
+    const w = m.dmgWindows;
+    const mean = w.length ? w.reduce((a, c) => a + c, 0) / w.length : 0;
+    const sd = w.length ? Math.sqrt(w.reduce((a, c) => a + (c - mean) ** 2, 0) / w.length) : 0;
+    let top = 0;
+    for (let i = 0; i + 3 <= w.length; i++) top = Math.max(top, w[i] + w[i + 1] + w[i + 2]);
+    const tot = w.reduce((a, c) => a + c, 0);
+    return {
+      seed,
+      strat,
+      score: m.score,
+      won: m.won,
+      died: m.died,
+      progress: m.progress,
+      ticks: m.ticks,
+      kills: m.kills,
+      dmg: m.dmgTaken,
+      peaks: m.peaks,
+      survived: m.survived,
+      firstPeak: m.firstPeak,
+      relaxTicks: m.relaxTicks,
+      relaxAdvance: m.relaxAdvance,
+      relaxSearch: m.relaxSearch,
+      buildSearch: m.buildSearch,
+      caches: m.cachesTaken,
+      wasted: m.wasted,
+      kitsUsed: m.kitsUsed,
+      healed: m.healedHp,
+      dry: m.dryTicks,
+      mobs: m.mobs,
+      spawnPerMin: m.spawned / Math.max(1, m.ticks / 600),
+      campMobs: m.campMobs,
+      bombKills: m.bombKills,
+      cv: mean > 0 ? sd / mean : 0,
+      top30: tot > 0 ? top / tot : 0,
+      quiet: m.quietSpans,
+      hpEnd: s.player.hp,
+      extra: {
+        peakDmgShare: m.dmgTaken > 0 ? m.peakDmg / m.dmgTaken : 0,
+        preRelaxShare: m.dmgTaken > 0 ? m.preRelaxDmg / m.dmgTaken : 0,
+        crescs: m.crescs,
+        ambush: m.ambushes,
+        lost: m.searchLost,
+        drop: m.dropAmmo,
+        peakTime: m.peakTicks / Math.max(1, m.ticks),
+        tail: m.tailSpawned,
+        mobClosed: m.mobClosed
+      }
+    };
+  }
+  var avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
+  var se = (xs) => {
+    if (xs.length < 2) return 0;
+    const m = avg(xs);
+    return Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / (xs.length - 1) / xs.length);
+  };
+  var r2 = (v) => Math.round(v * 100) / 100;
+  var r3 = (v) => Math.round(v * 1e3) / 1e3;
+  function summarize(rs) {
+    const f = (k) => avg(rs.map((r) => Number(r[k])));
+    const fp = rs.map((r) => r.firstPeak).filter((v) => v >= 0);
+    return {
+      n: rs.length,
+      score: r2(f("score")),
+      scoreSe: r2(se(rs.map((r) => r.score))),
+      won: r3(avg(rs.map((r) => r.won ? 1 : 0))),
+      died: r3(avg(rs.map((r) => r.died ? 1 : 0))),
+      progress: r2(f("progress")),
+      mins: r2(f("ticks") / 600),
+      kills: r2(f("kills")),
+      dmg: r2(f("dmg")),
+      peaks: r2(f("peaks")),
+      survived: r2(f("survived")),
+      firstPeakSec: fp.length ? Math.round(avg(fp) / 10) : -1,
+      peakIn5min: r3(avg(rs.map((r) => r.firstPeak >= 0 && r.firstPeak <= 3e3 ? 1 : 0))),
+      relaxSec: r2(f("relaxTicks") / 10),
+      relaxAdvance: r2(f("relaxAdvance")),
+      relaxSearch: r2(f("relaxSearch")),
+      buildSearch: r2(f("buildSearch")),
+      caches: r2(f("caches")),
+      wasted: r2(f("wasted")),
+      kitsUsed: r2(f("kitsUsed")),
+      healPerKit: r2(f("healed") / Math.max(0.01, f("kitsUsed"))),
+      drySec: r2(f("dry") / 10),
+      mobs: r2(f("mobs")),
+      spawnPerMin: r2(f("spawnPerMin")),
+      campMobs: r2(f("campMobs")),
+      bombKills: r2(f("bombKills")),
+      cv: r2(f("cv")),
+      top30: r3(f("top30")),
+      quiet: r2(f("quiet")),
+      hpEnd: r2(f("hpEnd")),
+      peakDmgShare: r3(avg(rs.map((r) => r.extra.peakDmgShare))),
+      preRelaxShare: r3(avg(rs.map((r) => r.extra.preRelaxShare))),
+      crescs: r2(avg(rs.map((r) => r.extra.crescs))),
+      ambush: r2(avg(rs.map((r) => r.extra.ambush))),
+      searchLost: r2(avg(rs.map((r) => r.extra.lost))),
+      tail: r2(avg(rs.map((r) => r.extra.tail))),
+      mobClosed: r2(avg(rs.map((r) => r.extra.mobClosed)))
+    };
+  }
+  function pairDiff(a, b) {
+    const ds = a.map((r, i) => r.score - b[i].score);
+    return { diff: r2(avg(ds)), se: r2(se(ds)), win: ds.filter((d) => d > 1e-3).length, lose: ds.filter((d) => d < -1e-3).length, wonDiff: r3(avg(a.map((r, i) => (r.won ? 1 : 0) - (b[i].won ? 1 : 0)))) };
+  }
+  function parseKV(s) {
+    const o = {};
+    for (const kv of (s ?? "").split(",").filter(Boolean)) {
+      const [k, v] = kv.split("=");
+      o[k] = Number(v);
+    }
+    return o;
+  }
+  function main(argv) {
+    const arg = (k, d) => {
+      const i = argv.indexOf("--" + k);
+      return i >= 0 ? argv[i + 1] : d;
+    };
+    applyPreset(arg("preset"));
+    const [a, b] = arg("seeds", "1-40").split("-").map(Number);
+    const seeds = [];
+    for (let i = a; i <= (b ?? a); i++) seeds.push(i);
+    const strats = arg("strategies", "hint,p01,p02,advance,pickall,noread,hold,nobomb,random").split(",");
+    const tune = parseKV(arg("tune"));
+    const bot = parseKV(arg("bot"));
+    const vs = arg("vs");
+    const out = { seeds: `${a}-${b ?? a}`, tune, bot };
+    const res = {};
+    for (const st of strats) res[st] = seeds.map((sd) => runOne(sd, st, tune, bot));
+    out.results = Object.fromEntries(strats.map((st) => [st, summarize(res[st])]));
+    const base = strats[0];
+    out.pairs = Object.fromEntries(strats.slice(1).map((st) => [`${base}-${st}`, pairDiff(res[base], res[st])]));
+    if (vs) {
+      const t2 = { ...tune, ...parseKV(vs) };
+      const r2s = {};
+      for (const st of strats) {
+        const alt = seeds.map((sd) => runOne(sd, st, t2, bot));
+        r2s[st] = { alt: summarize(alt), diff: pairDiff(res[st], alt) };
+      }
+      out.vs = { tune: t2, byStrat: r2s };
+    }
+    const json = JSON.stringify(out, null, 1);
+    console.log(json);
+  }
+  if (typeof process !== "undefined" && process?.argv && /simulate/.test(process.argv[1] ?? "")) main(process.argv.slice(2));
+  return __toCommonJS(simulate_exports);
+})();
+
+</script>
+<script>
+(() => {
+  const CFG = {"name":"063-combat-hushroad","title":"Hushroad (063)","version":"0.3.0","strategies":["hint","p02","p01","pickall","noread","hold","nobomb","advance","random"],"maxTicks":18000,"actions":[{"label":"◀撃つ","key":"j","hold":true,"when":"s.player.mag > 0 || s.player.reserve > 0","text":"'◀撃つ ' + s.player.mag + '/' + s.player.reserve"},{"label":"撃つ▶","key":"l","hold":true,"when":"s.player.mag > 0 || s.player.reserve > 0","text":"'撃つ▶ ' + s.player.mag + '/' + s.player.reserve"},{"label":"押し返し","key":"k","when":"s.player.shoveCd <= 0","text":"'押し返し'"},{"label":"鳴り玉","key":"i","when":"s.player.bombs > 0","text":"'鳴り玉 ×' + s.player.bombs"},{"label":"探す","key":"e","hold":true,"when":"s.caches.some((c) => !c.taken && Math.abs(c.x - s.player.x) < 1.2 && Math.abs(c.y - s.player.y) < 1.6)","text":"(() => { const c = s.caches.find((c) => !c.taken && Math.abs(c.x - s.player.x) < 1.2 && Math.abs(c.y - s.player.y) < 1.6); const n = { med: 'キット', ammo: '弾', bomb: '鳴り玉' }; return c ? '探す（' + n[c.kind] + (c.relax ? '・青' : '') + '）' : '探す（扉の前で）'; })()"},{"label":"手当て","key":"h","when":"s.player.kits > 0 && s.player.hp < s.player.maxHp","text":"'手当て キット×' + s.player.kits"},{"label":"弾込め","key":"r","when":"s.player.mag < s.player.magMax && s.player.reserve > 0","text":"'弾込め'"}],"shop":[],"help":"横に長い一本道（幅5×260マス×4区間）を、左の安全部屋から右の安全部屋へ進む。見えない指揮者が「強度」（傷を受ける・近くで倒すと上がる）を見て敵の量を上げ下げする。強度が 8 割になると指揮者が息をひそめ、12 マス先に赤い線が出る＝越えるか 25 秒待つと、札の向きから最後の大きな群れが来る。弾込め・手当てを済ませてから越える。群れを片付けると「凌いだ！」→静けさ 30 秒。静けさは前へ歩くと 2 倍で減り、青い扉の物置（静けさの間だけ開く）が開く。立ち止まると 10 秒ごとに 6 体が静けさの終わりに後ろから追いつく＝進むか拾うか。前で銃で倒した敵は 8 体ごとに金色の弾を落とす。左のスティックで歩く、◀撃つ・撃つ▶は押している間（スティックと同時で撃ちながら下がれる）、探すは扉の前で押している間。観戦: hint はおすすめ（赤い線の手前で備え、要る物だけ拾い、静けさに進む）、p02 は慎重（全部拾う・早めに手当て）、p01 は効率（後ろを振り切って前へ・拾うのは足りない時だけ）、pickall は全部拾う、noread は札を見ない、hold は強度 8 割で待つ、nobomb は鳴り玉なし、advance は物置を探さない、random は対照。","hud":["(() => { const m = s.metrics, p = s.player; const t = (k) => Math.floor(k / 600) + ':' + String(Math.floor(k / 10) % 60).padStart(2, '0'); if (s.over) return (s.won ? '脱出！ ' : '倒れた ') + '点 ' + m.score.toFixed(1) + '　区間 ' + Math.min(s.chapter + (s.won ? 0 : 1), s.chapters) + '/' + s.chapters; return t(s.tick) + '　区間 ' + (s.chapter + 1) + '/' + s.chapters + '　' + Math.floor(p.x) + '/' + s.len + 'マス　HP ' + Math.ceil(p.hp) + '/' + p.maxHp + '　点 ' + m.score.toFixed(1); })()","(() => { const p = s.player; return '弾 ' + p.mag + '/' + p.reserve + (p.reload > 0 ? '（弾込め中）' : '') + '　キット ' + p.kits + '　鳴り玉 ' + p.bombs + (s.drops.length ? '　落ちた弾 ' + s.drops.length : ''); })()","(() => { const d = s.director; const side = d.nextSide === 'back' ? '後ろから' : d.nextSide === 'front' ? '前から' : '前後から'; const ph = { build: 'ビルドアップ', peak: 'ピーク', relax: '静けさ', safe: '安全部屋' }[d.phase]; return '指揮者: ' + ph + '　強度 ' + Math.round(d.intensity) + '/40' + (d.phase === 'build' ? '　次の群れ ' + side : ''); })()","(() => { const d = s.director, p = s.player; if (d.phase === 'build' && d.crescIn > 0) { const k = d.crescX > 0 ? Math.max(0, Math.ceil(d.crescX - p.x)) : 0; return '赤い線まで ' + k + ' マス（' + (d.nextSide === 'back' ? '後ろ' : d.nextSide === 'front' ? '前' : '前後') + 'から最後の大きな群れ）　待つと ' + Math.ceil(d.crescIn / 10) + ' 秒で来る　備えてから越える'; } if (d.phase === 'peak') return '最後の大きな群れ — 残り ' + s.enemies.filter((e) => e.state !== 'idle').length + ' 体、片付ければ静けさ'; if (d.phase === 'relax') { const n = Math.floor(d.relaxIdle / 100) * 6; return '静けさ 残り ' + Math.ceil(d.relaxLeft / 10) + ' 秒　青い扉 ' + s.caches.filter((c) => c.relax && !c.taken).length + '　' + (n > 0 ? '立ち止まった分 ' + n + ' 体が後ろから追いつく！' : '進むと 2 倍で減る・立ち止まると追いつかれる'); } if (d.phase === 'safe') return '安全部屋 — 弾 110・キット 1 まで補給'; return '立ち止まると徘徊者が寄ってくる' + (d.mobBonus >= 1 ? '　籠もり: 次の群れ +' + Math.round(d.mobBonus) : ''); })()"],"stick":true,"wide":false,"hasBot":true,"botSeed":true,"botShadow":false};
+  const $ = (id) => document.getElementById(id);
+  // 055: 数字キーは code（Digit1 など）も付ける（e.code で数字を読むゲームがある）
+  const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, code: /^[0-9]$/.test(k) ? 'Digit' + k : k === ' ' ? 'Space' : k === 'Enter' ? 'Enter' : '', bubbles: true }));
+  let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null, realRate = 0;
+
+  function aip() { return window.__AIP__; }
+  const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
+  const actFns = CFG.actions.map((a) => {
+    const mk = (e) => { if (!e) return null; try { return new Function('s', 'return (' + e + ');'); } catch { return null; } };
+    return { when: mk(a.when), text: mk(a.text), show: mk(a.show) };
+  });
+  const actBtns = [];
+  function acts(s) {
+    actBtns.forEach((b, i) => {
+      const f = actFns[i];
+      if (!f) return;
+      if (f.show) { let v = true; try { v = !!f.show(s); } catch { v = true; } if (b.hidden === v) b.hidden = !v; }
+      if (f.when) { let on = false; try { on = !!f.when(s); } catch { on = false; } b.classList.toggle('off', !on); b.classList.toggle('on', on); }
+      if (f.text) { let t = CFG.actions[i].label; try { t = String(f.text(s) ?? t); } catch { /* 字はそのまま */ } if (b.textContent !== t) b.textContent = t; }
+    });
+  }
+  function hud(s) {
+    if (!hudFns.length) return;
+    const box = $('hud');
+    box.hidden = false;
+    while (box.children.length < hudFns.length) box.appendChild(document.createElement('div'));
+    hudFns.forEach((f, i) => { let t = ''; try { t = String(f(s) ?? ''); } catch { t = ''; } if (box.children[i].textContent !== t) box.children[i].textContent = t; });
+  }
+  function status(s) {
+    if (!s) return;
+    hud(s);
+    acts(s);
+    const m = s.metrics || {}, p = s.player || {};
+    const parts = ['tick <b>' + s.tick + '</b>'];
+    if (m.score !== undefined) parts.push('score <b>' + Math.round(m.score) + '</b>');
+    if (p.hp !== undefined) parts.push('HP <b>' + Math.round(p.hp) + '</b>');
+    if (m.moneyEarned !== undefined) parts.push('稼ぎ <b>' + Math.round(m.moneyEarned) + '</b>');
+    if (m.rescues !== undefined) parts.push('救助 <b>' + m.rescues + '</b>');
+    if (mode === 'watch' && running) parts.push('実速 ×' + realRate.toFixed(1));
+    if (s.over) parts.push('<b>終了</b>');
+    else if (mode === 'watch' && s.tick >= CFG.maxTicks) parts.push('<b>' + CFG.maxTicks + 'tickで終了</b>');
+    $('status').innerHTML = parts.join('　');
+  }
+  function seed() { return Math.max(1, Number($('seed').value) || 1); }
+  function reset() {
+    state = aip().reset(seed());
+    // Bot の作り方はゲームで違う: 名前を渡す型（036など）と、PERSONAS／STRATEGIES の要素を渡す型（027〜037の戦闘・046 の採掘など）
+    // 046: PERSONAS に無い戦略（banker・prep など）は STRATEGIES の設定（BotConfig）から探す
+    // 050: STRATEGIES が名前→設定のオブジェクト（配列でない）のゲームもある。その時は名前の文字列で Bot を作る
+    const asList = (v) => (Array.isArray(v) ? v : []);
+    const pool = CFG.hasBot ? [...asList(__BOTLIB__.PERSONAS), ...asList(__BOTLIB__.STRATEGIES)] : [];
+    const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
+    // 055: botSeed=true のゲームは Bot の第2引数にシードを渡す（random の型がヘッドレスと同じ持ち込みを引く。054 final の残り#8）
+    if (CFG.hasBot && CFG.botShadow) {
+      const g = new __BOTLIB__.Game(seed());
+      const b = new __BOTLIB__.Bot(per ?? $('strategy').value, seed(), g);
+      bot = { decide: () => { const a = b.decide(g.peek()); g.step(a); return a; } };
+    } else bot = CFG.hasBot ? (CFG.botSeed ? new __BOTLIB__.Bot(per ?? $('strategy').value, seed()) : new __BOTLIB__.Bot(per ?? $('strategy').value)) : null;
+    status(state);
+  }
+  function setRunning(on) { running = on && !!bot; $('playpause').textContent = running ? '⏸ 一時停止' : '▶ 再生'; last = performance.now(); acc = 0; }
+  function frame(now) {
+    if (mode === 'watch' && running && state) {
+      acc += Math.min(250, now - last) / 100 * speed;
+      const t0 = performance.now();
+      // 049: 1フレームの step は 7ms まで（×16 でも描画の 60fps を保つ。追いつけない分は捨て、実際の速さを出す）
+      let n = 0;
+      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide(state)); acc -= 1; n++; }
+      realRate = realRate * 0.95 + (n / Math.max(1, now - last) * 100) * 0.05;
+      if (acc > 2 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
+      if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
+      status(state);
+    } else if (mode === 'play') {
+      status(aip().getState());
+    }
+    last = now;
+    requestAnimationFrame(frame);
+  }
+  function setMode(m) {
+    mode = m;
+    $('tabWatch').setAttribute('aria-pressed', String(m === 'watch'));
+    $('tabPlay').setAttribute('aria-pressed', String(m === 'play'));
+    $('watch').hidden = m !== 'watch';
+    $('play').hidden = m !== 'play';
+    document.body.classList.toggle('padspace', m === 'play' && CFG.stick);
+    if (m === 'watch') { aip().takeControl(); } else { setRunning(false); aip().release(); }
+  }
+  function holdButton(btn, k) {
+    const down = (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; btn.classList.add('down'); key('keydown', k); };
+    const up = (e) => { e.preventDefault(); if (!btn.classList.contains('down')) return; btn.classList.remove('down'); key('keyup', k); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  }
+  function tapButton(btn, k) {
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; key('keydown', k); setTimeout(() => key('keyup', k), 120); });
+  }
+  function toggleButton(btn, k) {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const on = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', String(on));
+      key(on ? 'keydown' : 'keyup', k);
+    });
+  }
+  // 仮想スティック: 中心から 14px 以上離れたら 8方向に量子化し、必要な矢印キーだけ押し続ける（離すと全部離す）
+  function setupStick() {
+    $('dpad').hidden = true;
+    $('dpad').parentElement.classList.add('float');
+    const el = $('stick'), knob = $('knob');
+    el.hidden = false;
+    const held = new Set();
+    const R = 40;
+    const set = (want) => {
+      for (const k of [...held]) if (!want.has(k)) { held.delete(k); key('keyup', k); }
+      for (const k of want) if (!held.has(k)) { held.add(k); key('keydown', k); }
+    };
+    const move = (e) => {
+      const r = el.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
+      knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      const want = new Set();
+      if (d >= 14) {
+        const oct = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+        const ux = Math.round(Math.cos(oct * Math.PI / 4)), uy = Math.round(Math.sin(oct * Math.PI / 4));
+        if (ux > 0) want.add('ArrowRight'); if (ux < 0) want.add('ArrowLeft');
+        if (uy > 0) want.add('ArrowDown'); if (uy < 0) want.add('ArrowUp');
+      }
+      set(want);
+    };
+    const end = (e) => { e.preventDefault(); el.classList.remove('on'); knob.style.transform = ''; set(new Set()); };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); move(e); });
+    el.addEventListener('pointermove', (e) => { if (el.classList.contains('on')) { e.preventDefault(); move(e); } });
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+  function build() {
+    for (const s of CFG.strategies) { const o = document.createElement('option'); o.value = o.textContent = s; $('strategy').appendChild(o); }
+    for (const v of [1, 4, 16]) {
+      const b = document.createElement('button'); b.textContent = '×' + v; b.setAttribute('aria-pressed', String(v === speed));
+      b.onclick = () => { speed = v; for (const x of $('speeds').children) x.setAttribute('aria-pressed', String(x === b)); };
+      $('speeds').appendChild(b);
+    }
+    for (const b of $('dpad').querySelectorAll('button')) holdButton(b, b.dataset.key);
+    if (CFG.wide) $('dpad').parentElement.classList.add('wide');
+    if (CFG.stick) setupStick();
+    for (const a of CFG.actions) {
+      const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
+      (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
+    }
+    for (const a of CFG.shop) { const b = document.createElement('button'); b.textContent = a.label; $('shop').appendChild(b); tapButton(b, a.key); }
+    $('help').textContent = CFG.help;
+    if (!CFG.hasBot) { $('tabWatch').disabled = true; }
+    $('playpause').onclick = () => setRunning(!running);
+    $('reset').onclick = () => { reset(); if (mode === 'watch') setRunning(false); };
+    $('strategy').onchange = () => { reset(); setRunning(false); };
+    $('tabWatch').onclick = () => setMode('watch');
+    $('tabPlay').onclick = () => { setMode('play'); reset(); };
+  }
+  function start() {
+    if (!window.__AIP__) return setTimeout(start, 30);
+    build();
+    setMode(CFG.hasBot ? 'watch' : 'play');
+    reset();
+    requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
+  }
+  start();
+})();
+</script>
