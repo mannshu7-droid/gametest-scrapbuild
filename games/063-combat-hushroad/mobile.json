@@ -1,0 +1,24 @@
+{
+  "strategies": ["hint", "p02", "p01", "pickall", "noread", "hold", "nobomb", "advance", "random"],
+  "maxTicks": 18000,
+  "botSeed": true,
+  "stick": true,
+  "actions": [
+    { "label": "◀撃つ", "key": "j", "hold": true, "when": "s.player.mag > 0 || s.player.reserve > 0", "text": "'◀撃つ ' + s.player.mag + '/' + s.player.reserve" },
+    { "label": "撃つ▶", "key": "l", "hold": true, "when": "s.player.mag > 0 || s.player.reserve > 0", "text": "'撃つ▶ ' + s.player.mag + '/' + s.player.reserve" },
+    { "label": "押し返し", "key": "k", "when": "s.player.shoveCd <= 0", "text": "'押し返し'" },
+    { "label": "鳴り玉", "key": "i", "when": "s.player.bombs > 0", "text": "'鳴り玉 ×' + s.player.bombs" },
+    { "label": "探す", "key": "e", "hold": true, "when": "s.caches.some((c) => !c.taken && Math.abs(c.x - s.player.x) < 1.2 && Math.abs(c.y - s.player.y) < 1.6)", "text": "(() => { const c = s.caches.find((c) => !c.taken && Math.abs(c.x - s.player.x) < 1.2 && Math.abs(c.y - s.player.y) < 1.6); const n = { med: 'キット', ammo: '弾', bomb: '鳴り玉' }; return c ? '探す（' + n[c.kind] + (c.relax ? '・青' : '') + '）' : '探す（扉の前で）'; })()" },
+    { "label": "手当て", "key": "h", "when": "s.player.kits > 0 && s.player.hp < s.player.maxHp", "text": "'手当て キット×' + s.player.kits" },
+    { "label": "弾込め", "key": "r", "when": "s.player.mag < s.player.magMax && s.player.reserve > 0", "text": "'弾込め'" }
+  ],
+  "shop": [],
+  "help": "横に長い一本道（幅5×260マス×4区間）を、左の安全部屋から右の安全部屋へ進む。見えない指揮者が「強度」（傷を受ける・近くで倒すと上がる）を見て敵の量を上げ下げする。強度が 8 割になると指揮者が息をひそめ、12 マス先に赤い線が出る＝越えるか 25 秒待つと、札の向きから最後の大きな群れが来る。弾込め・手当てを済ませてから越える。群れを片付けると「凌いだ！」→静けさ 30 秒。静けさは前へ歩くと 2 倍で減り、青い扉の物置（静けさの間だけ開く）が開く。立ち止まると 10 秒ごとに 6 体が静けさの終わりに後ろから追いつく＝進むか拾うか。前で銃で倒した敵は 8 体ごとに金色の弾を落とす。左のスティックで歩く、◀撃つ・撃つ▶は押している間（スティックと同時で撃ちながら下がれる）、探すは扉の前で押している間。観戦: hint はおすすめ（赤い線の手前で備え、要る物だけ拾い、静けさに進む）、p02 は慎重（全部拾う・早めに手当て）、p01 は効率（後ろを振り切って前へ・拾うのは足りない時だけ）、pickall は全部拾う、noread は札を見ない、hold は強度 8 割で待つ、nobomb は鳴り玉なし、advance は物置を探さない、random は対照。",
+  "hud": [
+    "(() => { const m = s.metrics, p = s.player; const t = (k) => Math.floor(k / 600) + ':' + String(Math.floor(k / 10) % 60).padStart(2, '0'); if (s.over) return (s.won ? '脱出！ ' : '倒れた ') + '点 ' + m.score.toFixed(1) + '　区間 ' + Math.min(s.chapter + (s.won ? 0 : 1), s.chapters) + '/' + s.chapters; return t(s.tick) + '　区間 ' + (s.chapter + 1) + '/' + s.chapters + '　' + Math.floor(p.x) + '/' + s.len + 'マス　HP ' + Math.ceil(p.hp) + '/' + p.maxHp + '　点 ' + m.score.toFixed(1); })()",
+    "(() => { const p = s.player; return '弾 ' + p.mag + '/' + p.reserve + (p.reload > 0 ? '（弾込め中）' : '') + '　キット ' + p.kits + '　鳴り玉 ' + p.bombs + (s.drops.length ? '　落ちた弾 ' + s.drops.length : ''); })()",
+    "(() => { const d = s.director; const side = d.nextSide === 'back' ? '後ろから' : d.nextSide === 'front' ? '前から' : '前後から'; const ph = { build: 'ビルドアップ', peak: 'ピーク', relax: '静けさ', safe: '安全部屋' }[d.phase]; return '指揮者: ' + ph + '　強度 ' + Math.round(d.intensity) + '/40' + (d.phase === 'build' ? '　次の群れ ' + side : ''); })()",
+    "(() => { const d = s.director, p = s.player; if (d.phase === 'build' && d.crescIn > 0) { const k = d.crescX > 0 ? Math.max(0, Math.ceil(d.crescX - p.x)) : 0; return '赤い線まで ' + k + ' マス（' + (d.nextSide === 'back' ? '後ろ' : d.nextSide === 'front' ? '前' : '前後') + 'から最後の大きな群れ）　待つと ' + Math.ceil(d.crescIn / 10) + ' 秒で来る　備えてから越える'; } if (d.phase === 'peak') return '最後の大きな群れ — 残り ' + s.enemies.filter((e) => e.state !== 'idle').length + ' 体、片付ければ静けさ'; if (d.phase === 'relax') { const n = Math.floor(d.relaxIdle / 100) * 6; return '静けさ 残り ' + Math.ceil(d.relaxLeft / 10) + ' 秒　青い扉 ' + s.caches.filter((c) => c.relax && !c.taken).length + '　' + (n > 0 ? '立ち止まった分 ' + n + ' 体が後ろから追いつく！' : '進むと 2 倍で減る・立ち止まると追いつかれる'); } if (d.phase === 'safe') return '安全部屋 — 弾 110・キット 1 まで補給'; return '立ち止まると徘徊者が寄ってくる' + (d.mobBonus >= 1 ? '　籠もり: 次の群れ +' + Math.round(d.mobBonus) : ''); })()"
+  ],
+  "search": "横に長い一本道を安全部屋から安全部屋へ撃ちながら進む、見えない指揮者（強度）が敵の量を上げ下げする戦闘のプロトタイプ。強度が満ちかけると赤い線が出て、越えると最後の大きな群れ。凌いだ後の静けさに進むか拾うかを決める。検証ボットの観戦（×1〜×16）か、スティックと撃つ・探すボタンのタッチ操作で遊べる。人の形の生存者・並の敵と大男・物置の扉（青い扉は静けさの間だけ）・金色の落ちた弾・赤い線と、大きな字の HUD。"
+}
