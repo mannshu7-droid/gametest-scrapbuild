@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Driftrim (064)</title>
+    <style>
+      body { margin: 0; background: #0b1a28; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #345; max-width: 100%; touch-action: none; }
+      .help { max-width: 920px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>ドリフトリム（064-building-driftrim）</b>: 海の上の小さな筏。風上（上）から木・布・樽が流れて来る。筏の一番上の縁に当たると少しの間引っかかり（歩いて触れれば拾える）、<b>網</b>に当たると自動で拾う。
+      <b>フック</b>（半径 3.5）で引き寄せる。<b>足場を継ぎ足す</b>と当たる列が増えるが、水に面した<b>縁</b>が長くなり、サメの空腹が速く溜まり、来るサメの<b>気の強さ</b>（突く回数・食べるマス数）も上がる。
+      <b>厚い縁</b>は縁の長さに 0.3 しか数えず、サメも避ける。<br />
+      サメの空腹が 70 になると<b>うろつく</b>——縁に立って突けば、<b>ここへ呼べる</b>（呼んだサメは気の強さ −1、すぐ来る）。100 まで放っておくと、サメは<b>網・傷んだ所・自分から遠い所</b>を選んで、赤い線 2.5 秒の後に噛みつく。
+      追い払うか食べ終わると<b>静けさ 20 秒</b>（漂流物が 2.5 倍流れて来る）＝広げるか直すか。10 分で筏の大きさが点（足場 1・網 2・厚い縁 1.5＋材料 0.1）。<br />
+      WASD/矢印: 歩く ｜ F: フック ｜ B: 前の海に足場 ｜ N: 足元を網に ｜ V: 足元を厚い縁に ｜ R: 直す ｜ Space: 突く ｜ クリック: 漂流物＝フック・隣の海＝足場・傷んだ足場＝直す ｜ Enter: もう一度。?seed=N、?tune=provoke=0（呼べない対照）,hungerEdge=0（縁で空腹が変わらない対照）
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

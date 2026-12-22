@@ -3396,3 +3396,327 @@ export function drawSkull(ctx: CanvasRenderingContext2D, cx: number, cy: number,
   ctx.fill();
   ctx.restore();
 }
+
+// ───────────── 2026-12-22（064-building-driftrim）: 海の上の筏の部品 ─────────────
+
+/** 海: 深い青に、流れ（下向き）に沿って動く波の筋。rich（0〜1）で流れの帯を明るく、t は秒 */
+export function tileSea(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, t = 0, rich = 0): void {
+  ctx.fillStyle = shade('#1d5f8f', (hash01(tx, ty, 3) - 0.5) * 0.08 + rich * 0.18);
+  ctx.fillRect(x, y, s, s);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, s, s);
+  ctx.clip();
+  ctx.strokeStyle = `rgba(190,230,255,${0.16 + rich * 0.22})`;
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i < 2; i++) {
+    const ph = (t * 0.7 + hash01(tx, ty, i) + i * 0.5) % 1;
+    const wy = y + ph * s;
+    const wx = x + hash01(tx, ty, i + 9) * s * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(wx, wy);
+    ctx.quadraticCurveTo(wx + s * 0.15, wy - s * 0.08, wx + s * 0.3, wy);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** 足場: 4 枚の板と継ぎ目と釘。flash で白く、bob で少し沈む */
+export function drawRaftFloor(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, flash = 0): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.fillRect(x + 2, y + 4, s, s);
+  const cols = ['#b07a45', '#a26e3c', '#b98450', '#9c693a'];
+  const n = 4;
+  for (let i = 0; i < n; i++) {
+    ctx.fillStyle = shade(cols[(i + tx + ty) % 4], (hash01(tx, ty, i) - 0.5) * 0.12);
+    ctx.fillRect(x + 1, y + 1 + (i * (s - 2)) / n, s - 2, (s - 2) / n - 1);
+  }
+  ctx.strokeStyle = '#5b3a1c';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x + 1, y + 1, s - 2, s - 2);
+  ctx.fillStyle = '#3b2a1a';
+  for (const [px, py] of [
+    [0.15, 0.15],
+    [0.85, 0.15],
+    [0.15, 0.85],
+    [0.85, 0.85],
+  ])
+    ctx.fillRect(x + px * s - 1.5, y + py * s - 1.5, 3, 3);
+  if (flash > 0) {
+    ctx.fillStyle = `rgba(255,255,255,${flash * 0.6})`;
+    ctx.fillRect(x, y, s, s);
+  }
+  ctx.lineWidth = 1;
+}
+
+/** 網: 板の枠に縄の網目と浮き（赤白の玉）。t で網が揺れる */
+export function drawRaftNet(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, t = 0, flash = 0): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.2)';
+  ctx.fillRect(x + 2, y + 4, s, s);
+  ctx.fillStyle = '#8a5a2e';
+  ctx.fillRect(x + 1, y + 1, s - 2, s * 0.16);
+  ctx.fillRect(x + 1, y + s * 0.84 - 1, s - 2, s * 0.16);
+  ctx.fillRect(x + 1, y + 1, s * 0.14, s - 2);
+  ctx.fillRect(x + s * 0.86 - 1, y + 1, s * 0.14, s - 2);
+  ctx.fillStyle = 'rgba(40,110,150,0.55)';
+  ctx.fillRect(x + s * 0.14, y + s * 0.16, s * 0.72, s * 0.68);
+  ctx.strokeStyle = '#efe2c0';
+  ctx.lineWidth = 1.2;
+  const w = Math.sin(t * 3 + tx + ty * 0.7) * s * 0.03;
+  for (let i = 1; i < 5; i++) {
+    const k = i / 5;
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.14, y + s * (0.16 + 0.68 * k) + w);
+    ctx.lineTo(x + s * 0.86, y + s * (0.16 + 0.68 * k) - w);
+    ctx.moveTo(x + s * (0.14 + 0.72 * k) + w, y + s * 0.16);
+    ctx.lineTo(x + s * (0.14 + 0.72 * k) - w, y + s * 0.84);
+    ctx.stroke();
+  }
+  for (const px of [0.2, 0.8]) {
+    ctx.fillStyle = '#e8463a';
+    ctx.beginPath();
+    ctx.arc(x + px * s, y + s * 0.1, s * 0.08, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(x + px * s - s * 0.08, y + s * 0.09, s * 0.16, s * 0.03);
+  }
+  ctx.strokeStyle = '#4a2f16';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x + 1, y + 1, s - 2, s - 2);
+  if (flash > 0) {
+    ctx.fillStyle = `rgba(255,255,255,${flash * 0.6})`;
+    ctx.fillRect(x, y, s, s);
+  }
+  ctx.lineWidth = 1;
+}
+
+/** 厚い縁: 二重の板と四隅の杭、縄で縛った帯（サメが避ける） */
+export function drawRaftWall(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, flash = 0): void {
+  drawRaftFloor(ctx, x, y, s, tx, ty);
+  ctx.fillStyle = '#6e4724';
+  ctx.fillRect(x + s * 0.1, y + s * 0.38, s * 0.8, s * 0.24);
+  ctx.strokeStyle = '#d9c79a';
+  ctx.lineWidth = 2;
+  for (const px of [0.3, 0.7]) {
+    ctx.beginPath();
+    ctx.moveTo(x + px * s - 3, y + s * 0.36);
+    ctx.lineTo(x + px * s + 3, y + s * 0.64);
+    ctx.stroke();
+  }
+  for (const [px, py] of [
+    [0.12, 0.12],
+    [0.88, 0.12],
+    [0.12, 0.88],
+    [0.88, 0.88],
+  ]) {
+    ctx.fillStyle = '#4a2f16';
+    ctx.beginPath();
+    ctx.arc(x + px * s, y + py * s, s * 0.11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#8c6239';
+    ctx.beginPath();
+    ctx.arc(x + px * s - 1, y + py * s - 1, s * 0.06, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = '#3a2410';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(x + 1.5, y + 1.5, s - 3, s - 3);
+  if (flash > 0) {
+    ctx.fillStyle = `rgba(255,255,255,${flash * 0.6})`;
+    ctx.fillRect(x, y, s, s);
+  }
+  ctx.lineWidth = 1;
+}
+
+/** 漂流物（中心 cx,cy・大きさ s）: 木の板・布の包み・樽。bob は揺れの位相（秒） */
+export function drawDebris(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, kind: 'wood' | 'cloth' | 'barrel', bob = 0, glow = 0): void {
+  ctx.save();
+  ctx.translate(cx, cy + Math.sin(bob * 2.4) * s * 0.04);
+  // 水の輪
+  ctx.strokeStyle = 'rgba(220,240,255,0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.ellipse(0, s * 0.12, s * 0.42, s * 0.16, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  if (glow > 0) {
+    ctx.fillStyle = `rgba(255,240,140,${0.35 * glow})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, s * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (kind === 'wood') {
+    ctx.rotate(-0.35 + Math.sin(bob) * 0.08);
+    ctx.fillStyle = '#b5814c';
+    ctx.fillRect(-s * 0.36, -s * 0.1, s * 0.72, s * 0.2);
+    ctx.fillStyle = '#8f5f31';
+    ctx.fillRect(-s * 0.36, -s * 0.02, s * 0.72, s * 0.03);
+    ctx.strokeStyle = '#4e3118';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(-s * 0.36, -s * 0.1, s * 0.72, s * 0.2);
+  } else if (kind === 'cloth') {
+    ctx.rotate(Math.sin(bob * 0.8) * 0.1);
+    ctx.fillStyle = '#e9e1cf';
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.3, -s * 0.14);
+    ctx.quadraticCurveTo(0, -s * 0.28, s * 0.3, -s * 0.12);
+    ctx.lineTo(s * 0.26, s * 0.16);
+    ctx.quadraticCurveTo(0, s * 0.24, -s * 0.28, s * 0.14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#8d8270';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.strokeStyle = '#c44';
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.05, -s * 0.2);
+    ctx.lineTo(0, s * 0.2);
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = '#9a6235';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, s * 0.27, s * 0.34, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#3b2a1a';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.strokeStyle = '#9aa3ad';
+    ctx.lineWidth = 2.5;
+    for (const k of [-0.18, 0.18]) {
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.25, k * s);
+      ctx.lineTo(s * 0.25, k * s);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#ffd34a';
+    ctx.font = `bold ${Math.round(s * 0.26)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('?', 0, 0);
+  }
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
+
+/** サメのヒレ（水面から出た三角と、後ろの白い航跡）。ang は進む向き、k=0〜1 で赤く（うろつく・近い） */
+export function drawSharkFin(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, ang: number, k = 0, t = 0): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const dx = Math.cos(ang);
+  const dy = Math.sin(ang);
+  ctx.strokeStyle = 'rgba(235,248,255,0.7)';
+  ctx.lineWidth = 2;
+  for (let i = 1; i <= 3; i++) {
+    ctx.beginPath();
+    ctx.arc(-dx * s * 0.28 * i, -dy * s * 0.28 * i, s * (0.08 + i * 0.05), ang + Math.PI - 0.9, ang + Math.PI + 0.9);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(10,30,50,0.35)';
+  ctx.beginPath();
+  ctx.ellipse(0, s * 0.08, s * 0.5, s * 0.16, ang, 0, Math.PI * 2);
+  ctx.fill();
+  const side = dx >= 0 ? 1 : -1;
+  ctx.fillStyle = k > 0 ? `rgb(${70 + 140 * k},${78 - 30 * k},${90 - 40 * k})` : '#4a5663';
+  ctx.strokeStyle = '#1c232b';
+  ctx.lineWidth = 2;
+  const wob = Math.sin(t * 6) * s * 0.02;
+  ctx.beginPath();
+  ctx.moveTo(-side * s * 0.22, s * 0.05);
+  ctx.quadraticCurveTo(-side * s * 0.05, -s * 0.2, side * s * 0.1 + wob, -s * 0.42);
+  ctx.quadraticCurveTo(side * s * 0.08, -s * 0.12, side * s * 0.2, s * 0.05);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
+
+/**
+ * 噛みついているサメ（cx,cy は筏の縁の水の側、ang は筏へ向く向き）。jaw=0〜1 で口が開く、flash で白く（突かれた）
+ */
+export function drawShark(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, ang: number, jaw = 0, flash = 0): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(ang);
+  // 体（後ろへ伸びる）
+  ctx.fillStyle = 'rgba(10,30,50,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(-s * 0.55, s * 0.08, s * 0.85, s * 0.3, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const body = flash > 0 ? '#e6edf3' : '#5d6b78';
+  ctx.fillStyle = body;
+  ctx.strokeStyle = '#1c232b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(s * 0.35, 0);
+  ctx.quadraticCurveTo(s * 0.1, -s * 0.34, -s * 0.6, -s * 0.22);
+  ctx.lineTo(-s * 1.2, -s * 0.36);
+  ctx.lineTo(-s * 1.05, 0);
+  ctx.lineTo(-s * 1.2, s * 0.36);
+  ctx.lineTo(-s * 0.6, s * 0.22);
+  ctx.quadraticCurveTo(s * 0.1, s * 0.34, s * 0.35, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // 腹の白
+  ctx.fillStyle = flash > 0 ? '#fff' : '#d9e1e8';
+  ctx.beginPath();
+  ctx.ellipse(-s * 0.15, s * 0.12, s * 0.38, s * 0.08, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 背びれ
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.2, -s * 0.05);
+  ctx.lineTo(-s * 0.55, -s * 0.05);
+  ctx.lineTo(-s * 0.48, -s * 0.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // 口
+  const o = jaw * s * 0.16;
+  ctx.fillStyle = '#7a1d22';
+  ctx.beginPath();
+  ctx.moveTo(s * 0.36, 0);
+  ctx.lineTo(s * 0.06, -o - s * 0.03);
+  ctx.lineTo(s * 0.06, o + s * 0.03);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#fff';
+  for (let i = 0; i < 3; i++) {
+    const px = s * (0.1 + i * 0.08);
+    ctx.beginPath();
+    ctx.moveTo(px, -o - s * 0.02);
+    ctx.lineTo(px + s * 0.03, -o + s * 0.04);
+    ctx.lineTo(px + s * 0.06, -o - s * 0.02);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(px, o + s * 0.02);
+    ctx.lineTo(px + s * 0.03, o - s * 0.04);
+    ctx.lineTo(px + s * 0.06, o + s * 0.02);
+    ctx.fill();
+  }
+  // 目
+  ctx.fillStyle = '#111';
+  ctx.beginPath();
+  ctx.arc(s * 0.08, -s * 0.12, s * 0.035, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
+
+/** フックの縄（x0,y0 → x1,y1、たるみ sag）と先の鉤 */
+export function drawHookLine(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, sag = 8): void {
+  ctx.save();
+  ctx.strokeStyle = '#e8dcb5';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.quadraticCurveTo((x0 + x1) / 2, (y0 + y1) / 2 + sag, x1, y1);
+  ctx.stroke();
+  ctx.strokeStyle = '#c9d2db';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(x1, y1 - 3, 4, 0.2, Math.PI * 1.2);
+  ctx.stroke();
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
