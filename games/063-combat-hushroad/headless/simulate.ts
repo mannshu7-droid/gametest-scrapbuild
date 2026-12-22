@@ -1,10 +1,10 @@
 /**
  * ヘッドレスのボットと集計。
- * `npm run simulate -- --seeds 81-240 --strategies hint,p01 [--tune k=v,...] [--bot k=v,...] [--vs k=v,...]`（結果は標準出力の JSON）
+ * `npm run simulate -- --seeds 81-240 --strategies hint,p01 [--tune k=v,...] [--bot k=v,...] [--vs k=v,...] [--preset v01]`（結果は標準出力の JSON。--preset v01 で v0.1.0 の数を完全に再現）
  * --vs: 同じシード・同じボットで、tune を変えた環境（例 flat=1）と対にした差を出す。
  * ブラウザでも同じ Bot を使う（esbuild で __BOTLIB__ にまとめる）。CLI 部分は process がある時だけ動く。
  */
-import { Game, TUNE, type Tune } from '../src/core/game';
+import { Game, TUNE, applyPreset, type Tune } from '../src/core/game';
 import type { Action, Cache, Enemy, GameState } from '../src/core/types';
 
 export const STRATEGIES = [
@@ -43,16 +43,20 @@ export interface BotOpts {
   mobMargin: number;
   /** 見落とし（1tick 何もしない割合、人の遅れ） */
   miss: number;
+  /** 札の「最後の大きな群れ」の予告を読んで備える（弾込め・手当て・鳴り玉を取っておく） */
+  prep: number;
+  /** 静けさの間、拾い終わったら前へ歩く（1）／静けさが終わるまで待つ（0） */
+  relaxWalk: number;
 }
 
-const BASE: BotOpts = { read: 1, pick: 1, healAt: 45, healCalm: 62, bombAt: 6, holdAt: 0, ammoNeed: 110, mobMargin: 0, outrun: 0, look: 14, miss: 0.08 };
+const BASE: BotOpts = { read: 1, pick: 1, healAt: 45, healCalm: 62, bombAt: 6, holdAt: 0, ammoNeed: 110, mobMargin: 0, outrun: 0, look: 14, miss: 0.08, prep: 1, relaxWalk: 1 };
 const DEF: Record<Strat, Partial<BotOpts>> = {
   hint: {},
   p01: { healAt: 30, healCalm: 40, ammoNeed: 60, outrun: 4, bombAt: 5, holdAt: 0 },
-  p02: { pick: 2, healAt: 60, healCalm: 75, bombAt: 7, holdAt: 0.8 },
+  p02: { pick: 2, healAt: 60, healCalm: 75, bombAt: 7, holdAt: 0 },
   advance: { pick: 0 },
   pickall: { pick: 2 },
-  noread: { read: 0, holdAt: 0 },
+  noread: { read: 0, holdAt: 0, prep: 0 },
   hold: { holdAt: 0.8 },
   nobomb: { bombAt: 0 },
   random: {},
@@ -100,15 +104,23 @@ export class Bot {
     if (p.healT > 0 && close.length === 0) return { type: 'wait' };
     if (threats.length && this.r() < o.miss) return { type: 'wait' };
 
+    // 札の「最後の大きな群れ」を読む: 予告の間に弾込め・手当て、鳴り玉はそれまで取っておく
+    const crescSoon = o.read > 0 && o.prep > 0 && !s.flat && T.crescAt > 0 && d.phase === 'build' && (d.crescIn > 0 || d.intensity >= T.peakAt * T.crescAt * 0.7);
+    if (o.read > 0 && o.prep > 0 && d.crescIn > 0 && threats.length === 0) {
+      if (p.kits > 0 && p.hp <= 75 && p.healT === 0) return { type: 'heal' };
+      if (p.reload === 0 && p.mag < p.magMax && p.reserve > 0) return { type: 'reload' };
+    }
+
     // キット
     const calm = threats.length === 0;
     if (p.kits > 0 && near(5).length === 0 && (p.hp <= o.healAt || (calm && p.hp <= o.healCalm))) return { type: 'heal' };
 
-    // 鳴り玉: 片側に群れが固まった時
+    // 鳴り玉: 片側に群れが固まった時（最後の大きな群れが近い時は、それまで取っておく）
     if (o.bombAt > 0 && p.bombs > 0 && s.bombsLive.length === 0) {
+      const need = crescSoon && p.bombs <= 1 ? o.bombAt + 5 : o.bombAt;
       for (const f of [1, -1]) {
         const side = awake.filter((e) => (e.x - p.x) * f > 2 && (e.x - p.x) * f < 9);
-        if (side.length >= o.bombAt) return { type: 'throw', face: f };
+        if (side.length >= need) return { type: 'throw', face: f };
       }
     }
 
@@ -117,13 +129,13 @@ export class Bot {
       if (o.outrun > 0 && threats.every((e) => e.x < p.x - o.outrun) && idleAhead.length === 0) return this.advance(s);
       const tgt = threats.reduce((a, b) => (dist(a, p) <= dist(b, p) ? a : b));
       const f = Math.sign(tgt.x - p.x) || p.face;
-      if (close.length >= 2 && p.shoveCd === 0) return { type: 'shove', face: Math.sign(close[0].x - p.x) || p.face };
+      if (close.length >= 2 && (p.shoveCd === 0 && (T.shoveMax <= 0 || p.fatigue < T.shoveMax))) return { type: 'shove', face: Math.sign(close[0].x - p.x) || p.face };
       if (p.mag === 0 && p.reserve === 0) {
-        if (close.length && p.shoveCd === 0) return { type: 'shove', face: f };
+        if (close.length && (p.shoveCd === 0 && (T.shoveMax <= 0 || p.fatigue < T.shoveMax))) return { type: 'shove', face: f };
         return { type: 'move', dx: f > 0 ? -1 : 1, dy: 0 };
       }
       if (p.reload > 0) {
-        if (close.length && p.shoveCd === 0) return { type: 'shove', face: f };
+        if (close.length && (p.shoveCd === 0 && (T.shoveMax <= 0 || p.fatigue < T.shoveMax))) return { type: 'shove', face: f };
         // 弾込めの間は下がる
         if (dist(tgt, p) < 2) return { type: 'move', dx: -f, dy: 0 };
         return { type: 'wait' };
@@ -147,6 +159,13 @@ export class Bot {
       return { type: 'move', dx: Math.abs(c.x - p.x) > 0.3 ? Math.sign(c.x - p.x) : 0, dy: Math.abs(dy - p.y) > 0.2 ? Math.sign(dy - p.y) : 0 };
     }
 
+    if (!o.relaxWalk && d.phase === 'relax') return { type: 'wait' };
+    // 赤い線の手前で備える（札を読む型）: 弾倉を満たし、傷を手当てしてから越える
+    if (o.read > 0 && o.prep > 0 && d.crescIn > 0 && d.crescX > 0 && p.x >= d.crescX - 1.5) {
+      if (p.kits > 0 && p.hp <= 70) return { type: 'heal' };
+      if (p.reload === 0 && p.mag < p.magMax && p.reserve > 0) return { type: 'reload' };
+      if (p.reload > 0 || p.healT > 0) return { type: 'wait' };
+    }
     // ピーク間近は待つ（出すのが止まるのを待ってから進む）
     if (o.read && o.holdAt > 0 && d.phase === 'build' && d.intensity >= o.holdAt * T.peakAt) return { type: 'wait' };
     return this.advance(s);
@@ -157,7 +176,7 @@ export class Bot {
     const T = this.tune;
     const dx = Math.abs(tgt.x - p.x);
     if (Math.abs(tgt.y - p.y) <= T.coneBase + T.coneK * dx - 0.1 && dx <= T.range) return { type: 'fire', face: f };
-    if (dx < 0.6 && p.shoveCd === 0) return { type: 'shove', face: f };
+    if (dx < 0.6 && (p.shoveCd === 0 && (T.shoveMax <= 0 || p.fatigue < T.shoveMax))) return { type: 'shove', face: f };
     return { type: 'move', dx: 0, dy: Math.sign(tgt.y - p.y) };
   }
 
@@ -197,7 +216,9 @@ export class Bot {
         } else if (d.phase === 'build') {
           // 札の「群れまで n 秒」と強度を読む: 群れが来る前に探し切れる時だけ
           if (d.mobIn < cost + walk + o.mobMargin) continue;
-          if (!s.flat && d.intensity >= T.peakAt * 0.85) continue;
+          if (!s.flat && T.crescAt <= 0 && d.intensity >= T.peakAt * 0.85) continue;
+          // 最後の大きな群れの予告の間は探さない（探す途中で来ると進み具合が消える）
+          if (!s.flat && d.crescIn > 0 && d.crescIn < cost + walk + o.mobMargin) continue;
         }
       }
       if (cost + walk < bc) {
@@ -252,6 +273,8 @@ export interface RunResult {
   top30: number;
   quiet: number;
   hpEnd: number;
+  /** v0.2.0 の指標 */
+  extra: { peakDmgShare: number; preRelaxShare: number; crescs: number; ambush: number; lost: number; drop: number; peakTime: number };
 }
 
 export function runOne(seed: number, strat: Strat, tune: Partial<Tune> = {}, bot: Partial<BotOpts> = {}): RunResult {
@@ -296,6 +319,15 @@ export function runOne(seed: number, strat: Strat, tune: Partial<Tune> = {}, bot
     top30: tot > 0 ? top / tot : 0,
     quiet: m.quietSpans,
     hpEnd: s.player.hp,
+    extra: {
+      peakDmgShare: m.dmgTaken > 0 ? m.peakDmg / m.dmgTaken : 0,
+      preRelaxShare: m.dmgTaken > 0 ? m.preRelaxDmg / m.dmgTaken : 0,
+      crescs: m.crescs,
+      ambush: m.ambushes,
+      lost: m.searchLost,
+      drop: m.dropAmmo,
+      peakTime: m.peakTicks / Math.max(1, m.ticks),
+    },
   };
 }
 
@@ -342,6 +374,11 @@ export function summarize(rs: RunResult[]) {
     top30: r3(f('top30')),
     quiet: r2(f('quiet')),
     hpEnd: r2(f('hpEnd')),
+    peakDmgShare: r3(avg(rs.map((r) => r.extra.peakDmgShare))),
+    preRelaxShare: r3(avg(rs.map((r) => r.extra.preRelaxShare))),
+    crescs: r2(avg(rs.map((r) => r.extra.crescs))),
+    ambush: r2(avg(rs.map((r) => r.extra.ambush))),
+    searchLost: r2(avg(rs.map((r) => r.extra.lost))),
   };
 }
 
@@ -364,6 +401,7 @@ function main(argv: string[]) {
     const i = argv.indexOf('--' + k);
     return i >= 0 ? argv[i + 1] : d;
   };
+  applyPreset(arg('preset'));
   const [a, b] = (arg('seeds', '1-40') as string).split('-').map(Number);
   const seeds: number[] = [];
   for (let i = a; i <= (b ?? a); i++) seeds.push(i);

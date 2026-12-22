@@ -45,8 +45,19 @@ export interface Cache {
   taken: boolean;
   /** 探した tick（searchTicks で開く） */
   prog: number;
+  /** 最後に探した tick（続けて押しているかを見る） */
+  last: number;
   /** 静けさの間だけ開いている物置（指揮者が置く。静けさが終わると閉まる） */
   relax: boolean;
+}
+
+/** 倒した敵が落とした弾（上を歩くと拾う、少しで消える） */
+export interface Drop {
+  id: number;
+  x: number;
+  y: number;
+  ammo: number;
+  life: number;
 }
 
 export interface LiveBomb {
@@ -72,6 +83,8 @@ export interface Player {
   reload: number;
   fireCd: number;
   shoveCd: number;
+  /** 押し返しの疲れ（押すたびに +1、shoveRegen tick ごとに −1。shoveMax で押せない） */
+  fatigue: number;
   /** 手当ての残り（tick、0 で手当てしていない） */
   healT: number;
   /** 最後に傷を受けた tick */
@@ -104,6 +117,14 @@ export interface Director {
   bruteOut: number;
   /** 対照（flat）の物置の時計 */
   flatSupply: number;
+  /** 最後の大きな群れ（クレッシェンド）までの tick（-1 は予告していない）。予告は強度が crescAt を越えた時 */
+  crescIn: number;
+  /** 最後の大きな群れの赤い線の x（越えるとすぐ来る。-1 は無し） */
+  crescX: number;
+  /** この区間に入った tick（区間の時計: 長くいるほど群れが大きい） */
+  chapterStart: number;
+  /** 次の群れの向き（札で先に見せる） */
+  nextSide: 'back' | 'front' | 'both';
 }
 
 export interface ShotFx {
@@ -122,17 +143,23 @@ export interface Events {
   hurt: { dmg: number; x: number; y: number; by: EnemyKind }[];
   booms: { x: number; y: number; kills: number }[];
   opened: { x: number; y: number; kind: CacheKind; gain: number }[];
+  /** 落ちた弾を拾った */
+  picked: { x: number; y: number; ammo: number }[];
   /** 静けさが終わって閉まった物置 */
   closed: { x: number; y: number; kind: CacheKind }[];
   healed: number;
   phase: Phase | null;
-  mob: { size: number; side: 'back' | 'front' | 'both' } | null;
+  mob: { size: number; side: 'back' | 'front' | 'both'; cresc: boolean; ambush: boolean } | null;
+  /** 最後の大きな群れの予告（強度が crescAt を越えた） */
+  crescWarn: boolean;
+  /** 探している途中で手を離して、進み具合が消えた物置 */
+  searchLost: boolean;
   mobWarn: boolean;
   shove: boolean;
   reload: boolean;
   chapter: number | null;
   /** ピークを凌いだ（peak→relax）。この山場の傷と撃破 */
-  survived: { dmg: number; kills: number; secs: number } | null;
+  survived: { dmg: number; kills: number; secs: number; gun: number; shove: number; bomb: number } | null;
 }
 
 export interface Metrics {
@@ -181,6 +208,19 @@ export interface Metrics {
   dmgWindows: number[];
   /** 傷のない 15 秒以上の区切りの数 */
   quietSpans: number;
+  /** ピークの間（最後の大きな群れを含む）に受けた傷 */
+  peakDmg: number;
+  /** 静けさが始まる前の 30 秒に受けた傷の合計（山場の頂上の傷） */
+  preRelaxDmg: number;
+  crescs: number;
+  /** 探している途中に群れが来た（近くに出た）回数 */
+  ambushes: number;
+  /** 探す途中で離れて進み具合が消えた回数 */
+  searchLost: number;
+  /** ピークの tick 数 */
+  peakTicks: number;
+  /** 落ちた弾から拾った弾の数 */
+  dropAmmo: number;
 }
 
 export interface GameState {
@@ -194,6 +234,7 @@ export interface GameState {
   enemies: Enemy[];
   caches: Cache[];
   bombsLive: LiveBomb[];
+  drops: Drop[];
   director: Director;
   /** 指揮者の気配の札を見せるか（tune.reveal） */
   reveal: boolean;
@@ -204,13 +245,13 @@ export interface GameState {
   over: boolean;
   won: boolean;
   /** この山場（build/peak）の傷・撃破・始まり */
-  wave: { dmg: number; kills: number; start: number };
+  wave: { dmg: number; kills: number; start: number; gun: number; shove: number; bomb: number };
 }
 
 export type Action =
   | { type: 'wait' }
   | { type: 'move'; dx: number; dy: number }
-  | { type: 'fire'; face?: number }
+  | { type: 'fire'; face?: number; dx?: number; dy?: number }
   | { type: 'shove'; face?: number }
   | { type: 'throw'; face?: number }
   | { type: 'search' }
@@ -226,10 +267,10 @@ export interface ActionSpecEntry {
 export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'wait', params: {}, desc: '何もしない（1tick）' },
   { type: 'move', params: { dx: '-1|0|1', dy: '-1|0|1' }, desc: '歩く（dx≠0 で向きも変わる）。手当て・探すは止まる' },
-  { type: 'fire', params: { face: '-1|1（省略で今の向き）' }, desc: '向いている方へ撃つ（扇の中の一番近い敵と、その後ろの1体を貫く）。弾倉が空なら自動で弾込め' },
+  { type: 'fire', params: { face: '-1|1（省略で今の向き）', dx: '-1|0|1（省略可。撃ちながら半分の速さで歩く。向きは変えない）', dy: '-1|0|1' }, desc: '向いている方へ撃つ（扇の中の一番近い敵と、その後ろの1体を貫く）。弾倉が空なら自動で弾込め' },
   { type: 'shove', params: { face: '-1|1' }, desc: '押し返し（弾を使わない）: 前の 1.6 マスの敵を 2 マス押して気絶、1 ダメージ' },
   { type: 'throw', params: { face: '-1|1' }, desc: '鳴り玉を 5 マス先へ投げる。1.5 秒の間に近くの群れを呼び寄せてから爆発（半径 3）' },
-  { type: 'search', params: {}, desc: '物置の扉の前で探す（2.5 秒、続けて押す。途中でやめても進み具合は残る）' },
+  { type: 'search', params: {}, desc: '物置の扉の前で探す（2.5 秒、続けて押す。v0.2.0: 途中で手を離すと進み具合は消える＝探す間は無防備）' },
   { type: 'heal', params: {}, desc: '救急キットを使う（3 秒、足りない HP の 80% を戻す）' },
   { type: 'reload', params: {}, desc: '弾込め（1.2 秒）' },
 ];

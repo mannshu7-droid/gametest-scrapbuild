@@ -4,6 +4,7 @@
  * 描画は毎フレーム（startLoop）、ロジックは 10tps。出来事は consume(state) で拾う。
  */
 import type { CacheKind, Enemy, GameState, Phase } from '../core/types';
+import { TUNE } from '../core/game';
 import { H } from '../core/types';
 import { drawEnemy, drawLegend, drawPlayer, drawShadow, hash01, shade, tileFloor, tileRock } from './sprites';
 import { BannerQueue, Flash, Floaters, Interp, Light, Particles, Shake, SmoothValue, clamp01, easeOutBack, glowFrame, hereMarker } from './juice';
@@ -214,8 +215,17 @@ export class Renderer {
   private lastPhase: Phase = 'build';
   private camX = 0;
   /** 最後の山場の戦績（帯の下に少し残す） */
-  private lastSurvived: { dmg: number; kills: number; secs: number; t0: number } | null = null;
+  private lastSurvived: { dmg: number; kills: number; secs: number; gun: number; shove: number; bomb: number; t0: number } | null = null;
   hover: { x: number; y: number } | null = null;
+  private get peakAt(): number {
+    return TUNE.peakAt;
+  }
+  private get crescAt(): number {
+    return TUNE.crescAt;
+  }
+  private get mobGrow(): number {
+    return TUNE.mobGrow;
+  }
 
   constructor(canvas: HTMLCanvasElement) {
     canvas.width = W;
@@ -311,17 +321,30 @@ export class Renderer {
     if (ev.mobWarn) this.banners.push('遠吠え — 群れが来る（3秒）', '#ffb347', 'mobwarn', now, s.tick * 100);
     if (ev.mob) {
       const where = ev.mob.side === 'back' ? '後ろから' : ev.mob.side === 'front' ? '前から' : '前と後ろから';
-      this.banners.push(`群れ ${ev.mob.size}体 ${where}！`, '#ff8a3d', 'mob', now, s.tick * 100);
-      this.shake.add(0.25);
+      if (ev.mob.cresc) {
+        this.banners.push(`最後の大きな群れ ${ev.mob.size}体 ${where}！ 凌げば静けさ`, '#ff4d5e', 'mob', now, s.tick * 100);
+        this.shake.add(0.6);
+      } else {
+        this.banners.push(`群れ ${ev.mob.size}体 ${where}！${ev.mob.ambush ? '（探している所を不意打ち）' : ''}`, '#ff8a3d', 'mob', now, s.tick * 100);
+        this.shake.add(0.25);
+      }
+    }
+    if (ev.crescWarn) this.banners.push('指揮者が息をひそめた — 赤い線を越えると最後の大きな群れ', '#ff6b6b', 'cresc', now, s.tick * 100);
+    if (ev.searchLost) this.floats.add(s.player.x * TS, this.sy(s.player.y) - 64, '探し直し', '#ffb347', 13, 0.9);
+    for (const pk of ev.picked) {
+      const q = P(pk.x, pk.y);
+      this.floats.add(q.x, q.y - 20, `+${pk.ammo} 弾`, '#e8d27a', 14, 0.9);
+      this.parts.emit(q.x, q.y, { count: 6, colors: ['#d9a441', '#fff2b0'], speed: [30, 90], life: [0.2, 0.5], size: [2, 3], gravity: 80 });
     }
     if (ev.phase && ev.phase !== this.lastPhase) {
-      if (ev.phase === 'peak') this.banners.push('ピーク — 指揮者が出すのを止めた。残りを凌げ', '#ff4d5e', 'peak', now, s.tick * 100);
+      if (ev.phase === 'peak') this.banners.push('ピーク — これが最後。片付ければ静けさ', '#ff4d5e', 'peak', now, s.tick * 100);
       if (ev.phase === 'build' && this.lastPhase === 'relax') this.banners.push('気配が戻る — ビルドアップ', '#ffb347', 'build', now, s.tick * 100);
       if (ev.phase === 'safe') this.banners.push(`安全部屋 ${s.metrics.chapters}/${s.chapters} — 弾とキットを補給`, '#7dff9a', 'safe', now, s.tick * 100);
       this.lastPhase = ev.phase;
     }
     if (ev.survived) {
-      this.banners.push(`凌いだ！ 傷 ${ev.survived.dmg}・撃破 ${ev.survived.kills}（${ev.survived.secs}秒）`, '#7fe0ff', 'survived', now, s.tick * 100);
+      const sv = ev.survived;
+      this.banners.push(`凌いだ！ 銃 ${sv.gun}・押し返し ${sv.shove}・鳴り玉 ${sv.bomb} 体 ／ 傷 ${sv.dmg}・${sv.secs}秒`, '#7fe0ff', 'survived', now, s.tick * 100);
       this.banners.push(`静けさ ${s.director.relaxLen / 10}秒 — 進むか、物置を開けるか`, '#bff2ff', 'relax', now, s.tick * 100);
       this.lastSurvived = { ...ev.survived, t0: now };
     }
@@ -463,6 +486,37 @@ export class Renderer {
         ctx.fillText('E: 探す', this.sx(c.x + 0.5), c.y === 0 ? this.sy(1.9) : this.sy(5.1));
       }
     }
+    // 赤い線（越えると最後の大きな群れ）
+    if (d.crescIn > 0 && d.crescX > 0 && vis(d.crescX)) {
+      const lx = this.sx(d.crescX);
+      const pulse = 0.55 + 0.45 * Math.sin(now / 160);
+      ctx.save();
+      ctx.fillStyle = `rgba(255,40,60,${0.10 + 0.08 * pulse})`;
+      ctx.fillRect(lx, this.sy(0.5), TS * 1.2, TS * 5);
+      ctx.strokeStyle = `rgba(255,70,80,${0.6 + 0.4 * pulse})`;
+      ctx.lineWidth = 4;
+      ctx.setLineDash([12, 8]);
+      ctx.beginPath();
+      ctx.moveTo(lx, this.sy(0.5));
+      ctx.lineTo(lx, this.sy(5.5));
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#ffd0d4';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.textAlign = 'center';
+      const sideTxt = d.nextSide === 'back' ? '後ろから' : d.nextSide === 'front' ? '前から' : '前後から';
+      ctx.fillText(`ここを越えると 最後の大きな群れ（${sideTxt}）`, lx, this.sy(0.5) - 6);
+      ctx.restore();
+    }
+    // 落ちた弾
+    for (const dr of s.drops) {
+      if (!vis(dr.x)) continue;
+      if (dr.life < 30 && Math.floor(now / 100) % 2 === 0) continue;
+      const bx = this.sx(dr.x);
+      const by = this.sy(dr.y) + 6 + Math.sin(now / 200 + dr.id) * 2;
+      drawShadow(ctx, bx, by + 10, 10);
+      drawAmmoIcon(ctx, bx, by, 20);
+    }
     // 鳴り玉
     for (const b of s.bombsLive) {
       const bx = this.sx(b.x);
@@ -521,6 +575,26 @@ export class Renderer {
     });
     items.sort((a, b) => a.y - b.y);
     for (const it of items) it.draw();
+    // 群れの数を頭上に（左右それぞれの塊）
+    for (const f of [-1, 1]) {
+      const g = s.enemies.filter((e) => e.mob && e.state !== 'idle' && (e.x - p.x) * f > 0.3 && vis(e.x));
+      if (g.length < 3) continue;
+      const ax = g.reduce((a, e) => a + e.x, 0) / g.length;
+      const ty = Math.min(...g.map((e) => e.y));
+      const cx = this.sx(ax);
+      const cy = this.sy(ty) - TS * 0.9;
+      ctx.save();
+      ctx.fillStyle = 'rgba(30,10,10,0.75)';
+      ctx.beginPath();
+      ctx.roundRect(cx - 34, cy - 12, 68, 22, 8);
+      ctx.fill();
+      ctx.fillStyle = '#ff9a7a';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`群れ ${g.length}`, cx, cy);
+      ctx.restore();
+    }
   }
 
   private ring(cx: number, cy: number, k: number, color: string, label: string): void {
@@ -547,7 +621,7 @@ export class Renderer {
     const cx = this.sx(q.x);
     const foot = this.sy(q.y) + TS * 0.3;
     const big = e.kind === 'brute';
-    const size = big ? TS * 1.5 : TS * 1.0;
+    const size = big ? TS * 1.5 : TS * 0.82;
     drawShadow(ctx, cx, foot, size * 0.5);
     ctx.save();
     if (e.state === 'idle') ctx.globalAlpha = 0.75;
@@ -657,6 +731,12 @@ export class Renderer {
     ctx.fillStyle = '#9aa3b0';
     ctx.font = '12px sans-serif';
     ctx.fillText(`撃破 ${s.metrics.kills}・凌いだ山場 ${s.metrics.survived}・${Math.floor(s.tick / 600)}:${String(Math.floor(s.tick / 10) % 60).padStart(2, '0')}`, mx + 110, 16);
+    if (this.mobGrow > 0 && s.director.phase !== 'safe') {
+      const sec = Math.max(0, Math.floor((s.tick - s.director.chapterStart) / 10));
+      const add = Math.round((this.mobGrow * sec) / 60);
+      ctx.fillStyle = add >= 4 ? '#ff8a7a' : '#ffb3a0';
+      ctx.fillText(`区間の時計 ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} — 群れ +${add}体（長くいるほど大きい）`, mx, 58);
+    }
     void now;
   }
 
@@ -683,7 +763,9 @@ export class Renderer {
       const bw = 360;
       ctx.fillStyle = '#2a2e36';
       ctx.fillRect(x, y + 30, bw, 16);
-      const ik = clamp01(d.intensity / 70);
+      const peakAt = this.peakAt;
+      const crescAt = this.crescAt;
+      const ik = clamp01(d.intensity / peakAt);
       const g = ctx.createLinearGradient(x, 0, x + bw, 0);
       g.addColorStop(0, '#ffd27a');
       g.addColorStop(1, '#ff4d5e');
@@ -691,16 +773,35 @@ export class Renderer {
       ctx.fillRect(x, y + 30, bw * (ph === 'build' ? ik : ph === 'peak' ? 1 : 0), 16);
       ctx.strokeStyle = '#fff';
       ctx.strokeRect(x + bw - 1, y + 26, 2, 24);
+      if (crescAt > 0) {
+        ctx.strokeStyle = '#ff6b6b';
+        ctx.strokeRect(x + bw * crescAt - 1, y + 26, 2, 24);
+      }
       ctx.fillStyle = '#e8e8e8';
       ctx.font = '12px sans-serif';
-      ctx.fillText(`強度 ${Math.round(d.intensity)} / 70（傷を受ける・近くで倒すと上がる。満ちると出現が止まる）`, x, y + 60);
+      ctx.fillText(
+        crescAt > 0
+          ? `強度 ${Math.round(d.intensity)} / ${peakAt}（赤の印 ${Math.round(peakAt * crescAt)} で最後の大きな群れを予告）`
+          : `強度 ${Math.round(d.intensity)} / ${peakAt}（傷を受ける・近くで倒すと上がる。満ちると出現が止まる）`,
+        x,
+        y + 60,
+      );
+
       // 右: 群れまで・静けさ
       const rx = x + 400;
       ctx.font = 'bold 16px sans-serif';
-      if (ph === 'build') {
+      const sideTxt = d.nextSide === 'back' ? '後ろから' : d.nextSide === 'front' ? '前から' : '前後から';
+      if (ph === 'build' && d.crescIn > 0) {
+        ctx.fillStyle = Math.sin(now / 140) > 0 ? '#ff4d5e' : '#ff9a9a';
+        const dist = d.crescX > 0 ? Math.max(0, Math.ceil(d.crescX - s.player.x)) : 0;
+        ctx.fillText(`最後の大きな群れ（${sideTxt}）: 赤い線まで ${dist} マス`, rx, y + 12);
+        ctx.fillStyle = '#ffb3b3';
+        ctx.font = '13px sans-serif';
+        ctx.fillText(`弾込め・手当てを済ませてから越える。待つと ${fmtSec(d.crescIn)} 後に勝手に来る`, rx, y + 36);
+      } else if (ph === 'build') {
         const warn = d.mobIn <= 50;
         ctx.fillStyle = warn ? (Math.sin(now / 120) > 0 ? '#ff8a3d' : '#ffd27a') : '#ffb347';
-        ctx.fillText(`次の群れまで ${fmtSec(d.mobIn)}`, rx, y + 12);
+        ctx.fillText(`次の群れまで ${fmtSec(d.mobIn)}（${sideTxt}）`, rx, y + 12);
         if (d.mobBonus >= 1) {
           ctx.fillStyle = '#ff6b6b';
           ctx.font = '13px sans-serif';
@@ -712,7 +813,7 @@ export class Renderer {
         }
       } else if (ph === 'peak') {
         ctx.fillStyle = '#ff4d5e';
-        ctx.fillText('新しい敵は来ない — 今いる敵を片付ければ静けさ', rx, y + 12);
+        ctx.fillText('最後の大きな群れ — 片付ければ静けさ（新しい敵は来ない）', rx, y + 12);
       } else if (ph === 'relax') {
         ctx.fillStyle = '#7fe0ff';
         ctx.fillText(`静けさ 残り ${fmtSec(d.relaxLeft)}`, rx, y + 12);
@@ -731,7 +832,9 @@ export class Renderer {
       if (this.lastSurvived && now - this.lastSurvived.t0 < 12000) {
         ctx.fillStyle = '#7fe0ff';
         ctx.font = '13px sans-serif';
-        ctx.fillText(`前の山場: 傷 ${this.lastSurvived.dmg}・撃破 ${this.lastSurvived.kills}・${this.lastSurvived.secs}秒`, rx + 470, y + 12);
+        const L = this.lastSurvived;
+        ctx.fillText(`前の山場: 銃 ${L.gun}・押し返し ${L.shove}・鳴り玉 ${L.bomb} 体`, rx + 470, y + 12);
+        ctx.fillText(`傷 ${L.dmg}・${L.secs}秒`, rx + 470, y + 30);
       }
     }
     // 凡例
