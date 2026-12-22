@@ -1,6 +1,6 @@
 /**
  * ヘッドレスのボットと集計。
- * `npm run simulate -- --seeds 81-240 --strategies hint,p01 [--tune k=v,...] [--bot k=v,...] [--vs k=v,...] [--preset v01]`（結果は標準出力の JSON。--preset v01 で v0.1.0 の数を完全に再現）
+ * `npm run simulate -- --seeds 81-240 --strategies hint,p01 [--tune k=v,...] [--bot k=v,...] [--vs k=v,...] [--preset v01|v02]`（結果は標準出力の JSON。--preset v01・v02 で v0.1.0・v0.2.0 の数を完全に再現）
  * --vs: 同じシード・同じボットで、tune を変えた環境（例 flat=1）と対にした差を出す。
  * ブラウザでも同じ Bot を使う（esbuild で __BOTLIB__ にまとめる）。CLI 部分は process がある時だけ動く。
  */
@@ -274,7 +274,7 @@ export interface RunResult {
   quiet: number;
   hpEnd: number;
   /** v0.2.0 の指標 */
-  extra: { peakDmgShare: number; preRelaxShare: number; crescs: number; ambush: number; lost: number; drop: number; peakTime: number };
+  extra: { peakDmgShare: number; preRelaxShare: number; crescs: number; ambush: number; lost: number; drop: number; peakTime: number; tail: number; mobClosed: number };
 }
 
 export function runOne(seed: number, strat: Strat, tune: Partial<Tune> = {}, bot: Partial<BotOpts> = {}): RunResult {
@@ -327,6 +327,8 @@ export function runOne(seed: number, strat: Strat, tune: Partial<Tune> = {}, bot
       lost: m.searchLost,
       drop: m.dropAmmo,
       peakTime: m.peakTicks / Math.max(1, m.ticks),
+      tail: m.tailSpawned,
+      mobClosed: m.mobClosed,
     },
   };
 }
@@ -379,6 +381,8 @@ export function summarize(rs: RunResult[]) {
     crescs: r2(avg(rs.map((r) => r.extra.crescs))),
     ambush: r2(avg(rs.map((r) => r.extra.ambush))),
     searchLost: r2(avg(rs.map((r) => r.extra.lost))),
+    tail: r2(avg(rs.map((r) => r.extra.tail))),
+    mobClosed: r2(avg(rs.map((r) => r.extra.mobClosed))),
   };
 }
 
