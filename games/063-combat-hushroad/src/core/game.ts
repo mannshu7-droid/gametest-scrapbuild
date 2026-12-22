@@ -60,7 +60,7 @@ export const TUNE = {
   searchTicks: 25,
   healTicks: 30,
   healFrac: 0.8,
-  ammoGain: 70,
+  ammoGain: 55,
   cachesPer: 2,
   /** 静けさが始まると指揮者が近くに開ける物置の数 */
   relaxCaches: 3,
@@ -133,9 +133,18 @@ export const TUNE = {
   shoveMax: 0,
   shoveRegen: 25,
   /** 落ちる弾: 銃で倒した並の敵 dropEvery 体ごとに 1 つ（0 で無し）、拾うと dropAmmo 発、dropLife tick で消える */
-  dropEvery: 6,
+  dropEvery: 8,
   dropAmmo: 5,
   dropLife: 120,
+  // ── v0.3.0 ──
+  /** 落ちる弾は自分より前（進む向き）で倒した敵だけ（0 で後ろも＝v0.2.0） */
+  dropFront: 1,
+  /** 静けさの間に立ち止まって（進まず・探さず）いた 10 秒ごとに、静けさの終わりに後ろから追いつく徘徊者の数（0 で無し） */
+  relaxTail: 6,
+  /** 静けさに前へ進んだ 1 マスごとに、次の最後の大きな群れの予告の時計（tick）を延ばす（0 で無し） */
+  relaxLead: 0,
+  /** 探している途中に並の群れが来ると、その扉が閉まる（中身を失う、0 で無し） */
+  mobClose: 0,
 };
 export type Tune = typeof TUNE;
 
@@ -143,13 +152,16 @@ const DEFAULTS = { ...TUNE };
 export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, DEFAULTS);
   if (!name) return;
-  if (name === 'v01') Object.assign(TUNE, PRESET_V01);
+  if (name === 'v01') Object.assign(TUNE, PRESET_V02, PRESET_V01);
+  if (name === 'v02') Object.assign(TUNE, PRESET_V02);
 }
 /** v0.1.0 に戻す（--preset v01 / ?preset=v01） */
+/** v0.2.0 に戻す（--preset v02） */
+export const PRESET_V02: Partial<Tune> = { dropFront: 0, relaxTail: 0, relaxLead: 0, mobClose: 0, dropEvery: 6, ammoGain: 70 };
 export const PRESET_V01: Partial<Tune> = { crescAt: 0, mobGrow: 0, searchKeep: 1, ambushD: 0, sideAhead: 0, peakAt: 70, hpMax: 100, crescDist: 0, flatRate: 1.3, dropEvery: 0 };
 
 function emptyEvents(): Events {
-  return { shots: [], hits: [], kills: [], hurt: [], booms: [], opened: [], picked: [], closed: [], healed: 0, phase: null, mob: null, mobWarn: false, crescWarn: false, searchLost: false, shove: false, reload: false, chapter: null, survived: null };
+  return { shots: [], hits: [], kills: [], hurt: [], booms: [], opened: [], picked: [], closed: [], healed: 0, phase: null, mob: null, mobWarn: false, crescWarn: false, searchLost: false, shove: false, reload: false, chapter: null, survived: null, crossed: null, tail: 0 };
 }
 
 function emptyMetrics(): Metrics {
@@ -193,6 +205,8 @@ function emptyMetrics(): Metrics {
     searchLost: 0,
     dropAmmo: 0,
     peakTicks: 0,
+    tailSpawned: 0,
+    mobClosed: 0,
   };
 }
 
@@ -211,6 +225,8 @@ export class Game {
   private recentHurt: { t: number; d: number }[] = [];
   private searchingAt = -99;
   private gunKills = 0;
+  private prevX = 0;
+  private idleAct = false;
 
   constructor(seed: number, tune: Partial<Tune> = {}) {
     this.seed = seed;
@@ -272,7 +288,7 @@ export class Game {
   }
 
   private freshDirector(mobIn: number): Director {
-    return { phase: 'build', intensity: 0, relaxLeft: 0, relaxLen: 0, mobIn: Math.round(mobIn * this.rate()), calm: 0, camp: 0, mobBonus: 0, wanderIn: 30, safeLeft: 0, bruteOut: 0, flatSupply: this.t.flatEvery, crescIn: -1, crescX: -1, chapterStart: this.s ? this.s.tick : 0, nextSide: 'front' };
+    return { phase: 'build', intensity: 0, relaxLeft: 0, relaxLen: 0, mobIn: Math.round(mobIn * this.rate()), calm: 0, camp: 0, mobBonus: 0, wanderIn: 30, safeLeft: 0, bruteOut: 0, flatSupply: this.t.flatEvery, crescIn: -1, crescX: -1, leadBank: 0, relaxIdle: 0, chapterStart: this.s ? this.s.tick : 0, nextSide: 'front' };
   }
 
   /** 物置を区間に並べる（中身は最初から扉の上に見えている） */
@@ -319,7 +335,7 @@ export class Game {
     return e;
   }
 
-  private hurtPlayer(dmg: number, by: EnemyKind): void {
+  private hurtPlayer(dmg: number, by: EnemyKind, noInt = false): void {
     const s = this.s;
     const p = s.player;
     p.hp = Math.max(0, p.hp - dmg);
@@ -332,7 +348,7 @@ export class Game {
     if (s.tick - this.lastHurt >= 150) s.metrics.quietSpans++;
     this.lastHurt = s.tick;
     s.events.hurt.push({ dmg, x: p.x, y: p.y, by });
-    if (s.director.phase === 'build') s.director.intensity = Math.min(100, s.director.intensity + dmg * this.t.dmgK);
+    if (s.director.phase === 'build' && !noInt) s.director.intensity = Math.min(100, s.director.intensity + dmg * this.t.dmgK);
   }
 
   private killEnemy(e: Enemy, by: 'gun' | 'shove' | 'bomb'): void {
@@ -341,14 +357,14 @@ export class Game {
     s.metrics.kills++;
     s.wave.kills++;
     s.wave[by]++;
-    if (by === 'gun' && e.kind === 'common' && this.t.dropEvery > 0) {
+    if (by === 'gun' && e.kind === 'common' && this.t.dropEvery > 0 && (!this.t.dropFront || e.x > p.x)) {
       this.gunKills++;
       if (this.gunKills % this.t.dropEvery === 0) s.drops.push({ id: this.nextId++, x: e.x, y: e.y, ammo: this.t.dropAmmo, life: this.t.dropLife });
     }
     if (by === 'bomb') s.metrics.bombKills++;
     s.events.kills.push({ id: e.id, x: e.x, y: e.y, kind: e.kind, by });
     const d = Math.hypot(e.x - p.x, e.y - p.y);
-    if (s.director.phase === 'build' && d <= this.t.nearR) s.director.intensity = Math.min(100, s.director.intensity + this.t.nearKillK * (e.kind === 'brute' ? 3 : 1));
+    if (s.director.phase === 'build' && d <= this.t.nearR && !e.tail) s.director.intensity = Math.min(100, s.director.intensity + this.t.nearKillK * (e.kind === 'brute' ? 3 : 1));
   }
 
   private damage(e: Enemy, dmg: number, by: 'gun' | 'shove' | 'bomb'): boolean {
@@ -400,6 +416,8 @@ export class Game {
     const cancelHeal = a.type === 'move' || a.type === 'fire' || a.type === 'shove' || a.type === 'throw' || a.type === 'search';
     if (p.healT > 0 && cancelHeal) p.healT = 0;
     const x0 = p.x;
+    this.prevX = Math.max(p.maxX, x0);
+    this.idleAct = a.type === 'wait' || (a.type === 'move' && !a.dx && !a.dy);
     switch (a.type) {
       case 'move': {
         let dx = Math.sign(a.dx);
@@ -697,7 +715,7 @@ export class Game {
         }
       } else if (attacking) {
         if (e.atkCd <= 0) {
-          this.hurtPlayer(t.cDmg, 'common');
+          this.hurtPlayer(t.cDmg, 'common', !!e.tail);
           e.atkCd = t.cAtkCd;
         }
         continue;
@@ -781,7 +799,10 @@ export class Game {
         // 予告の時計は、前の群れがほぼ片付いている間だけ進む（群れに重ねない）。赤い線を越えるとすぐ来る
         if (this.chaseNear(12) <= t.crescClear) d.crescIn--;
         const crossed = t.crescDist > 0 && d.crescX > 0 && p.x >= d.crescX;
-        if (crossed) d.crescIn = 0;
+        if (crossed) {
+          d.crescIn = 0;
+          s.events.crossed = { x: d.crescX };
+        }
         if (d.crescIn === 0) {
           d.crescIn = -1;
           d.crescX = -1;
@@ -812,7 +833,8 @@ export class Game {
         }
       }
       if (!s.flat && t.crescAt > 0 && d.crescIn < 0 && d.intensity >= t.peakAt * t.crescAt) {
-        d.crescIn = t.crescWarn;
+        d.crescIn = t.crescWarn + Math.round(d.leadBank);
+        d.leadBank = 0;
         s.events.crescWarn = true;
         if (t.crescDist > 0) d.crescX = Math.min(s.len - t.safeW - 2, p.x + t.crescDist);
         if (t.sideAhead) d.nextSide = this.pickSide();
@@ -833,15 +855,29 @@ export class Game {
         for (const h of this.recentHurt) if (h.t > s.tick - 300) m.preRelaxDmg += h.d;
         m.survived++;
         d.relaxLen = d.relaxLeft = t.relaxSec * 10;
+        s.director.relaxIdle = 0;
         this.setPhase('relax');
         this.offerRelaxCaches();
       }
     } else if (d.phase === 'relax') {
       m.relaxTicks++;
       d.relaxLeft -= advanced ? t.relaxBurnMove : 1;
+      if (this.idleAct && p.healT === 0 && p.reload === 0) s.director.relaxIdle++;
+      if (advanced && t.relaxLead > 0) d.leadBank += t.relaxLead * (p.x - this.prevX);
       if (d.relaxLeft <= 0) {
         d.relaxLeft = 0;
         this.closeRelaxCaches();
+        // 静けさに立ち止まっていた分だけ、後ろから徘徊者が追いつく
+        const tail = t.relaxTail > 0 ? Math.floor((s.director.relaxIdle / 100) * t.relaxTail) : 0;
+        if (tail > 0) {
+          for (let i = 0; i < tail; i++) {
+            const e = this.spawn('common', Math.max(1, p.x - 10 - this.rng() * 4), YMIN + this.rng() * (YMAX - YMIN), true, true);
+            if (e) e.tail = true;
+          }
+          s.events.tail = tail;
+          m.tailSpawned += tail;
+        }
+        s.director.relaxIdle = 0;
         d.intensity = 0;
         d.wanderIn = 10;
         d.mobIn = Math.max(d.mobIn, 120);
@@ -917,8 +953,17 @@ export class Game {
       side = !backOk ? 'front' : r < 0.5 ? 'back' : r < 0.75 ? 'both' : 'front';
     } else side = cresc && t.crescBoth ? (backOk ? 'both' : 'front') : !backOk ? 'front' : d.nextSide;
     // 探している途中に群れが来ると、すぐ近くに出る（不意打ち）
-    const ambush = t.ambushD > 0 && s.tick - this.searchingAt <= 2;
+    const searching = s.tick - this.searchingAt <= 2;
+    const ambush = t.ambushD > 0 && searching;
     if (ambush) s.metrics.ambushes++;
+    if (!cresc && t.mobClose > 0 && searching) {
+      const c = this.nearCache();
+      if (c && c.prog > 0) {
+        c.taken = true;
+        s.metrics.mobClosed++;
+        s.events.closed.push({ x: c.x, y: c.y, kind: c.kind });
+      }
+    }
     const dB = ambush ? t.ambushD : 10;
     const dF = ambush ? t.ambushD : 11;
     for (let i = 0; i < n; i++) {

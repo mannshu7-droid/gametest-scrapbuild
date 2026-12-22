@@ -31,6 +31,8 @@ export interface Enemy {
   face: number;
   /** 群れ（mob）から出た敵か */
   mob: boolean;
+  /** v0.3.0: 静けさに立ち止まっていた分、後ろから追いついた徘徊者（強度を上げない＝次の静けさを早めない） */
+  tail?: boolean;
 }
 
 export type CacheKind = 'med' | 'ammo' | 'bomb';
@@ -125,6 +127,10 @@ export interface Director {
   chapterStart: number;
   /** 次の群れの向き（札で先に見せる） */
   nextSide: 'back' | 'front' | 'both';
+  /** v0.3.0: 静けさに前へ進んだ分の貯え（次の最後の大きな群れの予告の時計に足す tick） */
+  leadBank: number;
+  /** v0.3.0: 静けさの間に立ち止まっていた tick（tune.relaxTail で、静けさの終わりに後ろから追いつく数が決まる） */
+  relaxIdle: number;
 }
 
 export interface ShotFx {
@@ -160,6 +166,10 @@ export interface Events {
   chapter: number | null;
   /** ピークを凌いだ（peak→relax）。この山場の傷と撃破 */
   survived: { dmg: number; kills: number; secs: number; gun: number; shove: number; bomb: number } | null;
+  /** v0.3.0: 赤い線を越えた（線の x） */
+  crossed: { x: number } | null;
+  /** v0.3.0: 静けさに立ち止まっていた分、後ろから追いついた徘徊者の数 */
+  tail: number;
 }
 
 export interface Metrics {
@@ -221,6 +231,10 @@ export interface Metrics {
   peakTicks: number;
   /** 落ちた弾から拾った弾の数 */
   dropAmmo: number;
+  /** v0.3.0: 静けさの終わりに後ろから追いついた徘徊者 */
+  tailSpawned: number;
+  /** v0.3.0: 探している途中に群れが来て閉まった扉 */
+  mobClosed: number;
 }
 
 export interface GameState {

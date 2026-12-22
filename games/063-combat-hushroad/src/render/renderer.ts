@@ -69,6 +69,47 @@ export function drawAmmoIcon(ctx: CanvasRenderingContext2D, cx: number, cy: numb
   ctx.restore();
 }
 
+/** v0.3.0: 落ちた弾（弾倉 1 本＋金色の光）。物置の弾の箱（オリーブの箱）と形で見分ける */
+export function drawDropIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, t = 0): void {
+  ctx.save();
+  const pulse = 0.5 + 0.5 * Math.sin(t / 180);
+  const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, s * 0.9);
+  g.addColorStop(0, `rgba(255,214,90,${0.35 + 0.25 * pulse})`);
+  g.addColorStop(1, 'rgba(255,214,90,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(cx, cy, s * 0.9, 0, Math.PI * 2);
+  ctx.fill();
+  // 弾倉（少し曲がった黒い板）
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.35);
+  ctx.fillStyle = '#2b2f36';
+  ctx.strokeStyle = '#0d0f12';
+  ctx.lineWidth = Math.max(1, s * 0.07);
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.18, -s * 0.28);
+  ctx.lineTo(s * 0.18, -s * 0.28);
+  ctx.quadraticCurveTo(s * 0.26, s * 0.1, s * 0.3, s * 0.42);
+  ctx.lineTo(-s * 0.06, s * 0.42);
+  ctx.quadraticCurveTo(-s * 0.12, s * 0.1, -s * 0.18, -s * 0.28);
+  ctx.fill();
+  ctx.stroke();
+  // 上に覗く金色の弾
+  ctx.fillStyle = '#ffd65a';
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.1, -s * 0.28);
+  ctx.lineTo(-s * 0.1, -s * 0.4);
+  ctx.quadraticCurveTo(0, -s * 0.56, s * 0.1, -s * 0.4);
+  ctx.lineTo(s * 0.1, -s * 0.28);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  ctx.fillRect(-s * 0.05, -s * 0.44, s * 0.04, s * 0.12);
+  // 金の縁取りの帯
+  ctx.fillStyle = '#c99a2e';
+  ctx.fillRect(-s * 0.12, s * 0.02, s * 0.3, s * 0.07);
+  ctx.restore();
+}
+
 /** 鳴り玉（赤い缶に鈴と点滅の灯）。lit で灯が点く。rings で音の輪 */
 export function drawBombIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, lit = false, t = 0, rings = 0): void {
   ctx.save();
@@ -212,6 +253,8 @@ export class Renderer {
   private hurtT = -1e9;
   private shoveT = -1e9;
   private fireT = -1e9;
+  /** v0.3.0: 赤い線を越えた瞬間（一瞬止める・閃光） */
+  private crossT = -1e9;
   private lastPhase: Phase = 'build';
   private camX = 0;
   /** 最後の山場の戦績（帯の下に少し残す） */
@@ -222,6 +265,9 @@ export class Renderer {
   }
   private get crescAt(): number {
     return TUNE.crescAt;
+  }
+  private get relaxTail(): number {
+    return TUNE.relaxTail;
   }
   private get mobGrow(): number {
     return TUNE.mobGrow;
@@ -329,6 +375,23 @@ export class Renderer {
         this.shake.add(0.25);
       }
     }
+    if (ev.crossed) {
+      // 溜めの解放: 赤い線が砕ける・一瞬止まる・白赤の閃光
+      const lx = ev.crossed.x;
+      for (let k = 0; k < 5; k++) {
+        const q = P(lx, 1 + k);
+        this.parts.emit(q.x, q.y, { count: 10, colors: ['#ff4650', '#ffb0b6', '#ffffff'], speed: [80, 320], life: [0.35, 0.9], size: [3, 7], gravity: 260, drag: 1.5 });
+      }
+      const c0 = P(lx, 3);
+      this.parts.emit(c0.x, c0.y, { count: 1, colors: ['#ff4d5e'], speed: [0, 0], life: [0.5, 0.5], size: [TS * 6, TS * 6], shape: 'ring' });
+      this.crossT = now;
+      this.shake.add(0.85);
+      this.banners.push('来るぞ！ 線を越えた — 最後の大きな群れ', '#ff4d5e', 'cross', now, s.tick * 100);
+    }
+    if (ev.tail > 0) {
+      this.banners.push(`静けさに立ち止まった — 後ろから ${ev.tail}体が追いつく`, '#ff9a7a', 'tail', now, s.tick * 100);
+      this.shake.add(0.2);
+    }
     if (ev.crescWarn) this.banners.push('指揮者が息をひそめた — 赤い線を越えると最後の大きな群れ', '#ff6b6b', 'cresc', now, s.tick * 100);
     if (ev.searchLost) this.floats.add(s.player.x * TS, this.sy(s.player.y) - 64, '探し直し', '#ffb347', 13, 0.9);
     for (const pk of ev.picked) {
@@ -359,8 +422,11 @@ export class Renderer {
   draw(s: GameState, now: number, dt: number): void {
     const ctx = this.ctx;
     const p = s.player;
-    this.parts.update(dt);
-    this.floats.update(dt);
+    // 赤い線を越えた直後の 140ms は粒と文字を止める（ヒットストップ）
+    const stop = now - this.crossT < 140;
+    const pdt = stop ? 0 : dt;
+    this.parts.update(pdt);
+    this.floats.update(pdt);
     this.shake.update(dt);
     const me = this.interp.get('me', p.x, p.y, now);
     // カメラ: 自分が画面の左 38%（後ろから来る群れも見える）
@@ -399,6 +465,11 @@ export class Renderer {
     }
     this.parts.draw(ctx, this.camX * TS, 0);
     this.floats.draw(ctx, this.camX * TS, 0);
+    const xk = clamp01(1 - (now - this.crossT) / 420);
+    if (xk > 0) {
+      ctx.fillStyle = stop ? `rgba(255,240,240,${0.55 * xk})` : `rgba(255,40,60,${0.32 * xk})`;
+      ctx.fillRect(0, ROAD_Y, W, ROAD_H);
+    }
     ctx.restore();
     this.drawHud(s, now);
     this.drawCard(s, now);
@@ -515,7 +586,7 @@ export class Renderer {
       const bx = this.sx(dr.x);
       const by = this.sy(dr.y) + 6 + Math.sin(now / 200 + dr.id) * 2;
       drawShadow(ctx, bx, by + 10, 10);
-      drawAmmoIcon(ctx, bx, by, 20);
+      drawDropIcon(ctx, bx, by, 24, now + dr.id * 97);
     }
     // 鳴り玉
     for (const b of s.bombsLive) {
@@ -584,15 +655,27 @@ export class Renderer {
       const cx = this.sx(ax);
       const cy = this.sy(ty) - TS * 0.9;
       ctx.save();
-      ctx.fillStyle = 'rgba(30,10,10,0.75)';
+      const big = s.director.phase === 'peak';
+      // 最後の大きな群れは大きな字で、減るほど赤→黄→緑
+      const k = clamp01(g.length / 20);
+      const col = !big ? '#ff9a7a' : k > 0.5 ? '#ff4d5e' : k > 0.2 ? '#ffd84a' : '#7dff9a';
+      const bw = big ? 96 : 68;
+      const bh = big ? 34 : 22;
+      const by = big ? cy - 10 : cy;
+      ctx.fillStyle = 'rgba(30,10,10,0.8)';
       ctx.beginPath();
-      ctx.roundRect(cx - 34, cy - 12, 68, 22, 8);
+      ctx.roundRect(cx - bw / 2, by - bh / 2, bw, bh, 8);
       ctx.fill();
-      ctx.fillStyle = '#ff9a7a';
-      ctx.font = 'bold 14px sans-serif';
+      if (big) {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      ctx.fillStyle = col;
+      ctx.font = big ? 'bold 24px sans-serif' : 'bold 14px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`群れ ${g.length}`, cx, cy);
+      ctx.fillText(big ? `残り ${g.length}` : `群れ ${g.length}`, cx, by + 1);
       ctx.restore();
     }
   }
@@ -801,7 +884,8 @@ export class Renderer {
       } else if (ph === 'build') {
         const warn = d.mobIn <= 50;
         ctx.fillStyle = warn ? (Math.sin(now / 120) > 0 ? '#ff8a3d' : '#ffd27a') : '#ffb347';
-        ctx.fillText(`次の群れまで ${fmtSec(d.mobIn)}（${sideTxt}）`, rx, y + 12);
+        // v0.3.0: 「次の群れまで n 秒」は読んでも得にならなかった（v2 −4.3、v0.3.0 −0.0）ので、向きだけを見せる
+        ctx.fillText(`次の群れ: ${sideTxt}（遠吠えが聞こえたら 3 秒）`, rx, y + 12);
         if (d.mobBonus >= 1) {
           ctx.fillStyle = '#ff6b6b';
           ctx.font = '13px sans-serif';
@@ -824,7 +908,18 @@ export class Renderer {
         ctx.fillRect(rx, y + 26, (bw2 * d.relaxLeft) / Math.max(1, d.relaxLen), 12);
         ctx.fillStyle = '#bff2ff';
         ctx.font = '13px sans-serif';
-        ctx.fillText('前へ進むと 2 倍の速さで減る。青い扉は静けさの間だけ開いている', rx, y + 52);
+        const tail = Math.floor((d.relaxIdle / 100) * this.relaxTail);
+        if (this.relaxTail > 0 && tail > 0) {
+          // v0.3.0: 立ち止まった分だけ、静けさの終わりに後ろから追いつく
+          ctx.fillStyle = Math.sin(now / 160) > 0 ? '#ff9a7a' : '#ffc2b0';
+          ctx.font = 'bold 13px sans-serif';
+          ctx.fillText(`立ち止まった分、静けさの終わりに後ろから ${tail}体が追いつく — 進むか拾うか`, rx, y + 52);
+        } else
+          ctx.fillText(
+            this.relaxTail > 0 ? `前へ進むと 2 倍で減る。立ち止まると 10 秒ごとに ${this.relaxTail}体が後ろから追いつく` : '前へ進むと 2 倍の速さで減る。青い扉は静けさの間だけ開いている',
+            rx,
+            y + 52,
+          );
       } else {
         ctx.fillStyle = '#7dff9a';
         ctx.fillText('弾 110 まで・キット 1 まで補給', rx, y + 12);
@@ -849,6 +944,7 @@ export class Renderer {
         { label: '眠る徘徊者 z', draw: (c, lx, ly, sz) => drawEnemy(c, lx + sz / 2, ly + sz / 2, sz, 'runner', '#8e9a84') },
         { label: '大男', draw: (c, lx, ly, sz) => drawEnemy(c, lx + sz / 2, ly + sz / 2, sz, 'brute', '#8a6a5a') },
         { label: '弾', draw: (c, lx, ly, sz) => drawAmmoIcon(c, lx + sz / 2, ly + sz / 2, sz) },
+        { label: '落ちた弾', draw: (c, lx, ly, sz) => drawDropIcon(c, lx + sz / 2, ly + sz / 2, sz, 0) },
         { label: 'キット', draw: (c, lx, ly, sz) => drawMedIcon(c, lx + sz / 2, ly + sz / 2, sz) },
         { label: '鳴り玉', draw: (c, lx, ly, sz) => drawBombIcon(c, lx + sz / 2, ly + sz / 2, sz) },
         { label: '物置の扉', draw: (c, lx, ly, sz) => { c.fillStyle = '#6a4a2e'; c.fillRect(lx + 3, ly + 2, sz - 6, sz - 4); } },
