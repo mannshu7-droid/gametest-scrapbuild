@@ -28,13 +28,13 @@ export const TUNE = {
   /** 一定の量の対照: 1 で指揮者なし（ピークも静けさも無く、いつも build） */
   flat: 0,
   /** 対照で出す間隔を何倍に延ばすか */
-  flatRate: 1.3,
+  flatRate: 1.25,
   /** 対照で静けさの物置を開ける間隔（tick） */
   flatEvery: 1000,
   /** 指揮者の気配の札を見せる（ボットの noread は札を見ない型として別に作る） */
   reveal: 1,
   pSpeed: 0.3,
-  hpMax: 100,
+  hpMax: 140,
   magMax: 15,
   reserveStart: 75,
   reserveMax: 150,
@@ -80,7 +80,7 @@ export const TUNE = {
   bRange: 1.1,
   bruteChance: 0.3,
   // 指揮者
-  peakAt: 70,
+  peakAt: 40,
   dmgK: 1.5,
   nearKillK: 2,
   nearR: 7,
@@ -105,6 +105,37 @@ export const TUNE = {
   campBonus: 0.05,
   campMax: 15,
   maxTicks: 18000,
+  // ── v0.2.0 ──
+  /** 最後の大きな群れ（クレッシェンド）: 強度がピークのこの割合を越えると予告し、crescWarn tick 後に出してピーク（0 で無し＝v0.1.0） */
+  crescAt: 0.8,
+  crescWarn: 250,
+  /** 最後の大きな群れの大きさ（並の群れの何倍） */
+  crescMul: 1.6,
+  /** 区間の時計: 区間に入ってから 1 分ごとに群れが何体大きくなるか（0 で無し） */
+  mobGrow: 2,
+  /** 探す途中で手を離すと進み具合が消える（0）／残る（1＝v0.1.0） */
+  searchKeep: 0,
+  /** 探している途中に群れが来ると、群れはこの距離に出る（0 で無し） */
+  ambushD: 0,
+  /** 撃ちながら歩く速さ（歩く速さの何倍） */
+  fireWalk: 0.5,
+  /** 次の群れの向きを先に決めて札に出す（0 で v0.1.0 の決め方） */
+  sideAhead: 1,
+  /** 最後の大きな群れの予告の時計は、近くで追ってくる敵がこの数以下の間だけ進む */
+  crescClear: 2,
+  /** 最後の大きな群れを前後両方から（1）／札に出した向きから（0） */
+  crescBoth: 0,
+  /** 最後の大きな群れの予告の間は徘徊者を足さない（嵐の前の静けさ） */
+  crescHush: 0,
+  /** 最後の大きな群れの「赤い線」: 予告した時の位置からこのマス先。越えるとすぐ来る（0 で線なし＝時計だけ） */
+  crescDist: 12,
+  /** 押し返しの疲れ: 続けて押せる回数（0 で疲れない＝v0.1.0）と、1 回分が戻る tick */
+  shoveMax: 0,
+  shoveRegen: 25,
+  /** 落ちる弾: 銃で倒した並の敵 dropEvery 体ごとに 1 つ（0 で無し）、拾うと dropAmmo 発、dropLife tick で消える */
+  dropEvery: 6,
+  dropAmmo: 5,
+  dropLife: 120,
 };
 export type Tune = typeof TUNE;
 
@@ -112,10 +143,13 @@ const DEFAULTS = { ...TUNE };
 export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, DEFAULTS);
   if (!name) return;
+  if (name === 'v01') Object.assign(TUNE, PRESET_V01);
 }
+/** v0.1.0 に戻す（--preset v01 / ?preset=v01） */
+export const PRESET_V01: Partial<Tune> = { crescAt: 0, mobGrow: 0, searchKeep: 1, ambushD: 0, sideAhead: 0, peakAt: 70, hpMax: 100, crescDist: 0, flatRate: 1.3, dropEvery: 0 };
 
 function emptyEvents(): Events {
-  return { shots: [], hits: [], kills: [], hurt: [], booms: [], opened: [], closed: [], healed: 0, phase: null, mob: null, mobWarn: false, shove: false, reload: false, chapter: null, survived: null };
+  return { shots: [], hits: [], kills: [], hurt: [], booms: [], opened: [], picked: [], closed: [], healed: 0, phase: null, mob: null, mobWarn: false, crescWarn: false, searchLost: false, shove: false, reload: false, chapter: null, survived: null };
 }
 
 function emptyMetrics(): Metrics {
@@ -152,6 +186,13 @@ function emptyMetrics(): Metrics {
     shots: 0,
     dmgWindows: [],
     quietSpans: 0,
+    peakDmg: 0,
+    preRelaxDmg: 0,
+    crescs: 0,
+    ambushes: 0,
+    searchLost: 0,
+    dropAmmo: 0,
+    peakTicks: 0,
   };
 }
 
@@ -166,6 +207,10 @@ export class Game {
   private lastHurt = 0;
   private winDmg = 0;
   private lastAdvance = 0;
+  /** 直近の傷（tick, dmg）。静けさの前の 30 秒の傷を数える */
+  private recentHurt: { t: number; d: number }[] = [];
+  private searchingAt = -99;
+  private gunKills = 0;
 
   constructor(seed: number, tune: Partial<Tune> = {}) {
     this.seed = seed;
@@ -193,6 +238,7 @@ export class Game {
         reload: 0,
         fireCd: 0,
         shoveCd: 0,
+        fatigue: 0,
         healT: 0,
         hurtAt: -999,
         maxX: 3,
@@ -200,6 +246,7 @@ export class Game {
       enemies: [],
       caches: [],
       bombsLive: [],
+      drops: [],
       director: this.freshDirector(t.mobFirst),
       reveal: t.reveal > 0,
       flat: t.flat > 0,
@@ -207,7 +254,7 @@ export class Game {
       metrics: emptyMetrics(),
       over: false,
       won: false,
-      wave: { dmg: 0, kills: 0, start: 0 },
+      wave: { dmg: 0, kills: 0, start: 0, gun: 0, shove: 0, bomb: 0 },
     };
     this.layCaches();
   }
@@ -225,7 +272,7 @@ export class Game {
   }
 
   private freshDirector(mobIn: number): Director {
-    return { phase: 'build', intensity: 0, relaxLeft: 0, relaxLen: 0, mobIn: Math.round(mobIn * this.rate()), calm: 0, camp: 0, mobBonus: 0, wanderIn: 30, safeLeft: 0, bruteOut: 0, flatSupply: this.t.flatEvery };
+    return { phase: 'build', intensity: 0, relaxLeft: 0, relaxLen: 0, mobIn: Math.round(mobIn * this.rate()), calm: 0, camp: 0, mobBonus: 0, wanderIn: 30, safeLeft: 0, bruteOut: 0, flatSupply: this.t.flatEvery, crescIn: -1, crescX: -1, chapterStart: this.s ? this.s.tick : 0, nextSide: 'front' };
   }
 
   /** 物置を区間に並べる（中身は最初から扉の上に見えている） */
@@ -249,7 +296,7 @@ export class Game {
     const span = (b - a) / n;
     for (let i = 0; i < n; i++) {
       const x = Math.round(a + span * i + this.rng() * span * 0.7);
-      s.caches.push({ id: this.nextId++, x, y: this.rng() < 0.5 ? 0 : 6, kind: kinds[i], taken: false, prog: 0, relax: false });
+      s.caches.push({ id: this.nextId++, x, y: this.rng() < 0.5 ? 0 : 6, kind: kinds[i], taken: false, prog: 0, last: -99, relax: false });
     }
   }
 
@@ -280,6 +327,8 @@ export class Game {
     s.metrics.dmgTaken += dmg;
     s.wave.dmg += dmg;
     this.winDmg += dmg;
+    if (s.director.phase === 'peak') s.metrics.peakDmg += dmg;
+    this.recentHurt.push({ t: s.tick, d: dmg });
     if (s.tick - this.lastHurt >= 150) s.metrics.quietSpans++;
     this.lastHurt = s.tick;
     s.events.hurt.push({ dmg, x: p.x, y: p.y, by });
@@ -291,6 +340,11 @@ export class Game {
     const p = s.player;
     s.metrics.kills++;
     s.wave.kills++;
+    s.wave[by]++;
+    if (by === 'gun' && e.kind === 'common' && this.t.dropEvery > 0) {
+      this.gunKills++;
+      if (this.gunKills % this.t.dropEvery === 0) s.drops.push({ id: this.nextId++, x: e.x, y: e.y, ammo: this.t.dropAmmo, life: this.t.dropLife });
+    }
     if (by === 'bomb') s.metrics.bombKills++;
     s.events.kills.push({ id: e.id, x: e.x, y: e.y, kind: e.kind, by });
     const d = Math.hypot(e.x - p.x, e.y - p.y);
@@ -334,6 +388,7 @@ export class Game {
     // ── 自分の行動 ──
     if (p.fireCd > 0) p.fireCd--;
     if (p.shoveCd > 0) p.shoveCd--;
+    if (p.fatigue > 0 && s.tick % t.shoveRegen === 0) p.fatigue--;
     if (p.reload > 0) {
       p.reload--;
       if (p.reload === 0) {
@@ -358,6 +413,14 @@ export class Game {
       }
       case 'fire':
         this.fire(a.face);
+        if (a.dx || a.dy) {
+          // 撃ちながら歩く（向きは変えない＝下がりながら撃てる）
+          const dx = Math.sign(a.dx ?? 0);
+          const dy = Math.sign(a.dy ?? 0);
+          const k = (dx && dy ? 0.75 : 1) * t.fireWalk;
+          p.x = Math.max(1, Math.min(s.len - 0.5, p.x + dx * t.pSpeed * k));
+          p.y = clampY(p.y + dy * t.pSpeed * k);
+        }
         break;
       case 'reload':
         if (p.reload === 0 && p.mag < p.magMax && p.reserve > 0) {
@@ -403,6 +466,20 @@ export class Game {
       d.camp = 0;
     }
     if (p.mag === 0 && p.reserve === 0 && p.reload === 0) m.dryTicks++;
+    // 落ちた弾（上を歩くと拾う）
+    if (s.drops.length) {
+      for (const dr of s.drops) {
+        dr.life--;
+        if (dr.life > 0 && Math.abs(dr.x - p.x) <= 0.9 && Math.abs(dr.y - p.y) <= 0.9 && p.reserve < p.reserveMax) {
+          const g = Math.min(dr.ammo, p.reserveMax - p.reserve);
+          p.reserve += g;
+          m.dropAmmo += g;
+          dr.life = 0;
+          s.events.picked.push({ x: dr.x, y: dr.y, ammo: g });
+        }
+      }
+      s.drops = s.drops.filter((dr) => dr.life > 0);
+    }
 
     // ── 鳴り玉 ──
     for (const b of s.bombsLive) {
@@ -474,7 +551,9 @@ export class Game {
     const p = s.player;
     if (face) p.face = Math.sign(face) || p.face;
     if (p.shoveCd > 0) return;
+    if (t.shoveMax > 0 && p.fatigue >= t.shoveMax) return;
     p.shoveCd = t.shoveCd;
+    if (t.shoveMax > 0) p.fatigue++;
     s.events.shove = true;
     const f = p.face;
     for (const e of s.enemies) {
@@ -528,6 +607,14 @@ export class Game {
     const p = s.player;
     const c = this.nearCache();
     if (!c) return;
+    if (!t.searchKeep && c.prog > 0 && s.tick - c.last > 1) {
+      // 手を離していた＝探し直し
+      c.prog = 0;
+      s.metrics.searchLost++;
+      s.events.searchLost = true;
+    }
+    c.last = s.tick;
+    this.searchingAt = s.tick;
     c.prog++;
     if (c.prog < t.searchTicks) return;
     c.taken = true;
@@ -672,8 +759,8 @@ export class Game {
           d.mobIn--;
         }
       }
-      // 徘徊者を前に置く
-      d.wanderIn--;
+      // 徘徊者を前に置く（最後の大きな群れの予告の間は止まる）
+      if (!(t.crescHush && d.crescIn > 0)) d.wanderIn--;
       if (d.wanderIn <= 0) {
         d.wanderIn = Math.round(t.wanderEvery * this.rate());
         const idleAhead = s.enemies.filter((e) => e.state === 'idle' && e.x > p.x).length;
@@ -689,13 +776,31 @@ export class Game {
           if (x < s.len - t.safeW - 1) this.spawn('common', x, YMIN + this.rng() * (YMAX - YMIN), false, false);
         }
       }
-      // 群れ
-      d.mobIn--;
-      if (d.mobIn === 30) s.events.mobWarn = true;
-      if (d.mobIn <= 0) {
-        this.spawnMob();
-        d.mobIn = Math.round((t.mobMin + randInt(this.rng, t.mobMax - t.mobMin + 1)) * this.rate());
-
+      // 最後の大きな群れ（クレッシェンド）: 予告の間は並の群れを止めて待つ
+      if (d.crescIn > 0) {
+        // 予告の時計は、前の群れがほぼ片付いている間だけ進む（群れに重ねない）。赤い線を越えるとすぐ来る
+        if (this.chaseNear(12) <= t.crescClear) d.crescIn--;
+        const crossed = t.crescDist > 0 && d.crescX > 0 && p.x >= d.crescX;
+        if (crossed) d.crescIn = 0;
+        if (d.crescIn === 0) {
+          d.crescIn = -1;
+          d.crescX = -1;
+          this.spawnMob(true);
+          this.setPhase('peak');
+          m.peaks++;
+          if (m.firstPeak < 0) m.firstPeak = s.tick;
+          d.calm = 0;
+          return;
+        }
+      } else {
+        // 群れ
+        d.mobIn--;
+        if (d.mobIn === 30) s.events.mobWarn = true;
+        if (d.mobIn <= 0) {
+          this.spawnMob(false);
+          d.mobIn = Math.round((t.mobMin + randInt(this.rng, t.mobMax - t.mobMin + 1)) * this.rate());
+          if (t.sideAhead) d.nextSide = this.pickSide();
+        }
       }
       if (s.flat) {
         // 一定の量の対照: 静けさの物置は時計で開いて閉まる（量は指揮者ありの平均に合わせる）
@@ -706,19 +811,26 @@ export class Game {
           d.flatSupply = t.flatEvery;
         }
       }
-      if (!s.flat && d.intensity >= t.peakAt) {
+      if (!s.flat && t.crescAt > 0 && d.crescIn < 0 && d.intensity >= t.peakAt * t.crescAt) {
+        d.crescIn = t.crescWarn;
+        s.events.crescWarn = true;
+        if (t.crescDist > 0) d.crescX = Math.min(s.len - t.safeW - 2, p.x + t.crescDist);
+        if (t.sideAhead) d.nextSide = this.pickSide();
+      } else if (!s.flat && t.crescAt <= 0 && d.intensity >= t.peakAt) {
         this.setPhase('peak');
         m.peaks++;
         if (m.firstPeak < 0) m.firstPeak = s.tick;
         d.calm = 0;
       }
     } else if (d.phase === 'peak') {
+      m.peakTicks++;
       if (this.chaseNear(t.calmR) === 0) d.calm++;
       else d.calm = 0;
       if (d.calm >= t.calmTicks) {
         // 凌いだ → 静けさ。前の徘徊者・遠くの敵は消す（道が空く）
         s.enemies = s.enemies.filter((e) => e.state !== 'idle' && Math.hypot(e.x - p.x, e.y - p.y) <= t.calmR);
-        s.events.survived = { dmg: s.wave.dmg, kills: s.wave.kills, secs: Math.round((s.tick - s.wave.start) / 10) };
+        s.events.survived = { dmg: s.wave.dmg, kills: s.wave.kills, secs: Math.round((s.tick - s.wave.start) / 10), gun: s.wave.gun, shove: s.wave.shove, bomb: s.wave.bomb };
+        for (const h of this.recentHurt) if (h.t > s.tick - 300) m.preRelaxDmg += h.d;
         m.survived++;
         d.relaxLen = d.relaxLeft = t.relaxSec * 10;
         this.setPhase('relax');
@@ -733,7 +845,7 @@ export class Game {
         d.intensity = 0;
         d.wanderIn = 10;
         d.mobIn = Math.max(d.mobIn, 120);
-        s.wave = { dmg: 0, kills: 0, start: s.tick };
+        s.wave = { dmg: 0, kills: 0, start: s.tick, gun: 0, shove: 0, bomb: 0 };
         this.setPhase('build');
       }
     }
@@ -767,35 +879,59 @@ export class Game {
       used.push(x);
       const r = this.rng();
       const kind: CacheKind = r < 0.45 ? 'ammo' : r < 0.75 ? 'med' : 'bomb';
-      s.caches.push({ id: this.nextId++, x, y: this.rng() < 0.5 ? 0 : 6, kind, taken: false, prog: 0, relax: true });
+      s.caches.push({ id: this.nextId++, x, y: this.rng() < 0.5 ? 0 : 6, kind, taken: false, prog: 0, last: -99, relax: true });
       s.metrics.relaxOffered++;
     }
   }
 
-  private spawnMob(): void {
+  private pickSide(): 'back' | 'front' | 'both' {
+    const r = this.rng();
+    return r < 0.5 ? 'back' : r < 0.75 ? 'both' : 'front';
+  }
+
+  /** 次の群れの大きさ（区間の時計と籠もりの上乗せを含む） */
+  mobSize(cresc: boolean): number {
+    const s = this.s;
+    const t = this.t;
+    const d = s.director;
+    const grow = (t.mobGrow * (s.tick - d.chapterStart)) / 600;
+    const n = (t.mobBase + t.mobPerCh * s.chapter + grow) * (cresc ? t.crescMul : 1) + d.mobBonus;
+    return Math.round(n);
+  }
+
+  private spawnMob(cresc: boolean): void {
     const s = this.s;
     const t = this.t;
     const d = s.director;
     const p = s.player;
     const camp = d.mobBonus >= 2;
-    const n = Math.round(t.mobBase + t.mobPerCh * s.chapter + d.mobBonus);
+    const n = this.mobSize(cresc);
     d.mobBonus = 0;
     s.metrics.mobs++;
     if (camp) s.metrics.campMobs++;
+    if (cresc) s.metrics.crescs++;
     const backOk = p.x - 14 > 1;
-    const r = this.rng();
-    const side: 'back' | 'front' | 'both' = !backOk ? 'front' : r < 0.5 ? 'back' : r < 0.75 ? 'both' : 'front';
+    let side: 'back' | 'front' | 'both';
+    if (!t.sideAhead) {
+      const r = this.rng();
+      side = !backOk ? 'front' : r < 0.5 ? 'back' : r < 0.75 ? 'both' : 'front';
+    } else side = cresc && t.crescBoth ? (backOk ? 'both' : 'front') : !backOk ? 'front' : d.nextSide;
+    // 探している途中に群れが来ると、すぐ近くに出る（不意打ち）
+    const ambush = t.ambushD > 0 && s.tick - this.searchingAt <= 2;
+    if (ambush) s.metrics.ambushes++;
+    const dB = ambush ? t.ambushD : 10;
+    const dF = ambush ? t.ambushD : 11;
     for (let i = 0; i < n; i++) {
       const back = side === 'back' || (side === 'both' && i % 2 === 0);
-      const x = back ? p.x - 10 - this.rng() * 4 : Math.min(s.len - t.safeW - 1, p.x + 11 + this.rng() * 4);
+      const x = back ? Math.max(1, p.x - dB - this.rng() * 4) : Math.min(s.len - t.safeW - 1, p.x + dF + this.rng() * 4);
       this.spawn('common', x, YMIN + this.rng() * (YMAX - YMIN), true, true);
     }
-    if (s.chapter >= 1 && d.bruteOut < 1 && this.rng() < t.bruteChance * s.chapter) {
+    if (s.chapter >= 1 && d.bruteOut < 1 && (cresc || this.rng() < t.bruteChance * s.chapter)) {
       d.bruteOut++;
       const x = side === 'front' || !backOk ? p.x + 15 : p.x - 15;
       this.spawn('brute', x, 3, true, true);
     }
-    s.events.mob = { size: n, side };
+    s.events.mob = { size: n, side, cresc, ambush };
   }
 
   private enterSafe(): void {
@@ -804,6 +940,7 @@ export class Game {
     const p = s.player;
     s.enemies = [];
     s.bombsLive = [];
+    s.drops = [];
     s.metrics.chapters++;
     p.reserve = Math.max(p.reserve, t.safeReserve);
     p.mag = p.magMax;
@@ -829,7 +966,7 @@ export class Game {
     p.maxX = 3;
     p.face = 1;
     s.director = this.freshDirector(this.t.mobFirst);
-    s.wave = { dmg: 0, kills: 0, start: s.tick };
+    s.wave = { dmg: 0, kills: 0, start: s.tick, gun: 0, shove: 0, bomb: 0 };
     this.layCaches();
     s.events.chapter = s.chapter;
     s.events.phase = 'build';
@@ -841,6 +978,7 @@ export class Game {
     const p = s.player;
     m.ticks = s.tick;
     if (s.tick % 100 === 0) {
+      this.recentHurt = this.recentHurt.filter((h) => h.t > s.tick - 300);
       m.dmgWindows.push(this.winDmg);
       this.winDmg = 0;
     }
