@@ -3720,3 +3720,156 @@ export function drawHookLine(ctx: CanvasRenderingContext2D, x0: number, y0: numb
   ctx.restore();
   ctx.lineWidth = 1;
 }
+
+// ─────────────── 2026-12-23（065 v0.1.0）: 暗い洞窟の部品 ───────────────
+
+/**
+ * 洞窟の照明（065）: 三脚の上の丸いランプ。fuel（0〜1）で灯りの強さと下の燃料の棒。虫が焼けるほど減る。
+ * x,y はマスの左上
+ */
+export function drawCaveLamp(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, fuel: number, t = 0, flash = 0): void {
+  const cx = x + s / 2;
+  const foot = y + s * 0.95;
+  const top = y + s * 0.3;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#3b3f4a';
+  ctx.lineWidth = Math.max(2, s * 0.07);
+  ctx.beginPath();
+  ctx.moveTo(cx, top + s * 0.12);
+  ctx.lineTo(cx - s * 0.26, foot);
+  ctx.moveTo(cx, top + s * 0.12);
+  ctx.lineTo(cx + s * 0.26, foot);
+  ctx.moveTo(cx, top + s * 0.12);
+  ctx.lineTo(cx, foot);
+  ctx.stroke();
+  const k = Math.max(0, Math.min(1, fuel));
+  const fl = 0.85 + 0.15 * Math.sin(t / 90 + x);
+  const glow = ctx.createRadialGradient(cx, top, 1, cx, top, s * 0.75);
+  glow.addColorStop(0, `rgba(255,230,140,${0.75 * k * fl})`);
+  glow.addColorStop(1, 'rgba(255,200,90,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(cx - s, top - s, s * 2, s * 2);
+  ctx.fillStyle = '#2b2e36';
+  ctx.fillRect(cx - s * 0.17, top - s * 0.05, s * 0.34, s * 0.16);
+  ctx.fillStyle = flash > 0 ? '#ffffff' : `rgb(${200 + 55 * k},${170 + 70 * k},${80 + 60 * k})`;
+  ctx.beginPath();
+  ctx.arc(cx, top - s * 0.06, s * 0.15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#111';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // 燃料の棒
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(x + s * 0.12, y + s * 0.04, s * 0.76, s * 0.09);
+  ctx.fillStyle = k > 0.5 ? '#ffd34a' : k > 0.25 ? '#ff9a3a' : '#ff4a3a';
+  ctx.fillRect(x + s * 0.12, y + s * 0.04, s * 0.76 * k, s * 0.09);
+  ctx.restore();
+}
+
+/** うなり鉱（065）: 岩に埋まった赤紫の脈。脈打つ輪（音の波）で「掘ると呼ぶ」を見せる */
+export function tileHowl(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, t = 0): void {
+  tileRock(ctx, x, y, s, tx, ty, '#4a3d4f');
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  const pu = 0.5 + 0.5 * Math.sin(t / 260 + tx);
+  ctx.save();
+  ctx.fillStyle = `rgba(230,60,140,${0.25 + 0.25 * pu})`;
+  ctx.beginPath();
+  ctx.arc(cx, cy, s * 0.42, 0, Math.PI * 2);
+  ctx.fill();
+  for (const [ox, oy, r] of [
+    [-0.18, -0.1, 0.16],
+    [0.15, 0.08, 0.13],
+    [-0.02, 0.2, 0.1],
+  ]) {
+    ctx.fillStyle = '#e0408f';
+    ctx.beginPath();
+    ctx.moveTo(cx + ox * s, cy + (oy - r) * s);
+    ctx.lineTo(cx + (ox + r * 0.8) * s, cy + oy * s);
+    ctx.lineTo(cx + ox * s, cy + (oy + r) * s);
+    ctx.lineTo(cx + (ox - r * 0.8) * s, cy + oy * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,220,240,0.8)';
+    ctx.fillRect(cx + (ox - 0.03) * s, cy + (oy - r * 0.6) * s, s * 0.05, s * 0.07);
+  }
+  ctx.strokeStyle = `rgba(255,120,190,${0.7 * (1 - pu)})`;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, s * (0.3 + 0.25 * pu), 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 詰めた土（065）: 縞のある固めた土。dmg（0〜1）で噛まれた跡 */
+export function tileFill(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, dmg = 0): void {
+  ctx.fillStyle = '#7a5a36';
+  ctx.fillRect(x, y, s, s);
+  ctx.fillStyle = '#5e4428';
+  for (let i = 0; i < 4; i++) ctx.fillRect(x, y + (i + 0.5) * (s / 4) - 1.5, s, 3);
+  ctx.strokeStyle = '#3a2a18';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x + 1.5, y + 1.5, s - 3, s - 3);
+  ctx.fillStyle = 'rgba(255,230,180,0.18)';
+  ctx.fillRect(x + 3, y + 3, s - 6, 3);
+  if (dmg > 0) {
+    ctx.fillStyle = 'rgba(20,10,5,0.7)';
+    const r = s * 0.12 + dmg * s * 0.25;
+    ctx.beginPath();
+    ctx.arc(x + s * (0.3 + hash01(tx, ty) * 0.4), y + s * 0.5, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+/** 巣穴（065）: 壁の暗い穴と赤い目。warn（0〜1）で赤く脈打つ */
+export function tileNestHole(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, warn = 0, t = 0): void {
+  ctx.fillStyle = '#2a1a22';
+  ctx.fillRect(x, y, s, s);
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, s * 0.5);
+  g.addColorStop(0, '#000');
+  g.addColorStop(0.7, '#1a0d12');
+  g.addColorStop(1, '#4a2a33');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, s * 0.44, s * 0.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#6b3a46';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  const blink = Math.sin(t / 700 + x) > -0.9 ? 1 : 0;
+  ctx.fillStyle = warn > 0 ? `rgba(255,${80 - 60 * warn},60,1)` : 'rgba(255,90,60,0.8)';
+  if (blink) {
+    ctx.beginPath();
+    ctx.arc(cx - s * 0.11, cy, s * 0.05, 0, Math.PI * 2);
+    ctx.arc(cx + s * 0.11, cy, s * 0.05, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (warn > 0) {
+    const pu = 0.5 + 0.5 * Math.sin(t / 120);
+    ctx.strokeStyle = `rgba(255,60,60,${0.4 + 0.5 * pu})`;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x + 1, y + 1, s - 2, s - 2);
+  }
+}
+
+/** 照明弾（065）: 床に刺さった赤い棒と火花 */
+export function drawFlareStick(ctx: CanvasRenderingContext2D, cx: number, foot: number, s: number, k: number, t = 0): void {
+  ctx.save();
+  ctx.translate(cx, foot);
+  ctx.rotate(0.3);
+  ctx.fillStyle = '#b8202a';
+  ctx.fillRect(-s * 0.05, -s * 0.36, s * 0.1, s * 0.36);
+  const r = s * (0.12 + 0.06 * Math.sin(t / 40));
+  const g = ctx.createRadialGradient(0, -s * 0.38, 0, 0, -s * 0.38, r * 3);
+  g.addColorStop(0, `rgba(255,255,230,${k})`);
+  g.addColorStop(0.4, `rgba(255,120,80,${0.8 * k})`);
+  g.addColorStop(1, 'rgba(255,60,40,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, -s * 0.38, r * 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
