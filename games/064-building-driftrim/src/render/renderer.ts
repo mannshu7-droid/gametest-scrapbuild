@@ -117,7 +117,16 @@ export class Renderer {
       if (st.left >= 0) this.floats.add(x, y - 14, st.left > 0 ? `突いた！ あと ${st.left}` : '追い払った！', '#ffe28a', 15, 0.9);
       this.shake.add(0.12);
     }
-    if (ev.provoked) this.banners.push('サメを呼んだ！ ここで迎え撃つ（気の強さ −1）', '#ffcf5a', 'provoke', now);
+    for (const r of ev.rot) {
+      const x = this.wx(r.x);
+      const y = this.wy(r.y);
+      this.flash.hit(`t${r.x},${r.y}`, now, 200);
+      this.parts.emit(x, y, { count: 10, colors: ['#9ad8ff', '#e8f6ff'], speed: [20, 70], life: [0.4, 0.8], size: [2, 3], gravity: 200, shape: 'drop' });
+      this.floats.add(x, y - 10, r.hp > 0 ? `水が染みた −1（残り ${r.hp}）` : '水が染みて沈んだ！', '#7fc8ff', 12, 1.1);
+    }
+    if (ev.rot.length) this.banners.push(`静けさが終わった — 直さなかった ${ev.rot.length} マスに水が染みた`, '#7fc8ff', 'rot', now);
+    if (ev.blood) this.banners.push('血の匂い！ 呼んだサメが傷んだ所へ逸れた（直してから呼ぶ）', '#ff7a7a', 'blood', now);
+    if (ev.provoked && !ev.blood) this.banners.push('サメを呼んだ！ ここで迎え撃つ（気の強さ −1）', '#ffcf5a', 'provoke', now);
     if (ev.drivenOff) this.banners.push('追い払った！ 静けさ — 漂流物の群れが来る', '#8ff0ff', 'off', now);
     if (ev.fall) {
       this.hurt = 1;
@@ -175,6 +184,9 @@ export class Renderer {
     ctx.fillStyle = 'rgba(255,240,170,0.9)';
     ctx.fillText('★ 漂流物の帯', s.band * S + S / 2, TOP + 26);
 
+    // 置ける海（筏の隣の海は薄く、自分の隣で木が足りる所は強く光る）
+    this.drawPlaceable(s, now);
+
     // 赤い線（狙われた縁）
     const sh = s.shark;
     if ((sh.phase === 'warn' || sh.phase === 'bite') && sh.tx >= 0) {
@@ -203,7 +215,17 @@ export class Renderer {
     for (const d of s.debris) {
       live.push(d.id);
       const p = this.dip.get(d.id, d.x, d.y, now);
-      drawDebris(ctx, this.wx(p.x), this.wy(p.y), S, d.kind, t + d.id, d.state === 'stuck' ? 0.6 + 0.4 * Math.sin(now / 150) : 0);
+      if (sh.phase === 'calm') {
+        // 静けさの群れは明るく（報酬が来たと分かるように）
+        const gx = this.wx(p.x);
+        const gy = this.wy(p.y);
+        const gr = ctx.createRadialGradient(gx, gy, 2, gx, gy, S * 0.7);
+        gr.addColorStop(0, `rgba(170,255,250,${0.45 + 0.15 * Math.sin(now / 160 + d.id)})`);
+        gr.addColorStop(1, 'rgba(170,255,250,0)');
+        ctx.fillStyle = gr;
+        ctx.fillRect(gx - S, gy - S, S * 2, S * 2);
+      }
+      drawDebris(ctx, this.wx(p.x), this.wy(p.y), S, d.kind, t + d.id, d.state === 'stuck' ? 0.6 + 0.4 * Math.sin(now / 150) : sh.phase === 'calm' ? 0.35 : 0);
       if (d.state === 'stuck') {
         ctx.fillStyle = 'rgba(255,240,150,0.95)';
         ctx.font = 'bold 11px sans-serif';
@@ -215,6 +237,7 @@ export class Renderer {
 
     // 筏
     for (const tile of s.tiles) this.drawTile(tile, s, now, t);
+    if (sh.phase === 'stalk' && TUNE.provoke) this.drawCallSpot(s, now);
 
     // サメ
     this.drawSharkLayer(s, now, t);
@@ -284,6 +307,90 @@ export class Renderer {
     this.drawBanner(s, now);
   }
 
+  /** 置ける海を薄く光らせる（タッチの「隣の海をタップ＝足場」の手がかり） */
+  private drawPlaceable(s: GameState, now: number): void {
+    const ctx = this.ctx;
+    const p = s.player;
+    const has = new Set(s.tiles.map((q) => q.y * s.w + q.x));
+    const can = s.wood >= TUNE.costFloor;
+    const seen = new Set<number>();
+    const k = 0.5 + 0.5 * Math.sin(now / 260);
+    for (const q of s.tiles) {
+      for (const [dx, dy] of [
+        [0, -1],
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+      ]) {
+        const x = q.x + dx;
+        const y = q.y + dy;
+        const id = y * s.w + x;
+        if (has.has(id) || seen.has(id) || x < 1 || x > s.w - 2 || y < 2 || y > s.h - 2) continue;
+        seen.add(id);
+        const mine = Math.abs(x - p.x) + Math.abs(y - p.y) === 1 && p.swim <= 0;
+        if (mine && can) {
+          ctx.fillStyle = `rgba(190,255,170,${0.16 + 0.12 * k})`;
+          ctx.fillRect(x * S + 3, TOP + y * S + 3, S - 6, S - 6);
+          ctx.strokeStyle = `rgba(210,255,190,${0.6 + 0.3 * k})`;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 4]);
+          ctx.strokeRect(x * S + 3, TOP + y * S + 3, S - 6, S - 6);
+          ctx.setLineDash([]);
+          ctx.fillStyle = 'rgba(230,255,220,0.9)';
+          ctx.font = 'bold 16px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('+', x * S + S / 2, TOP + y * S + S / 2 + 6);
+        } else {
+          ctx.strokeStyle = 'rgba(200,240,255,0.16)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x * S + 4, TOP + y * S + 4, S - 8, S - 8);
+        }
+      }
+    }
+  }
+
+  /** うろつくサメ: 一番近い呼べる縁に「ここで突けば呼べる」の印 */
+  private drawCallSpot(s: GameState, now: number): void {
+    const ctx = this.ctx;
+    const p = s.player;
+    const has = (x: number, y: number) => s.tiles.some((q) => q.x === x && q.y === y);
+    let best: Tile | null = null;
+    let bd = 1e9;
+    for (const q of s.tiles) {
+      const water = [
+        [0, -1],
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+      ].some(([dx, dy]) => !has(q.x + dx, q.y + dy));
+      if (!water) continue;
+      const d = Math.abs(q.x - p.x) + Math.abs(q.y - p.y) + (q.hp < q.maxHp ? 3 : 0);
+      if (d < bd) {
+        bd = d;
+        best = q;
+      }
+    }
+    if (!best) return;
+    const x = this.wx(best.x);
+    const y = this.wy(best.y);
+    const k = (now / 700) % 1;
+    ctx.save();
+    ctx.strokeStyle = `rgba(255,170,70,${1 - k})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(x, y, S * (0.35 + 0.35 * k), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#000';
+    const txt = best.x === p.x && best.y === p.y ? 'ここで突けば呼べる（Space）' : 'ここで突けば呼べる';
+    ctx.strokeText(txt, x, y - S * 0.62);
+    ctx.fillStyle = '#ffcf7a';
+    ctx.fillText(txt, x, y - S * 0.62);
+    ctx.restore();
+  }
+
   private drawTile(tile: Tile, s: GameState, now: number, t: number): void {
     const ctx = this.ctx;
     const x = tile.x * S;
@@ -299,7 +406,19 @@ export class Renderer {
     }
     y += Math.sin(t * 1.6 + tile.x * 0.5 + tile.y * 0.3) * 1.2;
     if (tile.kind === 'floor') drawRaftFloor(ctx, x, y, S, tile.x, tile.y, fl);
-    else if (tile.kind === 'net') drawRaftNet(ctx, x, y, S, tile.x, tile.y, t, fl);
+    else if (tile.kind === 'net') {
+      drawRaftNet(ctx, x, y, S, tile.x, tile.y, t, fl);
+      if (tile.cd > 0) {
+        // 張り直し中: 網がたるんで暗い＋残りの弧
+        ctx.fillStyle = 'rgba(10,25,40,0.45)';
+        ctx.fillRect(x + 2, y + 2, S - 4, S - 4);
+        ctx.strokeStyle = '#ffe28a';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(x + S / 2, y + S / 2, S * 0.28, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (tile.cd / Math.max(1, TUNE.netCd)));
+        ctx.stroke();
+      }
+    }
     else drawRaftWall(ctx, x, y, S, tile.x, tile.y, fl);
     if (tile.hp < tile.maxHp) {
       drawCracks(ctx, x, y, S, 1 - tile.hp / tile.maxHp, tile.x, tile.y);
@@ -400,10 +519,11 @@ export class Renderer {
     ctx.textAlign = 'left';
     // サメの札
     const sh = s.shark;
-    const pat = Math.max(1, Math.round(TUNE.patBase + m.edge * TUNE.patEdge));
+    const over = Math.max(0, m.edge - TUNE.edgeKnee);
+    const pat = Math.max(1, Math.round(TUNE.patBase + m.edge * TUNE.patEdge + over * TUNE.kneePat));
     ctx.font = '14px sans-serif';
-    ctx.fillStyle = '#cfe6f5';
-    ctx.fillText(`縁 ${m.edge}（水に面した辺）→ サメの気の強さ ★${pat}`, 10, 46);
+    ctx.fillStyle = over > 0 ? (Math.floor(now / 400) % 2 ? '#ff8a6a' : '#ffd0a0') : '#cfe6f5';
+    ctx.fillText(over > 0 ? `縁 ${m.edge} ／ ${TUNE.edgeKnee} 超え！ → 気の強さ ★${pat}` : `縁 ${m.edge}（${TUNE.edgeKnee} まで）→ サメの気の強さ ★${pat}`, 10, 46);
     const bx = 330;
     const bw = 220;
     ctx.fillStyle = '#233443';
@@ -446,7 +566,7 @@ export class Renderer {
       [
         { label: '自分', draw: (c, x, y, k) => drawPlayer(c, x + k / 2, y + k / 2, k, { tool: 'sword' }) },
         { label: '足場（木 3）', draw: (c, x, y, k) => drawRaftFloor(c, x, y, k, 0, 0) },
-        { label: '網（布 2＋木 1、自動で拾う）', draw: (c, x, y, k) => drawRaftNet(c, x, y, k, 0, 0) },
+        { label: '網（布 2＋木 1、自動で拾う・4 秒張り直し）', draw: (c, x, y, k) => drawRaftNet(c, x, y, k, 0, 0) },
         { label: '厚い縁（木 2＋布 2）', draw: (c, x, y, k) => drawRaftWall(c, x, y, k, 0, 0) },
         { label: '木', draw: (c, x, y, k) => drawDebris(c, x + k / 2, y + k / 2, k, 'wood') },
         { label: '布', draw: (c, x, y, k) => drawDebris(c, x + k / 2, y + k / 2, k, 'cloth') },

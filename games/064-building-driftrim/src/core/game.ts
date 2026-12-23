@@ -5,7 +5,10 @@
  * - 足場（木 2）を継ぎ足すと当たる列が増える＝拾える量が増えるが、水に面した縁が長くなりサメの空腹が速く溜まる
  * - サメ: 空腹 70 でうろつく（stalk）→ 縁に立って突けば「ここへ呼ぶ」（様子見のサメ、2 回で帰る）。100 で自分で的を選ぶ
  *   （網・傷んだ所・自分から遠い所を好む。赤い線 2.5 秒の後に噛む、4 回突かないと帰らない、2 マス食べるまで続ける）
- * - 追い払うか食べ終わると静けさ 25 秒: 空腹が溜まらず、漂流物が 2.5 倍流れて来る＝広げるか直すか
+ * - 追い払うか食べ終わると静けさ 20 秒: 空腹が溜まらず、漂流物が 2.5 倍流れて来る＝広げるか直すか
+ * v0.2.0: 網は 1 点・拾うと 4 秒張り直し（隣り合う網も一緒に）＝網どうしを離して置く／縁 33 を超えると
+ *   サメの空腹・気の強さ・食べるマスが急に増える（膝）／呼んでも傷んだ縁があれば 7 割で血の匂いへ逸れる／
+ *   静けさが終わると傷んだマスに水が染みる（耐久 −1）／木は 10 まで。`--preset v01` で 0.1.0 の規則に戻る
  */
 import { mulberry32, type Rng } from './rng';
 import type { Action, Debris, DebrisKind, GameState, Metrics, Player, Shark, Tile, TileKind } from './types';
@@ -29,7 +32,8 @@ export const DEFAULTS = {
   hookR: 3.5,
   pullV: 0.25,
   pullBarrel: 0.14,
-  woodCap: 15,
+  /** v0.2.0: 15 → 10（木が余って直す・網・要る物を引くの値打ちが消えていた） */
+  woodCap: 10,
   clothCap: 8,
   barrelWood: 3,
   barrelCloth: 2,
@@ -80,34 +84,62 @@ export const DEFAULTS = {
   /** 最初の筏の大きさ */
   startW: 3,
   startH: 2,
+  // ───── v0.2.0 で足した（`--preset v01` で全部 0.1.0 の値に戻る） ─────
+  /** 網のマスの点（v0.1.0 は 2） */
+  netValue: 1,
+  /** 網が 1 つ拾った後、張り直すまでの tick（0 で無し） */
+  netCd: 40,
+  /** 網が拾うと、隣り合う（上下左右の）網も同じだけ張り直しになる＝隣り合う網は拾いを分け合う（1 で有効） */
+  netShare: 1,
+  /** 縁がこれを超えると、気の強さと食べるマスが急に増える（大きすぎる筏の罰） */
+  edgeKnee: 33,
+  /** 膝を超えた縁 1 あたりに増える気の強さ・食べるマス */
+  kneePat: 0.25,
+  kneeEat: 0.5,
+  /** 膝を超えた縁 1 あたりに増える空腹の溜まり（毎 tick） */
+  kneeHunger: 0.012,
+  /** 呼んだ時、傷んだ縁があれば血の匂いでそちらへ逸れる確率 */
+  bloodP: 0.7,
+  /** 静けさの長さ = calmT × (calmMin + (1 − calmMin) × 空腹の進み)。呼んだ時の空腹が 70 なら短く、100 なら満額（1 で常に満額） */
+  calmMin: 1,
+  /** 静けさが終わる時、傷んだマスの耐久が 1 減る（水が染みる）＝静けさに直さない罰（1 で有効） */
+  rot: 1,
 };
 export const TUNE = { ...DEFAULTS };
 export type Tune = typeof TUNE;
 
+/** v0.1.0 の値（`--preset v01`） */
+export const PRESET_V01: Partial<Tune> = { woodCap: 15, netValue: 2, netCd: 0, netShare: 0, edgeKnee: 999, kneePat: 0, kneeEat: 0, kneeHunger: 0, bloodP: 0, calmMin: 1, rot: 0 };
+
 export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, DEFAULTS);
   if (!name) return;
+  if (name === 'v01') Object.assign(TUNE, PRESET_V01);
 }
 
-export const TILE_VALUE: Record<TileKind, number> = { floor: 1, net: 2, wall: 1.5 };
+export function tileValue(kind: TileKind, T: Tune = TUNE): number {
+  return kind === 'floor' ? 1 : kind === 'net' ? T.netValue : 1.5;
+}
 
 export interface Events {
   got: { x: number; y: number; kind: DebrisKind; src: 'hook' | 'hand' | 'net'; wasted: boolean }[];
   built: { x: number; y: number; kind: TileKind }[];
   repaired: { x: number; y: number }[];
   bites: { x: number; y: number; hp: number }[];
+  rot: { x: number; y: number; hp: number }[];
   destroyed: { x: number; y: number; kind: TileKind }[];
   strikes: { x: number; y: number; left: number }[];
   hookThrow: { id: number } | null;
   phase: string | null;
   provoked: boolean;
   drivenOff: boolean;
+  blood: boolean;
   fall: boolean;
   lostDrift: number;
 }
 
 function emptyEvents(): Events {
-  return { got: [], built: [], repaired: [], bites: [], destroyed: [], strikes: [], hookThrow: null, phase: null, provoked: false, drivenOff: false, fall: false, lostDrift: 0 };
+  return { got: [], built: [], repaired: [], bites: [], rot: [], destroyed: [], strikes: [], hookThrow: null, phase: null, provoked: false, drivenOff: false, blood: false, fall: false, lostDrift: 0 };
 }
 
 const DIRS = [
@@ -151,11 +183,11 @@ export class Game {
     this.bandPh = this.rng() * Math.PI * 2;
     this.band = this.bandAt(0);
     this.player = { x: x0 + 1, y: y0 + 1, face: 1, hp: T.hpMax, maxHp: T.hpMax, moveCd: 0, busy: 0, strikeCd: 0, hook: -1, swim: 0 };
-    this.shark = { phase: 'circle', hunger: 0, rate: 0, t: 0, tx: -1, ty: -1, sx: 0, sy: 0, patience: 0, appetite: 0, eaten: 0, biteT: 0, ang: this.rng() * Math.PI * 2, provoked: false, n: 0 };
+    this.shark = { phase: 'circle', hunger: 0, rate: 0, t: 0, tx: -1, ty: -1, sx: 0, sy: 0, patience: 0, appetite: 0, eaten: 0, biteT: 0, ang: this.rng() * Math.PI * 2, provoked: false, n: 0, calmLen: 0, blood: false };
     this.m = {
       score: 0, tiles: 0, nets: 0, walls: 0, edge: 0, cols: 0, byHook: 0, byHand: 0, byNet: 0, wasted: 0, lost: 0, woodGot: 0, clothGot: 0,
       built: 0, netsBuilt: 0, wallsBuilt: 0, repaired: 0, attacks: 0, provoked: 0, drivenOff: 0, tilesLost: 0, netsLost: 0, falls: 0, hpLost: 0,
-      firstAttack: -1, lostProvoked: 0, lostChosen: 0, calmBuilds: 0, calmRepairs: 0, calmGot: 0, peakTiles: 0,
+      firstAttack: -1, lostProvoked: 0, lostChosen: 0, calmBuilds: 0, calmRepairs: 0, calmGot: 0, peakTiles: 0, rotted: 0, blooded: 0,
     };
     // 最初に少しだけ流しておく（最初の 10 秒が空にならない）
     for (let i = 0; i < 6; i++) this.spawn(-0.5 + i * 1.6);
@@ -170,7 +202,7 @@ export class Game {
   private addTile(x: number, y: number, kind: TileKind, born: number): Tile {
     const T = this.T;
     const hp = kind === 'floor' ? T.hpFloor : kind === 'net' ? T.hpNet : T.hpWall;
-    const t: Tile = { x, y, kind, hp, maxHp: hp, born };
+    const t: Tile = { x, y, kind, hp, maxHp: hp, born, cd: 0 };
     this.tiles.push(t);
     this.grid[y * T.w + x] = t;
     return t;
@@ -258,10 +290,24 @@ export class Game {
     }
     p.hook = -1;
   }
+  private netCatch(net: Tile, d: Debris): void {
+    const T = this.T;
+    this.collect(d, 'net');
+    if (T.netCd > 0) {
+      net.cd = T.netCd;
+      if (T.netShare) {
+        for (const [dx, dy] of DIRS) {
+          const n = this.tileAt(net.x + dx, net.y + dy);
+          if (n && n.kind === 'net') n.cd = Math.max(n.cd, T.netCd);
+        }
+      }
+    }
+  }
   private updateDebris(): void {
     const T = this.T;
     const p = this.player;
     this.nets = this.tiles.filter((t) => t.kind === 'net');
+    for (const n of this.nets) if (n.cd > 0) n.cd--;
     for (const d of [...this.debris]) {
       if (d.state === 'hooked') {
         const dx = p.x - d.x;
@@ -286,16 +332,16 @@ export class Game {
         continue;
       }
       d.y += T.driftV;
-      const net = this.nets.find((n) => Math.hypot(n.x - d.x, n.y - d.y) <= T.netR);
+      const net = this.nets.find((n) => n.cd <= 0 && Math.hypot(n.x - d.x, n.y - d.y) <= T.netR);
       if (net) {
-        this.collect(d, 'net');
+        this.netCatch(net, d);
         continue;
       }
       const cell = Math.round(d.y + 0.45);
       const t = this.tileAt(d.x, cell);
       if (t && cell > d.y) {
-        if (t.kind === 'net') {
-          this.collect(d, 'net');
+        if (t.kind === 'net' && t.cd <= 0) {
+          this.netCatch(t, d);
           continue;
         }
         d.state = 'stuck';
@@ -326,7 +372,15 @@ export class Game {
   }
   /** 今の縁で来るサメの気の強さ（突く回数） */
   sharkPatience(): number {
-    return Math.max(1, Math.round(this.T.patBase + this.edgeLen() * this.T.patEdge));
+    const e = this.edgeLen();
+    return Math.max(1, Math.round(this.T.patBase + e * this.T.patEdge + Math.max(0, e - this.T.edgeKnee) * this.T.kneePat));
+  }
+  /** 今の縁で来るサメが食べるマスの上限 */
+  sharkAppetite(): number {
+    const e = this.edgeLen();
+    const T = this.T;
+    const base = Math.max(1, Math.round(T.patBase + e * T.patEdge));
+    return Math.ceil(base / 2) + T.eatAdd + Math.floor(Math.max(0, e - T.edgeKnee) * T.kneeEat);
   }
   edgeTiles(): Tile[] {
     return this.tiles.filter((t) => this.waterSides(t).length > 0);
@@ -375,19 +429,48 @@ export class Game {
     this.setPhase('warn', warn);
   }
   private startAttack(t: Tile, provoked: boolean): void {
+    // eslint-disable-next-line no-param-reassign
     const s = this.shark;
     s.provoked = provoked;
     s.patience = this.sharkPatience() - (provoked ? this.T.provokedBonus : 0);
     s.patience = Math.max(1, s.patience);
     s.eaten = 0;
-    s.appetite = Math.ceil(this.sharkPatience() / 2) + this.T.eatAdd;
+    s.appetite = this.sharkAppetite();
     s.n++;
+    s.calmLen = Math.round(this.T.calmT * (this.T.calmMin + (1 - this.T.calmMin) * Math.max(0, Math.min(1, (s.hunger - this.T.stalkAt) / (100 - this.T.stalkAt)))));
+    s.blood = false;
+    if (provoked && this.T.bloodP > 0) {
+      const hurt = this.edgeTiles().filter((q) => q.hp < q.maxHp && q !== t);
+      if (hurt.length && this.rng() < this.T.bloodP) {
+        hurt.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp || Math.abs(a.x - t.x) + Math.abs(a.y - t.y) - (Math.abs(b.x - t.x) + Math.abs(b.y - t.y)));
+        t = hurt[0];
+        s.blood = true;
+        this.m.blooded++;
+        this.ev.blood = true;
+      }
+    }
     this.m.attacks++;
     if (provoked) {
       this.m.provoked++;
       this.ev.provoked = true;
     }
     this.aim(t, provoked ? this.T.provokeWarn : this.T.warnT);
+  }
+  private sinkTile(target: Tile): void {
+    const T = this.T;
+    this.removeTile(target);
+    this.ev.destroyed.push({ x: target.x, y: target.y, kind: target.kind });
+    this.m.tilesLost++;
+    if (target.kind === 'net') this.m.netsLost++;
+    const p = this.player;
+    if (p.x === target.x && p.y === target.y) {
+      p.swim = T.swimT;
+      p.hp -= T.fallDmg;
+      this.m.hpLost += T.fallDmg;
+      this.m.falls++;
+      this.ev.fall = true;
+      this.releaseHook();
+    }
   }
   private updateShark(): void {
     const T = this.T;
@@ -397,7 +480,8 @@ export class Game {
     switch (s.phase) {
       case 'circle':
       case 'stalk': {
-        s.rate = T.hungerBase + T.hungerEdge * this.edgeLen();
+        const e = this.edgeLen();
+        s.rate = T.hungerBase + T.hungerEdge * e + T.kneeHunger * Math.max(0, e - T.edgeKnee);
         s.hunger = Math.min(100, s.hunger + s.rate);
         if (s.phase === 'circle' && s.hunger >= T.stalkAt) this.setPhase('stalk');
         if (s.hunger >= 100) {
@@ -433,22 +517,10 @@ export class Game {
           target.hp--;
           this.ev.bites.push({ x: target.x, y: target.y, hp: target.hp });
           if (target.hp <= 0) {
-            this.removeTile(target);
-            this.ev.destroyed.push({ x: target.x, y: target.y, kind: target.kind });
-            this.m.tilesLost++;
-            if (target.kind === 'net') this.m.netsLost++;
+            this.sinkTile(target);
             if (s.provoked) this.m.lostProvoked++;
             else this.m.lostChosen++;
             s.eaten++;
-            const p = this.player;
-            if (p.x === target.x && p.y === target.y) {
-              p.swim = T.swimT;
-              p.hp -= T.fallDmg;
-              this.m.hpLost += T.fallDmg;
-              this.m.falls++;
-              this.ev.fall = true;
-              this.releaseHook();
-            }
             if (!this.tiles.length) {
               this.over = this.died = true;
               break;
@@ -465,14 +537,26 @@ export class Game {
       }
       case 'flee': {
         s.t--;
-        if (s.t <= 0) this.setPhase('calm', T.calmT);
+        if (s.t <= 0) this.setPhase('calm', s.calmLen || T.calmT);
         s.tx = -1;
         break;
       }
       case 'calm': {
         s.t--;
         s.hunger = 0;
-        if (s.t <= 0) this.setPhase('circle');
+        if (s.t <= 0) {
+          this.setPhase('circle');
+          if (T.rot) {
+            for (const q of [...this.tiles]) {
+              if (q.hp >= q.maxHp) continue;
+              q.hp--;
+              this.ev.rot.push({ x: q.x, y: q.y, hp: q.hp });
+              this.m.rotted++;
+              if (q.hp <= 0) this.sinkTile(q);
+            }
+            if (!this.tiles.length) this.over = this.died = true;
+          }
+        }
         break;
       }
     }
@@ -637,7 +721,7 @@ export class Game {
 
   score(): number {
     let v = 0;
-    for (const t of this.tiles) v += TILE_VALUE[t.kind];
+    for (const t of this.tiles) v += tileValue(t.kind, this.T);
     v += (this.wood + this.cloth) / 10;
     return this.died ? v * 0.5 : v;
   }
