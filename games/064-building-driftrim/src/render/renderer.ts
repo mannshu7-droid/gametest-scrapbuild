@@ -40,6 +40,8 @@ export class Renderer {
   private seenStalk = -1;
   private milestone = 0;
   private bitePulse = 0;
+  private burst = 0;
+  private lastConsume = -1;
   constructor(private cv: HTMLCanvasElement) {
     cv.width = TUNE.w * S;
     cv.height = TOP + TUNE.h * S + BOTTOM;
@@ -69,12 +71,22 @@ export class Renderer {
     if (s.tick === this.lastTick) return;
     this.lastTick = s.tick;
     const now = performance.now();
+    // 早送り（同じフレームに何 tick も進む）の間は、小さな数字を 1 つにまとめて重ならないようにする（v2 小#6）
+    this.burst = now - this.lastConsume < 12 ? this.burst + 1 : 0;
+    this.lastConsume = now;
+    const quiet = this.burst >= 2;
+    for (const sm of ev.smashed) {
+      const x = this.wx(sm.x);
+      const y = this.wy(sm.y);
+      this.parts.emit(x, y, { count: quiet ? 4 : 12, colors: ['#e8f6ff', '#9ad8ff', '#c89a62'], speed: [60, 170], life: [0.3, 0.6], size: [2, 4], gravity: 320, shape: 'drop' });
+      this.floats.addMerge(x, y - 12, `早瀬の${KIND_JP[sm.kind]}が砕けた（網なら拾えた）`, '#ff9a6a', 12, 1.0, 120);
+    }
     for (const g of ev.got) {
       const x = this.wx(g.x);
       const y = this.wy(g.y);
       const n = g.kind === 'barrel' ? `+木${TUNE.barrelWood}・布${TUNE.barrelCloth}` : `+${KIND_JP[g.kind]}`;
-      if (g.wasted) this.floats.addMerge(x, y - 10, '満杯で捨てた', '#ff9a8a', 12, 0.9);
-      else this.floats.addMerge(x, y - 10, g.src === 'net' ? `網 ${n}` : n, g.kind === 'cloth' ? '#f4ecd8' : '#ffd38a', g.kind === 'barrel' ? 16 : 13, 0.9);
+      if (g.wasted) this.floats.addMerge(x, y - 10, '満杯で捨てた', '#ff9a8a', 12, 0.9, quiet ? 400 : 70);
+      else this.floats.addMerge(x, y - 10, g.src === 'net' ? (g.fast ? `早瀬を網で ${n}` : `網 ${n}`) : n, g.kind === 'cloth' ? '#f4ecd8' : '#ffd38a', g.kind === 'barrel' ? 16 : 13, 0.9);
       this.parts.emit(x, y, { count: g.kind === 'barrel' ? 14 : 6, colors: ['#fff6c0', '#ffd34a', '#bfe8ff'], speed: [30, 110], life: [0.3, 0.6], size: [2, 3.5], gravity: 60, shape: 'spark' });
     }
     for (const b of ev.built) {
@@ -83,20 +95,22 @@ export class Renderer {
       this.flash.hit(`t${b.x},${b.y}`, now, 220);
       this.parts.emit(x, y, { count: 12, colors: ['#c89a62', '#8f5f31', '#e8d3a8'], speed: [40, 140], life: [0.3, 0.6], size: [2, 4], gravity: 300 });
       const label = b.kind === 'floor' ? '足場 +1' : b.kind === 'net' ? '網！ 自動で拾う' : '厚い縁！';
-      this.floats.add(x, y - 16, label, '#bff7a8', 13, 1.0);
+      if (quiet) this.floats.addMerge(x, y - 16, label, '#bff7a8', 13, 1.0, 400);
+      else this.floats.add(x, y - 16, label, '#bff7a8', 13, 1.0);
       this.swing = 1;
       this.shake.add(0.06);
     }
     for (const r of ev.repaired) {
       this.flash.hit(`t${r.x},${r.y}`, now, 160);
-      this.floats.add(this.wx(r.x), this.wy(r.y) - 12, '直した', '#9ff0c8', 12, 0.8);
+      this.floats.addMerge(this.wx(r.x), this.wy(r.y) - 12, '直した', '#9ff0c8', 12, 0.8, quiet ? 400 : 30);
       this.swing = 1;
     }
     for (const b of ev.bites) {
       const x = this.wx(b.x);
       const y = this.wy(b.y);
       this.flash.hit(`t${b.x},${b.y}`, now, 140);
-      this.floats.add(x, y - 8, `かじられた −1（残り ${Math.max(0, b.hp)}）`, '#ff6b6b', 13, 0.9);
+      if (quiet) this.floats.addMerge(x, y - 8, 'かじられた −1', '#ff6b6b', 13, 0.9, 400);
+      else this.floats.add(x, y - 8, `かじられた −1（残り ${Math.max(0, b.hp)}）`, '#ff6b6b', 13, 0.9);
       this.parts.emit(x + s2(s.shark.sx), y + s2(s.shark.sy), { count: 14, colors: ['#e8f6ff', '#9ad8ff', '#ffffff'], speed: [60, 180], life: [0.3, 0.7], size: [2, 4], gravity: 380, shape: 'drop' });
       this.shake.add(0.18);
       this.bitePulse = 1;
@@ -126,7 +140,7 @@ export class Renderer {
     }
     if (ev.rot.length) this.banners.push(`静けさが終わった — 直さなかった ${ev.rot.length} マスに水が染みた`, '#7fc8ff', 'rot', now);
     if (ev.blood) this.banners.push('血の匂い！ 呼んだサメが傷んだ所へ逸れた（直してから呼ぶ）', '#ff7a7a', 'blood', now);
-    if (ev.provoked && !ev.blood) this.banners.push('サメを呼んだ！ ここで迎え撃つ（気の強さ −1）', '#ffcf5a', 'provoke', now);
+    if (ev.provoked && !ev.blood) this.banners.push(`サメを呼んだ！ 突く ${s.shark.patience} 回・食べる ${s.shark.appetite} マスまで・静けさ ${Math.round(s.shark.calmLen / 10)} 秒`, '#ffcf5a', 'provoke', now);
     if (ev.drivenOff) this.banners.push('追い払った！ 静けさ — 漂流物の群れが来る', '#8ff0ff', 'off', now);
     if (ev.fall) {
       this.hurt = 1;
@@ -183,6 +197,7 @@ export class Renderer {
     for (let x = 1; x < s.w; x += 4) ctx.fillText('↓ 流れ', x * S + S / 2, TOP + 12);
     ctx.fillStyle = 'rgba(255,240,170,0.9)';
     ctx.fillText('★ 漂流物の帯', s.band * S + S / 2, TOP + 26);
+    this.drawRapids(s, now);
 
     // 置ける海（筏の隣の海は薄く、自分の隣で木が足りる所は強く光る）
     this.drawPlaceable(s, now);
@@ -225,6 +240,21 @@ export class Renderer {
         ctx.fillStyle = gr;
         ctx.fillRect(gx - S, gy - S, S * 2, S * 2);
       }
+      if (d.fast) {
+        // 早瀬の物: 後ろに白い航跡（速くて手もフックも届かない）
+        const gx = this.wx(p.x);
+        const gy = this.wy(p.y);
+        const tr = ctx.createLinearGradient(gx, gy - S * 1.4, gx, gy);
+        tr.addColorStop(0, 'rgba(230,250,255,0)');
+        tr.addColorStop(1, 'rgba(230,250,255,0.75)');
+        ctx.fillStyle = tr;
+        ctx.beginPath();
+        ctx.moveTo(gx - S * 0.32, gy);
+        ctx.lineTo(gx - S * 0.08, gy - S * 1.4);
+        ctx.lineTo(gx + S * 0.08, gy - S * 1.4);
+        ctx.lineTo(gx + S * 0.32, gy);
+        ctx.fill();
+      }
       drawDebris(ctx, this.wx(p.x), this.wy(p.y), S, d.kind, t + d.id, d.state === 'stuck' ? 0.6 + 0.4 * Math.sin(now / 150) : sh.phase === 'calm' ? 0.35 : 0);
       if (d.state === 'stuck') {
         ctx.fillStyle = 'rgba(255,240,150,0.95)';
@@ -238,6 +268,7 @@ export class Renderer {
     // 筏
     for (const tile of s.tiles) this.drawTile(tile, s, now, t);
     if (sh.phase === 'stalk' && TUNE.provoke) this.drawCallSpot(s, now);
+    this.drawWallPreview(s);
 
     // サメ
     this.drawSharkLayer(s, now, t);
@@ -384,6 +415,15 @@ export class Renderer {
     ctx.textAlign = 'center';
     ctx.lineWidth = 3;
     ctx.strokeStyle = '#000';
+    // 今呼んだ時のサメ（早く呼ぶほど弱いが静けさが短い）
+    const prog = Math.max(0, Math.min(1, (s.shark.hunger - TUNE.stalkAt) / (100 - TUNE.stalkAt)));
+    const calmS = Math.round((TUNE.calmT * (TUNE.calmMin + (1 - TUNE.calmMin) * prog)) / 10);
+    const disc = TUNE.provokedBonus + Math.round(TUNE.earlyBonus * (1 - prog));
+    const eat = Math.round(TUNE.earlyEat * (1 - prog));
+    const sub = `今呼ぶと 突く −${disc}${eat ? `・食べる −${eat}` : ''}・静けさ ${calmS} 秒`;
+    ctx.strokeText(sub, x, y - S * 0.62 - 14);
+    ctx.fillStyle = '#ffe9b0';
+    ctx.fillText(sub, x, y - S * 0.62 - 14);
     const txt = best.x === p.x && best.y === p.y ? 'ここで突けば呼べる（Space）' : 'ここで突けば呼べる';
     ctx.strokeText(txt, x, y - S * 0.62);
     ctx.fillStyle = '#ffcf7a';
@@ -521,9 +561,17 @@ export class Renderer {
     const sh = s.shark;
     const over = Math.max(0, m.edge - TUNE.edgeKnee);
     const pat = Math.max(1, Math.round(TUNE.patBase + m.edge * TUNE.patEdge + over * TUNE.kneePat));
-    ctx.font = '14px sans-serif';
+    ctx.font = '13px sans-serif';
     ctx.fillStyle = over > 0 ? (Math.floor(now / 400) % 2 ? '#ff8a6a' : '#ffd0a0') : '#cfe6f5';
-    ctx.fillText(over > 0 ? `縁 ${m.edge} ／ ${TUNE.edgeKnee} 超え！ → 気の強さ ★${pat}` : `縁 ${m.edge}（${TUNE.edgeKnee} まで）→ サメの気の強さ ★${pat}`, 10, 46);
+    const eatUp = Math.floor(over * TUNE.kneeEat);
+    const hungUp = over * TUNE.kneeHunger * 10;
+    ctx.fillText(
+      over > 0
+        ? `縁 ${m.edge}＞膝 ${TUNE.edgeKnee}！★${pat} 空腹+${hungUp.toFixed(1)}/秒${eatUp > 0 ? ` 食べる+${eatUp}` : ''}`
+        : `縁 ${m.edge}（膝 ${TUNE.edgeKnee} まで あと ${(TUNE.edgeKnee - m.edge).toFixed(1)}）★${pat}`,
+      10,
+      46,
+    );
     const bx = 330;
     const bw = 220;
     ctx.fillStyle = '#233443';
@@ -551,6 +599,73 @@ export class Renderer {
     ctx.fillText(`サメ: ${ph[sh.phase]}`, bx + bw + 12, 46);
   }
 
+  /** 早瀬の列: 速い流れの筋が流れ落ち、一番上に網があれば「網で受けている」、無ければ「砕ける」 */
+  private drawRapids(s: GameState, now: number): void {
+    const rs = s.rapids ?? [];
+    if (!rs.length) return;
+    const ctx = this.ctx;
+    ctx.save();
+    for (const rx of rs) {
+      const x0 = rx * S;
+      ctx.fillStyle = 'rgba(160,220,255,0.13)';
+      ctx.fillRect(x0 + 4, TOP, S - 8, s.h * S);
+      ctx.strokeStyle = 'rgba(235,250,255,0.55)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 7; i++) {
+        const yy = TOP + ((now / 4 + i * (s.h * S) / 7 + rx * 37) % (s.h * S));
+        const xx = x0 + S * (0.3 + 0.4 * ((i * 0.37 + rx * 0.11) % 1));
+        ctx.beginPath();
+        ctx.moveTo(xx, yy);
+        ctx.lineTo(xx, yy + S * 0.55);
+        ctx.stroke();
+      }
+      let top: Tile | null = null;
+      for (const q of s.tiles) if (q.x === rx && (!top || q.y < top.y)) top = q;
+      const ok = top?.kind === 'net';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#000';
+      const lab = ok ? '≫ 早瀬: 網で受けている ✓' : top ? '≫ 早瀬: 一番上を網に！' : '≫ 早瀬（網だけが拾う）';
+      ctx.strokeText(lab, x0 + S / 2, TOP + s.h * S - 8);
+      ctx.fillStyle = ok ? '#a8f7a0' : top ? (Math.floor(now / 400) % 2 ? '#ffb070' : '#ffe0a0') : '#cfefff';
+      ctx.fillText(lab, x0 + S / 2, TOP + s.h * S - 8);
+    }
+    ctx.restore();
+  }
+
+  /** 足元・隣の足場を厚い縁にした時の縁の変化のプレビュー（布と木が足りる時だけ） */
+  private drawWallPreview(s: GameState): void {
+    const p = s.player;
+    if (p.swim > 0 || s.wood < TUNE.costWall || s.cloth < TUNE.costWallCloth) return;
+    const has = (x: number, y: number) => s.tiles.some((q) => q.x === x && q.y === y);
+    const here = s.tiles.find((q) => q.x === p.x && q.y === p.y);
+    if (!here || here.kind !== 'floor') return;
+    const sides = [
+      [0, -1],
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+    ].filter(([dx, dy]) => !has(p.x + dx, p.y + dy)).length;
+    if (!sides) return;
+    const cut = sides * (1 - TUNE.wallSide);
+    const after = s.metrics.edge - cut;
+    const left = TUNE.edgeKnee - after;
+    const ctx = this.ctx;
+    const x = this.wx(p.x);
+    const y = this.wy(p.y) + S * 0.78;
+    const txt = `V で厚い縁: 縁 −${cut.toFixed(1)} → ${left >= 0 ? `膝まで あと ${left.toFixed(1)}` : `膝を ${(-left).toFixed(1)} 超え`}`;
+    ctx.save();
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#000';
+    ctx.strokeText(txt, x, y);
+    ctx.fillStyle = '#d8c8ff';
+    ctx.fillText(txt, x, y);
+    ctx.restore();
+  }
+
   private drawLegendBar(s: GameState): void {
     const ctx = this.ctx;
     const W = s.w * S;
@@ -571,6 +686,7 @@ export class Renderer {
         { label: '木', draw: (c, x, y, k) => drawDebris(c, x + k / 2, y + k / 2, k, 'wood') },
         { label: '布', draw: (c, x, y, k) => drawDebris(c, x + k / 2, y + k / 2, k, 'cloth') },
         { label: '樽（木3＋布2、重い）', draw: (c, x, y, k) => drawDebris(c, x + k / 2, y + k / 2, k, 'barrel') },
+        { label: '早瀬（網だけが拾う）', draw: (c, x, y, k) => ((c.fillStyle = 'rgba(160,220,255,0.35)'), c.fillRect(x + k * 0.2, y, k * 0.6, k), (c.strokeStyle = '#fff'), (c.lineWidth = 2), c.beginPath(), c.moveTo(x + k / 2, y + 3), c.lineTo(x + k / 2, y + k - 3), c.stroke()) },
         { label: 'サメ', draw: (c, x, y, k) => drawSharkFin(c, x + k / 2, y + k * 0.7, k, 0, 0) },
       ],
       W - 16,

@@ -1,10 +1,11 @@
 /**
  * ヘッドレスのボットと集計。
+ * v0.3.0 の既定のボットは網を早瀬に置く（netPlace 3・netShadow 1）・空腹 82 で呼ぶ。`--preset v02`（v01）は規則もボットの既定も前の版に戻す
  * `npm run simulate -- --seeds 241-400 --strategies hint,grow [--tune k=v,...] [--bot k=v,...] [--vs k=v,...] [--preset v01]`（結果は標準出力の JSON）
  * --vs: 同じシード・同じボットで tune を変えた環境（例 provoke=0）と対にした差を出す。
  * ブラウザでも同じ Bot を使う（esbuild で __BOTLIB__ にまとめる）。CLI 部分は process がある時だけ動く。
  */
-import { Game, PRESET_V01, TUNE, applyPreset, type Tune } from '../src/core/game';
+import { Game, PRESET_V01, PRESET_V02, TUNE, applyPreset, type Tune } from '../src/core/game';
 import type { Action, Debris, GameState, Tile } from '../src/core/types';
 import { mulberry32 } from '../src/core/rng';
 
@@ -45,16 +46,20 @@ export interface BotOpts {
   repair: number;
   /** 要る物を見て引く（1）・一番近い物（0） */
   need: number;
-  /** 網の置き場所: 1 風上の内側（両隣に足場）で帯の近く／0 一番近い風上の縁／2 翼（帯から遠い列、網どうしを離す） */
+  /** 網の置き場所: 1 風上の内側（両隣に足場）で帯の近く／0 一番近い風上の縁／2 翼（帯から遠い列、網どうしを離す）／3 早瀬（帯の真ん中の列、網どうしを離す） */
   netPlace: number;
   /** 赤い線の間に的を直して備える */
   prep: number;
   /** 呼ぶ前に傷んだ縁を直す（血の匂いで逸れないように）: 1 する・0 しない */
   bloodFix: number;
+  /** 網の風上に足場を置かない（1）・気にしない（0） */
+  netShadow: number;
+  /** 早瀬の列へ筏を伸ばす重み（netPlace 3 の時） */
+  rapidW: number;
   miss: number;
 }
 
-const BASE: BotOpts = { maxTiles: 999, edgeMax: 40, perimW: 1, woodReserve: 3, netMax: 3, wallMax: 99, provoke: 1, provokeAt: 90, fight: 1, repair: 1, need: 1, prep: 1, bloodFix: 1, netPlace: 2, miss: 0.08 };
+const BASE: BotOpts = { maxTiles: 999, edgeMax: 40, perimW: 1, woodReserve: 3, netMax: 3, wallMax: 99, provoke: 1, provokeAt: 82, fight: 1, repair: 1, need: 1, prep: 1, bloodFix: 1, netPlace: 3, netShadow: 1, rapidW: 1, miss: 0.08 };
 const DEF: Record<Strat, Partial<BotOpts>> = {
   hint: {},
   p01: { edgeMax: 60, wallMax: 0, perimW: 0.3, woodReserve: 1, netMax: 4, provokeAt: 72, repair: 2 },
@@ -70,8 +75,13 @@ const DEF: Record<Strat, Partial<BotOpts>> = {
   norepair: { repair: 0 },
   random: {},
 };
-export function botOpts(st: Strat, over: Partial<BotOpts> = {}): BotOpts {
-  return { ...BASE, ...DEF[st], ...over };
+/** 前の版のボットの既定（`--preset v02`・`v01` の時、型ごとの既定より前に入れる） */
+export const BOT_PRESET: Record<string, Partial<BotOpts>> = {
+  v02: { netPlace: 2, netShadow: 0, provokeAt: 90 },
+  v01: { netPlace: 1, netShadow: 0, provokeAt: 82 },
+};
+export function botOpts(st: Strat, over: Partial<BotOpts> = {}, preset?: string): BotOpts {
+  return { ...BASE, ...(preset ? BOT_PRESET[preset] ?? {} : {}), ...DEF[st], ...over };
 }
 
 const DIRS = [
@@ -84,8 +94,8 @@ const DIRS = [
 export class Bot {
   o: BotOpts;
   private rng: () => number;
-  constructor(public strat: Strat, seed: number, over: Partial<BotOpts> = {}) {
-    this.o = botOpts(strat, over);
+  constructor(public strat: Strat, seed: number, over: Partial<BotOpts> = {}, preset?: string) {
+    this.o = botOpts(strat, over, preset);
     this.rng = mulberry32(seed * 31 + 7);
   }
 
@@ -214,8 +224,17 @@ export class Bot {
         if (a) return a;
       }
     }
+    // 早瀬: まだ網で覆っていない早瀬の列と、そこまでの距離
+    const rapids = s.rapids ?? [];
+    const covered = (rx: number) => tops.get(rx)?.kind === 'net';
+    const rapidDist = (x: number) => Math.min(99, ...rapids.filter((rx) => !covered(rx)).map((rx) => Math.abs(rx - x)));
+    const rapidFree = (x: number) => rapids.some((rx) => !covered(rx) && rx === x);
     // 4. 網
-    if (nets < o.netMax && s.cloth >= T.costNetCloth && s.wood >= T.costNetWood) {
+    // 早瀬を狙う型は、まだ届いていない早瀬の分の網を取っておく
+    const rapidsOpen = o.netPlace === 3 ? rapids.filter((rx) => !covered(rx)) : [];
+    const reachable = rapidsOpen.filter((rx) => tops.get(rx)?.kind === 'floor').length;
+    const netRoom = o.netMax - nets - (rapidsOpen.length - reachable);
+    if (netRoom > 0 && s.cloth >= T.costNetCloth && s.wood >= T.costNetWood) {
       let best: Tile | null = null;
       let bv = -1e9;
       for (const t of tops.values()) {
@@ -224,7 +243,10 @@ export class Bot {
         let nearNet = 0;
         for (const q of s.tiles) if (q.kind === 'net' && Math.abs(q.x - t.x) <= 2 && Math.abs(q.y - t.y) <= 1) nearNet++;
         const v =
-          o.netPlace === 2
+          o.netPlace === 3
+            ? // 早瀬: 早瀬の列（網だけが拾う所）の一番上に。早瀬が無い・覆った後は翼
+              (rapidFree(t.x) ? 20 - rapidDist(t.x) * 6 : Math.abs(t.x - s.band) * 0.5) - nearNet * 2.5 + inner * 0.5 - (Math.abs(t.x - p.x) + Math.abs(t.y - p.y)) * 0.05
+            : o.netPlace === 2
             ? // 翼: 帯（自分がフックで拾う所）から遠い列に、網どうしを離して置く
               Math.abs(t.x - s.band) * 0.5 - nearNet * 2.5 + inner * 0.5 - (Math.abs(t.x - p.x) + Math.abs(t.y - p.y)) * 0.05
             : o.netPlace
@@ -257,9 +279,13 @@ export class Bot {
           for (const [ex, ey] of DIRS) if (!this.water(s, g, x + ex, y + ey)) nb++;
           const dEdge = 4 - 2 * nb;
           if (dEdge > 0 && edgeNow + dEdge > o.edgeMax) continue;
+          // 網の風上（同じ列で網より上）に足場を置くと網に何も届かなくなる
+          if (o.netShadow && s.tiles.some((q) => q.kind === 'net' && q.x === x && q.y > y)) continue;
           const newCol = cols.has(x) ? 0 : 3;
           const band = Math.max(0, 1 - Math.abs(x - s.band) / 8) * 2;
-          const v = newCol + band - o.perimW * dEdge * 0.9 - (Math.abs(x - p.x) + Math.abs(y - p.y)) * 0.15 + this.rng() * 0.2;
+          // 早瀬へ筏を伸ばす（網を置く足場を作る）
+          const toRapid = o.netPlace === 3 && rapids.length && o.netMax > 0 ? Math.max(0, 3 - rapidDist(x)) * o.rapidW : 0;
+          const v = newCol + band + toRapid - o.perimW * dEdge * 0.9 - (Math.abs(x - p.x) + Math.abs(y - p.y)) * 0.15 + this.rng() * 0.2;
           if (v > bv) {
             bv = v;
             best = { x, y };
@@ -312,7 +338,7 @@ export class Bot {
     let pick: Debris | null = null;
     let pv = 0;
     for (const d of s.debris) {
-      if (d.state === 'hooked') continue;
+      if (d.state === 'hooked' || d.fast) continue;
       const dist = Math.hypot(d.x - p.x, d.y - p.y);
       if (dist > T.hookR) continue;
       if (netBelow(d)) continue;
@@ -330,7 +356,7 @@ export class Bot {
     let tgtX = Math.round(s.band);
     let bestD = 1e9;
     for (const d of s.debris) {
-      if (d.state !== 'drift' || netBelow(d) || val(d) <= 0) continue;
+      if (d.state !== 'drift' || d.fast || netBelow(d) || val(d) <= 0) continue;
       const k = Math.abs(d.x - p.x) + Math.max(0, p.y - 4 - d.y) * 0.3;
       if (k < bestD) {
         bestD = k;
@@ -403,15 +429,17 @@ export interface RunResult {
   repaired: number;
   rotted: number;
   blooded: number;
+  fastGot: number;
+  fastLost: number;
   /** 30 秒ごとのマス数（伸び方） */
   curve: number[];
 }
 
-export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: Partial<BotOpts> = {}): RunResult {
+export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: Partial<BotOpts> = {}, preset?: string): RunResult {
   applyPreset(null);
   Object.assign(TUNE, tune);
   const g = new Game(seed);
-  const b = new Bot(st, seed, bot);
+  const b = new Bot(st, seed, bot, preset);
   const curve: number[] = [];
   while (!g.over) {
     g.step(b.act(g.peek()));
@@ -451,6 +479,8 @@ export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: P
     repaired: m.repaired,
     rotted: m.rotted,
     blooded: m.blooded,
+    fastGot: m.fastGot,
+    fastLost: m.fastLost,
     curve,
   };
 }
@@ -502,6 +532,8 @@ export function summarize(rs: RunResult[]) {
     repaired: f('repaired'),
     rotted: f('rotted'),
     blooded: f('blooded'),
+    fastGot: f('fastGot'),
+    fastLost: f('fastLost'),
     curve,
   };
 }
@@ -529,13 +561,14 @@ function main(argv: string[]) {
   const seeds: number[] = [];
   for (let i = a; i <= (b ?? a); i++) seeds.push(i);
   const strats = (arg('strategies', STRATEGIES.join(',')) as string).split(',') as Strat[];
-  // --preset v01: 規則を v0.1.0 に戻す（ボットも v0.1.0 の既定に戻すなら --bot provokeAt=82,netPlace=1）
-  const tune = { ...(arg('preset') === 'v01' ? PRESET_V01 : {}), ...parseKV(arg('tune')) } as Partial<Tune>;
+  // --preset v02 / v01: 規則とボットの既定を v0.2.0 / v0.1.0 に戻す
+  const tune = { ...(arg('preset') === 'v01' ? { ...PRESET_V02, ...PRESET_V01 } : arg('preset') === 'v02' ? PRESET_V02 : {}), ...parseKV(arg('tune')) } as Partial<Tune>;
   const bot = parseKV(arg('bot')) as Partial<BotOpts>;
+  const preset = arg('preset');
   const vs = arg('vs');
   const out: Record<string, unknown> = { seeds: `${a}-${b ?? a}`, tune, bot };
   const res: Record<string, RunResult[]> = {};
-  for (const st of strats) res[st] = seeds.map((sd) => runOne(sd, st, tune, bot));
+  for (const st of strats) res[st] = seeds.map((sd) => runOne(sd, st, tune, bot, preset));
   out.results = Object.fromEntries(strats.map((st) => [st, summarize(res[st])]));
   const base = strats[0];
   out.pairs = Object.fromEntries(strats.slice(1).map((st) => [`${base}-${st}`, pairDiff(res[base], res[st])]));
@@ -543,7 +576,7 @@ function main(argv: string[]) {
     const t2 = { ...tune, ...parseKV(vs) } as Partial<Tune>;
     const r2s: Record<string, unknown> = {};
     for (const st of strats) {
-      const alt = seeds.map((sd) => runOne(sd, st, t2, bot));
+      const alt = seeds.map((sd) => runOne(sd, st, t2, bot, preset));
       r2s[st] = { alt: summarize(alt), diff: pairDiff(res[st], alt) };
     }
     out.vs = { tune: t2, byStrat: r2s };

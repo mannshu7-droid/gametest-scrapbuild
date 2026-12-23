@@ -9,6 +9,9 @@
  * v0.2.0: 網は 1 点・拾うと 4 秒張り直し（隣り合う網も一緒に）＝網どうしを離して置く／縁 33 を超えると
  *   サメの空腹・気の強さ・食べるマスが急に増える（膝）／呼んでも傷んだ縁があれば 7 割で血の匂いへ逸れる／
  *   静けさが終わると傷んだマスに水が染みる（耐久 −1）／木は 10 まで。`--preset v01` で 0.1.0 の規則に戻る
+ * v0.3.0: 早瀬（動かない速い流れの列が 2 本、最初の筏から 3〜7 列離れた左右）＝フックも手も届かず縁で砕ける、網だけが拾う
+ *   （網は張り直し中でも早瀬の物は拾う）／膝 28 で空腹の速さ寄りに（食べるマスの罰は弱く）／
+ *   早く呼ぶほどサメが弱い（突く回数・食べるマス −1・−2）が静けさが短い（空腹 70 で 6 割）。`--preset v02` で 0.2.0 の規則に戻る
  */
 import { mulberry32, type Rng } from './rng';
 import type { Action, Debris, DebrisKind, GameState, Metrics, Player, Shark, Tile, TileKind } from './types';
@@ -92,29 +95,53 @@ export const DEFAULTS = {
   /** 網が拾うと、隣り合う（上下左右の）網も同じだけ張り直しになる＝隣り合う網は拾いを分け合う（1 で有効） */
   netShare: 1,
   /** 縁がこれを超えると、気の強さと食べるマスが急に増える（大きすぎる筏の罰） */
-  edgeKnee: 33,
+  /** v0.3.0: 33 → 28（膝の手前の型にも効かせる） */
+  edgeKnee: 28,
   /** 膝を超えた縁 1 あたりに増える気の強さ・食べるマス */
-  kneePat: 0.25,
-  kneeEat: 0.5,
+  /** v0.3.0: 0.25 → 0.1・0.5 → 0.2（食べるマスより空腹の速さへ寄せた） */
+  kneePat: 0.1,
+  kneeEat: 0.2,
   /** 膝を超えた縁 1 あたりに増える空腹の溜まり（毎 tick） */
-  kneeHunger: 0.012,
+  /** v0.3.0: 0.012 → 0.02 */
+  kneeHunger: 0.02,
   /** 呼んだ時、傷んだ縁があれば血の匂いでそちらへ逸れる確率 */
   bloodP: 0.7,
   /** 静けさの長さ = calmT × (calmMin + (1 − calmMin) × 空腹の進み)。呼んだ時の空腹が 70 なら短く、100 なら満額（1 で常に満額） */
-  calmMin: 1,
+  /** v0.3.0: 1 → 0.6（遅く呼ぶほど静けさが長い、早く呼ぶほどサメが弱い＝earlyBonus・earlyEat） */
+  calmMin: 0.6,
   /** 静けさが終わる時、傷んだマスの耐久が 1 減る（水が染みる）＝静けさに直さない罰（1 で有効） */
   rot: 1,
+  // ───── v0.3.0 で足した（`--preset v02` で 0.2.0 の規則に戻る） ─────
+  /** 早瀬（動かない速い流れの列）の数。早瀬の物はフックも手も届かず、縁に当たると砕けて沈む＝網だけが拾う（0 で無し） */
+  rapids: 2,
+  /** 早瀬 1 本あたり平均で何 tick に 1 つ流れて来るか */
+  rapidEvery: 110,
+  /** 早瀬の速さの倍率 */
+  fastMul: 2.5,
+  /** 早瀬の物の中身（布・樽の割合。残りは木） */
+  fastCloth: 0.6,
+  fastBarrel: 0.3,
+  /** 1: 網は張り直し中でも早瀬の物だけは拾う（早瀬の物を拾っても張り直しにならない） */
+  fastNet: 1,
+  /** 早く呼ぶほど（空腹 70 に近いほど）サメの気が弱い: 追い払う回数がさらに最大 earlyBonus 減る */
+  earlyBonus: 1,
+  /** 早く呼ぶほど食べるマスが最大 earlyEat 減る */
+  earlyEat: 2,
 };
 export const TUNE = { ...DEFAULTS };
 export type Tune = typeof TUNE;
 
 /** v0.1.0 の値（`--preset v01`） */
-export const PRESET_V01: Partial<Tune> = { woodCap: 15, netValue: 2, netCd: 0, netShare: 0, edgeKnee: 999, kneePat: 0, kneeEat: 0, kneeHunger: 0, bloodP: 0, calmMin: 1, rot: 0 };
+export const PRESET_V01: Partial<Tune> = { rapids: 0, fastNet: 0, earlyBonus: 0, earlyEat: 0, woodCap: 15, netValue: 2, netCd: 0, netShare: 0, edgeKnee: 999, kneePat: 0, kneeEat: 0, kneeHunger: 0, bloodP: 0, calmMin: 1, rot: 0 };
+
+/** v0.2.0 の値（`--preset v02`） */
+export const PRESET_V02: Partial<Tune> = { rapids: 0, fastNet: 0, earlyBonus: 0, earlyEat: 0, calmMin: 1, edgeKnee: 33, kneePat: 0.25, kneeEat: 0.5, kneeHunger: 0.012 };
 
 export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, DEFAULTS);
   if (!name) return;
-  if (name === 'v01') Object.assign(TUNE, PRESET_V01);
+  if (name === 'v02') Object.assign(TUNE, PRESET_V02);
+  if (name === 'v01') Object.assign(TUNE, PRESET_V02, PRESET_V01);
 }
 
 export function tileValue(kind: TileKind, T: Tune = TUNE): number {
@@ -122,12 +149,13 @@ export function tileValue(kind: TileKind, T: Tune = TUNE): number {
 }
 
 export interface Events {
-  got: { x: number; y: number; kind: DebrisKind; src: 'hook' | 'hand' | 'net'; wasted: boolean }[];
+  got: { x: number; y: number; kind: DebrisKind; src: 'hook' | 'hand' | 'net'; wasted: boolean; fast?: boolean }[];
   built: { x: number; y: number; kind: TileKind }[];
   repaired: { x: number; y: number }[];
   bites: { x: number; y: number; hp: number }[];
   rot: { x: number; y: number; hp: number }[];
   destroyed: { x: number; y: number; kind: TileKind }[];
+  smashed: { x: number; y: number; kind: DebrisKind }[];
   strikes: { x: number; y: number; left: number }[];
   hookThrow: { id: number } | null;
   phase: string | null;
@@ -139,7 +167,7 @@ export interface Events {
 }
 
 function emptyEvents(): Events {
-  return { got: [], built: [], repaired: [], bites: [], rot: [], destroyed: [], strikes: [], hookThrow: null, phase: null, provoked: false, drivenOff: false, blood: false, fall: false, lostDrift: 0 };
+  return { got: [], built: [], repaired: [], bites: [], rot: [], destroyed: [], smashed: [], strikes: [], hookThrow: null, phase: null, provoked: false, drivenOff: false, blood: false, fall: false, lostDrift: 0 };
 }
 
 const DIRS = [
@@ -165,6 +193,8 @@ export class Game {
   wood = 6;
   cloth = 0;
   band = 0;
+  /** 早瀬の列（動かない） */
+  rapids: number[] = [];
   private bandPh: number;
   m: Metrics;
   ev: Events = emptyEvents();
@@ -187,10 +217,17 @@ export class Game {
     this.m = {
       score: 0, tiles: 0, nets: 0, walls: 0, edge: 0, cols: 0, byHook: 0, byHand: 0, byNet: 0, wasted: 0, lost: 0, woodGot: 0, clothGot: 0,
       built: 0, netsBuilt: 0, wallsBuilt: 0, repaired: 0, attacks: 0, provoked: 0, drivenOff: 0, tilesLost: 0, netsLost: 0, falls: 0, hpLost: 0,
-      firstAttack: -1, lostProvoked: 0, lostChosen: 0, calmBuilds: 0, calmRepairs: 0, calmGot: 0, peakTiles: 0, rotted: 0, blooded: 0,
+      firstAttack: -1, lostProvoked: 0, lostChosen: 0, calmBuilds: 0, calmRepairs: 0, calmGot: 0, peakTiles: 0, rotted: 0, blooded: 0, fastGot: 0, fastLost: 0,
     };
     // 最初に少しだけ流しておく（最初の 10 秒が空にならない）
     for (let i = 0; i < 6; i++) this.spawn(-0.5 + i * 1.6);
+    // 早瀬の列: 最初の筏から離れた左右に 1 本ずつ（rapids 0 なら乱数を引かない）
+    for (let i = 0; i < T.rapids; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const off = 3 + Math.floor(this.rng() * 5); // 筏の端から 3〜7 列
+      const x = side < 0 ? x0 - off : x0 + T.startW - 1 + off;
+      this.rapids.push(Math.max(1, Math.min(T.w - 2, x)));
+    }
     this.updateMetrics();
   }
 
@@ -241,6 +278,16 @@ export class Game {
     for (let i = 0; i < 4; i++) s += this.rng();
     return (s - 2) * 1.73;
   }
+  /** 早瀬の物を流す（rapids 0 なら乱数を引かない＝0.2.0 と同じ列） */
+  private spawnRapids(): void {
+    const T = this.T;
+    for (const x of this.rapids) {
+      if (this.rng() >= 1 / T.rapidEvery) continue;
+      const r = this.rng();
+      const kind: DebrisKind = r < T.fastBarrel ? 'barrel' : r < T.fastBarrel + T.fastCloth ? 'cloth' : 'wood';
+      this.debris.push({ id: this.nextId++, kind, x, y: -0.5, state: 'drift', stuckT: 0, fast: true });
+    }
+  }
   private spawn(y = -0.5): void {
     const T = this.T;
     let x: number;
@@ -275,8 +322,9 @@ export class Game {
     if (src === 'hook') this.m.byHook++;
     else if (src === 'hand') this.m.byHand++;
     else this.m.byNet++;
+    if (d.fast) this.m.fastGot++;
     if (this.shark.phase === 'calm') this.m.calmGot++;
-    this.ev.got.push({ x: d.x, y: d.y, kind: d.kind, src, wasted });
+    this.ev.got.push({ x: d.x, y: d.y, kind: d.kind, src, wasted, fast: d.fast });
     this.debris = this.debris.filter((q) => q !== d);
     if (this.player.hook === d.id) this.player.hook = -1;
   }
@@ -331,17 +379,29 @@ export class Game {
         }
         continue;
       }
-      d.y += T.driftV;
-      const net = this.nets.find((n) => n.cd <= 0 && Math.hypot(n.x - d.x, n.y - d.y) <= T.netR);
+      d.y += d.fast ? T.driftV * T.fastMul : T.driftV;
+      const fastNet = d.fast && T.fastNet > 0;
+      const net = this.nets.find((n) => (n.cd <= 0 || fastNet) && Math.hypot(n.x - d.x, n.y - d.y) <= T.netR);
       if (net) {
-        this.netCatch(net, d);
+        if (fastNet) this.collect(d, 'net');
+        else this.netCatch(net, d);
         continue;
       }
       const cell = Math.round(d.y + 0.45);
       const t = this.tileAt(d.x, cell);
       if (t && cell > d.y) {
-        if (t.kind === 'net' && t.cd <= 0) {
-          this.netCatch(t, d);
+        if (t.kind === 'net' && (t.cd <= 0 || fastNet)) {
+          if (fastNet) this.collect(d, 'net');
+          else this.netCatch(t, d);
+          continue;
+        }
+        if (d.fast) {
+          // 早瀬の物は縁に当たって砕ける（網でしか拾えない）
+          this.debris = this.debris.filter((q) => q !== d);
+          this.m.lost++;
+          this.m.fastLost++;
+          this.ev.lostDrift++;
+          this.ev.smashed.push({ x: d.x, y: d.y, kind: d.kind });
           continue;
         }
         d.state = 'stuck';
@@ -357,7 +417,7 @@ export class Game {
     // 手で拾う（歩いて触れる）
     if (p.swim <= 0) {
       for (const d of [...this.debris]) {
-        if (d.state === 'hooked') continue;
+        if (d.state === 'hooked' || d.fast) continue;
         const near = d.state === 'stuck' ? Math.abs(d.x - p.x) <= 1 && Math.abs(Math.round(d.y) - p.y) <= 1 : Math.hypot(d.x - p.x, d.y - p.y) < 0.75;
         if (near) this.collect(d, 'hand');
       }
@@ -428,14 +488,26 @@ export class Game {
     s.sy = sy;
     this.setPhase('warn', warn);
   }
+  /** 呼んだ時の空腹の進み（70 で 0・100 で 1） */
+  hungerProg(): number {
+    const T = this.T;
+    return Math.max(0, Math.min(1, (this.shark.hunger - T.stalkAt) / (100 - T.stalkAt)));
+  }
+  /** 今呼んだら減る、追い払う回数と食べるマス（札・ボット用） */
+  provokeDiscount(): { pat: number; eat: number } {
+    const T = this.T;
+    const e = 1 - this.hungerProg();
+    return { pat: T.provokedBonus + Math.round(T.earlyBonus * e), eat: Math.round(T.earlyEat * e) };
+  }
   private startAttack(t: Tile, provoked: boolean): void {
     // eslint-disable-next-line no-param-reassign
     const s = this.shark;
     s.provoked = provoked;
-    s.patience = this.sharkPatience() - (provoked ? this.T.provokedBonus : 0);
+    const disc = provoked ? this.provokeDiscount() : { pat: 0, eat: 0 };
+    s.patience = this.sharkPatience() - disc.pat;
     s.patience = Math.max(1, s.patience);
     s.eaten = 0;
-    s.appetite = this.sharkAppetite();
+    s.appetite = Math.max(1, this.sharkAppetite() - disc.eat);
     s.n++;
     s.calmLen = Math.round(this.T.calmT * (this.T.calmMin + (1 - this.T.calmMin) * Math.max(0, Math.min(1, (s.hunger - this.T.stalkAt) / (100 - this.T.stalkAt)))));
     s.blood = false;
@@ -592,13 +664,13 @@ export class Game {
           let bd = 1e9;
           for (const q of this.debris) {
             const dd = Math.hypot(q.x - p.x, q.y - p.y);
-            if (q.state !== 'hooked' && dd < bd) {
+            if (q.state !== 'hooked' && !q.fast && dd < bd) {
               bd = dd;
               d = q;
             }
           }
         }
-        if (!d || d.state === 'hooked' || Math.hypot(d.x - p.x, d.y - p.y) > T.hookR) return;
+        if (!d || d.state === 'hooked' || d.fast || Math.hypot(d.x - p.x, d.y - p.y) > T.hookR) return;
         d.state = 'hooked';
         p.hook = d.id;
         if (d.x !== p.x) p.face = d.x > p.x ? 1 : -1;
@@ -710,6 +782,7 @@ export class Game {
     this.band = this.bandAt(this.tick);
     const calm = this.shark.phase === 'calm';
     if (this.rng() < (1 / T.spawnEvery) * (calm ? T.calmSpawnMul : 1)) this.spawn();
+    if (this.rapids.length) this.spawnRapids();
     this.updateDebris();
     this.updateShark();
     if (this.tick % T.regenEvery === 0 && p.hp < p.maxHp && p.swim <= 0) p.hp = Math.min(p.maxHp, p.hp + 1);
@@ -763,6 +836,7 @@ export class Game {
       woodCap: T.woodCap,
       clothCap: T.clothCap,
       band: this.band,
+      rapids: this.rapids,
       metrics: this.m,
     };
   }
