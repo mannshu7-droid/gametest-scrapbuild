@@ -162,6 +162,11 @@ export class Bot {
     return { type: 'move', dx: st.dx, dy: st.dy };
   }
 
+  /** スマホ確認ページ（tools/mobile-html.mjs）は decide を呼ぶ。中身は act と同じ */
+  decide(s: GameState): Action {
+    return this.act(s);
+  }
+
   act(s: GameState): Action {
     const o = this.o;
     const p = s.player;

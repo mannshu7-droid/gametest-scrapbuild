@@ -1,0 +1,1616 @@
+<title>Driftrim (064)</title>
+<meta name="claude:search" content="真上から見た海の小さな筏に、流れてくる木・布・樽をフックで引き寄せて足場・網・厚い縁を継ぎ足す建築のプロトタイプ。広げるほど拾える帯が広がるが、サメがかじる縁も長くなる。うろつくサメを自分の縁へ呼び、追い払った後の静けさに広げるか直すかを選ぶ。手の届かない早瀬は網だけが拾う。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の漂流者・サメのヒレ・木と布と樽・足場と網と厚い縁のタイル・早瀬の白い筋と、大きな字の HUD。">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+[hidden] { display: none !important; }
+/* 1画面のアプリ: 上に盤面（横幅いっぱい）、下に観戦／操作の切り替えパネル。ゲーム画面に合わせて暗い1色の世界にする */
+:root {
+  --ground: #0e1116; --panel: #171c24; --line: #2a3340; --ink: #e3e7ee; --muted: #8b96a8;
+  --accent: #5fc4d6; --warn: #e0a84a;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--sans); -webkit-tap-highlight-color: transparent;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 8px;
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bar h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+.ver { color: var(--muted); font: 12px var(--mono); }
+#stage { width: 100%; max-width: 960px; align-self: center; }
+#game { display: block; width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; background: #000; }
+.status { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.status b { color: var(--ink); font-weight: 600; }
+.hud { font: 600 16px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.hud div { min-height: 1.5em; overflow-wrap: anywhere; }
+.acts button.off { opacity: 0.4; filter: grayscale(0.8); }
+.acts button.on { border-color: #6fb6ff; box-shadow: 0 0 0 2px rgba(111,182,255,0.45); }
+.tabs { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
+.tabs button { border: 0; border-radius: 0; background: transparent; }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: #062026; }
+button, select, input { font: 14px var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 40px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+input[type=number] { width: 6.5em; font-family: var(--mono); }
+.panel { display: flex; flex-direction: column; gap: 10px; }
+.pad { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 4px; }
+.dpad button { padding: 0; font-size: 20px; min-height: 0; }
+.dpad .c { visibility: hidden; }
+.stick { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--line); background: radial-gradient(circle, var(--panel) 0 55%, transparent 56%); position: relative; touch-action: none; }
+.stick .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); opacity: .85; transition: transform 60ms ease-out; pointer-events: none; }
+.stick.on .knob { transition: none; }
+/* 052: スティック型は操作パッドを画面の下に固定する（縦画面で盤面とスティックを同時に見る） */
+.pad.float { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); }
+.pad.float .stick { width: 120px; height: 120px; }
+.pad.float .stick .knob { left: 35px; top: 35px; }
+.pad.float .acts button { min-height: 36px; padding: 6px 10px; }
+body.padspace { padding-bottom: 180px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
+.acts button { min-width: 64px; }
+.pad.wide { grid-template-columns: 1fr; }
+.pad.wide .dpad { justify-self: center; }
+.pad.wide .acts { display: grid; grid-template-columns: repeat(3, 1fr); }
+.pad.wide .acts button { min-width: 0; padding: 8px 4px; font-size: 14px; }
+.shop { display: flex; flex-wrap: wrap; gap: 6px; }
+.shop button { padding: 6px 10px; min-height: 36px; font-size: 13px; }
+.down { background: var(--accent) !important; color: #062026 !important; }
+.help { color: var(--muted); font-size: 12px; line-height: 1.6; max-width: 65ch; }
+.note { color: var(--warn); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<div class="bar"><h1>Driftrim (064)</h1><span class="ver">v0.3.0</span></div>
+<div id="stage"><canvas id="game"></canvas></div>
+<div class="hud" id="hud" hidden></div>
+<div class="status" id="status">読み込み中…</div>
+<div class="bar">
+  <div class="tabs" role="group" aria-label="モード">
+    <button id="tabWatch" aria-pressed="true">ボット観戦</button>
+    <button id="tabPlay" aria-pressed="false">自分で操作</button>
+  </div>
+  <label class="ver" for="seed">シード</label><input id="seed" type="number" min="1" value="501">
+  <button id="reset">最初から</button>
+</div>
+<section class="panel" id="watch">
+  <div class="bar">
+    <label class="ver" for="strategy">戦略</label><select id="strategy"></select>
+    <button id="playpause">▶ 再生</button>
+    <span class="ver">速度</span>
+    <span class="bar" id="speeds"></span>
+  </div>
+  <p class="help">検証ボットが遊ぶ様子を見ます。p01＝野望型、p02＝あき型のペルソナを真似たボットです。同じシードと戦略なら毎回同じ展開になります（ヘッドレスの simulate と一致）。</p>
+</section>
+<section class="panel" id="play" hidden>
+  <div class="pad">
+    <div class="dpad" id="dpad">
+      <span class="c"></span><button data-key="ArrowUp" aria-label="上">▲</button><span class="c"></span>
+      <button data-key="ArrowLeft" aria-label="左">◀</button><span class="c"></span><button data-key="ArrowRight" aria-label="右">▶</button>
+      <span class="c"></span><button data-key="ArrowDown" aria-label="下">▼</button><span class="c"></span>
+    </div>
+    <div class="stick" id="stick" hidden aria-label="仮想スティック"><div class="knob" id="knob"></div></div>
+    <div class="acts" id="acts"></div>
+  </div>
+  <div class="shop" id="shop"></div>
+  <p class="help" id="help"></p>
+  <p class="note">タッチ操作は動作確認用の仮のボタンです（キーボードがあればそのままキーでも遊べます）。</p>
+</section>
+<script type="module">
+(function(){const e=document.createElement("link").relList;if(e&&e.supports&&e.supports("modulepreload"))return;for(const o of document.querySelectorAll('link[rel="modulepreload"]'))t(o);new MutationObserver(o=>{for(const l of o)if(l.type==="childList")for(const a of l.addedNodes)a.tagName==="LINK"&&a.rel==="modulepreload"&&t(a)}).observe(document,{childList:!0,subtree:!0});function s(o){const l={};return o.integrity&&(l.integrity=o.integrity),o.referrerPolicy&&(l.referrerPolicy=o.referrerPolicy),o.crossOrigin==="use-credentials"?l.credentials="include":o.crossOrigin==="anonymous"?l.credentials="omit":l.credentials="same-origin",l}function t(o){if(o.ep)return;o.ep=!0;const l=s(o);fetch(o.href,l)}})();function ot(i){let e=i>>>0;return function(){e|=0,e=e+1831565813|0;let s=Math.imul(e^e>>>15,1|e);return s=s+Math.imul(s^s>>>7,61|s)^s,((s^s>>>14)>>>0)/4294967296}}const it={w:23,h:13,maxTick:6e3,spawnEvery:22,calmSpawnMul:2.5,bandShare:.6,bandSigma:2.2,bandPeriod:2400,driftV:.07,pWood:.68,pCloth:.22,stuckT:45,hookR:3.5,pullV:.25,pullBarrel:.14,woodCap:10,clothCap:8,barrelWood:3,barrelCloth:2,costFloor:3,costNetCloth:2,costNetWood:1,costWall:2,costWallCloth:2,netR:1.2,hpFloor:3,hpNet:2,hpWall:6,buildTicks:6,repairTicks:6,moveCd:2,hungerBase:.02,hungerEdge:.008,wallSide:.3,stalkAt:70,provoke:1,warnT:25,provokeWarn:8,retargetWarn:15,biteEvery:10,firstBite:3,patBase:1.5,patEdge:.09,provokedBonus:1,strikeCd:8,eatAdd:1,fleeT:20,calmT:200,netPref:3,dmgPref:3,wallPref:.15,farDiv:3,fallDmg:25,swimT:20,regenEvery:40,hpMax:100,startW:3,startH:2,netValue:1,netCd:40,netShare:1,edgeKnee:28,kneePat:.1,kneeEat:.2,kneeHunger:.02,bloodP:.7,calmMin:.6,rot:1,rapids:2,rapidEvery:110,fastMul:2.5,fastCloth:.6,fastBarrel:.3,fastNet:1,earlyBonus:1,earlyEat:2},m={...it},lt={rapids:0,fastNet:0,earlyBonus:0,earlyEat:0,woodCap:15,netValue:2,netCd:0,netShare:0,edgeKnee:999,kneePat:0,kneeEat:0,kneeHunger:0,bloodP:0,calmMin:1,rot:0},q={rapids:0,fastNet:0,earlyBonus:0,earlyEat:0,calmMin:1,edgeKnee:33,kneePat:.25,kneeEat:.5,kneeHunger:.012};function rt(i){Object.assign(m,it),i&&(i==="v02"&&Object.assign(m,q),i==="v01"&&Object.assign(m,q,lt))}function nt(i,e=m){return i==="floor"?1:i==="net"?e.netValue:1.5}function x(){return{got:[],built:[],repaired:[],bites:[],rot:[],destroyed:[],smashed:[],strikes:[],hookThrow:null,phase:null,provoked:!1,drivenOff:!1,blood:!1,fall:!1,lostDrift:0}}const _=[[0,-1],[1,0],[0,1],[-1,0]];class G{constructor(e){this.tick=0,this.over=!1,this.died=!1,this.tiles=[],this.debris=[],this.nextId=1,this.nets=[],this.wood=6,this.cloth=0,this.band=0,this.rapids=[],this.ev=x(),this.st=null,this.seed=e,this.T={...m};const s=this.T;this.rng=ot(e*7919+13),this.grid=new Array(s.w*s.h).fill(null);const t=Math.floor((s.w-s.startW)/2),o=Math.floor(s.h/2)-1;for(let l=o;l<o+s.startH;l++)for(let a=t;a<t+s.startW;a++)this.addTile(a,l,"floor",-100);this.bandPh=this.rng()*Math.PI*2,this.band=this.bandAt(0),this.player={x:t+1,y:o+1,face:1,hp:s.hpMax,maxHp:s.hpMax,moveCd:0,busy:0,strikeCd:0,hook:-1,swim:0},this.shark={phase:"circle",hunger:0,rate:0,t:0,tx:-1,ty:-1,sx:0,sy:0,patience:0,appetite:0,eaten:0,biteT:0,ang:this.rng()*Math.PI*2,provoked:!1,n:0,calmLen:0,blood:!1},this.m={score:0,tiles:0,nets:0,walls:0,edge:0,cols:0,byHook:0,byHand:0,byNet:0,wasted:0,lost:0,woodGot:0,clothGot:0,built:0,netsBuilt:0,wallsBuilt:0,repaired:0,attacks:0,provoked:0,drivenOff:0,tilesLost:0,netsLost:0,falls:0,hpLost:0,firstAttack:-1,lostProvoked:0,lostChosen:0,calmBuilds:0,calmRepairs:0,calmGot:0,peakTiles:0,rotted:0,blooded:0,fastGot:0,fastLost:0};for(let l=0;l<6;l++)this.spawn(-.5+l*1.6);for(let l=0;l<s.rapids;l++){const a=l%2===0?-1:1,r=3+Math.floor(this.rng()*5),n=a<0?t-r:t+s.startW-1+r;this.rapids.push(Math.max(1,Math.min(s.w-2,n)))}this.updateMetrics()}tileAt(e,s){return e<0||s<0||e>=this.T.w||s>=this.T.h?null:this.grid[s*this.T.w+e]}addTile(e,s,t,o){const l=this.T,a=t==="floor"?l.hpFloor:t==="net"?l.hpNet:l.hpWall,r={x:e,y:s,kind:t,hp:a,maxHp:a,born:o,cd:0};return this.tiles.push(r),this.grid[s*l.w+e]=r,r}removeTile(e){this.tiles=this.tiles.filter(s=>s!==e),this.grid[e.y*this.T.w+e.x]=null;for(const s of this.debris)s.state==="stuck"&&s.x===e.x&&Math.round(s.y+1)===e.y&&(s.state="drift")}inBuild(e,s){return e>=1&&e<=this.T.w-2&&s>=2&&s<=this.T.h-2}waterSides(e){return _.filter(([s,t])=>!this.tileAt(e.x+s,e.y+t))}edgeLen(){let e=0;for(const s of this.tiles)e+=this.waterSides(s).length*(s.kind==="wall"?this.T.wallSide:1);return e}coveredCols(){const e=new Set;for(const s of this.tiles)e.add(s.x);return e.size}bandAt(e){const s=this.T;return s.w/2-.5+(s.w/2-3)*Math.sin(e/s.bandPeriod*Math.PI*2+this.bandPh)}gauss(){let e=0;for(let s=0;s<4;s++)e+=this.rng();return(e-2)*1.73}spawnRapids(){const e=this.T;for(const s of this.rapids){if(this.rng()>=1/e.rapidEvery)continue;const t=this.rng(),o=t<e.fastBarrel?"barrel":t<e.fastBarrel+e.fastCloth?"cloth":"wood";this.debris.push({id:this.nextId++,kind:o,x:s,y:-.5,state:"drift",stuckT:0,fast:!0})}}spawn(e=-.5){const s=this.T;let t;this.rng()<s.bandShare?t=Math.round(this.band+this.gauss()*s.bandSigma):t=Math.floor(this.rng()*s.w),t=Math.max(0,Math.min(s.w-1,t));const o=this.rng(),l=o<s.pWood?"wood":o<s.pWood+s.pCloth?"cloth":"barrel";this.debris.push({id:this.nextId++,kind:l,x:t,y:e,state:"drift",stuckT:0})}collect(e,s){const t=this.T;let o=!1;const l=(a,r)=>{const n=a==="wood"?t.woodCap:t.clothCap,h=Math.max(0,n-this[a]),f=Math.min(h,r);this[a]+=f,a==="wood"?this.m.woodGot+=f:this.m.clothGot+=f,f<r&&(this.m.wasted+=r-f,o=!0)};e.kind==="wood"?l("wood",1):e.kind==="cloth"?l("cloth",1):(l("wood",t.barrelWood),l("cloth",t.barrelCloth)),s==="hook"?this.m.byHook++:s==="hand"?this.m.byHand++:this.m.byNet++,e.fast&&this.m.fastGot++,this.shark.phase==="calm"&&this.m.calmGot++,this.ev.got.push({x:e.x,y:e.y,kind:e.kind,src:s,wasted:o,fast:e.fast}),this.debris=this.debris.filter(a=>a!==e),this.player.hook===e.id&&(this.player.hook=-1)}releaseHook(){const e=this.player;if(e.hook<0)return;const s=this.debris.find(t=>t.id===e.hook);s&&(s.state="drift",s.x=Math.max(0,Math.min(this.T.w-1,Math.round(s.x)))),e.hook=-1}netCatch(e,s){const t=this.T;if(this.collect(s,"net"),t.netCd>0&&(e.cd=t.netCd,t.netShare))for(const[o,l]of _){const a=this.tileAt(e.x+o,e.y+l);a&&a.kind==="net"&&(a.cd=Math.max(a.cd,t.netCd))}}updateDebris(){const e=this.T,s=this.player;this.nets=this.tiles.filter(t=>t.kind==="net");for(const t of this.nets)t.cd>0&&t.cd--;for(const t of[...this.debris]){if(t.state==="hooked"){const n=s.x-t.x,h=s.y-t.y,f=Math.hypot(n,h),c=t.kind==="barrel"?e.pullBarrel:e.pullV;if(f<=Math.max(.6,c)){this.collect(t,"hook");continue}t.x+=n/f*c,t.y+=h/f*c;continue}if(t.state==="stuck"){t.stuckT--,t.stuckT<=0&&(this.debris=this.debris.filter(n=>n!==t),this.m.lost++,this.ev.lostDrift++);continue}t.y+=t.fast?e.driftV*e.fastMul:e.driftV;const o=t.fast&&e.fastNet>0,l=this.nets.find(n=>(n.cd<=0||o)&&Math.hypot(n.x-t.x,n.y-t.y)<=e.netR);if(l){o?this.collect(t,"net"):this.netCatch(l,t);continue}const a=Math.round(t.y+.45),r=this.tileAt(t.x,a);if(r&&a>t.y){if(r.kind==="net"&&(r.cd<=0||o)){o?this.collect(t,"net"):this.netCatch(r,t);continue}if(t.fast){this.debris=this.debris.filter(n=>n!==t),this.m.lost++,this.m.fastLost++,this.ev.lostDrift++,this.ev.smashed.push({x:t.x,y:t.y,kind:t.kind});continue}t.state="stuck",t.stuckT=e.stuckT,t.y=a-.9}t.y>e.h+1&&(this.debris=this.debris.filter(n=>n!==t),this.m.lost++,this.ev.lostDrift++)}if(s.swim<=0)for(const t of[...this.debris]){if(t.state==="hooked"||t.fast)continue;(t.state==="stuck"?Math.abs(t.x-s.x)<=1&&Math.abs(Math.round(t.y)-s.y)<=1:Math.hypot(t.x-s.x,t.y-s.y)<.75)&&this.collect(t,"hand")}}setPhase(e,s=0){this.shark.phase=e,this.shark.t=s,this.ev.phase=e}sharkPatience(){const e=this.edgeLen();return Math.max(1,Math.round(this.T.patBase+e*this.T.patEdge+Math.max(0,e-this.T.edgeKnee)*this.T.kneePat))}sharkAppetite(){const e=this.edgeLen(),s=this.T,t=Math.max(1,Math.round(s.patBase+e*s.patEdge));return Math.ceil(t/2)+s.eatAdd+Math.floor(Math.max(0,e-s.edgeKnee)*s.kneeEat)}edgeTiles(){return this.tiles.filter(e=>this.waterSides(e).length>0)}pickTarget(e){const s=this.T,t=this.player,o=this.edgeTiles();if(!o.length)return null;if(e){let r=null,n=1e9;for(const h of o){const f=Math.abs(h.x-e.x)+Math.abs(h.y-e.y)+(h.kind==="wall"?3:0);f<n&&(n=f,r=h)}return r}const l=o.map(r=>{let n=1;return r.kind==="net"&&(n*=s.netPref),r.kind==="wall"&&(n*=s.wallPref),r.hp<r.maxHp&&(n*=s.dmgPref),n*=1+(Math.abs(r.x-t.x)+Math.abs(r.y-t.y))/s.farDiv,n});let a=this.rng()*l.reduce((r,n)=>r+n,0);for(let r=0;r<o.length;r++)if(a-=l[r],a<=0)return o[r];return o[o.length-1]}aim(e,s){const t=this.shark,o=this.waterSides(e),[l,a]=o[Math.floor(this.rng()*o.length)];t.tx=e.x,t.ty=e.y,t.sx=l,t.sy=a,this.setPhase("warn",s)}hungerProg(){const e=this.T;return Math.max(0,Math.min(1,(this.shark.hunger-e.stalkAt)/(100-e.stalkAt)))}provokeDiscount(){const e=this.T,s=1-this.hungerProg();return{pat:e.provokedBonus+Math.round(e.earlyBonus*s),eat:Math.round(e.earlyEat*s)}}startAttack(e,s){const t=this.shark;t.provoked=s;const o=s?this.provokeDiscount():{pat:0,eat:0};if(t.patience=this.sharkPatience()-o.pat,t.patience=Math.max(1,t.patience),t.eaten=0,t.appetite=Math.max(1,this.sharkAppetite()-o.eat),t.n++,t.calmLen=Math.round(this.T.calmT*(this.T.calmMin+(1-this.T.calmMin)*Math.max(0,Math.min(1,(t.hunger-this.T.stalkAt)/(100-this.T.stalkAt))))),t.blood=!1,s&&this.T.bloodP>0){const l=this.edgeTiles().filter(a=>a.hp<a.maxHp&&a!==e);l.length&&this.rng()<this.T.bloodP&&(l.sort((a,r)=>a.hp/a.maxHp-r.hp/r.maxHp||Math.abs(a.x-e.x)+Math.abs(a.y-e.y)-(Math.abs(r.x-e.x)+Math.abs(r.y-e.y))),e=l[0],t.blood=!0,this.m.blooded++,this.ev.blood=!0)}this.m.attacks++,s&&(this.m.provoked++,this.ev.provoked=!0),this.aim(e,s?this.T.provokeWarn:this.T.warnT)}sinkTile(e){const s=this.T;this.removeTile(e),this.ev.destroyed.push({x:e.x,y:e.y,kind:e.kind}),this.m.tilesLost++,e.kind==="net"&&this.m.netsLost++;const t=this.player;t.x===e.x&&t.y===e.y&&(t.swim=s.swimT,t.hp-=s.fallDmg,this.m.hpLost+=s.fallDmg,this.m.falls++,this.ev.fall=!0,this.releaseHook())}updateShark(){const e=this.T,s=this.shark;s.ang+=s.phase==="stalk"?.05:.025;const t=s.tx>=0?this.tileAt(s.tx,s.ty):null;switch(s.phase){case"circle":case"stalk":{const o=this.edgeLen();if(s.rate=e.hungerBase+e.hungerEdge*o+e.kneeHunger*Math.max(0,o-e.edgeKnee),s.hunger=Math.min(100,s.hunger+s.rate),s.phase==="circle"&&s.hunger>=e.stalkAt&&this.setPhase("stalk"),s.hunger>=100){const l=this.pickTarget(null);l&&this.startAttack(l,!1)}break}case"warn":{if(!t){const o=this.pickTarget({x:s.tx,y:s.ty});o?this.aim(o,e.retargetWarn):this.over=this.died=!0;break}s.t--,s.t<=0&&(this.setPhase("bite"),s.biteT=e.firstBite,this.m.firstAttack<0&&(this.m.firstAttack=this.tick));break}case"bite":{if(!t){const o=this.pickTarget({x:s.tx,y:s.ty});o&&this.aim(o,e.retargetWarn);break}if(s.biteT--,s.biteT<=0&&(s.biteT=e.biteEvery,t.hp--,this.ev.bites.push({x:t.x,y:t.y,hp:t.hp}),t.hp<=0)){if(this.sinkTile(t),s.provoked?this.m.lostProvoked++:this.m.lostChosen++,s.eaten++,!this.tiles.length){this.over=this.died=!0;break}if(s.eaten>=s.appetite)this.setPhase("flee",e.fleeT);else{const o=this.pickTarget({x:t.x,y:t.y});o&&this.aim(o,e.retargetWarn)}}break}case"flee":{s.t--,s.t<=0&&this.setPhase("calm",s.calmLen||e.calmT),s.tx=-1;break}case"calm":{if(s.t--,s.hunger=0,s.t<=0&&(this.setPhase("circle"),e.rot)){for(const o of[...this.tiles])o.hp>=o.maxHp||(o.hp--,this.ev.rot.push({x:o.x,y:o.y,hp:o.hp}),this.m.rotted++,o.hp<=0&&this.sinkTile(o));this.tiles.length||(this.over=this.died=!0)}break}}}act(e){const s=this.T,t=this.player;if(t.swim>0||t.busy>0)return;const o=(l,a)=>Math.max(Math.abs(l-t.x),Math.abs(a-t.y));switch(e.type){case"wait":return;case"move":{const l=Math.sign(e.dx),a=l?0:Math.sign(e.dy);if(!l&&!a||(l&&(t.face=l),t.moveCd>0)||!this.tileAt(t.x+l,t.y+a))return;this.releaseHook(),t.x+=l,t.y+=a,t.moveCd=s.moveCd;return}case"hook":{if(t.hook>=0)return;let l;if(e.id!==void 0)l=this.debris.find(a=>a.id===e.id);else{let a=1e9;for(const r of this.debris){const n=Math.hypot(r.x-t.x,r.y-t.y);r.state!=="hooked"&&!r.fast&&n<a&&(a=n,l=r)}}if(!l||l.state==="hooked"||l.fast||Math.hypot(l.x-t.x,l.y-t.y)>s.hookR)return;l.state="hooked",t.hook=l.id,l.x!==t.x&&(t.face=l.x>t.x?1:-1),this.ev.hookThrow={id:l.id};return}case"build":{const{x:l,y:a,kind:r}=e;if(r==="floor"){if(Math.abs(l-t.x)+Math.abs(a-t.y)!==1||this.tileAt(l,a)||!this.inBuild(l,a)||this.wood<s.costFloor)return;this.wood-=s.costFloor,this.releaseHook(),this.addTile(l,a,"floor",this.tick),this.m.built++}else{const n=this.tileAt(l,a);if(!n||n.kind!=="floor"||o(l,a)>1)return;if(r==="net"){if(this.cloth<s.costNetCloth||this.wood<s.costNetWood)return;this.cloth-=s.costNetCloth,this.wood-=s.costNetWood,this.m.netsBuilt++}else{if(this.wood<s.costWall||this.cloth<s.costWallCloth)return;this.wood-=s.costWall,this.cloth-=s.costWallCloth,this.m.wallsBuilt++}this.releaseHook();const h=n.maxHp-n.hp;this.removeTile(n);const f=this.addTile(l,a,r,this.tick);f.hp=Math.max(1,f.maxHp-h)}this.shark.phase==="calm"&&this.m.calmBuilds++,l!==t.x&&(t.face=l>t.x?1:-1),t.busy=s.buildTicks,this.ev.built.push({x:l,y:a,kind:r});return}case"repair":{const l=this.tileAt(e.x,e.y);if(!l||l.hp>=l.maxHp||o(e.x,e.y)>1||this.wood<1)return;this.releaseHook(),this.wood--,l.hp++,this.m.repaired++,this.shark.phase==="calm"&&this.m.calmRepairs++,t.busy=s.repairTicks,this.ev.repaired.push({x:l.x,y:l.y});return}case"strike":{if(t.strikeCd>0)return;const l=this.shark;if(t.strikeCd=s.strikeCd,l.phase==="bite"&&l.tx>=0&&o(l.tx,l.ty)<=1){l.patience--,this.ev.strikes.push({x:l.tx+l.sx*.7,y:l.ty+l.sy*.7,left:l.patience}),l.patience<=0&&(this.m.drivenOff++,this.ev.drivenOff=!0,this.setPhase("flee",s.fleeT));return}if(l.phase==="stalk"&&s.provoke){const a=this.tileAt(t.x,t.y);a&&this.waterSides(a).length>0&&(this.releaseHook(),this.startAttack(a,!0),this.ev.strikes.push({x:t.x,y:t.y,left:-1}))}return}}}step(e={type:"wait"}){if(this.over)return;const s=this.T;this.ev=x(),this.st=null;const t=this.player;if(t.moveCd>0&&t.moveCd--,t.busy>0&&t.busy--,t.strikeCd>0&&t.strikeCd--,t.swim>0&&(t.swim--,t.swim===0)){let l=null,a=1e9;for(const r of this.tiles){const n=Math.abs(r.x-t.x)+Math.abs(r.y-t.y);n<a&&(a=n,l=r)}l&&(t.x=l.x,t.y=l.y)}this.act(e),this.band=this.bandAt(this.tick);const o=this.shark.phase==="calm";this.rng()<1/s.spawnEvery*(o?s.calmSpawnMul:1)&&this.spawn(),this.rapids.length&&this.spawnRapids(),this.updateDebris(),this.updateShark(),this.tick%s.regenEvery===0&&t.hp<t.maxHp&&t.swim<=0&&(t.hp=Math.min(t.maxHp,t.hp+1)),t.hp<=0&&(this.over=this.died=!0),this.tick++,this.tick>=s.maxTick&&(this.over=!0),this.updateMetrics()}score(){let e=0;for(const s of this.tiles)e+=nt(s.kind,this.T);return e+=(this.wood+this.cloth)/10,this.died?e*.5:e}updateMetrics(){const e=this.m;e.tiles=this.tiles.length,e.nets=this.tiles.filter(s=>s.kind==="net").length,e.walls=this.tiles.filter(s=>s.kind==="wall").length,e.edge=Math.round(this.edgeLen()*10)/10,e.cols=this.coveredCols(),e.peakTiles=Math.max(e.peakTiles,e.tiles),e.score=Math.round(this.score()*100)/100}peek(){return this.st||(this.st=this.build()),this.st}getState(){return JSON.parse(JSON.stringify(this.peek()))}build(){const e=this.T;return{seed:this.seed,tick:this.tick,maxTick:e.maxTick,over:this.over,died:this.died,w:e.w,h:e.h,tiles:this.tiles,debris:this.debris,shark:this.shark,player:this.player,wood:this.wood,cloth:this.cloth,woodCap:e.woodCap,clothCap:e.clothCap,band:this.band,rapids:this.rapids,metrics:this.m}}}function W(i,e,s=0){let t=i*374761393+e*668265263+s*1442695041|0;return t=Math.imul(t^t>>>13,1274126177),t^=t>>>16,(t>>>0)/4294967296}function z(i,e){const s=parseInt(i.slice(1),16),t=o=>Math.max(0,Math.min(255,Math.round(e>=0?o+(255-o)*e:o*(1+e))));return`rgb(${t(s>>16&255)},${t(s>>8&255)},${t(s&255)})`}function I(i,e){return e>0?z(i,Math.min(1,e)):i}function ht(i,e,s,t,o=.35){i.save(),i.fillStyle=`rgba(0,0,0,${o})`,i.beginPath(),i.ellipse(e,s,t/2,t/7,0,0,Math.PI*2),i.fill(),i.restore()}function F(i,e,s,t,o={}){const l=o.face??1,a=t/10,r=o.walk??0,n=r*Math.PI*2,h=r>0?Math.sin(n):0,f=r>0?-Math.abs(Math.sin(n))*a*.9:o.idle!==void 0?Math.sin(o.idle/420)*a*.25:0,c=(o.squash??0)+(o.idle!==void 0&&r===0?Math.sin(o.idle/420)*.02:0),y=o.flash??0;i.save(),o.glow&&(i.fillStyle=o.glow,i.beginPath(),i.arc(e,s,t*.62,0,Math.PI*2),i.fill());const b=s+a*4.6;i.translate(e,b+f),i.scale(1-c*.5,1+c),i.translate(-e,-b),i.lineJoin="round",i.lineCap="round";const k=o.swing??0,T=k>0?k<.35?-(k/.35)*1.1:-1.1+(k-.35)/.65*2.3:r>0?h*.15:0;if(i.save(),i.translate(e+l*a*1.6,s+a*.2),i.rotate(l*T),i.translate(-(e+l*a*1.6),-(s+a*.2)),i.strokeStyle="#8a5a2b",i.lineWidth=Math.max(1.5,a*.8),i.beginPath(),i.moveTo(e+l*a*2,s+a*1.5),i.lineTo(e+l*a*4.2,s-a*2.5),i.stroke(),(o.tool??"pick")==="pick")i.strokeStyle=I("#d8dde3",y),i.lineWidth=Math.max(1.5,a*.9),i.beginPath(),i.moveTo(e+l*a*2.6,s-a*3.6),i.quadraticCurveTo(e+l*a*4.4,s-a*3.4,e+l*a*5.6,s-a*1.6),i.stroke();else if(o.tool==="gun"){const p=k>0?(1-k)*a*.8:0;i.fillStyle="#2a2f36",i.strokeStyle="#c9d2dc",i.lineWidth=1,i.beginPath(),i.rect(Math.min(e+l*a*2.4,e+l*(a*7-p)),s-a*3.2-p*.4,Math.abs(a*4.6-p),a*1.3),i.fill(),i.stroke(),i.fillStyle="#5a4630",i.fillRect(Math.min(e+l*a*1.2,e+l*a*2.6),s-a*2.6,a*1.4,a*1.6)}else i.strokeStyle="#e8eef5",i.lineWidth=Math.max(1.5,a*.9),i.beginPath(),i.moveTo(e+l*a*4.2,s-a*2.5),i.lineTo(e+l*a*5.4,s-a*5),i.stroke();if(k>.35&&k<.9&&(i.strokeStyle="rgba(255,255,255,0.35)",i.lineWidth=a*1.2,i.beginPath(),i.arc(e+l*a*1.6,s+a*.2,a*5.2,l>0?-1.9:Math.PI+1.9-1.4,l>0?-1.9+1.4:Math.PI+1.9),i.stroke()),i.restore(),i.strokeStyle="#2b2f3a",i.lineWidth=Math.max(1.5,a*1.1),i.beginPath(),i.moveTo(e-a*1,s+a*2),i.lineTo(e-a*1.3+h*a*1.4,s+a*4.6-Math.max(0,h)*a*.6),i.moveTo(e+a*1,s+a*2),i.lineTo(e+a*1.3-h*a*1.4,s+a*4.6-Math.max(0,-h)*a*.6),i.stroke(),i.fillStyle=I(o.body??"#2f7fd8",y),i.strokeStyle="#ffffff",i.lineWidth=Math.max(1,a*.5),i.beginPath(),i.moveTo(e-a*2.2,s+a*2.4),i.lineTo(e-a*1.8,s-a*1.2),i.lineTo(e+a*1.8,s-a*1.2),i.lineTo(e+a*2.2,s+a*2.4),i.closePath(),i.fill(),i.stroke(),i.fillStyle=I("#f2c9a0",y),i.beginPath(),i.arc(e,s-a*2.8,a*1.9,0,Math.PI*2),i.fill(),i.stroke(),i.fillStyle=I("#f1c40f",y),i.beginPath(),i.arc(e,s-a*3.1,a*2.05,Math.PI,0),i.closePath(),i.fill(),(o.lamp??!0)&&(i.fillStyle="#fffbe0",i.beginPath(),i.arc(e+l*a*1.2,s-a*4.1,a*.6,0,Math.PI*2),i.fill()),i.fillStyle="#1a1a1a",y>.3){i.strokeStyle="#1a1a1a",i.lineWidth=Math.max(1,a*.4);for(const p of[e+l*a*.4,e+l*a*1.3])i.beginPath(),i.moveTo(p-a*.35,s-a*2.8),i.lineTo(p+a*.35,s-a*2.4),i.moveTo(p-a*.35,s-a*2),i.lineTo(p+a*.35,s-a*2.4),i.stroke()}else{const u=o.idle!==void 0&&o.idle%3100<110?a*.15:a*.8;i.fillRect(e+l*a*.4-a*.35,s-a*2.7+(a*.8-u)/2,a*.7,u),i.fillRect(e+l*a*1.3-a*.35,s-a*2.7+(a*.8-u)/2,a*.7,u)}i.restore()}function ft(i,e,s,t,o,l=1/0){i.save(),i.font=`${Math.max(10,Math.round(t*.62))}px sans-serif`,i.textBaseline="middle";let a=e,r=s;for(const n of o){const h=t+4+i.measureText(n.label).width+10;a+h-e>l&&a>e&&(a=e,r+=t+4),n.draw(i,a,r,t),i.fillStyle="#cfd6e0",i.fillText(n.label,a+t+4,r+t/2),a+=h}return i.restore(),r+t-s}function dt(i,e,s,t,o,l,a){if(o<=0)return;i.save(),i.strokeStyle=`rgba(0,0,0,${.5+.4*o})`,i.lineWidth=1+o*1.5;const r=1+Math.round(o*4);for(let n=0;n<r;n++){const h=W(l,a,n+90)*Math.PI*2;let f=e+t/2,c=s+t/2;i.beginPath(),i.moveTo(f,c);for(let y=0;y<3;y++){const b=h+(W(l,a,n*7+y)-.5)*1.2;f+=Math.cos(b)*t*.16*(.5+o),c+=Math.sin(b)*t*.16*(.5+o),i.lineTo(f,c)}i.stroke()}i.restore(),i.lineWidth=1}function ct(i,e,s,t,o,l,a=0,r=0){i.fillStyle=z("#1d5f8f",(W(o,l,3)-.5)*.08+r*.18),i.fillRect(e,s,t,t),i.save(),i.beginPath(),i.rect(e,s,t,t),i.clip(),i.strokeStyle=`rgba(190,230,255,${.16+r*.22})`,i.lineWidth=1.5;for(let n=0;n<2;n++){const h=(a*.7+W(o,l,n)+n*.5)%1,f=s+h*t,c=e+W(o,l,n+9)*t*.5;i.beginPath(),i.moveTo(c,f),i.quadraticCurveTo(c+t*.15,f-t*.08,c+t*.3,f),i.stroke()}i.restore()}function O(i,e,s,t,o,l,a=0){i.fillStyle="rgba(0,0,0,0.25)",i.fillRect(e+2,s+4,t,t);const r=["#b07a45","#a26e3c","#b98450","#9c693a"],n=4;for(let h=0;h<n;h++)i.fillStyle=z(r[(h+o+l)%4],(W(o,l,h)-.5)*.12),i.fillRect(e+1,s+1+h*(t-2)/n,t-2,(t-2)/n-1);i.strokeStyle="#5b3a1c",i.lineWidth=1.5,i.strokeRect(e+1,s+1,t-2,t-2),i.fillStyle="#3b2a1a";for(const[h,f]of[[.15,.15],[.85,.15],[.15,.85],[.85,.85]])i.fillRect(e+h*t-1.5,s+f*t-1.5,3,3);a>0&&(i.fillStyle=`rgba(255,255,255,${a*.6})`,i.fillRect(e,s,t,t)),i.lineWidth=1}function U(i,e,s,t,o,l,a=0,r=0){i.fillStyle="rgba(0,0,0,0.2)",i.fillRect(e+2,s+4,t,t),i.fillStyle="#8a5a2e",i.fillRect(e+1,s+1,t-2,t*.16),i.fillRect(e+1,s+t*.84-1,t-2,t*.16),i.fillRect(e+1,s+1,t*.14,t-2),i.fillRect(e+t*.86-1,s+1,t*.14,t-2),i.fillStyle="rgba(40,110,150,0.55)",i.fillRect(e+t*.14,s+t*.16,t*.72,t*.68),i.strokeStyle="#efe2c0",i.lineWidth=1.2;const n=Math.sin(a*3+o+l*.7)*t*.03;for(let h=1;h<5;h++){const f=h/5;i.beginPath(),i.moveTo(e+t*.14,s+t*(.16+.68*f)+n),i.lineTo(e+t*.86,s+t*(.16+.68*f)-n),i.moveTo(e+t*(.14+.72*f)+n,s+t*.16),i.lineTo(e+t*(.14+.72*f)-n,s+t*.84),i.stroke()}for(const h of[.2,.8])i.fillStyle="#e8463a",i.beginPath(),i.arc(e+h*t,s+t*.1,t*.08,0,Math.PI*2),i.fill(),i.fillStyle="#fff",i.fillRect(e+h*t-t*.08,s+t*.09,t*.16,t*.03);i.strokeStyle="#4a2f16",i.lineWidth=1.5,i.strokeRect(e+1,s+1,t-2,t-2),r>0&&(i.fillStyle=`rgba(255,255,255,${r*.6})`,i.fillRect(e,s,t,t)),i.lineWidth=1}function J(i,e,s,t,o,l,a=0){O(i,e,s,t,o,l),i.fillStyle="#6e4724",i.fillRect(e+t*.1,s+t*.38,t*.8,t*.24),i.strokeStyle="#d9c79a",i.lineWidth=2;for(const r of[.3,.7])i.beginPath(),i.moveTo(e+r*t-3,s+t*.36),i.lineTo(e+r*t+3,s+t*.64),i.stroke();for(const[r,n]of[[.12,.12],[.88,.12],[.12,.88],[.88,.88]])i.fillStyle="#4a2f16",i.beginPath(),i.arc(e+r*t,s+n*t,t*.11,0,Math.PI*2),i.fill(),i.fillStyle="#8c6239",i.beginPath(),i.arc(e+r*t-1,s+n*t-1,t*.06,0,Math.PI*2),i.fill();i.strokeStyle="#3a2410",i.lineWidth=2.5,i.strokeRect(e+1.5,s+1.5,t-3,t-3),a>0&&(i.fillStyle=`rgba(255,255,255,${a*.6})`,i.fillRect(e,s,t,t)),i.lineWidth=1}function L(i,e,s,t,o,l=0,a=0){if(i.save(),i.translate(e,s+Math.sin(l*2.4)*t*.04),i.strokeStyle="rgba(220,240,255,0.45)",i.lineWidth=1.5,i.beginPath(),i.ellipse(0,t*.12,t*.42,t*.16,0,0,Math.PI*2),i.stroke(),a>0&&(i.fillStyle=`rgba(255,240,140,${.35*a})`,i.beginPath(),i.arc(0,0,t*.5,0,Math.PI*2),i.fill()),o==="wood")i.rotate(-.35+Math.sin(l)*.08),i.fillStyle="#b5814c",i.fillRect(-t*.36,-t*.1,t*.72,t*.2),i.fillStyle="#8f5f31",i.fillRect(-t*.36,-t*.02,t*.72,t*.03),i.strokeStyle="#4e3118",i.lineWidth=1.5,i.strokeRect(-t*.36,-t*.1,t*.72,t*.2);else if(o==="cloth")i.rotate(Math.sin(l*.8)*.1),i.fillStyle="#e9e1cf",i.beginPath(),i.moveTo(-t*.3,-t*.14),i.quadraticCurveTo(0,-t*.28,t*.3,-t*.12),i.lineTo(t*.26,t*.16),i.quadraticCurveTo(0,t*.24,-t*.28,t*.14),i.closePath(),i.fill(),i.strokeStyle="#8d8270",i.lineWidth=1.5,i.stroke(),i.strokeStyle="#c44",i.beginPath(),i.moveTo(-t*.05,-t*.2),i.lineTo(0,t*.2),i.stroke();else{i.fillStyle="#9a6235",i.beginPath(),i.ellipse(0,0,t*.27,t*.34,0,0,Math.PI*2),i.fill(),i.strokeStyle="#3b2a1a",i.lineWidth=2,i.stroke(),i.strokeStyle="#9aa3ad",i.lineWidth=2.5;for(const r of[-.18,.18])i.beginPath(),i.moveTo(-t*.25,r*t),i.lineTo(t*.25,r*t),i.stroke();i.fillStyle="#ffd34a",i.font=`bold ${Math.round(t*.26)}px sans-serif`,i.textAlign="center",i.textBaseline="middle",i.fillText("?",0,0)}i.restore(),i.lineWidth=1}function Y(i,e,s,t,o,l=0,a=0){i.save(),i.translate(e,s);const r=Math.cos(o),n=Math.sin(o);i.strokeStyle="rgba(235,248,255,0.7)",i.lineWidth=2;for(let c=1;c<=3;c++)i.beginPath(),i.arc(-r*t*.28*c,-n*t*.28*c,t*(.08+c*.05),o+Math.PI-.9,o+Math.PI+.9),i.stroke();i.fillStyle="rgba(10,30,50,0.35)",i.beginPath(),i.ellipse(0,t*.08,t*.5,t*.16,o,0,Math.PI*2),i.fill();const h=r>=0?1:-1;i.fillStyle=l>0?`rgb(${70+140*l},${78-30*l},${90-40*l})`:"#4a5663",i.strokeStyle="#1c232b",i.lineWidth=2;const f=Math.sin(a*6)*t*.02;i.beginPath(),i.moveTo(-h*t*.22,t*.05),i.quadraticCurveTo(-h*t*.05,-t*.2,h*t*.1+f,-t*.42),i.quadraticCurveTo(h*t*.08,-t*.12,h*t*.2,t*.05),i.closePath(),i.fill(),i.stroke(),i.restore(),i.lineWidth=1}function pt(i,e,s,t,o,l=0,a=0){i.save(),i.translate(e,s),i.rotate(o),i.fillStyle="rgba(10,30,50,0.3)",i.beginPath(),i.ellipse(-t*.55,t*.08,t*.85,t*.3,0,0,Math.PI*2),i.fill();const r=a>0?"#e6edf3":"#5d6b78";i.fillStyle=r,i.strokeStyle="#1c232b",i.lineWidth=2,i.beginPath(),i.moveTo(t*.35,0),i.quadraticCurveTo(t*.1,-t*.34,-t*.6,-t*.22),i.lineTo(-t*1.2,-t*.36),i.lineTo(-t*1.05,0),i.lineTo(-t*1.2,t*.36),i.lineTo(-t*.6,t*.22),i.quadraticCurveTo(t*.1,t*.34,t*.35,0),i.closePath(),i.fill(),i.stroke(),i.fillStyle=a>0?"#fff":"#d9e1e8",i.beginPath(),i.ellipse(-t*.15,t*.12,t*.38,t*.08,0,0,Math.PI*2),i.fill(),i.fillStyle=r,i.beginPath(),i.moveTo(-t*.2,-t*.05),i.lineTo(-t*.55,-t*.05),i.lineTo(-t*.48,-t*.5),i.closePath(),i.fill(),i.stroke();const n=l*t*.16;i.fillStyle="#7a1d22",i.beginPath(),i.moveTo(t*.36,0),i.lineTo(t*.06,-n-t*.03),i.lineTo(t*.06,n+t*.03),i.closePath(),i.fill(),i.fillStyle="#fff";for(let h=0;h<3;h++){const f=t*(.1+h*.08);i.beginPath(),i.moveTo(f,-n-t*.02),i.lineTo(f+t*.03,-n+t*.04),i.lineTo(f+t*.06,-n-t*.02),i.fill(),i.beginPath(),i.moveTo(f,n+t*.02),i.lineTo(f+t*.03,n-t*.04),i.lineTo(f+t*.06,n+t*.02),i.fill()}i.fillStyle="#111",i.beginPath(),i.arc(t*.08,-t*.12,t*.035,0,Math.PI*2),i.fill(),i.restore(),i.lineWidth=1}function ut(i,e,s,t,o,l=8){i.save(),i.strokeStyle="#e8dcb5",i.lineWidth=2,i.beginPath(),i.moveTo(e,s),i.quadraticCurveTo((e+t)/2,(s+o)/2+l,t,o),i.stroke(),i.strokeStyle="#c9d2db",i.lineWidth=2.5,i.beginPath(),i.arc(t,o-3,4,.2,Math.PI*1.2),i.stroke(),i.restore(),i.lineWidth=1}const C=i=>i<0?0:i>1?1:i,H=(i,e,s)=>i+(e-i)*s,yt=i=>1-Math.pow(1-C(i),3),bt=i=>-(Math.cos(Math.PI*C(i))-1)/2,D=i=>{const t=C(i);return 1+2.70158*Math.pow(t-1,3)+1.70158*Math.pow(t-1,2)};let N=1234567;function st(){return N=N*1664525+1013904223>>>0,N/4294967296}const $=(i,e)=>i+(e-i)*st();class Q{constructor(e=100,s=2.5){this.dur=e,this.jump=s,this.m=new Map}get(e,s,t,o){let l=this.m.get(e);if(l||(l={fx:s,fy:t,tx:s,ty:t,t0:o,moving:-1e9,face:1},this.m.set(e,l)),l.tx!==s||l.ty!==t){const n=C((o-l.t0)/this.dur),h=H(l.fx,l.tx,n),f=H(l.fy,l.ty,n),c=Math.abs(s-h)>this.jump||Math.abs(t-f)>this.jump;s!==l.tx&&(l.face=s>l.tx?1:-1),l.fx=c?s:h,l.fy=c?t:f,l.tx=s,l.ty=t,l.t0=o,l.moving=o}const a=bt((o-l.t0)/this.dur),r=o-l.moving<this.dur*1.6;return{x:H(l.fx,l.tx,a),y:H(l.fy,l.ty,a),walk:r?(o-l.moving)/(this.dur*2)%1:0,moving:r,face:l.face}}keep(e){const s=new Set(e);for(const t of this.m.keys())s.has(t)||this.m.delete(t)}}class X{constructor(e=10,s=6){this.rate=e,this.snap=s,this.v=null}update(e,s){return this.v===null||Math.abs(e-this.v)>this.snap?this.v=e:this.v+=(e-this.v)*(1-Math.exp(-this.rate*s)),this.v}}class kt{constructor(e=900){this.cap=e,this.ps=[]}clear(){this.ps=[]}emit(e,s,t={}){const o=t.count??8,l=t.colors??["#ffffff"];for(let a=0;a<o;a++){this.ps.length>=this.cap&&this.ps.shift();const r=t.angle!==void 0?t.angle+$(-(t.spread??Math.PI),t.spread??Math.PI):$(0,Math.PI*2),n=$(...t.speed??[40,160]),h=$(...t.life??[.3,.7]),f=t.jitter??0;this.ps.push({x:e+$(-f,f),y:s+$(-f,f),vx:Math.cos(r)*n,vy:Math.sin(r)*n,life:h,max:h,size:$(...t.size??[2,4]),color:l[Math.floor(st()*l.length)],shape:t.shape??"square",g:t.gravity??420,drag:t.drag??1.5,spin:$(-8,8),rot:$(0,Math.PI),floor:t.floor??null})}}update(e){for(const s of this.ps){s.life-=e,s.vy+=s.g*e;const t=Math.exp(-s.drag*e);s.vx*=t,s.vy*=t,s.x+=s.vx*e,s.y+=s.vy*e,s.rot+=s.spin*e,s.floor!==null&&s.y>s.floor&&(s.y=s.floor,s.vy*=-.35,s.vx*=.6,s.spin*=.5)}this.ps=this.ps.filter(s=>s.life>0)}draw(e,s,t=0){e.save();for(const o of this.ps){const l=C(o.life/o.max),a=o.x-s,r=o.y-t;switch(e.globalAlpha=o.shape==="smoke"?l*.45:Math.min(1,l*1.6),e.fillStyle=o.color,e.strokeStyle=o.color,o.shape){case"circle":e.beginPath(),e.arc(a,r,o.size*(.5+.5*l),0,Math.PI*2),e.fill();break;case"smoke":e.beginPath(),e.arc(a,r,o.size*(1.8-l),0,Math.PI*2),e.fill();break;case"ring":e.lineWidth=Math.max(1,o.size*.4*l),e.beginPath(),e.arc(a,r,o.size*(1+(1-l)*4),0,Math.PI*2),e.stroke();break;case"spark":{e.lineWidth=Math.max(1,o.size*.5),e.lineCap="round",e.beginPath(),e.moveTo(a,r),e.lineTo(a-o.vx*.04,r-o.vy*.04),e.stroke();break}case"drop":e.lineWidth=1.2,e.beginPath(),e.moveTo(a,r),e.lineTo(a-o.vx*.025,r-o.vy*.025),e.stroke();break;default:e.translate(a,r),e.rotate(o.rot),e.fillRect(-o.size/2,-o.size/2,o.size,o.size),e.setTransform(1,0,0,1,0,0)}}e.restore()}get count(){return this.ps.length}}class mt{constructor(){this.fs=[],this.avoid=null}clear(){this.fs=[]}add(e,s,t,o="#fff",l=14,a=.9){const r=this.fs.filter(n=>Math.abs(n.x-e)<20&&n.t<.3).length;this.fs.push({x:e+r*6,y:s-r*10,text:t,color:o,t:0,max:a,size:l}),this.fs.length>60&&this.fs.shift()}addMerge(e,s,t,o="#fff",l=14,a=.9,r=70){const n=this.fs.find(h=>h.base===t&&h.t<h.max*.6&&Math.abs(h.x-e)<r&&Math.abs(h.y-s)<r);if(!n){this.add(e,s,t,o,l,a);const h=this.fs[this.fs.length-1];h.base=t,h.n=1;return}n.n=(n.n??1)+1,n.text=`${t} ×${n.n}`,n.size=Math.min(l*1.8,l+n.n*.6),n.t=Math.min(n.t,n.max*.2)}addSum(e,s,t,o,l="#fff",a=12,r=.7,n=60,h=f=>`${Math.round(f)}`){const f="sum:"+t,c=this.fs.find(y=>y.base===f&&y.t<y.max*.6&&Math.abs(y.x-e)<n&&Math.abs(y.y-s)<n);if(!c){this.add(e,s,h(o),l,a,r);const y=this.fs[this.fs.length-1];y.base=f,y.sum=o,y.n=1,y.fmt=h;return}c.sum=(c.sum??0)+o,c.n=(c.n??1)+1,c.text=(c.fmt??h)(c.sum),c.size=Math.min(a*1.9,a+Math.sqrt(c.n)*1.2),c.t=Math.min(c.t,c.max*.2)}update(e){for(const s of this.fs)s.t+=e;this.fs=this.fs.filter(s=>s.t<s.max)}draw(e,s,t=0){e.save(),e.textAlign="center";let o=0;const l=[];for(const a of this.fs){const r=a.t/a.max,n=r<.18?D(r/.18):1,h=yt(r)*26;let f=a.y-t-h;const c=this.avoid;c&&f>c.y0-a.size*.4&&f-a.size<c.y1&&(f=c.y1+a.size+2+o,o+=a.size+4),e.font=`bold ${Math.round(a.size*(.6+.4*n))}px sans-serif`;const y=e.measureText(a.text).width/2+2,b=a.x-s;for(let k=0;k<5;k++){const T=l.find(p=>b+y>p.x0&&b-y<p.x1&&f>p.y0&&f-a.size<p.y1);if(!T)break;f=T.y0-1}c&&f>c.y0-a.size*.4&&f-a.size<c.y1&&(f=c.y1+a.size+2+o,o+=a.size+4),l.push({x0:b-y,x1:b+y,y0:f-a.size,y1:f+1}),e.globalAlpha=r>.7?1-(r-.7)/.3:1,e.lineWidth=3,e.strokeStyle="rgba(0,0,0,0.8)",e.strokeText(a.text,a.x-s,f),e.fillStyle=a.color,e.fillText(a.text,a.x-s,f)}e.restore()}}class gt{constructor(){this.trauma=0}add(e){this.trauma=Math.min(1,this.trauma+e)}update(e){this.trauma=Math.max(0,this.trauma-e*1.6)}offset(e,s=10){const t=this.trauma*this.trauma*s;return{x:t*Math.sin(e*.061+1.3)*Math.cos(e*.023),y:t*Math.sin(e*.047+.4)*Math.cos(e*.031+2)}}}class wt{constructor(){this.m=new Map}hit(e,s,t=120){this.m.set(e,s+t)}level(e,s,t=120){const o=this.m.get(e);if(o===void 0)return 0;const l=o-s;return l<=0?(this.m.delete(e),0):C(l/t)}}class Mt{constructor(e=.5){this.scale=e,this.cv=null}draw(e,s,t,o,l,a,r,n,h){if(a<=.01)return;const f=this.scale,c=Math.max(1,Math.round(o*f)),y=Math.max(1,Math.round(l*f));(!this.cv||this.cv.width!==c||this.cv.height!==y)&&(this.cv=Object.assign(document.createElement("canvas"),{width:c,height:y}));const b=this.cv.getContext("2d");b.globalCompositeOperation="source-over",b.clearRect(0,0,c,y),b.fillStyle=r,b.globalAlpha=a,b.fillRect(0,0,c,y),b.globalAlpha=1,b.globalCompositeOperation="destination-out";for(const k of n){const T=k.flicker?1+Math.sin(h*.013+k.x)*k.flicker*.5+Math.sin(h*.031+k.y)*k.flicker*.5:1,p=k.r*T*f,u=k.x*f,g=k.y*f;if(!Number.isFinite(u)||!Number.isFinite(g)||!Number.isFinite(p)||p<=0)continue;const w=b.createRadialGradient(u,g,p*.15,u,g,p);w.addColorStop(0,`rgba(0,0,0,${k.power??1})`),w.addColorStop(1,"rgba(0,0,0,0)"),b.fillStyle=w,b.fillRect(u-p,g-p,p*2,p*2)}b.globalCompositeOperation="source-over",e.drawImage(this.cv,s,t,o,l)}}function Tt(i){let e=performance.now(),s=0;const t=o=>{var a;const l=Math.min(.1,(o-e)/1e3);if(e=o,!((a=i.paused)!=null&&a.call(i))){s+=l*1e3;let r=0;for(;s>=i.tickMs&&r<(i.maxCatchUp??5);)i.step(),s-=i.tickMs,r++;r>=(i.maxCatchUp??5)&&(s=0)}i.draw(l,o),requestAnimationFrame(t)};requestAnimationFrame(t)}function vt(i,e,s,t,o,l="#ffd84a"){i.save();const a=i.createRadialGradient(e,s-t*.45,2,e,s-t*.45,t*.9);a.addColorStop(0,"rgba(255,240,200,0.35)"),a.addColorStop(1,"rgba(255,240,200,0)"),i.fillStyle=a,i.fillRect(e-t,s-t*1.4,t*2,t*1.6),i.strokeStyle="rgba(255,230,150,0.85)",i.lineWidth=2,i.beginPath(),i.ellipse(e,s-1,t*.42,t*.13,0,0,Math.PI*2),i.stroke();const r=s-t-14+Math.sin(o/180)*2;i.fillStyle=l,i.strokeStyle="#000",i.lineWidth=1.5,i.beginPath(),i.moveTo(e-6,r-7),i.lineTo(e+6,r-7),i.lineTo(e,r),i.closePath(),i.fill(),i.stroke(),i.restore()}class St{constructor(){this.cur=null,this.wait=[]}push(e,s,t=e,o=0,l=o){if(this.cur&&this.cur.key===t&&t!==e){this.cur.n++,this.cur.text=e,this.cur.t0=Math.max(this.cur.t0,o-300);return}const a=this.wait.find(r=>r.key===t&&t!==e);if(a){a.n++,a.text=e,a.at=l;return}this.wait.push({text:e,color:s,key:t,n:1,t0:0,at:l}),this.wait.length>6&&this.wait.shift()}get(e,s=2200,t=0,o=e){if(t>0&&this.wait.length>1){const a=this.wait[this.wait.length-1];this.wait=this.wait.filter(r=>r===a||r.key==="end"||o-(r.at??o)<=t)}const l=this.wait.length>2?s*.55:s;return this.cur&&e-this.cur.t0>=l&&(this.cur=null),!this.cur&&this.wait.length&&(this.cur=this.wait.shift(),this.cur.t0=e),this.cur?{b:this.cur,k:(e-this.cur.t0)/l}:null}clear(){this.cur=null,this.wait=[]}}const d=40,M=66,Z=74,tt={wood:"木",cloth:"布",barrel:"樽"};class Pt{constructor(e){this.cv=e,this.ip=new Q(200,2.5),this.dip=new Q(100,3),this.parts=new kt(700),this.floats=new mt,this.shake=new gt,this.flash=new wt,this.light=new Mt(.5),this.banners=new St,this.sx=new X(6,99),this.sy=new X(6,99),this.swing=0,this.hurt=0,this.lastTick=-1,this.seenStalk=-1,this.milestone=0,this.bitePulse=0,this.burst=0,this.lastConsume=-1,e.width=m.w*d,e.height=M+m.h*d+Z,this.ctx=e.getContext("2d")}reset(){this.parts.clear(),this.floats.clear(),this.banners.clear(),this.lastTick=-1,this.milestone=0,this.seenStalk=-1}toWorld(e,s){return{x:Math.floor(e/d),y:Math.floor((s-M)/d)}}wx(e){return e*d+d/2}wy(e){return M+e*d+d/2}consume(e,s){if(e.tick===this.lastTick)return;this.lastTick=e.tick;const t=performance.now();this.burst=t-this.lastConsume<12?this.burst+1:0,this.lastConsume=t;const o=this.burst>=2;for(const a of s.smashed){const r=this.wx(a.x),n=this.wy(a.y);this.parts.emit(r,n,{count:o?4:12,colors:["#e8f6ff","#9ad8ff","#c89a62"],speed:[60,170],life:[.3,.6],size:[2,4],gravity:320,shape:"drop"}),this.floats.addMerge(r,n-12,`早瀬の${tt[a.kind]}が砕けた（網なら拾えた）`,"#ff9a6a",12,1,120)}for(const a of s.got){const r=this.wx(a.x),n=this.wy(a.y),h=a.kind==="barrel"?`+木${m.barrelWood}・布${m.barrelCloth}`:`+${tt[a.kind]}`;a.wasted?this.floats.addMerge(r,n-10,"満杯で捨てた","#ff9a8a",12,.9,o?400:70):this.floats.addMerge(r,n-10,a.src==="net"?a.fast?`早瀬を網で ${h}`:`網 ${h}`:h,a.kind==="cloth"?"#f4ecd8":"#ffd38a",a.kind==="barrel"?16:13,.9),this.parts.emit(r,n,{count:a.kind==="barrel"?14:6,colors:["#fff6c0","#ffd34a","#bfe8ff"],speed:[30,110],life:[.3,.6],size:[2,3.5],gravity:60,shape:"spark"})}for(const a of s.built){const r=this.wx(a.x),n=this.wy(a.y);this.flash.hit(`t${a.x},${a.y}`,t,220),this.parts.emit(r,n,{count:12,colors:["#c89a62","#8f5f31","#e8d3a8"],speed:[40,140],life:[.3,.6],size:[2,4],gravity:300});const h=a.kind==="floor"?"足場 +1":a.kind==="net"?"網！ 自動で拾う":"厚い縁！";o?this.floats.addMerge(r,n-16,h,"#bff7a8",13,1,400):this.floats.add(r,n-16,h,"#bff7a8",13,1),this.swing=1,this.shake.add(.06)}for(const a of s.repaired)this.flash.hit(`t${a.x},${a.y}`,t,160),this.floats.addMerge(this.wx(a.x),this.wy(a.y)-12,"直した","#9ff0c8",12,.8,o?400:30),this.swing=1;for(const a of s.bites){const r=this.wx(a.x),n=this.wy(a.y);this.flash.hit(`t${a.x},${a.y}`,t,140),o?this.floats.addMerge(r,n-8,"かじられた −1","#ff6b6b",13,.9,400):this.floats.add(r,n-8,`かじられた −1（残り ${Math.max(0,a.hp)}）`,"#ff6b6b",13,.9),this.parts.emit(r+et(e.shark.sx),n+et(e.shark.sy),{count:14,colors:["#e8f6ff","#9ad8ff","#ffffff"],speed:[60,180],life:[.3,.7],size:[2,4],gravity:380,shape:"drop"}),this.shake.add(.18),this.bitePulse=1}for(const a of s.destroyed){const r=this.wx(a.x),n=this.wy(a.y);this.parts.emit(r,n,{count:26,colors:["#b07a45","#7a5230","#e8f6ff"],speed:[80,240],life:[.4,.9],size:[3,6],gravity:420}),this.floats.add(r,n-18,a.kind==="net"?"網を食べられた！":"足場を食べられた！","#ff4d4d",16,1.3),this.shake.add(.4)}for(const a of s.strikes){const r=this.wx(a.x),n=this.wy(a.y);this.swing=1,this.flash.hit("shark",t,140),this.parts.emit(r,n,{count:10,colors:["#ffffff","#ffe28a"],speed:[80,200],life:[.15,.35],size:[2,3],gravity:0,shape:"spark"}),a.left>=0&&this.floats.add(r,n-14,a.left>0?`突いた！ あと ${a.left}`:"追い払った！","#ffe28a",15,.9),this.shake.add(.12)}for(const a of s.rot){const r=this.wx(a.x),n=this.wy(a.y);this.flash.hit(`t${a.x},${a.y}`,t,200),this.parts.emit(r,n,{count:10,colors:["#9ad8ff","#e8f6ff"],speed:[20,70],life:[.4,.8],size:[2,3],gravity:200,shape:"drop"}),this.floats.add(r,n-10,a.hp>0?`水が染みた −1（残り ${a.hp}）`:"水が染みて沈んだ！","#7fc8ff",12,1.1)}if(s.rot.length&&this.banners.push(`静けさが終わった — 直さなかった ${s.rot.length} マスに水が染みた`,"#7fc8ff","rot",t),s.blood&&this.banners.push("血の匂い！ 呼んだサメが傷んだ所へ逸れた（直してから呼ぶ）","#ff7a7a","blood",t),s.provoked&&!s.blood&&this.banners.push(`サメを呼んだ！ 突く ${e.shark.patience} 回・食べる ${e.shark.appetite} マスまで・静けさ ${Math.round(e.shark.calmLen/10)} 秒`,"#ffcf5a","provoke",t),s.drivenOff&&this.banners.push("追い払った！ 静けさ — 漂流物の群れが来る","#8ff0ff","off",t),s.fall&&(this.hurt=1,this.shake.add(.6),this.floats.add(this.wx(e.player.x),this.wy(e.player.y)-20,`落ちた！ −${m.fallDmg}`,"#ff4d4d",16,1.2)),s.phase==="stalk"&&this.seenStalk!==e.shark.n&&(this.seenStalk=e.shark.n,this.banners.push("サメがうろつく — 縁に立って突けば、ここへ呼べる","#ffb35a","stalk",t)),s.phase==="warn"&&!e.shark.provoked&&e.shark.eaten===0){const a=e.tiles.find(r=>r.x===e.shark.tx&&r.y===e.shark.ty);this.banners.push(`サメが来る！ ${(a==null?void 0:a.kind)==="net"?"網":a&&a.hp<a.maxHp?"傷んだ所":"縁"}を狙っている`,"#ff5a5a","warn",t)}s.phase==="calm"&&!s.drivenOff&&this.banners.push("静けさ — 漂流物の群れ（広げるか、直すか）","#8ff0ff","calm",t),s.phase==="flee"&&e.shark.eaten>=e.shark.appetite&&this.banners.push(`サメは満腹で去った（${e.shark.eaten} マス食べられた）`,"#ff8a8a","full",t);const l=[10,20,30,45,60,80];for(const a of l)e.tiles.length>=a&&this.milestone<a&&(this.milestone=a,a>6&&this.banners.push(`筏 ${a} マス！`,"#bff7a8","ms",t));e.over&&this.banners.push(e.died?`沈んだ… 点 ${e.metrics.score.toFixed(1)}`:`10 分 生き延びた！ 筏 ${e.tiles.length} マス・点 ${e.metrics.score.toFixed(1)}`,e.died?"#ff6b6b":"#ffe28a","end",t)}draw(e,s,t){const o=this.ctx,l=e.w*d,a=e.h*d,r=s/1e3;this.parts.update(t),this.floats.update(t),this.shake.update(t),this.swing=Math.max(0,this.swing-t*4),this.hurt=Math.max(0,this.hurt-t*1.5),this.bitePulse=Math.max(0,this.bitePulse-t*3),o.save(),o.fillStyle="#0b1a28",o.fillRect(0,0,this.cv.width,this.cv.height);const n=this.shake.offset(s,9);o.translate(n.x,n.y);for(let p=0;p<e.h;p++)for(let u=0;u<e.w;u++){const g=Math.exp(-((u-e.band)**2)/9.680000000000001);ct(o,u*d,M+p*d,d,u,p,r+u*.13,g)}o.fillStyle="rgba(200,235,255,0.75)",o.font="12px sans-serif",o.textAlign="center";for(let p=1;p<e.w;p+=4)o.fillText("↓ 流れ",p*d+d/2,M+12);o.fillStyle="rgba(255,240,170,0.9)",o.fillText("★ 漂流物の帯",e.band*d+d/2,M+26),this.drawRapids(e,s),this.drawPlaceable(e,s);const h=e.shark;if((h.phase==="warn"||h.phase==="bite")&&h.tx>=0){const p=h.phase==="warn"?.5+.5*Math.sin(s/90):1;o.save(),o.strokeStyle=`rgba(255,60,60,${.6+.4*p})`,o.lineWidth=5,o.setLineDash(h.phase==="warn"?[8,6]:[]);const u=h.tx*d,g=M+h.ty*d;o.beginPath(),h.sy===-1&&(o.moveTo(u,g),o.lineTo(u+d,g)),h.sy===1&&(o.moveTo(u,g+d),o.lineTo(u+d,g+d)),h.sx===-1&&(o.moveTo(u,g),o.lineTo(u,g+d)),h.sx===1&&(o.moveTo(u+d,g),o.lineTo(u+d,g+d)),o.stroke(),o.setLineDash([]),o.strokeStyle="rgba(255,60,60,0.5)",o.lineWidth=2,o.strokeRect(u+2,g+2,d-4,d-4),o.restore()}const f=[];for(const p of e.debris){f.push(p.id);const u=this.dip.get(p.id,p.x,p.y,s);if(h.phase==="calm"){const g=this.wx(u.x),w=this.wy(u.y),v=o.createRadialGradient(g,w,2,g,w,d*.7);v.addColorStop(0,`rgba(170,255,250,${.45+.15*Math.sin(s/160+p.id)})`),v.addColorStop(1,"rgba(170,255,250,0)"),o.fillStyle=v,o.fillRect(g-d,w-d,d*2,d*2)}if(p.fast){const g=this.wx(u.x),w=this.wy(u.y),v=o.createLinearGradient(g,w-d*1.4,g,w);v.addColorStop(0,"rgba(230,250,255,0)"),v.addColorStop(1,"rgba(230,250,255,0.75)"),o.fillStyle=v,o.beginPath(),o.moveTo(g-d*.32,w),o.lineTo(g-d*.08,w-d*1.4),o.lineTo(g+d*.08,w-d*1.4),o.lineTo(g+d*.32,w),o.fill()}L(o,this.wx(u.x),this.wy(u.y),d,p.kind,r+p.id,p.state==="stuck"?.6+.4*Math.sin(s/150):h.phase==="calm"?.35:0),p.state==="stuck"&&(o.fillStyle="rgba(255,240,150,0.95)",o.font="bold 11px sans-serif",o.textAlign="center",o.fillText(`${Math.ceil(p.stuckT/10)}`,this.wx(u.x)+d*.36,this.wy(u.y)-d*.2))}this.dip.keep(f);for(const p of e.tiles)this.drawTile(p,e,s,r);h.phase==="stalk"&&m.provoke&&this.drawCallSpot(e,s),this.drawWallPreview(e),this.drawSharkLayer(e,s,r);const c=e.player,y=this.ip.get("p",c.x,c.y,s),b=this.wx(y.x),k=this.wy(y.y);if(c.hook>=0){const p=e.debris.find(u=>u.id===c.hook);if(p){const u=this.dip.get(p.id,p.x,p.y,s);ut(o,b+c.face*8,k-10,this.wx(u.x),this.wy(u.y),6+Math.sin(s/120)*3)}}if(c.swim>0){o.strokeStyle="rgba(230,248,255,0.8)",o.lineWidth=2;for(let p=0;p<3;p++)o.beginPath(),o.ellipse(b,k+6,10+p*7+s/60%7,4+p*2,0,0,Math.PI*2),o.stroke();F(o,b,k+4,d*.7,{face:c.face,tool:"sword",flash:this.hurt,idle:s}),o.fillStyle="rgba(29,95,143,0.75)",o.fillRect(b-d/2,k+8,d,d/2)}else ht(o,b,k+d*.38,d*.55),F(o,b,k+2,d*.92,{face:c.face,tool:"sword",walk:y.moving?y.walk:0,swing:this.swing,flash:this.hurt,squash:c.busy>0?-.08*Math.sin(s/60):0,idle:s,glow:c.hook>=0?"rgba(255,230,150,0.25)":null}),e.tiles.length>12&&vt(o,b,k+d*.4,d*.9,s);this.parts.draw(o,0,0),this.floats.draw(o,0,0);const T=C((e.tick-(e.maxTick-1200))/1200)*.5;if(T>0){const p=[{x:b,y:k,r:d*4,flicker:.1}];for(const u of e.tiles)u.kind!=="floor"&&p.push({x:this.wx(u.x),y:this.wy(u.y),r:d*1.6,flicker:.25});this.light.draw(o,0,M,l,a,T,"#1a1030",p,s)}if(this.bitePulse>0||this.hurt>0){const p=Math.max(this.bitePulse*.5,this.hurt),u=o.createRadialGradient(l/2,M+a/2,a*.3,l/2,M+a/2,l*.65);u.addColorStop(0,"rgba(255,0,0,0)"),u.addColorStop(1,`rgba(255,30,30,${.45*p})`),o.fillStyle=u,o.fillRect(0,M,l,a)}o.restore(),this.drawHud(e,s),this.drawLegendBar(e),this.drawBanner(e,s)}drawPlaceable(e,s){const t=this.ctx,o=e.player,l=new Set(e.tiles.map(h=>h.y*e.w+h.x)),a=e.wood>=m.costFloor,r=new Set,n=.5+.5*Math.sin(s/260);for(const h of e.tiles)for(const[f,c]of[[0,-1],[1,0],[0,1],[-1,0]]){const y=h.x+f,b=h.y+c,k=b*e.w+y;if(l.has(k)||r.has(k)||y<1||y>e.w-2||b<2||b>e.h-2)continue;r.add(k),Math.abs(y-o.x)+Math.abs(b-o.y)===1&&o.swim<=0&&a?(t.fillStyle=`rgba(190,255,170,${.16+.12*n})`,t.fillRect(y*d+3,M+b*d+3,d-6,d-6),t.strokeStyle=`rgba(210,255,190,${.6+.3*n})`,t.lineWidth=2,t.setLineDash([6,4]),t.strokeRect(y*d+3,M+b*d+3,d-6,d-6),t.setLineDash([]),t.fillStyle="rgba(230,255,220,0.9)",t.font="bold 16px sans-serif",t.textAlign="center",t.fillText("+",y*d+d/2,M+b*d+d/2+6)):(t.strokeStyle="rgba(200,240,255,0.16)",t.lineWidth=1,t.strokeRect(y*d+4,M+b*d+4,d-8,d-8))}}drawCallSpot(e,s){const t=this.ctx,o=e.player,l=(u,g)=>e.tiles.some(w=>w.x===u&&w.y===g);let a=null,r=1e9;for(const u of e.tiles){if(![[0,-1],[1,0],[0,1],[-1,0]].some(([v,S])=>!l(u.x+v,u.y+S)))continue;const w=Math.abs(u.x-o.x)+Math.abs(u.y-o.y)+(u.hp<u.maxHp?3:0);w<r&&(r=w,a=u)}if(!a)return;const n=this.wx(a.x),h=this.wy(a.y),f=s/700%1;t.save(),t.strokeStyle=`rgba(255,170,70,${1-f})`,t.lineWidth=3,t.beginPath(),t.arc(n,h,d*(.35+.35*f),0,Math.PI*2),t.stroke(),t.font="bold 12px sans-serif",t.textAlign="center",t.lineWidth=3,t.strokeStyle="#000";const c=Math.max(0,Math.min(1,(e.shark.hunger-m.stalkAt)/(100-m.stalkAt))),y=Math.round(m.calmT*(m.calmMin+(1-m.calmMin)*c)/10),b=m.provokedBonus+Math.round(m.earlyBonus*(1-c)),k=Math.round(m.earlyEat*(1-c)),T=`今呼ぶと 突く −${b}${k?`・食べる −${k}`:""}・静けさ ${y} 秒`;t.strokeText(T,n,h-d*.62-14),t.fillStyle="#ffe9b0",t.fillText(T,n,h-d*.62-14);const p=a.x===o.x&&a.y===o.y?"ここで突けば呼べる（Space）":"ここで突けば呼べる";t.strokeText(p,n,h-d*.62),t.fillStyle="#ffcf7a",t.fillText(p,n,h-d*.62),t.restore()}drawTile(e,s,t,o){const l=this.ctx,a=e.x*d;let r=M+e.y*d;const n=this.flash.level(`t${e.x},${e.y}`,t,200),h=s.tick-e.born;if(l.save(),h>=0&&h<6){const f=D(h/6);l.translate(a+d/2,r+d/2),l.scale(.6+.4*f,.6+.4*f),l.translate(-(a+d/2),-(r+d/2))}if(r+=Math.sin(o*1.6+e.x*.5+e.y*.3)*1.2,e.kind==="floor"?O(l,a,r,d,e.x,e.y,n):e.kind==="net"?(U(l,a,r,d,e.x,e.y,o,n),e.cd>0&&(l.fillStyle="rgba(10,25,40,0.45)",l.fillRect(a+2,r+2,d-4,d-4),l.strokeStyle="#ffe28a",l.lineWidth=3,l.beginPath(),l.arc(a+d/2,r+d/2,d*.28,-Math.PI/2,-Math.PI/2+Math.PI*2*(e.cd/Math.max(1,m.netCd))),l.stroke())):J(l,a,r,d,e.x,e.y,n),e.hp<e.maxHp){dt(l,a,r,d,1-e.hp/e.maxHp,e.x,e.y);for(let f=0;f<e.maxHp;f++)l.fillStyle=f<e.hp?"#7dff8a":"#5a1d1d",l.fillRect(a+4+f*5,r+d-7,4,4)}l.restore()}drawSharkLayer(e,s,t){const o=this.ctx,l=e.shark;if(!e.tiles.length)return;let a=99,r=-1,n=99,h=-1;for(const S of e.tiles)a=Math.min(a,S.x),r=Math.max(r,S.x),n=Math.min(n,S.y),h=Math.max(h,S.y);const f=this.wx((a+r)/2),c=this.wy((n+h)/2),y=l.phase==="stalk"?1.2:2.4,b=((r-a)/2+y)*d,k=((h-n)/2+y)*d,T=f+Math.cos(l.ang)*b,p=c+Math.sin(l.ang)*k;let u=T,g=p;if((l.phase==="warn"||l.phase==="bite")&&l.tx>=0){const S=this.wx(l.tx+l.sx*.95),E=this.wy(l.ty+l.sy*.95),j=l.phase==="bite"?1:1-l.t/(l.provoked?m.provokeWarn:l.eaten>0?m.retargetWarn:m.warnT);u=T+(S-T)*C(j),g=p+(E-p)*C(j)}else l.phase==="flee"?(u=f+Math.cos(l.ang)*b*2,g=c+Math.sin(l.ang)*k*2):l.phase==="calm"&&(u=f+Math.cos(l.ang)*e.w*d,g=c+Math.sin(l.ang)*e.h*d);const w=this.sx.update(u,1/60),v=this.sy.update(g,1/60);if(!(l.phase==="calm"||w<-d||v<M-d||w>e.w*d+d||v>M+e.h*d+d))if(l.phase==="bite"){const S=Math.atan2(-l.sy,-l.sx),E=.5+.5*Math.sin(l.biteT/m.biteEvery*Math.PI*2+s/400);pt(o,w,v,d*1.1,S,E,this.flash.level("shark",s,140)),o.fillStyle="#ffe28a",o.font="bold 13px sans-serif",o.textAlign="center",o.fillText(`突く あと ${l.patience}`,w,v-d*.55)}else{const S=l.phase==="warn"?Math.atan2(g-v||.01,u-w||.01):l.ang+Math.PI/2;Y(o,w,v,d*.9,S,l.phase==="stalk"||l.phase==="warn"?.6+.4*Math.sin(s/200):C((l.hunger-40)/60)*.4,t),l.phase==="warn"&&(o.fillStyle="#ff7070",o.font="bold 14px sans-serif",o.textAlign="center",o.fillText(`${(l.t/10).toFixed(1)} 秒`,w,v-d*.5))}}drawHud(e,s){const t=this.ctx,o=e.w*d;t.fillStyle="#10202e",t.fillRect(0,0,o,M),t.textAlign="left",t.textBaseline="middle";const l=Math.max(0,e.maxTick-e.tick),a=Math.floor(l/600),r=String(Math.floor(l/10)%60).padStart(2,"0");t.font="bold 18px sans-serif",t.fillStyle="#ffffff",t.fillText(`残り ${a}:${r}`,10,18),t.font="bold 16px sans-serif";const n=e.wood>=e.woodCap,h=e.cloth>=e.clothCap;t.fillStyle=n?"#ff9a8a":"#ffd38a",t.fillText(`木 ${e.wood}/${e.woodCap}`,130,18),t.fillStyle=h?"#ff9a8a":"#f4ecd8",t.fillText(`布 ${e.cloth}/${e.clothCap}`,230,18),t.fillStyle="#bff7a8";const f=e.metrics;t.fillText(`筏 ${e.tiles.length} マス（網 ${f.nets}・厚い縁 ${f.walls}）　当たる列 ${f.cols}`,320,18),t.fillStyle="#ffe28a",t.textAlign="right",t.fillText(`点 ${f.score.toFixed(1)}`,o-10,18),t.textAlign="left";const c=e.shark,y=Math.max(0,f.edge-m.edgeKnee),b=Math.max(1,Math.round(m.patBase+f.edge*m.patEdge+y*m.kneePat));t.font="13px sans-serif",t.fillStyle=y>0?Math.floor(s/400)%2?"#ff8a6a":"#ffd0a0":"#cfe6f5";const k=Math.floor(y*m.kneeEat),T=y*m.kneeHunger*10;t.fillText(y>0?`縁 ${f.edge}＞膝 ${m.edgeKnee}！★${b} 空腹+${T.toFixed(1)}/秒${k>0?` 食べる+${k}`:""}`:`縁 ${f.edge}（膝 ${m.edgeKnee} まで あと ${(m.edgeKnee-f.edge).toFixed(1)}）★${b}`,10,46);const p=330,u=220;t.fillStyle="#233443",t.fillRect(p,38,u,16);const g=c.phase==="calm"?0:c.hunger/100;t.fillStyle=c.phase==="stalk"?"#ff9a3a":g>.55?"#ffcf5a":"#5ab8ff",t.fillRect(p,38,u*g,16),t.fillStyle="#ff5a5a",t.fillRect(p+u*(m.stalkAt/100)-1,35,2,22),t.strokeStyle="#8aa",t.strokeRect(p,38,u,16),t.fillStyle="#fff",t.font="bold 12px sans-serif",t.fillText(`空腹 ${Math.floor(c.hunger)}（+${(c.rate*10).toFixed(1)}/秒）`,p+6,46);const w={circle:"遠くを回っている",stalk:"うろつく！ 縁に立って突く（Space）で呼べる",warn:c.provoked?"呼んだサメが来る — 構えて":"赤い線へ来る！ 駆けつけて突く",bite:`噛んでいる — 隣で突く（あと ${c.patience}）`,flee:"去っていく",calm:`静けさ ${Math.ceil(c.t/10)} 秒 — 漂流物の群れ`};t.font="bold 14px sans-serif",t.fillStyle=c.phase==="stalk"||c.phase==="warn"||c.phase==="bite"?Math.floor(s/300)%2?"#ff7a7a":"#ffd0a0":"#9ad8ff",t.fillText(`サメ: ${w[c.phase]}`,p+u+12,46)}drawRapids(e,s){const t=e.rapids??[];if(!t.length)return;const o=this.ctx;o.save();for(const l of t){const a=l*d;o.fillStyle="rgba(160,220,255,0.13)",o.fillRect(a+4,M,d-8,e.h*d),o.strokeStyle="rgba(235,250,255,0.55)",o.lineWidth=2;for(let f=0;f<7;f++){const c=M+(s/4+f*(e.h*d)/7+l*37)%(e.h*d),y=a+d*(.3+.4*((f*.37+l*.11)%1));o.beginPath(),o.moveTo(y,c),o.lineTo(y,c+d*.55),o.stroke()}let r=null;for(const f of e.tiles)f.x===l&&(!r||f.y<r.y)&&(r=f);const n=(r==null?void 0:r.kind)==="net";o.font="bold 11px sans-serif",o.textAlign="center",o.lineWidth=3,o.strokeStyle="#000";const h=n?"≫ 早瀬: 網で受けている ✓":r?"≫ 早瀬: 一番上を網に！":"≫ 早瀬（網だけが拾う）";o.strokeText(h,a+d/2,M+e.h*d-8),o.fillStyle=n?"#a8f7a0":r?Math.floor(s/400)%2?"#ffb070":"#ffe0a0":"#cfefff",o.fillText(h,a+d/2,M+e.h*d-8)}o.restore()}drawWallPreview(e){const s=e.player;if(s.swim>0||e.wood<m.costWall||e.cloth<m.costWallCloth)return;const t=(b,k)=>e.tiles.some(T=>T.x===b&&T.y===k),o=e.tiles.find(b=>b.x===s.x&&b.y===s.y);if(!o||o.kind!=="floor")return;const l=[[0,-1],[1,0],[0,1],[-1,0]].filter(([b,k])=>!t(s.x+b,s.y+k)).length;if(!l)return;const a=l*(1-m.wallSide),r=e.metrics.edge-a,n=m.edgeKnee-r,h=this.ctx,f=this.wx(s.x),c=this.wy(s.y)+d*.78,y=`V で厚い縁: 縁 −${a.toFixed(1)} → ${n>=0?`膝まで あと ${n.toFixed(1)}`:`膝を ${(-n).toFixed(1)} 超え`}`;h.save(),h.font="bold 11px sans-serif",h.textAlign="center",h.lineWidth=3,h.strokeStyle="#000",h.strokeText(y,f,c),h.fillStyle="#d8c8ff",h.fillText(y,f,c),h.restore()}drawLegendBar(e){const s=this.ctx,t=e.w*d,o=M+e.h*d;s.fillStyle="#10202e",s.fillRect(0,o,t,Z),ft(s,8,o+11,24,[{label:"自分",draw:(a,r,n,h)=>F(a,r+h/2,n+h/2,h,{tool:"sword"})},{label:"足場（木 3）",draw:(a,r,n,h)=>O(a,r,n,h,0,0)},{label:"網（布 2＋木 1、自動で拾う・4 秒張り直し）",draw:(a,r,n,h)=>U(a,r,n,h,0,0)},{label:"厚い縁（木 2＋布 2）",draw:(a,r,n,h)=>J(a,r,n,h,0,0)},{label:"木",draw:(a,r,n,h)=>L(a,r+h/2,n+h/2,h,"wood")},{label:"布",draw:(a,r,n,h)=>L(a,r+h/2,n+h/2,h,"cloth")},{label:"樽（木3＋布2、重い）",draw:(a,r,n,h)=>L(a,r+h/2,n+h/2,h,"barrel")},{label:"早瀬（網だけが拾う）",draw:(a,r,n,h)=>(a.fillStyle="rgba(160,220,255,0.35)",a.fillRect(r+h*.2,n,h*.6,h),a.strokeStyle="#fff",a.lineWidth=2,a.beginPath(),a.moveTo(r+h/2,n+3),a.lineTo(r+h/2,n+h-3),a.stroke())},{label:"サメ",draw:(a,r,n,h)=>Y(a,r+h/2,n+h*.7,h,0,0)}],t-16)}drawBanner(e,s){const t=this.banners.get(s,2200,6e3);if(!t)return;const o=this.ctx,l=e.w*d,a=t.k,r=a<.15?a/.15:a>.8?(1-a)/.2:1,n=a<.15?D(a/.15):1;o.save(),o.globalAlpha=C(r);const h=M+70;o.fillStyle="rgba(0,0,0,0.55)",o.fillRect(0,h-24,l,48),o.translate(l/2,h),o.scale(n,n),o.font="bold 24px sans-serif",o.textAlign="center",o.textBaseline="middle",o.lineWidth=4,o.strokeStyle="#000";const f=t.b.n>1?`${t.b.text} ×${t.b.n}`:t.b.text;o.strokeText(f,0,0),o.fillStyle=t.b.color,o.fillText(f,0,0),o.restore()}}function et(i){return i*d*.6}class Ct{constructor(){this.pressed=new Set,this.tapped=new Set,this.edge=[],this.queued=[],this.dir={dx:0,dy:-1},window.addEventListener("keydown",e=>{const s=e.key.toLowerCase();!e.repeat&&["f","b","n","v","r"," "].includes(s)&&this.edge.push(s),this.pressed.add(s),this.tapped.add(s),["arrowup","arrowdown","arrowleft","arrowright"," "].includes(s)&&e.preventDefault()}),window.addEventListener("keyup",e=>this.pressed.delete(e.key.toLowerCase())),window.addEventListener("blur",()=>this.pressed.clear())}push(e){this.queued.push(e)}poll(e){const s=h=>h.some(f=>this.pressed.has(f)||this.tapped.has(f)),t=(s(["d","arrowright"])?1:0)-(s(["a","arrowleft"])?1:0),o=(s(["s","arrowdown"])?1:0)-(s(["w","arrowup"])?1:0);(t||o)&&(this.dir=t?{dx:t,dy:0}:{dx:0,dy:o});const l=e.player;let a={type:"wait"};const r=this.queued.shift(),n=r?"":this.edge.shift();if(r)a=r;else if(n==="f")a={type:"hook",id:$t(e)};else if(n==="b")a={type:"build",kind:"floor",x:l.x+this.dir.dx,y:l.y+this.dir.dy};else if(n==="n")a={type:"build",kind:"net",x:l.x,y:l.y};else if(n==="v")a={type:"build",kind:"wall",x:l.x,y:l.y};else if(n==="r"){const h=e.tiles.filter(f=>f.hp<f.maxHp&&Math.max(Math.abs(f.x-l.x),Math.abs(f.y-l.y))<=1).sort((f,c)=>f.hp/f.maxHp-c.hp/c.maxHp);h[0]&&(a={type:"repair",x:h[0].x,y:h[0].y})}else n===" "?a={type:"strike"}:(t||o)&&(a={type:"move",dx:t,dy:t?0:o});return this.tapped.clear(),a}}function $t(i){const e=i.player;let s,t=1e9;for(const o of i.debris){if(o.state==="hooked")continue;const l=o.kind==="wood"&&i.wood>=i.woodCap||o.kind==="cloth"&&i.cloth>=i.clothCap,a=Math.hypot(o.x-e.x,o.y-e.y)+(l?10:0);a<t&&(t=a,s=o.id)}return s}const Wt=[{type:"wait",params:{},desc:"何もしない（1tick）。フックで引いている間は待つと引き続ける"},{type:"move",params:{dx:"-1|0|1",dy:"-1|0|1（どちらか片方）"},desc:"筏の上を 1 マス歩く（0.2 秒ごと）。筏の無い所へは歩けない。引いているフックは離す"},{type:"hook",params:{id:"漂流物の id（省略で一番近い物）"},desc:"半径 3.5 マスの漂流物にフックを掛けて引き寄せる（木・布は速く、樽は重くて遅い）。引いている間は他のことができない"},{type:"build",params:{kind:"'floor'|'net'|'wall'",x:"マス",y:"マス"},desc:"floor: 自分の上下左右の海に足場（木 2）。net: 隣か足元の足場を網に（布 2＋木 1、隣の列まで流れてきた物を自動で拾う）。wall: 隣か足元の足場を厚い縁に（木 2＋布 2、耐久 6、縁の長さに 0.3 しか数えない、サメが避ける）"},{type:"repair",params:{x:"マス",y:"マス"},desc:"隣か足元の傷んだマスを 1 直す（木 1、0.6 秒）"},{type:"strike",params:{},desc:"銛で突く: 噛んでいるサメが隣なら追い払いの残りを 1 減らす。うろつく（stalk）サメが筏の縁の自分の隣に来ていれば、ここへ呼び寄せる（自分で引き金を引く）"}];function Rt(i){return{version:1,takeControl:()=>i.setAiControlled(!0),release:()=>i.setAiControlled(!1),reset(e){return i.setGame(new G(e)),i.getGame().getState()},getState:()=>i.getGame().getState(),step(e){return i.getGame().step(e??{type:"wait"}),i.afterStep(),i.getGame().getState()},run(e){const s=i.getGame();for(const t of e)if(s.step(t),i.afterStep(),s.over)break;return s.getState()},getActionSpec:()=>Wt}}const At=100,K=new URLSearchParams(location.search);rt(K.get("preset"));for(const i of(K.get("tune")??"").split(",").filter(Boolean)){const[e,s]=i.split("=");e in m&&(m[e]=Number(s))}const R=document.getElementById("game"),A=new Pt(R),B=new Ct;let P=new G(Number(K.get("seed")??1)),V=!1;const at=()=>A.consume(P.peek(),P.ev);window.__AIP__=Rt({getGame:()=>P,setGame:i=>{P=i,A.reset()},afterStep:at,setAiControlled:i=>V=i});window.addEventListener("keydown",i=>{i.key.toLowerCase()==="enter"&&P.over&&!V&&(P=new G(P.seed+1),A.reset())});R.addEventListener("pointerdown",i=>{const e=R.getBoundingClientRect(),s=(i.clientX-e.left)/e.width*R.width,t=(i.clientY-e.top)/e.height*R.height,o=A.toWorld(s,t),l=P.peek(),a=l.player,r=l.debris.find(h=>Math.abs(h.x-o.x)<=.6&&Math.abs(h.y-o.y)<=.8);if(r)return B.push({type:"hook",id:r.id});const n=l.tiles.find(h=>h.x===o.x&&h.y===o.y);if(!n&&Math.abs(o.x-a.x)+Math.abs(o.y-a.y)===1)return B.push({type:"build",kind:"floor",x:o.x,y:o.y});if(n&&n.hp<n.maxHp)return B.push({type:"repair",x:n.x,y:n.y})});Tt({tickMs:At,paused:()=>V||P.over,step:()=>{P.step(B.poll(P.peek())),at()},draw:(i,e)=>A.draw(P.peek(),e,i)});
+
+</script>
+<script>
+"use strict";
+var __BOTLIB__ = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // headless/simulate.ts
+  var simulate_exports = {};
+  __export(simulate_exports, {
+    BOT_PRESET: () => BOT_PRESET,
+    Bot: () => Bot,
+    STRATEGIES: () => STRATEGIES,
+    botOpts: () => botOpts,
+    pairDiff: () => pairDiff,
+    runOne: () => runOne,
+    summarize: () => summarize
+  });
+
+  // src/core/rng.ts
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = a + 1831565813 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  // src/core/game.ts
+  var DEFAULTS = {
+    w: 23,
+    h: 13,
+    maxTick: 6e3,
+    /** 平均で何 tick に 1 つ流れて来るか */
+    spawnEvery: 22,
+    /** 静けさの間の流れの倍率（報酬） */
+    calmSpawnMul: 2.5,
+    /** 流れの帯に寄る割合・帯の幅・帯が一往復する tick */
+    bandShare: 0.6,
+    bandSigma: 2.2,
+    bandPeriod: 2400,
+    driftV: 0.07,
+    pWood: 0.68,
+    pCloth: 0.22,
+    stuckT: 45,
+    hookR: 3.5,
+    pullV: 0.25,
+    pullBarrel: 0.14,
+    /** v0.2.0: 15 → 10（木が余って直す・網・要る物を引くの値打ちが消えていた） */
+    woodCap: 10,
+    clothCap: 8,
+    barrelWood: 3,
+    barrelCloth: 2,
+    costFloor: 3,
+    costNetCloth: 2,
+    costNetWood: 1,
+    costWall: 2,
+    costWallCloth: 2,
+    /** 網が拾う半径（1.2 で隣の列まで＝3 列） */
+    netR: 1.2,
+    hpFloor: 3,
+    hpNet: 2,
+    hpWall: 6,
+    buildTicks: 6,
+    repairTicks: 6,
+    moveCd: 2,
+    /** 空腹の溜まり方 = base + edge × 水に面した辺の数（厚い縁は wallSide 倍） */
+    hungerBase: 0.02,
+    hungerEdge: 8e-3,
+    wallSide: 0.3,
+    stalkAt: 70,
+    /** 1 で突いて呼び寄せられる（0 で対照: 呼べない） */
+    provoke: 1,
+    warnT: 25,
+    provokeWarn: 8,
+    retargetWarn: 15,
+    biteEvery: 10,
+    /** 着いてから最初に噛むまで */
+    firstBite: 3,
+    /** 追い払うまでに突く回数 = patBase + 縁 × patEdge（縁が長い筏ほど気の強いサメ）。呼び寄せた襲撃は provokedBonus 回少ない */
+    patBase: 1.5,
+    patEdge: 0.09,
+    provokedBonus: 1,
+    strikeCd: 8,
+    /** 食べるマスの上限 = ceil(気の強さ / 2) + eatAdd */
+    eatAdd: 1,
+    fleeT: 20,
+    calmT: 200,
+    netPref: 3,
+    dmgPref: 3,
+    wallPref: 0.15,
+    /** 自分から遠いほど狙われる（1 + 距離 / farDiv） */
+    farDiv: 3,
+    fallDmg: 25,
+    swimT: 20,
+    regenEvery: 40,
+    hpMax: 100,
+    /** 最初の筏の大きさ */
+    startW: 3,
+    startH: 2,
+    // ───── v0.2.0 で足した（`--preset v01` で全部 0.1.0 の値に戻る） ─────
+    /** 網のマスの点（v0.1.0 は 2） */
+    netValue: 1,
+    /** 網が 1 つ拾った後、張り直すまでの tick（0 で無し） */
+    netCd: 40,
+    /** 網が拾うと、隣り合う（上下左右の）網も同じだけ張り直しになる＝隣り合う網は拾いを分け合う（1 で有効） */
+    netShare: 1,
+    /** 縁がこれを超えると、気の強さと食べるマスが急に増える（大きすぎる筏の罰） */
+    /** v0.3.0: 33 → 28（膝の手前の型にも効かせる） */
+    edgeKnee: 28,
+    /** 膝を超えた縁 1 あたりに増える気の強さ・食べるマス */
+    /** v0.3.0: 0.25 → 0.1・0.5 → 0.2（食べるマスより空腹の速さへ寄せた） */
+    kneePat: 0.1,
+    kneeEat: 0.2,
+    /** 膝を超えた縁 1 あたりに増える空腹の溜まり（毎 tick） */
+    /** v0.3.0: 0.012 → 0.02 */
+    kneeHunger: 0.02,
+    /** 呼んだ時、傷んだ縁があれば血の匂いでそちらへ逸れる確率 */
+    bloodP: 0.7,
+    /** 静けさの長さ = calmT × (calmMin + (1 − calmMin) × 空腹の進み)。呼んだ時の空腹が 70 なら短く、100 なら満額（1 で常に満額） */
+    /** v0.3.0: 1 → 0.6（遅く呼ぶほど静けさが長い、早く呼ぶほどサメが弱い＝earlyBonus・earlyEat） */
+    calmMin: 0.6,
+    /** 静けさが終わる時、傷んだマスの耐久が 1 減る（水が染みる）＝静けさに直さない罰（1 で有効） */
+    rot: 1,
+    // ───── v0.3.0 で足した（`--preset v02` で 0.2.0 の規則に戻る） ─────
+    /** 早瀬（動かない速い流れの列）の数。早瀬の物はフックも手も届かず、縁に当たると砕けて沈む＝網だけが拾う（0 で無し） */
+    rapids: 2,
+    /** 早瀬 1 本あたり平均で何 tick に 1 つ流れて来るか */
+    rapidEvery: 110,
+    /** 早瀬の速さの倍率 */
+    fastMul: 2.5,
+    /** 早瀬の物の中身（布・樽の割合。残りは木） */
+    fastCloth: 0.6,
+    fastBarrel: 0.3,
+    /** 1: 網は張り直し中でも早瀬の物だけは拾う（早瀬の物を拾っても張り直しにならない） */
+    fastNet: 1,
+    /** 早く呼ぶほど（空腹 70 に近いほど）サメの気が弱い: 追い払う回数がさらに最大 earlyBonus 減る */
+    earlyBonus: 1,
+    /** 早く呼ぶほど食べるマスが最大 earlyEat 減る */
+    earlyEat: 2
+  };
+  var TUNE = { ...DEFAULTS };
+  var PRESET_V01 = { rapids: 0, fastNet: 0, earlyBonus: 0, earlyEat: 0, woodCap: 15, netValue: 2, netCd: 0, netShare: 0, edgeKnee: 999, kneePat: 0, kneeEat: 0, kneeHunger: 0, bloodP: 0, calmMin: 1, rot: 0 };
+  var PRESET_V02 = { rapids: 0, fastNet: 0, earlyBonus: 0, earlyEat: 0, calmMin: 1, edgeKnee: 33, kneePat: 0.25, kneeEat: 0.5, kneeHunger: 0.012 };
+  function applyPreset(name) {
+    Object.assign(TUNE, DEFAULTS);
+    if (!name) return;
+    if (name === "v02") Object.assign(TUNE, PRESET_V02);
+    if (name === "v01") Object.assign(TUNE, PRESET_V02, PRESET_V01);
+  }
+  function tileValue(kind, T = TUNE) {
+    return kind === "floor" ? 1 : kind === "net" ? T.netValue : 1.5;
+  }
+  function emptyEvents() {
+    return { got: [], built: [], repaired: [], bites: [], rot: [], destroyed: [], smashed: [], strikes: [], hookThrow: null, phase: null, provoked: false, drivenOff: false, blood: false, fall: false, lostDrift: 0 };
+  }
+  var DIRS = [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+    [-1, 0]
+  ];
+  var Game = class {
+    constructor(seed) {
+      this.tick = 0;
+      this.over = false;
+      this.died = false;
+      this.tiles = [];
+      this.debris = [];
+      this.nextId = 1;
+      this.nets = [];
+      this.wood = 6;
+      this.cloth = 0;
+      this.band = 0;
+      /** 早瀬の列（動かない） */
+      this.rapids = [];
+      this.ev = emptyEvents();
+      this.st = null;
+      this.seed = seed;
+      this.T = { ...TUNE };
+      const T = this.T;
+      this.rng = mulberry32(seed * 7919 + 13);
+      this.grid = new Array(T.w * T.h).fill(null);
+      const x0 = Math.floor((T.w - T.startW) / 2);
+      const y0 = Math.floor(T.h / 2) - 1;
+      for (let y = y0; y < y0 + T.startH; y++) for (let x = x0; x < x0 + T.startW; x++) this.addTile(x, y, "floor", -100);
+      this.bandPh = this.rng() * Math.PI * 2;
+      this.band = this.bandAt(0);
+      this.player = { x: x0 + 1, y: y0 + 1, face: 1, hp: T.hpMax, maxHp: T.hpMax, moveCd: 0, busy: 0, strikeCd: 0, hook: -1, swim: 0 };
+      this.shark = { phase: "circle", hunger: 0, rate: 0, t: 0, tx: -1, ty: -1, sx: 0, sy: 0, patience: 0, appetite: 0, eaten: 0, biteT: 0, ang: this.rng() * Math.PI * 2, provoked: false, n: 0, calmLen: 0, blood: false };
+      this.m = {
+        score: 0,
+        tiles: 0,
+        nets: 0,
+        walls: 0,
+        edge: 0,
+        cols: 0,
+        byHook: 0,
+        byHand: 0,
+        byNet: 0,
+        wasted: 0,
+        lost: 0,
+        woodGot: 0,
+        clothGot: 0,
+        built: 0,
+        netsBuilt: 0,
+        wallsBuilt: 0,
+        repaired: 0,
+        attacks: 0,
+        provoked: 0,
+        drivenOff: 0,
+        tilesLost: 0,
+        netsLost: 0,
+        falls: 0,
+        hpLost: 0,
+        firstAttack: -1,
+        lostProvoked: 0,
+        lostChosen: 0,
+        calmBuilds: 0,
+        calmRepairs: 0,
+        calmGot: 0,
+        peakTiles: 0,
+        rotted: 0,
+        blooded: 0,
+        fastGot: 0,
+        fastLost: 0
+      };
+      for (let i = 0; i < 6; i++) this.spawn(-0.5 + i * 1.6);
+      for (let i = 0; i < T.rapids; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const off = 3 + Math.floor(this.rng() * 5);
+        const x = side < 0 ? x0 - off : x0 + T.startW - 1 + off;
+        this.rapids.push(Math.max(1, Math.min(T.w - 2, x)));
+      }
+      this.updateMetrics();
+    }
+    // ───────── 盤面 ─────────
+    tileAt(x, y) {
+      if (x < 0 || y < 0 || x >= this.T.w || y >= this.T.h) return null;
+      return this.grid[y * this.T.w + x];
+    }
+    addTile(x, y, kind, born) {
+      const T = this.T;
+      const hp = kind === "floor" ? T.hpFloor : kind === "net" ? T.hpNet : T.hpWall;
+      const t = { x, y, kind, hp, maxHp: hp, born, cd: 0 };
+      this.tiles.push(t);
+      this.grid[y * T.w + x] = t;
+      return t;
+    }
+    removeTile(t) {
+      this.tiles = this.tiles.filter((q) => q !== t);
+      this.grid[t.y * this.T.w + t.x] = null;
+      for (const d of this.debris) if (d.state === "stuck" && d.x === t.x && Math.round(d.y + 1) === t.y) d.state = "drift";
+    }
+    /** 建てられる範囲（周りに必ず海が残る） */
+    inBuild(x, y) {
+      return x >= 1 && x <= this.T.w - 2 && y >= 2 && y <= this.T.h - 2;
+    }
+    waterSides(t) {
+      return DIRS.filter(([dx, dy]) => !this.tileAt(t.x + dx, t.y + dy));
+    }
+    edgeLen() {
+      let e = 0;
+      for (const t of this.tiles) e += this.waterSides(t).length * (t.kind === "wall" ? this.T.wallSide : 1);
+      return e;
+    }
+    coveredCols() {
+      const s = /* @__PURE__ */ new Set();
+      for (const t of this.tiles) s.add(t.x);
+      return s.size;
+    }
+    bandAt(tick) {
+      const T = this.T;
+      return T.w / 2 - 0.5 + (T.w / 2 - 3) * Math.sin(tick / T.bandPeriod * Math.PI * 2 + this.bandPh);
+    }
+    // ───────── 漂流物 ─────────
+    gauss() {
+      let s = 0;
+      for (let i = 0; i < 4; i++) s += this.rng();
+      return (s - 2) * 1.73;
+    }
+    /** 早瀬の物を流す（rapids 0 なら乱数を引かない＝0.2.0 と同じ列） */
+    spawnRapids() {
+      const T = this.T;
+      for (const x of this.rapids) {
+        if (this.rng() >= 1 / T.rapidEvery) continue;
+        const r = this.rng();
+        const kind = r < T.fastBarrel ? "barrel" : r < T.fastBarrel + T.fastCloth ? "cloth" : "wood";
+        this.debris.push({ id: this.nextId++, kind, x, y: -0.5, state: "drift", stuckT: 0, fast: true });
+      }
+    }
+    spawn(y = -0.5) {
+      const T = this.T;
+      let x;
+      if (this.rng() < T.bandShare) x = Math.round(this.band + this.gauss() * T.bandSigma);
+      else x = Math.floor(this.rng() * T.w);
+      x = Math.max(0, Math.min(T.w - 1, x));
+      const r = this.rng();
+      const kind = r < T.pWood ? "wood" : r < T.pWood + T.pCloth ? "cloth" : "barrel";
+      this.debris.push({ id: this.nextId++, kind, x, y, state: "drift", stuckT: 0 });
+    }
+    collect(d, src) {
+      const T = this.T;
+      let wasted = false;
+      const add = (k, n) => {
+        const cap = k === "wood" ? T.woodCap : T.clothCap;
+        const room = Math.max(0, cap - this[k]);
+        const put = Math.min(room, n);
+        this[k] += put;
+        if (k === "wood") this.m.woodGot += put;
+        else this.m.clothGot += put;
+        if (put < n) {
+          this.m.wasted += n - put;
+          wasted = true;
+        }
+      };
+      if (d.kind === "wood") add("wood", 1);
+      else if (d.kind === "cloth") add("cloth", 1);
+      else {
+        add("wood", T.barrelWood);
+        add("cloth", T.barrelCloth);
+      }
+      if (src === "hook") this.m.byHook++;
+      else if (src === "hand") this.m.byHand++;
+      else this.m.byNet++;
+      if (d.fast) this.m.fastGot++;
+      if (this.shark.phase === "calm") this.m.calmGot++;
+      this.ev.got.push({ x: d.x, y: d.y, kind: d.kind, src, wasted, fast: d.fast });
+      this.debris = this.debris.filter((q) => q !== d);
+      if (this.player.hook === d.id) this.player.hook = -1;
+    }
+    releaseHook() {
+      const p = this.player;
+      if (p.hook < 0) return;
+      const d = this.debris.find((q) => q.id === p.hook);
+      if (d) {
+        d.state = "drift";
+        d.x = Math.max(0, Math.min(this.T.w - 1, Math.round(d.x)));
+      }
+      p.hook = -1;
+    }
+    netCatch(net, d) {
+      const T = this.T;
+      this.collect(d, "net");
+      if (T.netCd > 0) {
+        net.cd = T.netCd;
+        if (T.netShare) {
+          for (const [dx, dy] of DIRS) {
+            const n = this.tileAt(net.x + dx, net.y + dy);
+            if (n && n.kind === "net") n.cd = Math.max(n.cd, T.netCd);
+          }
+        }
+      }
+    }
+    updateDebris() {
+      const T = this.T;
+      const p = this.player;
+      this.nets = this.tiles.filter((t) => t.kind === "net");
+      for (const n of this.nets) if (n.cd > 0) n.cd--;
+      for (const d of [...this.debris]) {
+        if (d.state === "hooked") {
+          const dx = p.x - d.x;
+          const dy = p.y - d.y;
+          const dist = Math.hypot(dx, dy);
+          const v = d.kind === "barrel" ? T.pullBarrel : T.pullV;
+          if (dist <= Math.max(0.6, v)) {
+            this.collect(d, "hook");
+            continue;
+          }
+          d.x += dx / dist * v;
+          d.y += dy / dist * v;
+          continue;
+        }
+        if (d.state === "stuck") {
+          d.stuckT--;
+          if (d.stuckT <= 0) {
+            this.debris = this.debris.filter((q) => q !== d);
+            this.m.lost++;
+            this.ev.lostDrift++;
+          }
+          continue;
+        }
+        d.y += d.fast ? T.driftV * T.fastMul : T.driftV;
+        const fastNet = d.fast && T.fastNet > 0;
+        const net = this.nets.find((n) => (n.cd <= 0 || fastNet) && Math.hypot(n.x - d.x, n.y - d.y) <= T.netR);
+        if (net) {
+          if (fastNet) this.collect(d, "net");
+          else this.netCatch(net, d);
+          continue;
+        }
+        const cell = Math.round(d.y + 0.45);
+        const t = this.tileAt(d.x, cell);
+        if (t && cell > d.y) {
+          if (t.kind === "net" && (t.cd <= 0 || fastNet)) {
+            if (fastNet) this.collect(d, "net");
+            else this.netCatch(t, d);
+            continue;
+          }
+          if (d.fast) {
+            this.debris = this.debris.filter((q) => q !== d);
+            this.m.lost++;
+            this.m.fastLost++;
+            this.ev.lostDrift++;
+            this.ev.smashed.push({ x: d.x, y: d.y, kind: d.kind });
+            continue;
+          }
+          d.state = "stuck";
+          d.stuckT = T.stuckT;
+          d.y = cell - 0.9;
+        }
+        if (d.y > T.h + 1) {
+          this.debris = this.debris.filter((q) => q !== d);
+          this.m.lost++;
+          this.ev.lostDrift++;
+        }
+      }
+      if (p.swim <= 0) {
+        for (const d of [...this.debris]) {
+          if (d.state === "hooked" || d.fast) continue;
+          const near = d.state === "stuck" ? Math.abs(d.x - p.x) <= 1 && Math.abs(Math.round(d.y) - p.y) <= 1 : Math.hypot(d.x - p.x, d.y - p.y) < 0.75;
+          if (near) this.collect(d, "hand");
+        }
+      }
+    }
+    // ───────── サメ ─────────
+    setPhase(ph, t = 0) {
+      this.shark.phase = ph;
+      this.shark.t = t;
+      this.ev.phase = ph;
+    }
+    /** 今の縁で来るサメの気の強さ（突く回数） */
+    sharkPatience() {
+      const e = this.edgeLen();
+      return Math.max(1, Math.round(this.T.patBase + e * this.T.patEdge + Math.max(0, e - this.T.edgeKnee) * this.T.kneePat));
+    }
+    /** 今の縁で来るサメが食べるマスの上限 */
+    sharkAppetite() {
+      const e = this.edgeLen();
+      const T = this.T;
+      const base = Math.max(1, Math.round(T.patBase + e * T.patEdge));
+      return Math.ceil(base / 2) + T.eatAdd + Math.floor(Math.max(0, e - T.edgeKnee) * T.kneeEat);
+    }
+    edgeTiles() {
+      return this.tiles.filter((t) => this.waterSides(t).length > 0);
+    }
+    pickTarget(near) {
+      const T = this.T;
+      const p = this.player;
+      const es = this.edgeTiles();
+      if (!es.length) return null;
+      if (near) {
+        let best = null;
+        let bd = 1e9;
+        for (const t of es) {
+          const d = Math.abs(t.x - near.x) + Math.abs(t.y - near.y) + (t.kind === "wall" ? 3 : 0);
+          if (d < bd) {
+            bd = d;
+            best = t;
+          }
+        }
+        return best;
+      }
+      const ws = es.map((t) => {
+        let w = 1;
+        if (t.kind === "net") w *= T.netPref;
+        if (t.kind === "wall") w *= T.wallPref;
+        if (t.hp < t.maxHp) w *= T.dmgPref;
+        w *= 1 + (Math.abs(t.x - p.x) + Math.abs(t.y - p.y)) / T.farDiv;
+        return w;
+      });
+      let r = this.rng() * ws.reduce((a, b) => a + b, 0);
+      for (let i = 0; i < es.length; i++) {
+        r -= ws[i];
+        if (r <= 0) return es[i];
+      }
+      return es[es.length - 1];
+    }
+    aim(t, warn) {
+      const s = this.shark;
+      const sides = this.waterSides(t);
+      const [sx, sy] = sides[Math.floor(this.rng() * sides.length)];
+      s.tx = t.x;
+      s.ty = t.y;
+      s.sx = sx;
+      s.sy = sy;
+      this.setPhase("warn", warn);
+    }
+    /** 呼んだ時の空腹の進み（70 で 0・100 で 1） */
+    hungerProg() {
+      const T = this.T;
+      return Math.max(0, Math.min(1, (this.shark.hunger - T.stalkAt) / (100 - T.stalkAt)));
+    }
+    /** 今呼んだら減る、追い払う回数と食べるマス（札・ボット用） */
+    provokeDiscount() {
+      const T = this.T;
+      const e = 1 - this.hungerProg();
+      return { pat: T.provokedBonus + Math.round(T.earlyBonus * e), eat: Math.round(T.earlyEat * e) };
+    }
+    startAttack(t, provoked) {
+      const s = this.shark;
+      s.provoked = provoked;
+      const disc = provoked ? this.provokeDiscount() : { pat: 0, eat: 0 };
+      s.patience = this.sharkPatience() - disc.pat;
+      s.patience = Math.max(1, s.patience);
+      s.eaten = 0;
+      s.appetite = Math.max(1, this.sharkAppetite() - disc.eat);
+      s.n++;
+      s.calmLen = Math.round(this.T.calmT * (this.T.calmMin + (1 - this.T.calmMin) * Math.max(0, Math.min(1, (s.hunger - this.T.stalkAt) / (100 - this.T.stalkAt)))));
+      s.blood = false;
+      if (provoked && this.T.bloodP > 0) {
+        const hurt = this.edgeTiles().filter((q) => q.hp < q.maxHp && q !== t);
+        if (hurt.length && this.rng() < this.T.bloodP) {
+          hurt.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp || Math.abs(a.x - t.x) + Math.abs(a.y - t.y) - (Math.abs(b.x - t.x) + Math.abs(b.y - t.y)));
+          t = hurt[0];
+          s.blood = true;
+          this.m.blooded++;
+          this.ev.blood = true;
+        }
+      }
+      this.m.attacks++;
+      if (provoked) {
+        this.m.provoked++;
+        this.ev.provoked = true;
+      }
+      this.aim(t, provoked ? this.T.provokeWarn : this.T.warnT);
+    }
+    sinkTile(target) {
+      const T = this.T;
+      this.removeTile(target);
+      this.ev.destroyed.push({ x: target.x, y: target.y, kind: target.kind });
+      this.m.tilesLost++;
+      if (target.kind === "net") this.m.netsLost++;
+      const p = this.player;
+      if (p.x === target.x && p.y === target.y) {
+        p.swim = T.swimT;
+        p.hp -= T.fallDmg;
+        this.m.hpLost += T.fallDmg;
+        this.m.falls++;
+        this.ev.fall = true;
+        this.releaseHook();
+      }
+    }
+    updateShark() {
+      const T = this.T;
+      const s = this.shark;
+      s.ang += s.phase === "stalk" ? 0.05 : 0.025;
+      const target = s.tx >= 0 ? this.tileAt(s.tx, s.ty) : null;
+      switch (s.phase) {
+        case "circle":
+        case "stalk": {
+          const e = this.edgeLen();
+          s.rate = T.hungerBase + T.hungerEdge * e + T.kneeHunger * Math.max(0, e - T.edgeKnee);
+          s.hunger = Math.min(100, s.hunger + s.rate);
+          if (s.phase === "circle" && s.hunger >= T.stalkAt) this.setPhase("stalk");
+          if (s.hunger >= 100) {
+            const t = this.pickTarget(null);
+            if (t) this.startAttack(t, false);
+          }
+          break;
+        }
+        case "warn": {
+          if (!target) {
+            const t = this.pickTarget({ x: s.tx, y: s.ty });
+            if (t) this.aim(t, T.retargetWarn);
+            else this.over = this.died = true;
+            break;
+          }
+          s.t--;
+          if (s.t <= 0) {
+            this.setPhase("bite");
+            s.biteT = T.firstBite;
+            if (this.m.firstAttack < 0) this.m.firstAttack = this.tick;
+          }
+          break;
+        }
+        case "bite": {
+          if (!target) {
+            const t = this.pickTarget({ x: s.tx, y: s.ty });
+            if (t) this.aim(t, T.retargetWarn);
+            break;
+          }
+          s.biteT--;
+          if (s.biteT <= 0) {
+            s.biteT = T.biteEvery;
+            target.hp--;
+            this.ev.bites.push({ x: target.x, y: target.y, hp: target.hp });
+            if (target.hp <= 0) {
+              this.sinkTile(target);
+              if (s.provoked) this.m.lostProvoked++;
+              else this.m.lostChosen++;
+              s.eaten++;
+              if (!this.tiles.length) {
+                this.over = this.died = true;
+                break;
+              }
+              if (s.eaten >= s.appetite) {
+                this.setPhase("flee", T.fleeT);
+              } else {
+                const t = this.pickTarget({ x: target.x, y: target.y });
+                if (t) this.aim(t, T.retargetWarn);
+              }
+            }
+          }
+          break;
+        }
+        case "flee": {
+          s.t--;
+          if (s.t <= 0) this.setPhase("calm", s.calmLen || T.calmT);
+          s.tx = -1;
+          break;
+        }
+        case "calm": {
+          s.t--;
+          s.hunger = 0;
+          if (s.t <= 0) {
+            this.setPhase("circle");
+            if (T.rot) {
+              for (const q of [...this.tiles]) {
+                if (q.hp >= q.maxHp) continue;
+                q.hp--;
+                this.ev.rot.push({ x: q.x, y: q.y, hp: q.hp });
+                this.m.rotted++;
+                if (q.hp <= 0) this.sinkTile(q);
+              }
+              if (!this.tiles.length) this.over = this.died = true;
+            }
+          }
+          break;
+        }
+      }
+    }
+    // ───────── 手番 ─────────
+    act(a) {
+      const T = this.T;
+      const p = this.player;
+      if (p.swim > 0 || p.busy > 0) return;
+      const cheb = (x, y) => Math.max(Math.abs(x - p.x), Math.abs(y - p.y));
+      switch (a.type) {
+        case "wait":
+          return;
+        case "move": {
+          const dx = Math.sign(a.dx);
+          const dy = dx ? 0 : Math.sign(a.dy);
+          if (!dx && !dy) return;
+          if (dx) p.face = dx;
+          if (p.moveCd > 0) return;
+          if (!this.tileAt(p.x + dx, p.y + dy)) return;
+          this.releaseHook();
+          p.x += dx;
+          p.y += dy;
+          p.moveCd = T.moveCd;
+          return;
+        }
+        case "hook": {
+          if (p.hook >= 0) return;
+          let d;
+          if (a.id !== void 0) d = this.debris.find((q) => q.id === a.id);
+          else {
+            let bd = 1e9;
+            for (const q of this.debris) {
+              const dd = Math.hypot(q.x - p.x, q.y - p.y);
+              if (q.state !== "hooked" && !q.fast && dd < bd) {
+                bd = dd;
+                d = q;
+              }
+            }
+          }
+          if (!d || d.state === "hooked" || d.fast || Math.hypot(d.x - p.x, d.y - p.y) > T.hookR) return;
+          d.state = "hooked";
+          p.hook = d.id;
+          if (d.x !== p.x) p.face = d.x > p.x ? 1 : -1;
+          this.ev.hookThrow = { id: d.id };
+          return;
+        }
+        case "build": {
+          const { x, y, kind } = a;
+          if (kind === "floor") {
+            if (Math.abs(x - p.x) + Math.abs(y - p.y) !== 1 || this.tileAt(x, y) || !this.inBuild(x, y) || this.wood < T.costFloor) return;
+            this.wood -= T.costFloor;
+            this.releaseHook();
+            this.addTile(x, y, "floor", this.tick);
+            this.m.built++;
+          } else {
+            const t = this.tileAt(x, y);
+            if (!t || t.kind !== "floor" || cheb(x, y) > 1) return;
+            if (kind === "net") {
+              if (this.cloth < T.costNetCloth || this.wood < T.costNetWood) return;
+              this.cloth -= T.costNetCloth;
+              this.wood -= T.costNetWood;
+              this.m.netsBuilt++;
+            } else {
+              if (this.wood < T.costWall || this.cloth < T.costWallCloth) return;
+              this.wood -= T.costWall;
+              this.cloth -= T.costWallCloth;
+              this.m.wallsBuilt++;
+            }
+            this.releaseHook();
+            const hpLoss = t.maxHp - t.hp;
+            this.removeTile(t);
+            const nt = this.addTile(x, y, kind, this.tick);
+            nt.hp = Math.max(1, nt.maxHp - hpLoss);
+          }
+          if (this.shark.phase === "calm") this.m.calmBuilds++;
+          if (x !== p.x) p.face = x > p.x ? 1 : -1;
+          p.busy = T.buildTicks;
+          this.ev.built.push({ x, y, kind });
+          return;
+        }
+        case "repair": {
+          const t = this.tileAt(a.x, a.y);
+          if (!t || t.hp >= t.maxHp || cheb(a.x, a.y) > 1 || this.wood < 1) return;
+          this.releaseHook();
+          this.wood--;
+          t.hp++;
+          this.m.repaired++;
+          if (this.shark.phase === "calm") this.m.calmRepairs++;
+          p.busy = T.repairTicks;
+          this.ev.repaired.push({ x: t.x, y: t.y });
+          return;
+        }
+        case "strike": {
+          if (p.strikeCd > 0) return;
+          const s = this.shark;
+          p.strikeCd = T.strikeCd;
+          if (s.phase === "bite" && s.tx >= 0 && cheb(s.tx, s.ty) <= 1) {
+            s.patience--;
+            this.ev.strikes.push({ x: s.tx + s.sx * 0.7, y: s.ty + s.sy * 0.7, left: s.patience });
+            if (s.patience <= 0) {
+              this.m.drivenOff++;
+              this.ev.drivenOff = true;
+              this.setPhase("flee", T.fleeT);
+            }
+            return;
+          }
+          if (s.phase === "stalk" && T.provoke) {
+            const here = this.tileAt(p.x, p.y);
+            if (here && this.waterSides(here).length > 0) {
+              this.releaseHook();
+              this.startAttack(here, true);
+              this.ev.strikes.push({ x: p.x, y: p.y, left: -1 });
+            }
+          }
+          return;
+        }
+      }
+    }
+    step(a = { type: "wait" }) {
+      if (this.over) return;
+      const T = this.T;
+      this.ev = emptyEvents();
+      this.st = null;
+      const p = this.player;
+      if (p.moveCd > 0) p.moveCd--;
+      if (p.busy > 0) p.busy--;
+      if (p.strikeCd > 0) p.strikeCd--;
+      if (p.swim > 0) {
+        p.swim--;
+        if (p.swim === 0) {
+          let best = null;
+          let bd = 1e9;
+          for (const t of this.tiles) {
+            const d = Math.abs(t.x - p.x) + Math.abs(t.y - p.y);
+            if (d < bd) {
+              bd = d;
+              best = t;
+            }
+          }
+          if (best) {
+            p.x = best.x;
+            p.y = best.y;
+          }
+        }
+      }
+      this.act(a);
+      this.band = this.bandAt(this.tick);
+      const calm = this.shark.phase === "calm";
+      if (this.rng() < 1 / T.spawnEvery * (calm ? T.calmSpawnMul : 1)) this.spawn();
+      if (this.rapids.length) this.spawnRapids();
+      this.updateDebris();
+      this.updateShark();
+      if (this.tick % T.regenEvery === 0 && p.hp < p.maxHp && p.swim <= 0) p.hp = Math.min(p.maxHp, p.hp + 1);
+      if (p.hp <= 0) this.over = this.died = true;
+      this.tick++;
+      if (this.tick >= T.maxTick) this.over = true;
+      this.updateMetrics();
+    }
+    score() {
+      let v = 0;
+      for (const t of this.tiles) v += tileValue(t.kind, this.T);
+      v += (this.wood + this.cloth) / 10;
+      return this.died ? v * 0.5 : v;
+    }
+    updateMetrics() {
+      const m = this.m;
+      m.tiles = this.tiles.length;
+      m.nets = this.tiles.filter((t) => t.kind === "net").length;
+      m.walls = this.tiles.filter((t) => t.kind === "wall").length;
+      m.edge = Math.round(this.edgeLen() * 10) / 10;
+      m.cols = this.coveredCols();
+      m.peakTiles = Math.max(m.peakTiles, m.tiles);
+      m.score = Math.round(this.score() * 100) / 100;
+    }
+    /** 描画・ボット用（コピーしない。書き換えないこと） */
+    peek() {
+      if (!this.st) this.st = this.build();
+      return this.st;
+    }
+    getState() {
+      return JSON.parse(JSON.stringify(this.peek()));
+    }
+    build() {
+      const T = this.T;
+      return {
+        seed: this.seed,
+        tick: this.tick,
+        maxTick: T.maxTick,
+        over: this.over,
+        died: this.died,
+        w: T.w,
+        h: T.h,
+        tiles: this.tiles,
+        debris: this.debris,
+        shark: this.shark,
+        player: this.player,
+        wood: this.wood,
+        cloth: this.cloth,
+        woodCap: T.woodCap,
+        clothCap: T.clothCap,
+        band: this.band,
+        rapids: this.rapids,
+        metrics: this.m
+      };
+    }
+  };
+
+  // headless/simulate.ts
+  var STRATEGIES = [
+    "hint",
+    // おすすめ: 要る物を引く・縁の伸びを見て広げる・網は風上の内側に 3 つ・うろついたら縁で呼ぶ・静けさに直す
+    "p01",
+    // 効率: どんどん広げる（縁はあまり見ない）・網 4・すぐ呼ぶ・直すのは静けさだけ
+    "p02",
+    // 慎重: 縁を短く・木を 5 残す・網 2・横と下の縁を厚く・傷はすぐ直す
+    "grow",
+    // 広げる一択: 縁を見ず、木があれば必ず継ぎ足す
+    "small",
+    // 広げない一択: 6 マスで止める
+    "nonet",
+    // 網を置かない
+    "nowall",
+    // 厚い縁を作らない（縁の上限は hint と同じ）
+    "netall",
+    // 網を置けるだけ置く
+    "anypick",
+    // 要る物を見ない（一番近い物を引く）
+    "noprovoke",
+    // 呼ばない（サメが選ぶのを待つ）
+    "nofight",
+    // 突かない（サメを放っておく）
+    "norepair",
+    // 直さない
+    "random"
+  ];
+  var BASE = { maxTiles: 999, edgeMax: 40, perimW: 1, woodReserve: 3, netMax: 3, wallMax: 99, provoke: 1, provokeAt: 82, fight: 1, repair: 1, need: 1, prep: 1, bloodFix: 1, netPlace: 3, netShadow: 1, rapidW: 1, miss: 0.08 };
+  var DEF = {
+    hint: {},
+    p01: { edgeMax: 60, wallMax: 0, perimW: 0.3, woodReserve: 1, netMax: 4, provokeAt: 72, repair: 2 },
+    p02: { edgeMax: 26, perimW: 1.6, woodReserve: 5, netMax: 2, provokeAt: 75 },
+    grow: { perimW: 0, woodReserve: 0, edgeMax: 999, wallMax: 0 },
+    small: { maxTiles: 6, wallMax: 0 },
+    nonet: { netMax: 0 },
+    nowall: { wallMax: 0 },
+    netall: { netMax: 99 },
+    anypick: { need: 0 },
+    noprovoke: { provoke: 0 },
+    nofight: { fight: 0, provoke: 0 },
+    norepair: { repair: 0 },
+    random: {}
+  };
+  var BOT_PRESET = {
+    v02: { netPlace: 2, netShadow: 0, provokeAt: 90 },
+    v01: { netPlace: 1, netShadow: 0, provokeAt: 82 }
+  };
+  function botOpts(st, over = {}, preset) {
+    return { ...BASE, ...preset ? BOT_PRESET[preset] ?? {} : {}, ...DEF[st], ...over };
+  }
+  var DIRS2 = [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+    [-1, 0]
+  ];
+  var Bot = class {
+    constructor(strat, seed, over = {}, preset) {
+      this.strat = strat;
+      this.o = botOpts(strat, over, preset);
+      this.rng = mulberry32(seed * 31 + 7);
+    }
+    grid(s) {
+      const g = new Array(s.w * s.h).fill(null);
+      for (const t of s.tiles) g[t.y * s.w + t.x] = t;
+      return g;
+    }
+    /** 筏の上の BFS。goal を満たす一番近いマスへの最初の 1 歩（着いていれば null・行けなければ undefined） */
+    path(s, g, goal) {
+      const p = s.player;
+      if (goal(p.x, p.y)) return null;
+      const W = s.w;
+      const prev = new Int32Array(s.w * s.h).fill(-2);
+      const q = [p.y * W + p.x];
+      prev[q[0]] = -1;
+      for (let i = 0; i < q.length; i++) {
+        const c = q[i];
+        const x = c % W;
+        const y = (c - x) / W;
+        if (goal(x, y)) {
+          let k = c;
+          while (prev[k] !== q[0] && prev[k] >= 0) k = prev[k];
+          const kx = k % W;
+          return { dx: kx - p.x, dy: (k - kx) / W - p.y };
+        }
+        for (const [dx, dy] of DIRS2) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= s.h) continue;
+          const n = ny * W + nx;
+          if (prev[n] !== -2 || !g[n]) continue;
+          prev[n] = c;
+          q.push(n);
+        }
+      }
+      return void 0;
+    }
+    water(s, g, x, y) {
+      return x < 0 || y < 0 || x >= s.w || y >= s.h || !g[y * s.w + x];
+    }
+    sides(s, g, t) {
+      let n = 0;
+      for (const [dx, dy] of DIRS2) if (this.water(s, g, t.x + dx, t.y + dy)) n++;
+      return n;
+    }
+    /** 列ごとの一番上の足場（漂流物が当たる所） */
+    tops(s) {
+      const m = /* @__PURE__ */ new Map();
+      for (const t of s.tiles) {
+        const c = m.get(t.x);
+        if (!c || t.y < c.y) m.set(t.x, t);
+      }
+      return m;
+    }
+    goTo(s, g, goal, then) {
+      const st = this.path(s, g, goal);
+      if (st === void 0) return null;
+      if (st === null) return then;
+      return { type: "move", dx: st.dx, dy: st.dy };
+    }
+    /** スマホ確認ページ（tools/mobile-html.mjs）は decide を呼ぶ。中身は act と同じ */
+    decide(s) {
+      return this.act(s);
+    }
+    act(s) {
+      const o = this.o;
+      const p = s.player;
+      if (p.swim > 0 || p.busy > 0) return { type: "wait" };
+      if (this.rng() < o.miss) return { type: "wait" };
+      if (this.strat === "random") return this.randomAct(s);
+      const g = this.grid(s);
+      const sh = s.shark;
+      const T = TUNE;
+      if ((sh.phase === "warn" || sh.phase === "bite") && sh.tx >= 0 && o.fight) {
+        const tgt = g[sh.ty * s.w + sh.tx];
+        const onIt = p.x === sh.tx && p.y === sh.ty;
+        const ok = (x, y) => Math.max(Math.abs(x - sh.tx), Math.abs(y - sh.ty)) <= 1 && !(x === sh.tx && y === sh.ty && (tgt?.hp ?? 0) <= 1);
+        if (ok(p.x, p.y) && !(onIt && tgt && tgt.hp <= 1)) {
+          if (sh.phase === "bite") return { type: "strike" };
+          if (o.prep && tgt && tgt.hp < tgt.maxHp && s.wood >= 1) return { type: "repair", x: tgt.x, y: tgt.y };
+          return { type: "wait" };
+        }
+        const a = this.goTo(s, g, ok, { type: "wait" });
+        if (a) return a;
+      }
+      if (sh.phase === "stalk" && o.provoke && o.fight && T.provoke && sh.hunger >= o.provokeAt) {
+        if (o.bloodFix && T.bloodP > 0 && s.wood >= 1) {
+          const hurt = s.tiles.filter((t) => t.hp < t.maxHp && this.sides(s, g, t) > 0);
+          if (hurt.length) {
+            hurt.sort((a3, b) => Math.abs(a3.x - p.x) + Math.abs(a3.y - p.y) - (Math.abs(b.x - p.x) + Math.abs(b.y - p.y)));
+            const t = hurt[0];
+            const a2 = this.goTo(s, g, (x, y) => Math.max(Math.abs(x - t.x), Math.abs(y - t.y)) <= 1, { type: "repair", x: t.x, y: t.y });
+            if (a2) return a2;
+          }
+        }
+        const good = (x, y) => {
+          const t = g[y * s.w + x];
+          return !!t && t.kind === "floor" && t.hp >= 2 && this.sides(s, g, t) > 0;
+        };
+        const a = this.goTo(s, g, good, { type: "strike" });
+        if (a) return a;
+        const any = this.goTo(s, g, (x, y) => this.sides(s, g, { x, y }) > 0, { type: "strike" });
+        if (any) return any;
+      }
+      if (p.hook >= 0 && s.debris.some((d) => d.id === p.hook)) return { type: "wait" };
+      const calm = sh.phase === "calm";
+      const threatSoon = sh.phase === "stalk" || sh.hunger > 55;
+      const nets = s.tiles.filter((t) => t.kind === "net").length;
+      const walls = s.tiles.filter((t) => t.kind === "wall").length;
+      const tops = this.tops(s);
+      if (o.repair === 1 || o.repair === 2 && calm) {
+        const hurt = s.tiles.filter((t) => t.hp < t.maxHp);
+        if (hurt.length && s.wood >= 1) {
+          hurt.sort((a2, b) => Math.abs(a2.x - p.x) + Math.abs(a2.y - p.y) - (Math.abs(b.x - p.x) + Math.abs(b.y - p.y)));
+          const t = hurt[0];
+          const a = this.goTo(s, g, (x, y) => Math.max(Math.abs(x - t.x), Math.abs(y - t.y)) <= 1, { type: "repair", x: t.x, y: t.y });
+          if (a) return a;
+        }
+      }
+      const rapids = s.rapids ?? [];
+      const covered = (rx) => tops.get(rx)?.kind === "net";
+      const rapidDist = (x) => Math.min(99, ...rapids.filter((rx) => !covered(rx)).map((rx) => Math.abs(rx - x)));
+      const rapidFree = (x) => rapids.some((rx) => !covered(rx) && rx === x);
+      const rapidsOpen = o.netPlace === 3 ? rapids.filter((rx) => !covered(rx)) : [];
+      const reachable = rapidsOpen.filter((rx) => tops.get(rx)?.kind === "floor").length;
+      const netRoom = o.netMax - nets - (rapidsOpen.length - reachable);
+      if (netRoom > 0 && s.cloth >= T.costNetCloth && s.wood >= T.costNetWood) {
+        let best = null;
+        let bv = -1e9;
+        for (const t of tops.values()) {
+          if (t.kind !== "floor") continue;
+          const inner = (g[t.y * s.w + t.x - 1] ? 1 : 0) + (g[t.y * s.w + t.x + 1] ? 1 : 0);
+          let nearNet = 0;
+          for (const q of s.tiles) if (q.kind === "net" && Math.abs(q.x - t.x) <= 2 && Math.abs(q.y - t.y) <= 1) nearNet++;
+          const v = o.netPlace === 3 ? (
+            // 早瀬: 早瀬の列（網だけが拾う所）の一番上に。早瀬が無い・覆った後は翼
+            (rapidFree(t.x) ? 20 - rapidDist(t.x) * 6 : Math.abs(t.x - s.band) * 0.5) - nearNet * 2.5 + inner * 0.5 - (Math.abs(t.x - p.x) + Math.abs(t.y - p.y)) * 0.05
+          ) : o.netPlace === 2 ? (
+            // 翼: 帯（自分がフックで拾う所）から遠い列に、網どうしを離して置く
+            Math.abs(t.x - s.band) * 0.5 - nearNet * 2.5 + inner * 0.5 - (Math.abs(t.x - p.x) + Math.abs(t.y - p.y)) * 0.05
+          ) : o.netPlace ? inner * 1.5 - (T.netShare ? nearNet * 2.5 : 0) - Math.abs(t.x - s.band) * 0.35 - (Math.abs(t.x - p.x) + Math.abs(t.y - p.y)) * 0.1 : -(Math.abs(t.x - p.x) + Math.abs(t.y - p.y)) + this.rng() * 0.5;
+          if (v > bv) {
+            bv = v;
+            best = t;
+          }
+        }
+        if (best) {
+          const b = best;
+          const a = this.goTo(s, g, (x, y) => Math.max(Math.abs(x - b.x), Math.abs(y - b.y)) <= 1, { type: "build", kind: "net", x: b.x, y: b.y });
+          if (a) return a;
+        }
+      }
+      if (s.tiles.length < o.maxTiles && s.wood >= T.costFloor + o.woodReserve && !(threatSoon && o.perimW >= 1 && !calm && s.wood < T.costFloor + o.woodReserve + 2)) {
+        let best = null;
+        let bv = -1e9;
+        const cols = new Set(s.tiles.map((t) => t.x));
+        let edgeNow = 0;
+        for (const t of s.tiles) edgeNow += this.sides(s, g, t) * (t.kind === "wall" ? T.wallSide : 1);
+        for (const t of s.tiles) {
+          for (const [dx, dy] of DIRS2) {
+            const x = t.x + dx;
+            const y = t.y + dy;
+            if (!this.water(s, g, x, y) || x < 1 || x > s.w - 2 || y < 2 || y > s.h - 2) continue;
+            let nb = 0;
+            for (const [ex, ey] of DIRS2) if (!this.water(s, g, x + ex, y + ey)) nb++;
+            const dEdge = 4 - 2 * nb;
+            if (dEdge > 0 && edgeNow + dEdge > o.edgeMax) continue;
+            if (o.netShadow && s.tiles.some((q) => q.kind === "net" && q.x === x && q.y > y)) continue;
+            const newCol = cols.has(x) ? 0 : 3;
+            const band = Math.max(0, 1 - Math.abs(x - s.band) / 8) * 2;
+            const toRapid = o.netPlace === 3 && rapids.length && o.netMax > 0 ? Math.max(0, 3 - rapidDist(x)) * o.rapidW : 0;
+            const v = newCol + band + toRapid - o.perimW * dEdge * 0.9 - (Math.abs(x - p.x) + Math.abs(y - p.y)) * 0.15 + this.rng() * 0.2;
+            if (v > bv) {
+              bv = v;
+              best = { x, y };
+            }
+          }
+        }
+        if (best) {
+          const b = best;
+          const a = this.goTo(s, g, (x, y) => Math.abs(x - b.x) + Math.abs(y - b.y) === 1, { type: "build", kind: "floor", x: b.x, y: b.y });
+          if (a) return a;
+        }
+      }
+      if (walls < o.wallMax && s.wood >= T.costWall + o.woodReserve && s.cloth >= T.costWallCloth + (nets < o.netMax ? T.costNetCloth : 0)) {
+        let best = null;
+        let bv = -1e9;
+        for (const t of s.tiles) {
+          if (t.kind !== "floor" || tops.get(t.x) === t) continue;
+          const v = this.sides(s, g, t) - (Math.abs(t.x - p.x) + Math.abs(t.y - p.y)) * 0.1;
+          if (this.sides(s, g, t) > 0 && v > bv) {
+            bv = v;
+            best = t;
+          }
+        }
+        if (best) {
+          const b = best;
+          const a = this.goTo(s, g, (x, y) => Math.max(Math.abs(x - b.x), Math.abs(y - b.y)) <= 1, { type: "build", kind: "wall", x: b.x, y: b.y });
+          if (a) return a;
+        }
+      }
+      const val = (d) => {
+        if (!o.need) return 1;
+        const wantCloth = nets < o.netMax || walls < o.wallMax || s.cloth < 2;
+        const w = s.wood < s.woodCap ? 1 : 0;
+        const c = s.cloth < s.clothCap ? wantCloth ? 1.6 : 0.3 : 0;
+        if (d.kind === "wood") return w;
+        if (d.kind === "cloth") return c;
+        return Math.min(3, s.woodCap - s.wood) * 0.5 + Math.min(2, s.clothCap - s.cloth) * (wantCloth ? 0.8 : 0.15);
+      };
+      const netBelow = (d) => {
+        if (d.state !== "drift") return false;
+        const own = tops.get(d.x);
+        for (const dx of [-1, 0, 1]) {
+          const t = tops.get(d.x + dx);
+          if (t && t.kind === "net" && t.y > d.y && (!own || own === t || own.y >= t.y)) return true;
+        }
+        return false;
+      };
+      let pick = null;
+      let pv = 0;
+      for (const d of s.debris) {
+        if (d.state === "hooked" || d.fast) continue;
+        const dist = Math.hypot(d.x - p.x, d.y - p.y);
+        if (dist > T.hookR) continue;
+        if (netBelow(d)) continue;
+        const v = val(d);
+        if (v <= 0) continue;
+        const tm = dist / (d.kind === "barrel" ? T.pullBarrel : T.pullV) + 3;
+        const sc = o.need ? v / tm : 1 / (dist + 0.1);
+        if (sc > pv) {
+          pv = sc;
+          pick = d;
+        }
+      }
+      if (pick) return { type: "hook", id: pick.id };
+      let tgtX = Math.round(s.band);
+      let bestD = 1e9;
+      for (const d of s.debris) {
+        if (d.state !== "drift" || d.fast || netBelow(d) || val(d) <= 0) continue;
+        const k = Math.abs(d.x - p.x) + Math.max(0, p.y - 4 - d.y) * 0.3;
+        if (k < bestD) {
+          bestD = k;
+          tgtX = d.x;
+        }
+      }
+      let spot = null;
+      let sd = 1e9;
+      for (const t of tops.values()) {
+        const k = Math.abs(t.x - tgtX) * 2 + Math.abs(t.y - p.y) + Math.abs(t.x - p.x) * 0.2;
+        if (k < sd) {
+          sd = k;
+          spot = t;
+        }
+      }
+      if (spot) {
+        const b = spot;
+        const a = this.goTo(s, g, (x, y) => x === b.x && y === b.y, { type: "wait" });
+        if (a) return a;
+      }
+      return { type: "wait" };
+    }
+    randomAct(s) {
+      const r = this.rng();
+      const p = s.player;
+      if (r < 0.4) {
+        const [dx, dy] = DIRS2[Math.floor(this.rng() * 4)];
+        return { type: "move", dx, dy };
+      }
+      if (r < 0.7) return { type: "hook" };
+      if (r < 0.8) return { type: "strike" };
+      if (r < 0.95) {
+        const [dx, dy] = DIRS2[Math.floor(this.rng() * 4)];
+        return { type: "build", kind: "floor", x: p.x + dx, y: p.y + dy };
+      }
+      return { type: "repair", x: p.x, y: p.y };
+    }
+  };
+  function runOne(seed, st, tune = {}, bot = {}, preset) {
+    applyPreset(null);
+    Object.assign(TUNE, tune);
+    const g = new Game(seed);
+    const b = new Bot(st, seed, bot, preset);
+    const curve = [];
+    while (!g.over) {
+      g.step(b.act(g.peek()));
+      if (g.tick % 300 === 0) curve.push(g.tiles.length);
+    }
+    const m = g.m;
+    applyPreset(null);
+    return {
+      seed,
+      score: m.score,
+      died: g.died,
+      tiles: m.tiles,
+      peakTiles: m.peakTiles,
+      nets: m.nets,
+      walls: m.walls,
+      edge: m.edge,
+      cols: m.cols,
+      got: m.byHook + m.byHand + m.byNet,
+      byHook: m.byHook,
+      byHand: m.byHand,
+      byNet: m.byNet,
+      wasted: m.wasted,
+      lost: m.lost,
+      attacks: m.attacks,
+      provoked: m.provoked,
+      drivenOff: m.drivenOff,
+      tilesLost: m.tilesLost,
+      netsLost: m.netsLost,
+      lostProvoked: m.lostProvoked,
+      lostChosen: m.lostChosen,
+      falls: m.falls,
+      firstAttack: m.firstAttack,
+      calmBuilds: m.calmBuilds,
+      calmRepairs: m.calmRepairs,
+      calmGot: m.calmGot,
+      built: m.built,
+      repaired: m.repaired,
+      rotted: m.rotted,
+      blooded: m.blooded,
+      fastGot: m.fastGot,
+      fastLost: m.fastLost,
+      curve
+    };
+  }
+  var avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
+  var se = (xs) => {
+    if (xs.length < 2) return 0;
+    const m = avg(xs);
+    return Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / (xs.length - 1) / xs.length);
+  };
+  var r2 = (v) => Math.round(v * 100) / 100;
+  var r3 = (v) => Math.round(v * 1e3) / 1e3;
+  function summarize(rs) {
+    const f = (k) => r2(avg(rs.map((r) => Number(r[k]))));
+    const fa = rs.map((r) => r.firstAttack).filter((v) => v >= 0);
+    const curve = rs[0]?.curve.map((_, i) => r2(avg(rs.map((r) => r.curve[i] ?? r.tiles)))) ?? [];
+    return {
+      n: rs.length,
+      score: f("score"),
+      scoreSe: r2(se(rs.map((r) => r.score))),
+      died: r3(avg(rs.map((r) => r.died ? 1 : 0))),
+      tiles: f("tiles"),
+      peakTiles: f("peakTiles"),
+      nets: f("nets"),
+      walls: f("walls"),
+      edge: f("edge"),
+      cols: f("cols"),
+      got: f("got"),
+      byHook: f("byHook"),
+      byHand: f("byHand"),
+      byNet: f("byNet"),
+      wasted: f("wasted"),
+      lost: f("lost"),
+      attacks: f("attacks"),
+      provoked: f("provoked"),
+      drivenOff: f("drivenOff"),
+      tilesLost: f("tilesLost"),
+      netsLost: f("netsLost"),
+      lostProvoked: f("lostProvoked"),
+      lostChosen: f("lostChosen"),
+      falls: f("falls"),
+      firstAttackSec: fa.length ? Math.round(avg(fa) / 10) : -1,
+      attackIn5min: r3(avg(rs.map((r) => r.firstAttack >= 0 && r.firstAttack <= 3e3 ? 1 : 0))),
+      calmBuilds: f("calmBuilds"),
+      calmRepairs: f("calmRepairs"),
+      calmGot: f("calmGot"),
+      built: f("built"),
+      repaired: f("repaired"),
+      rotted: f("rotted"),
+      blooded: f("blooded"),
+      fastGot: f("fastGot"),
+      fastLost: f("fastLost"),
+      curve
+    };
+  }
+  function pairDiff(a, b) {
+    const ds = a.map((r, i) => r.score - b[i].score);
+    return { diff: r2(avg(ds)), se: r2(se(ds)), win: ds.filter((d) => d > 1e-3).length, lose: ds.filter((d) => d < -1e-3).length };
+  }
+  function parseKV(s) {
+    const o = {};
+    for (const kv of (s ?? "").split(",").filter(Boolean)) {
+      const [k, v] = kv.split("=");
+      o[k] = Number(v);
+    }
+    return o;
+  }
+  function main(argv) {
+    const arg = (k, d) => {
+      const i = argv.indexOf("--" + k);
+      return i >= 0 ? argv[i + 1] : d;
+    };
+    const [a, b] = arg("seeds", "1-40").split("-").map(Number);
+    const seeds = [];
+    for (let i = a; i <= (b ?? a); i++) seeds.push(i);
+    const strats = arg("strategies", STRATEGIES.join(",")).split(",");
+    const tune = { ...arg("preset") === "v01" ? { ...PRESET_V02, ...PRESET_V01 } : arg("preset") === "v02" ? PRESET_V02 : {}, ...parseKV(arg("tune")) };
+    const bot = parseKV(arg("bot"));
+    const preset = arg("preset");
+    const vs = arg("vs");
+    const out = { seeds: `${a}-${b ?? a}`, tune, bot };
+    const res = {};
+    for (const st of strats) res[st] = seeds.map((sd) => runOne(sd, st, tune, bot, preset));
+    out.results = Object.fromEntries(strats.map((st) => [st, summarize(res[st])]));
+    const base = strats[0];
+    out.pairs = Object.fromEntries(strats.slice(1).map((st) => [`${base}-${st}`, pairDiff(res[base], res[st])]));
+    if (vs) {
+      const t2 = { ...tune, ...parseKV(vs) };
+      const r2s = {};
+      for (const st of strats) {
+        const alt = seeds.map((sd) => runOne(sd, st, t2, bot, preset));
+        r2s[st] = { alt: summarize(alt), diff: pairDiff(res[st], alt) };
+      }
+      out.vs = { tune: t2, byStrat: r2s };
+    }
+    console.log(JSON.stringify(out, null, 1));
+  }
+  if (typeof process !== "undefined" && process?.argv && /simulate/.test(process.argv[1] ?? "")) main(process.argv.slice(2));
+  return __toCommonJS(simulate_exports);
+})();
+
+</script>
+<script>
+(() => {
+  const CFG = {"name":"064-building-driftrim","title":"Driftrim (064)","version":"0.3.0","strategies":["hint","p01","p02","netall","nonet","nowall","grow","small","anypick","noprovoke","nofight","norepair","random"],"maxTicks":6000,"actions":[{"label":"フック","key":"f","when":"s.player.hook <= 0","text":"s.player.hook > 0 ? 'F 引いている…' : 'F フック（半径 3.5）'"},{"label":"足場","key":"b","when":"s.wood >= 3","text":"'B 足場 木3（木 ' + s.wood + '/' + s.woodCap + '）'"},{"label":"網","key":"n","when":"s.cloth >= 2 && s.wood >= 1","text":"'N 網 布2+木1（布 ' + s.cloth + '）'"},{"label":"厚い縁","key":"v","when":"s.cloth >= 2 && s.wood >= 2","text":"'V 厚い縁 木2+布2'"},{"label":"直す","key":"r","when":"s.wood >= 1 && s.tiles.some((t) => t.hp < t.maxHp && Math.max(Math.abs(t.x - s.player.x), Math.abs(t.y - s.player.y)) <= 1)","text":"(() => { const n = s.tiles.filter((t) => t.hp < t.maxHp).length; return 'R 直す 木1' + (n ? '（傷 ' + n + '）' : ''); })()"},{"label":"突く","key":" ","text":"(() => { const ph = s.shark.phase; return ph === 'bite' || ph === 'warn' ? '突く！（残り ' + s.shark.patience + '）' : ph === 'stalk' ? '突く＝ここへ呼ぶ' : '突く'; })()"}],"shop":[],"help":"真上から見た海（23×13）の小さな筏。風上（上）から木・布・樽が流れて来る。フック（半径 3.5）で引き寄せ、筏の一番上の縁に当たった物は手で拾える。木 3 で足場を継ぎ足し、布 2＋木 1 で網（隣の列まで自動で拾う、拾うと 4 秒張り直し）、木 2＋布 2 で厚い縁（サメが避け、縁の長さに 0.3 しか数えない）。白い筋の『早瀬』の列は流れが速く、フックも手も届かず縁に当たると砕ける＝網だけが拾う（網の置き場所が判断）。サメの空腹は縁が長いほど速く溜まり、縁が 28（膝）を超えると急に速く・気が強くなる。空腹 70 でうろつき、縁に立って突くと『ここへ呼べる』（早く呼ぶほど弱いが静けさが短い）。100 で赤い線 2.5 秒の後に噛む。突いて追い払うと静けさ（漂流物 2.5 倍）。静けさの終わりに直していない傷から水が染みる。10 分後の筏の大きさが点。十字で歩く、F フック、B は向いている海に足場、N・V は足元を網・厚い縁に、R 直す、突く。観戦: hint はおすすめ（網を早瀬に・縁 40 まで・厚い縁・空腹 82 で呼ぶ・静けさに直す）、p01 は広げる型（縁 60・厚い縁なし・網 4・すぐ呼ぶ）、p02 は慎重（縁 26・網 2）、netall は網だらけ、nonet は網なし、nowall は厚い縁なし、grow は広げる一択、small は 6 マスで止める、anypick は要る物を見ない、noprovoke は呼ばない、nofight は突かない、norepair は直さない、random は対照。","hud":["(() => { const m = s.metrics; const t = (k) => Math.floor(k / 600) + ':' + String(Math.floor(k / 10) % 60).padStart(2, '0'); if (s.over) return (s.died ? '沈んだ ' : '10 分！ ') + '筏 ' + s.tiles.length + ' マス　点 ' + m.score.toFixed(1); return t(s.tick) + ' / 10:00　筏 ' + s.tiles.length + ' マス（網 ' + m.nets + '・厚い縁 ' + m.walls + '）　点 ' + m.score.toFixed(1) + '　HP ' + Math.ceil(s.player.hp); })()","(() => { const m = s.metrics; const k = 28; const over = m.edge - k; return '縁 ' + m.edge + (over > 0 ? '＞膝 ' + k + '！空腹 +' + (0.2 * over).toFixed(1) + '/秒' : '　膝 ' + k + ' まで あと ' + (-over).toFixed(1)) + '　木 ' + s.wood + '/' + s.woodCap + '　布 ' + s.cloth + '/' + s.clothCap; })()","(() => { const sh = s.shark; const ph = { circle: '遠くを回る', stalk: 'うろつく — 縁で突けば呼べる', warn: '赤い線！もうすぐ噛む', bite: '噛んでいる！突いて追い払う', flee: '去っていく', calm: '静けさ（漂流物 2.5 倍）' }[sh.phase] || sh.phase; let x = ''; if (sh.phase === 'stalk' || sh.phase === 'circle') { const pr = Math.max(0, Math.min(1, (sh.hunger - 70) / 30)); x = '　今呼ぶと 突く −' + (1 + Math.round(1 - pr)) + '・食べる −' + Math.round(2 * (1 - pr)) + '・静けさ ' + Math.round(20 * (0.6 + 0.4 * pr)) + ' 秒'; } return 'サメ: ' + ph + '　空腹 ' + Math.floor(sh.hunger) + '/100（+' + (sh.rate * 10).toFixed(2) + '/秒）' + (sh.phase === 'stalk' || sh.phase === 'circle' ? x : ''); })()","(() => { const m = s.metrics; const rn = s.rapids.map((c) => s.tiles.some((t) => t.kind === 'net' && Math.abs(t.x - c) <= 1) ? '✓' : '✗').join(''); return '早瀬 ' + s.rapids.length + ' 本（網で受けている ' + rn + '）　網で拾った ' + m.byNet + '（早瀬 ' + m.fastGot + '）　砕けた ' + m.fastLost + '　サメに食べられた ' + m.tilesLost + ' マス'; })()"],"stick":false,"wide":true,"hasBot":true,"botSeed":true,"botShadow":false};
+  const $ = (id) => document.getElementById(id);
+  // 055: 数字キーは code（Digit1 など）も付ける（e.code で数字を読むゲームがある）
+  const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, code: /^[0-9]$/.test(k) ? 'Digit' + k : k === ' ' ? 'Space' : k === 'Enter' ? 'Enter' : '', bubbles: true }));
+  let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null, realRate = 0;
+
+  function aip() { return window.__AIP__; }
+  const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
+  const actFns = CFG.actions.map((a) => {
+    const mk = (e) => { if (!e) return null; try { return new Function('s', 'return (' + e + ');'); } catch { return null; } };
+    return { when: mk(a.when), text: mk(a.text), show: mk(a.show) };
+  });
+  const actBtns = [];
+  function acts(s) {
+    actBtns.forEach((b, i) => {
+      const f = actFns[i];
+      if (!f) return;
+      if (f.show) { let v = true; try { v = !!f.show(s); } catch { v = true; } if (b.hidden === v) b.hidden = !v; }
+      if (f.when) { let on = false; try { on = !!f.when(s); } catch { on = false; } b.classList.toggle('off', !on); b.classList.toggle('on', on); }
+      if (f.text) { let t = CFG.actions[i].label; try { t = String(f.text(s) ?? t); } catch { /* 字はそのまま */ } if (b.textContent !== t) b.textContent = t; }
+    });
+  }
+  function hud(s) {
+    if (!hudFns.length) return;
+    const box = $('hud');
+    box.hidden = false;
+    while (box.children.length < hudFns.length) box.appendChild(document.createElement('div'));
+    hudFns.forEach((f, i) => { let t = ''; try { t = String(f(s) ?? ''); } catch { t = ''; } if (box.children[i].textContent !== t) box.children[i].textContent = t; });
+  }
+  function status(s) {
+    if (!s) return;
+    hud(s);
+    acts(s);
+    const m = s.metrics || {}, p = s.player || {};
+    const parts = ['tick <b>' + s.tick + '</b>'];
+    if (m.score !== undefined) parts.push('score <b>' + Math.round(m.score) + '</b>');
+    if (p.hp !== undefined) parts.push('HP <b>' + Math.round(p.hp) + '</b>');
+    if (m.moneyEarned !== undefined) parts.push('稼ぎ <b>' + Math.round(m.moneyEarned) + '</b>');
+    if (m.rescues !== undefined) parts.push('救助 <b>' + m.rescues + '</b>');
+    if (mode === 'watch' && running) parts.push('実速 ×' + realRate.toFixed(1));
+    if (s.over) parts.push('<b>終了</b>');
+    else if (mode === 'watch' && s.tick >= CFG.maxTicks) parts.push('<b>' + CFG.maxTicks + 'tickで終了</b>');
+    $('status').innerHTML = parts.join('　');
+  }
+  function seed() { return Math.max(1, Number($('seed').value) || 1); }
+  function reset() {
+    state = aip().reset(seed());
+    // Bot の作り方はゲームで違う: 名前を渡す型（036など）と、PERSONAS／STRATEGIES の要素を渡す型（027〜037の戦闘・046 の採掘など）
+    // 046: PERSONAS に無い戦略（banker・prep など）は STRATEGIES の設定（BotConfig）から探す
+    // 050: STRATEGIES が名前→設定のオブジェクト（配列でない）のゲームもある。その時は名前の文字列で Bot を作る
+    const asList = (v) => (Array.isArray(v) ? v : []);
+    const pool = CFG.hasBot ? [...asList(__BOTLIB__.PERSONAS), ...asList(__BOTLIB__.STRATEGIES)] : [];
+    const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
+    // 055: botSeed=true のゲームは Bot の第2引数にシードを渡す（random の型がヘッドレスと同じ持ち込みを引く。054 final の残り#8）
+    if (CFG.hasBot && CFG.botShadow) {
+      const g = new __BOTLIB__.Game(seed());
+      const b = new __BOTLIB__.Bot(per ?? $('strategy').value, seed(), g);
+      bot = { decide: () => { const a = b.decide(g.peek()); g.step(a); return a; } };
+    } else bot = CFG.hasBot ? (CFG.botSeed ? new __BOTLIB__.Bot(per ?? $('strategy').value, seed()) : new __BOTLIB__.Bot(per ?? $('strategy').value)) : null;
+    status(state);
+  }
+  function setRunning(on) { running = on && !!bot; $('playpause').textContent = running ? '⏸ 一時停止' : '▶ 再生'; last = performance.now(); acc = 0; }
+  function frame(now) {
+    if (mode === 'watch' && running && state) {
+      acc += Math.min(250, now - last) / 100 * speed;
+      const t0 = performance.now();
+      // 049: 1フレームの step は 7ms まで（×16 でも描画の 60fps を保つ。追いつけない分は捨て、実際の速さを出す）
+      let n = 0;
+      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide(state)); acc -= 1; n++; }
+      realRate = realRate * 0.95 + (n / Math.max(1, now - last) * 100) * 0.05;
+      if (acc > 2 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
+      if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
+      status(state);
+    } else if (mode === 'play') {
+      status(aip().getState());
+    }
+    last = now;
+    requestAnimationFrame(frame);
+  }
+  function setMode(m) {
+    mode = m;
+    $('tabWatch').setAttribute('aria-pressed', String(m === 'watch'));
+    $('tabPlay').setAttribute('aria-pressed', String(m === 'play'));
+    $('watch').hidden = m !== 'watch';
+    $('play').hidden = m !== 'play';
+    document.body.classList.toggle('padspace', m === 'play' && CFG.stick);
+    if (m === 'watch') { aip().takeControl(); } else { setRunning(false); aip().release(); }
+  }
+  function holdButton(btn, k) {
+    const down = (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; btn.classList.add('down'); key('keydown', k); };
+    const up = (e) => { e.preventDefault(); if (!btn.classList.contains('down')) return; btn.classList.remove('down'); key('keyup', k); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  }
+  function tapButton(btn, k) {
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; key('keydown', k); setTimeout(() => key('keyup', k), 120); });
+  }
+  function toggleButton(btn, k) {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const on = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', String(on));
+      key(on ? 'keydown' : 'keyup', k);
+    });
+  }
+  // 仮想スティック: 中心から 14px 以上離れたら 8方向に量子化し、必要な矢印キーだけ押し続ける（離すと全部離す）
+  function setupStick() {
+    $('dpad').hidden = true;
+    $('dpad').parentElement.classList.add('float');
+    const el = $('stick'), knob = $('knob');
+    el.hidden = false;
+    const held = new Set();
+    const R = 40;
+    const set = (want) => {
+      for (const k of [...held]) if (!want.has(k)) { held.delete(k); key('keyup', k); }
+      for (const k of want) if (!held.has(k)) { held.add(k); key('keydown', k); }
+    };
+    const move = (e) => {
+      const r = el.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
+      knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      const want = new Set();
+      if (d >= 14) {
+        const oct = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+        const ux = Math.round(Math.cos(oct * Math.PI / 4)), uy = Math.round(Math.sin(oct * Math.PI / 4));
+        if (ux > 0) want.add('ArrowRight'); if (ux < 0) want.add('ArrowLeft');
+        if (uy > 0) want.add('ArrowDown'); if (uy < 0) want.add('ArrowUp');
+      }
+      set(want);
+    };
+    const end = (e) => { e.preventDefault(); el.classList.remove('on'); knob.style.transform = ''; set(new Set()); };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); move(e); });
+    el.addEventListener('pointermove', (e) => { if (el.classList.contains('on')) { e.preventDefault(); move(e); } });
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+  function build() {
+    for (const s of CFG.strategies) { const o = document.createElement('option'); o.value = o.textContent = s; $('strategy').appendChild(o); }
+    for (const v of [1, 4, 16]) {
+      const b = document.createElement('button'); b.textContent = '×' + v; b.setAttribute('aria-pressed', String(v === speed));
+      b.onclick = () => { speed = v; for (const x of $('speeds').children) x.setAttribute('aria-pressed', String(x === b)); };
+      $('speeds').appendChild(b);
+    }
+    for (const b of $('dpad').querySelectorAll('button')) holdButton(b, b.dataset.key);
+    if (CFG.wide) $('dpad').parentElement.classList.add('wide');
+    if (CFG.stick) setupStick();
+    for (const a of CFG.actions) {
+      const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
+      (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
+    }
+    for (const a of CFG.shop) { const b = document.createElement('button'); b.textContent = a.label; $('shop').appendChild(b); tapButton(b, a.key); }
+    $('help').textContent = CFG.help;
+    if (!CFG.hasBot) { $('tabWatch').disabled = true; }
+    $('playpause').onclick = () => setRunning(!running);
+    $('reset').onclick = () => { reset(); if (mode === 'watch') setRunning(false); };
+    $('strategy').onchange = () => { reset(); setRunning(false); };
+    $('tabWatch').onclick = () => setMode('watch');
+    $('tabPlay').onclick = () => { setMode('play'); reset(); };
+  }
+  function start() {
+    if (!window.__AIP__) return setTimeout(start, 30);
+    build();
+    setMode(CFG.hasBot ? 'watch' : 'play');
+    reset();
+    requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
+  }
+  start();
+})();
+</script>
