@@ -11,6 +11,8 @@ export interface Tile {
   maxHp: number;
   /** 置いた tick（建てた直後の弾みの演出用） */
   born: number;
+  /** 網の張り直しの残り tick（網だけ、0 で拾える） */
+  cd: number;
 }
 
 export interface Debris {
@@ -54,6 +56,10 @@ export interface Shark {
   provoked: boolean;
   /** 襲撃の通し番号 */
   n: number;
+  /** この襲撃の後の静けさの長さ（tick） */
+  calmLen: number;
+  /** 呼んだのに血の匂いで傷んだ所へ逸れた */
+  blood: boolean;
 }
 
 export interface Player {
@@ -115,6 +121,10 @@ export interface Metrics {
   calmGot: number;
   /** 一番大きかった筏のマス数 */
   peakTiles: number;
+  /** 静けさの終わりに水が染みて減った耐久の数 */
+  rotted: number;
+  /** 呼んだのに血の匂いで傷んだ所へ逸れた数 */
+  blooded: number;
 }
 
 export interface GameState {

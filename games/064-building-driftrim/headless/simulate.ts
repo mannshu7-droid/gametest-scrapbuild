@@ -1,10 +1,10 @@
 /**
  * ヘッドレスのボットと集計。
- * `npm run simulate -- --seeds 81-240 --strategies hint,grow [--tune k=v,...] [--bot k=v,...] [--vs k=v,...]`（結果は標準出力の JSON）
+ * `npm run simulate -- --seeds 241-400 --strategies hint,grow [--tune k=v,...] [--bot k=v,...] [--vs k=v,...] [--preset v01]`（結果は標準出力の JSON）
  * --vs: 同じシード・同じボットで tune を変えた環境（例 provoke=0）と対にした差を出す。
  * ブラウザでも同じ Bot を使う（esbuild で __BOTLIB__ にまとめる）。CLI 部分は process がある時だけ動く。
  */
-import { Game, TUNE, applyPreset, type Tune } from '../src/core/game';
+import { Game, PRESET_V01, TUNE, applyPreset, type Tune } from '../src/core/game';
 import type { Action, Debris, GameState, Tile } from '../src/core/types';
 import { mulberry32 } from '../src/core/rng';
 
@@ -45,14 +45,16 @@ export interface BotOpts {
   repair: number;
   /** 要る物を見て引く（1）・一番近い物（0） */
   need: number;
-  /** 網の置き場所: 1 風上の内側（両隣に足場）で帯の近く／0 一番近い風上の縁 */
+  /** 網の置き場所: 1 風上の内側（両隣に足場）で帯の近く／0 一番近い風上の縁／2 翼（帯から遠い列、網どうしを離す） */
   netPlace: number;
   /** 赤い線の間に的を直して備える */
   prep: number;
+  /** 呼ぶ前に傷んだ縁を直す（血の匂いで逸れないように）: 1 する・0 しない */
+  bloodFix: number;
   miss: number;
 }
 
-const BASE: BotOpts = { maxTiles: 999, edgeMax: 40, perimW: 1, woodReserve: 3, netMax: 3, wallMax: 99, provoke: 1, provokeAt: 82, fight: 1, repair: 1, need: 1, prep: 1, netPlace: 1, miss: 0.08 };
+const BASE: BotOpts = { maxTiles: 999, edgeMax: 40, perimW: 1, woodReserve: 3, netMax: 3, wallMax: 99, provoke: 1, provokeAt: 90, fight: 1, repair: 1, need: 1, prep: 1, bloodFix: 1, netPlace: 2, miss: 0.08 };
 const DEF: Record<Strat, Partial<BotOpts>> = {
   hint: {},
   p01: { edgeMax: 60, wallMax: 0, perimW: 0.3, woodReserve: 1, netMax: 4, provokeAt: 72, repair: 2 },
@@ -175,6 +177,15 @@ export class Bot {
     }
     // 2. うろついている: 縁で呼ぶ
     if (sh.phase === 'stalk' && o.provoke && o.fight && T.provoke && sh.hunger >= o.provokeAt) {
+      if (o.bloodFix && T.bloodP > 0 && s.wood >= 1) {
+        const hurt = s.tiles.filter((t) => t.hp < t.maxHp && this.sides(s, g, t) > 0);
+        if (hurt.length) {
+          hurt.sort((a, b) => Math.abs(a.x - p.x) + Math.abs(a.y - p.y) - (Math.abs(b.x - p.x) + Math.abs(b.y - p.y)));
+          const t = hurt[0];
+          const a = this.goTo(s, g, (x, y) => Math.max(Math.abs(x - t.x), Math.abs(y - t.y)) <= 1, { type: 'repair', x: t.x, y: t.y });
+          if (a) return a;
+        }
+      }
       const good = (x: number, y: number) => {
         const t = g[y * s.w + x];
         return !!t && t.kind === 'floor' && t.hp >= 2 && this.sides(s, g, t) > 0;
@@ -210,7 +221,15 @@ export class Bot {
       for (const t of tops.values()) {
         if (t.kind !== 'floor') continue;
         const inner = (g[t.y * s.w + t.x - 1] ? 1 : 0) + (g[t.y * s.w + t.x + 1] ? 1 : 0);
-        const v = o.netPlace ? inner * 1.5 - Math.abs(t.x - s.band) * 0.35 - (Math.abs(t.x - p.x) + Math.abs(t.y - p.y)) * 0.1 : -(Math.abs(t.x - p.x) + Math.abs(t.y - p.y)) + this.rng() * 0.5;
+        let nearNet = 0;
+        for (const q of s.tiles) if (q.kind === 'net' && Math.abs(q.x - t.x) <= 2 && Math.abs(q.y - t.y) <= 1) nearNet++;
+        const v =
+          o.netPlace === 2
+            ? // 翼: 帯（自分がフックで拾う所）から遠い列に、網どうしを離して置く
+              Math.abs(t.x - s.band) * 0.5 - nearNet * 2.5 + inner * 0.5 - (Math.abs(t.x - p.x) + Math.abs(t.y - p.y)) * 0.05
+            : o.netPlace
+              ? inner * 1.5 - (T.netShare ? nearNet * 2.5 : 0) - Math.abs(t.x - s.band) * 0.35 - (Math.abs(t.x - p.x) + Math.abs(t.y - p.y)) * 0.1
+              : -(Math.abs(t.x - p.x) + Math.abs(t.y - p.y)) + this.rng() * 0.5;
         if (v > bv) {
           bv = v;
           best = t;
@@ -382,6 +401,8 @@ export interface RunResult {
   calmGot: number;
   built: number;
   repaired: number;
+  rotted: number;
+  blooded: number;
   /** 30 秒ごとのマス数（伸び方） */
   curve: number[];
 }
@@ -428,6 +449,8 @@ export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: P
     calmGot: m.calmGot,
     built: m.built,
     repaired: m.repaired,
+    rotted: m.rotted,
+    blooded: m.blooded,
     curve,
   };
 }
@@ -477,6 +500,8 @@ export function summarize(rs: RunResult[]) {
     calmGot: f('calmGot'),
     built: f('built'),
     repaired: f('repaired'),
+    rotted: f('rotted'),
+    blooded: f('blooded'),
     curve,
   };
 }
@@ -504,7 +529,8 @@ function main(argv: string[]) {
   const seeds: number[] = [];
   for (let i = a; i <= (b ?? a); i++) seeds.push(i);
   const strats = (arg('strategies', STRATEGIES.join(',')) as string).split(',') as Strat[];
-  const tune = parseKV(arg('tune')) as Partial<Tune>;
+  // --preset v01: 規則を v0.1.0 に戻す（ボットも v0.1.0 の既定に戻すなら --bot provokeAt=82,netPlace=1）
+  const tune = { ...(arg('preset') === 'v01' ? PRESET_V01 : {}), ...parseKV(arg('tune')) } as Partial<Tune>;
   const bot = parseKV(arg('bot')) as Partial<BotOpts>;
   const vs = arg('vs');
   const out: Record<string, unknown> = { seeds: `${a}-${b ?? a}`, tune, bot };
