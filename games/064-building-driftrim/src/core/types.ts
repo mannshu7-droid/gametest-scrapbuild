@@ -24,6 +24,8 @@ export interface Debris {
   state: 'drift' | 'stuck' | 'hooked';
   /** stuck の残り tick */
   stuckT: number;
+  /** v0.3.0: 早瀬に乗った物（速い・フックも手も届かない・縁で砕ける＝網だけが拾う） */
+  fast?: boolean;
 }
 
 export type SharkPhase = 'circle' | 'stalk' | 'warn' | 'bite' | 'flee' | 'calm';
@@ -125,6 +127,9 @@ export interface Metrics {
   rotted: number;
   /** 呼んだのに血の匂いで傷んだ所へ逸れた数 */
   blooded: number;
+  /** v0.3.0: 早瀬の物を網で拾った数・縁で砕けた数 */
+  fastGot: number;
+  fastLost: number;
 }
 
 export interface GameState {
@@ -145,6 +150,8 @@ export interface GameState {
   clothCap: number;
   /** 流れの帯（漂流物が濃い列の中心、ゆっくり動く） */
   band: number;
+  /** v0.3.0: 早瀬の列（動かない速い流れ。網だけが拾う） */
+  rapids: number[];
   metrics: Metrics;
 }
 
