@@ -1,0 +1,23 @@
+{
+  "strategies": ["hint", "p01", "p02", "netall", "nonet", "nowall", "grow", "small", "anypick", "noprovoke", "nofight", "norepair", "random"],
+  "maxTicks": 6000,
+  "botSeed": true,
+  "wide": true,
+  "actions": [
+    { "label": "フック", "key": "f", "when": "s.player.hook <= 0", "text": "s.player.hook > 0 ? 'F 引いている…' : 'F フック（半径 3.5）'" },
+    { "label": "足場", "key": "b", "when": "s.wood >= 3", "text": "'B 足場 木3（木 ' + s.wood + '/' + s.woodCap + '）'" },
+    { "label": "網", "key": "n", "when": "s.cloth >= 2 && s.wood >= 1", "text": "'N 網 布2+木1（布 ' + s.cloth + '）'" },
+    { "label": "厚い縁", "key": "v", "when": "s.cloth >= 2 && s.wood >= 2", "text": "'V 厚い縁 木2+布2'" },
+    { "label": "直す", "key": "r", "when": "s.wood >= 1 && s.tiles.some((t) => t.hp < t.maxHp && Math.max(Math.abs(t.x - s.player.x), Math.abs(t.y - s.player.y)) <= 1)", "text": "(() => { const n = s.tiles.filter((t) => t.hp < t.maxHp).length; return 'R 直す 木1' + (n ? '（傷 ' + n + '）' : ''); })()" },
+    { "label": "突く", "key": " ", "text": "(() => { const ph = s.shark.phase; return ph === 'bite' || ph === 'warn' ? '突く！（残り ' + s.shark.patience + '）' : ph === 'stalk' ? '突く＝ここへ呼ぶ' : '突く'; })()" }
+  ],
+  "shop": [],
+  "help": "真上から見た海（23×13）の小さな筏。風上（上）から木・布・樽が流れて来る。フック（半径 3.5）で引き寄せ、筏の一番上の縁に当たった物は手で拾える。木 3 で足場を継ぎ足し、布 2＋木 1 で網（隣の列まで自動で拾う、拾うと 4 秒張り直し）、木 2＋布 2 で厚い縁（サメが避け、縁の長さに 0.3 しか数えない）。白い筋の『早瀬』の列は流れが速く、フックも手も届かず縁に当たると砕ける＝網だけが拾う（網の置き場所が判断）。サメの空腹は縁が長いほど速く溜まり、縁が 28（膝）を超えると急に速く・気が強くなる。空腹 70 でうろつき、縁に立って突くと『ここへ呼べる』（早く呼ぶほど弱いが静けさが短い）。100 で赤い線 2.5 秒の後に噛む。突いて追い払うと静けさ（漂流物 2.5 倍）。静けさの終わりに直していない傷から水が染みる。10 分後の筏の大きさが点。十字で歩く、F フック、B は向いている海に足場、N・V は足元を網・厚い縁に、R 直す、突く。観戦: hint はおすすめ（網を早瀬に・縁 40 まで・厚い縁・空腹 82 で呼ぶ・静けさに直す）、p01 は広げる型（縁 60・厚い縁なし・網 4・すぐ呼ぶ）、p02 は慎重（縁 26・網 2）、netall は網だらけ、nonet は網なし、nowall は厚い縁なし、grow は広げる一択、small は 6 マスで止める、anypick は要る物を見ない、noprovoke は呼ばない、nofight は突かない、norepair は直さない、random は対照。",
+  "hud": [
+    "(() => { const m = s.metrics; const t = (k) => Math.floor(k / 600) + ':' + String(Math.floor(k / 10) % 60).padStart(2, '0'); if (s.over) return (s.died ? '沈んだ ' : '10 分！ ') + '筏 ' + s.tiles.length + ' マス　点 ' + m.score.toFixed(1); return t(s.tick) + ' / 10:00　筏 ' + s.tiles.length + ' マス（網 ' + m.nets + '・厚い縁 ' + m.walls + '）　点 ' + m.score.toFixed(1) + '　HP ' + Math.ceil(s.player.hp); })()",
+    "(() => { const m = s.metrics; const k = 28; const over = m.edge - k; return '縁 ' + m.edge + (over > 0 ? '＞膝 ' + k + '！空腹 +' + (0.2 * over).toFixed(1) + '/秒' : '　膝 ' + k + ' まで あと ' + (-over).toFixed(1)) + '　木 ' + s.wood + '/' + s.woodCap + '　布 ' + s.cloth + '/' + s.clothCap; })()",
+    "(() => { const sh = s.shark; const ph = { circle: '遠くを回る', stalk: 'うろつく — 縁で突けば呼べる', warn: '赤い線！もうすぐ噛む', bite: '噛んでいる！突いて追い払う', flee: '去っていく', calm: '静けさ（漂流物 2.5 倍）' }[sh.phase] || sh.phase; let x = ''; if (sh.phase === 'stalk' || sh.phase === 'circle') { const pr = Math.max(0, Math.min(1, (sh.hunger - 70) / 30)); x = '　今呼ぶと 突く −' + (1 + Math.round(1 - pr)) + '・食べる −' + Math.round(2 * (1 - pr)) + '・静けさ ' + Math.round(20 * (0.6 + 0.4 * pr)) + ' 秒'; } return 'サメ: ' + ph + '　空腹 ' + Math.floor(sh.hunger) + '/100（+' + (sh.rate * 10).toFixed(2) + '/秒）' + (sh.phase === 'stalk' || sh.phase === 'circle' ? x : ''); })()",
+    "(() => { const m = s.metrics; const rn = s.rapids.map((c) => s.tiles.some((t) => t.kind === 'net' && Math.abs(t.x - c) <= 1) ? '✓' : '✗').join(''); return '早瀬 ' + s.rapids.length + ' 本（網で受けている ' + rn + '）　網で拾った ' + m.byNet + '（早瀬 ' + m.fastGot + '）　砕けた ' + m.fastLost + '　サメに食べられた ' + m.tilesLost + ' マス'; })()"
+  ],
+  "search": "真上から見た海の小さな筏に、流れてくる木・布・樽をフックで引き寄せて足場・網・厚い縁を継ぎ足す建築のプロトタイプ。広げるほど拾える帯が広がるが、サメがかじる縁も長くなる。うろつくサメを自分の縁へ呼び、追い払った後の静けさに広げるか直すかを選ぶ。手の届かない早瀬は網だけが拾う。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の漂流者・サメのヒレ・木と布と樽・足場と網と厚い縁のタイル・早瀬の白い筋と、大きな字の HUD。"
+}
