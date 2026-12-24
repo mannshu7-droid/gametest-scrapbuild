@@ -1,0 +1,27 @@
+{
+  "strategies": ["hint", "p01", "p02", "nolamp", "nofill", "halffill", "nodrill", "noprovoke", "anyhowl", "nearhowl", "noflare", "nohome", "random"],
+  "maxTicks": 5000,
+  "botSeed": true,
+  "wide": true,
+  "preReset": "window.__setHazard__ && window.__setHazard__(mode === 'watch' && B ? B.botOpts(st).hz : 3)",
+  "actions": [
+    { "label": "危険度1", "key": "1", "show": "s.tick < 30", "text": "'1 低い ×1.25' + (s.hazard === 1 ? ' ✓' : '')" },
+    { "label": "危険度2", "key": "2", "show": "s.tick < 30", "text": "'2 ほどほど ×1.5' + (s.hazard === 2 ? ' ✓' : '')" },
+    { "label": "危険度3", "key": "3", "show": "s.tick < 30", "text": "'3 危ない ×1.75' + (s.hazard === 3 ? ' ✓' : '')" },
+    { "label": "危険度4", "key": "4", "show": "s.tick < 30", "text": "'4 とても危ない ×2.0' + (s.hazard === 4 ? ' ✓' : '')" },
+    { "label": "危険度5", "key": "5", "show": "s.tick < 30", "text": "'5 命がけ ×2.33' + (s.hazard === 5 ? ' ✓' : '')" },
+    { "label": "照明", "key": "l", "when": "s.player.bag.gold * 3 + s.metrics.banked >= 4", "text": "'L 照明 ¥4（照明 ' + s.lamps.length + '）'" },
+    { "label": "塞ぐ", "key": "f", "when": "s.player.soil >= 1", "text": "'F 塞ぐ（土 ' + s.player.soil + '/6）'" },
+    { "label": "照明弾", "key": " ", "when": "s.player.flares >= 1", "text": "'照明弾（' + s.player.flares + ' 本）'" },
+    { "label": "掘り機", "key": "g", "when": "s.player.bag.gold * 3 + s.metrics.banked >= 12", "text": "'G 掘り機 ¥12（' + s.drills.length + ' 台）'" }
+  ],
+  "shop": [],
+  "help": "横から見た暗い洞窟（30×20）。降りたポッド（受け皿）から掘り進み、金鉱 ¥3・硬い結晶 ¥6・うなり鉱 ¥12・巣の琥珀 ¥6 を袋（12 個）に入れて受け皿へ預ける。ラン前に危険度 1〜5 を選ぶ（点の倍率 ×1.25〜×2.33、群れの数・噛む強さ・騒ぎの溜まり方が上がり、倒れた時に残る割合が 65〜5% に下がる）。照明 ¥4 の輪の中は虫が遅く、焼け、叩くと 2 倍。暗い所は掘るのが遅く、10 秒いると闇の虫が袋の一番高い鉱石を奪う。騒ぎが 100 で群れの予告 20 秒（何体・どの巣穴）、うなり鉱を掘ると騒ぎ +60（自分で呼ぶ）。群れの虫が受け皿の隣に来ると受け皿をかじる（¥2×噛む強さ）＝戻って塞ぐ（F、掘った土）と照明弾（Space、5 秒止める）で守る。硬い結晶は照らされた掘り機（G、¥12）だけが掘る。群れが去ると巣穴のまわりに巣の琥珀。7:00 に遠くへ帰りのポッドが着き、7:40 までに乗れば（受け皿＋袋）×倍率。十字で歩く・掘る（壁に向かって押す、虫がいれば叩く）。自分で操作ではラン前に 1〜5 のボタンで危険度を選ぶ。観戦: hint はおすすめ（危険度 3・鉱脈で照らす・予告で戻って塞ぐ・掘り機＋照明で結晶・うなり鉱は危険度 3 以下なら見つけ次第）、p01 は危険度 5 の野望型（うなり鉱は見つけ次第・掘り機 3・虫が近づくまで帰らない）、p02 は危険度 2 の慎重型、nolamp・nofill・halffill・nodrill・noprovoke・anyhowl・nearhowl・noflare・nohome は一つだけ外した型、random は対照。観戦の危険度は型の危険度に合わせる。",
+  "hud": [
+    "(() => { const m = s.metrics; const t = (k) => Math.floor(k / 600) + ':' + String(Math.floor(k / 10) % 60).padStart(2, '0'); const b = s.player.bag; const bv = b.gold * 3 + b.crys * 6 + b.howl * 12 + b.amber * 6; if (s.over) return (m.boarded ? '乗った！ ' : m.died ? '倒れた… ' : '置いていかれた… ') + '点 ' + m.score.toFixed(1) + '（危険度 ' + s.hazard + ' ×' + m.mult.toFixed(2) + '）'; return t(s.tick) + ' / 7:40　危険度 ' + s.hazard + ' ×' + m.mult.toFixed(2) + '　受け皿 ¥' + Math.round(m.banked) + '　袋 ¥' + bv + '　HP ' + Math.ceil(s.player.hp) + '/' + s.player.maxHp; })()",
+    "(() => { const w = s.swarm; const ph = { quiet: '静か', warn: '群れの予告！', spawn: '群れが来る', fight: '群れと戦い中' }[w.phase] || w.phase; const nest = s.nests[w.nest]; const where = nest ? (nest.x < s.depot.x ? '左' : '右') + (nest.y < s.depot.y ? '上' : '下') + 'の巣穴' : ''; if (w.phase === 'quiet') return '騒ぎ ' + Math.floor(w.noise) + '/100　' + ph + '　次の群れ ' + w.n + ' 体' + (w.final ? '（最後）' : ''); if (w.phase === 'warn') return ph + ' ' + Math.ceil(w.timer / 10) + ' 秒で ' + w.n + ' 体（' + where + '）' + (w.called ? '＝うなり鉱で呼んだ' : ''); return ph + '　残り ' + (w.left + s.bugs.filter((b) => b.swarm).length) + ' 体（' + where + '）'; })()",
+    "(() => { const p = s.pod; const d = Math.abs(p.x - s.player.x) + Math.abs(p.y - s.player.y); if (p.state === 'landed') return '帰りのポッドが着いた！あと ' + Math.max(0, Math.ceil((4600 - s.tick) / 10)) + ' 秒　ここから ' + d + ' マス'; if (p.state === 'coming') return '6:30 帰りのポッドの場所を予告（' + d + ' マス先）、7:00 に着く'; return '照明 ' + s.lamps.length + '　掘り機 ' + s.drills.length + '　照明弾 ' + s.player.flares + '　土 ' + s.player.soil + '/6' + (s.player.dark > 40 ? '　暗い！闇の虫が来る' : ''); })()",
+    "(() => { const m = s.metrics; return 'かじられた ¥' + Math.round(m.gnawed) + '　奪われた ¥' + Math.round(m.stolen) + '　琥珀 ¥' + Math.round(m.amberYen) + '　焼けた虫 ' + m.burned + '　塞いだ ' + m.fills; })()"
+  ],
+  "search": "横から見た暗い洞窟を掘り進め、照明で照らした所だけが安全な採掘のプロトタイプ。ラン前に選ぶ危険度が稼ぎの倍率になり、掘るほど騒ぎが溜まって予告つきの虫の群れが来る。うなり鉱で自分から群れを呼び、受け皿を塞いで守り、7:00 に遠くへ着く帰りのポッドへ走る。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の採掘者・横から見た洞窟の虫・土と石と金鉱と結晶とうなり鉱のタイル・照明の輪と、大きな字の HUD。"
+}

@@ -1,0 +1,1895 @@
+<title>Lampdelve (065)</title>
+<meta name="claude:search" content="横から見た暗い洞窟を掘り進め、照明で照らした所だけが安全な採掘のプロトタイプ。ラン前に選ぶ危険度が稼ぎの倍率になり、掘るほど騒ぎが溜まって予告つきの虫の群れが来る。うなり鉱で自分から群れを呼び、受け皿を塞いで守り、7:00 に遠くへ着く帰りのポッドへ走る。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の採掘者・横から見た洞窟の虫・土と石と金鉱と結晶とうなり鉱のタイル・照明の輪と、大きな字の HUD。">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+[hidden] { display: none !important; }
+/* 1画面のアプリ: 上に盤面（横幅いっぱい）、下に観戦／操作の切り替えパネル。ゲーム画面に合わせて暗い1色の世界にする */
+:root {
+  --ground: #0e1116; --panel: #171c24; --line: #2a3340; --ink: #e3e7ee; --muted: #8b96a8;
+  --accent: #5fc4d6; --warn: #e0a84a;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--sans); -webkit-tap-highlight-color: transparent;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 8px;
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bar h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+.ver { color: var(--muted); font: 12px var(--mono); }
+#stage { width: 100%; max-width: 960px; align-self: center; }
+#game { display: block; width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; background: #000; }
+.status { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.status b { color: var(--ink); font-weight: 600; }
+.hud { font: 600 16px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.hud div { min-height: 1.5em; overflow-wrap: anywhere; }
+.acts button.off { opacity: 0.4; filter: grayscale(0.8); }
+.acts button.on { border-color: #6fb6ff; box-shadow: 0 0 0 2px rgba(111,182,255,0.45); }
+.tabs { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
+.tabs button { border: 0; border-radius: 0; background: transparent; }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: #062026; }
+button, select, input { font: 14px var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 40px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+input[type=number] { width: 6.5em; font-family: var(--mono); }
+.panel { display: flex; flex-direction: column; gap: 10px; }
+.pad { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 4px; }
+.dpad button { padding: 0; font-size: 20px; min-height: 0; }
+.dpad .c { visibility: hidden; }
+.stick { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--line); background: radial-gradient(circle, var(--panel) 0 55%, transparent 56%); position: relative; touch-action: none; }
+.stick .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); opacity: .85; transition: transform 60ms ease-out; pointer-events: none; }
+.stick.on .knob { transition: none; }
+/* 052: スティック型は操作パッドを画面の下に固定する（縦画面で盤面とスティックを同時に見る） */
+.pad.float { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); }
+.pad.float .stick { width: 120px; height: 120px; }
+.pad.float .stick .knob { left: 35px; top: 35px; }
+.pad.float .acts button { min-height: 36px; padding: 6px 10px; }
+body.padspace { padding-bottom: 180px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
+.acts button { min-width: 64px; }
+.pad.wide { grid-template-columns: 1fr; }
+.pad.wide .dpad { justify-self: center; }
+.pad.wide .acts { display: grid; grid-template-columns: repeat(3, 1fr); }
+.pad.wide .acts button { min-width: 0; padding: 8px 4px; font-size: 14px; }
+.shop { display: flex; flex-wrap: wrap; gap: 6px; }
+.shop button { padding: 6px 10px; min-height: 36px; font-size: 13px; }
+.down { background: var(--accent) !important; color: #062026 !important; }
+.help { color: var(--muted); font-size: 12px; line-height: 1.6; max-width: 65ch; }
+.note { color: var(--warn); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<div class="bar"><h1>Lampdelve (065)</h1><span class="ver">v0.3.0</span></div>
+<div id="stage"><canvas id="game"></canvas></div>
+<div class="hud" id="hud" hidden></div>
+<div class="status" id="status">読み込み中…</div>
+<div class="bar">
+  <div class="tabs" role="group" aria-label="モード">
+    <button id="tabWatch" aria-pressed="true">ボット観戦</button>
+    <button id="tabPlay" aria-pressed="false">自分で操作</button>
+  </div>
+  <label class="ver" for="seed">シード</label><input id="seed" type="number" min="1" value="501">
+  <button id="reset">最初から</button>
+</div>
+<section class="panel" id="watch">
+  <div class="bar">
+    <label class="ver" for="strategy">戦略</label><select id="strategy"></select>
+    <button id="playpause">▶ 再生</button>
+    <span class="ver">速度</span>
+    <span class="bar" id="speeds"></span>
+  </div>
+  <p class="help">検証ボットが遊ぶ様子を見ます。p01＝野望型、p02＝あき型のペルソナを真似たボットです。同じシードと戦略なら毎回同じ展開になります（ヘッドレスの simulate と一致）。</p>
+</section>
+<section class="panel" id="play" hidden>
+  <div class="pad">
+    <div class="dpad" id="dpad">
+      <span class="c"></span><button data-key="ArrowUp" aria-label="上">▲</button><span class="c"></span>
+      <button data-key="ArrowLeft" aria-label="左">◀</button><span class="c"></span><button data-key="ArrowRight" aria-label="右">▶</button>
+      <span class="c"></span><button data-key="ArrowDown" aria-label="下">▼</button><span class="c"></span>
+    </div>
+    <div class="stick" id="stick" hidden aria-label="仮想スティック"><div class="knob" id="knob"></div></div>
+    <div class="acts" id="acts"></div>
+  </div>
+  <div class="shop" id="shop"></div>
+  <p class="help" id="help"></p>
+  <p class="note">タッチ操作は動作確認用の仮のボタンです（キーボードがあればそのままキーでも遊べます）。</p>
+</section>
+<script type="module">
+(function(){const t=document.createElement("link").relList;if(t&&t.supports&&t.supports("modulepreload"))return;for(const s of document.querySelectorAll('link[rel="modulepreload"]'))e(s);new MutationObserver(s=>{for(const n of s)if(n.type==="childList")for(const l of n.addedNodes)l.tagName==="LINK"&&l.rel==="modulepreload"&&e(l)}).observe(document,{childList:!0,subtree:!0});function i(s){const n={};return s.integrity&&(n.integrity=s.integrity),s.referrerPolicy&&(n.referrerPolicy=s.referrerPolicy),s.crossOrigin==="use-credentials"?n.credentials="include":s.crossOrigin==="anonymous"?n.credentials="omit":n.credentials="same-origin",n}function e(s){if(s.ep)return;s.ep=!0;const n=i(s);fetch(s.href,n)}})();function $e(a){let t=a>>>0;return function(){t|=0,t=t+1831565813|0;let i=Math.imul(t^t>>>15,1|t);return i=i+Math.imul(i^i>>>7,61|i)^i,((i^i>>>14)>>>0)/4294967296}}function $(a,t){return Math.floor(a()*t)}const k={AIR:0,DIRT:1,ROCK:2,GOLD:3,CRYS:4,HOWL:5,FILL:6,BED:7,NEST:8,AMBER:9},Pe=[{type:"wait",params:"",desc:"何もしない（1 tick）"},{type:"move",params:"dx,dy（上下左右の1マス）",desc:"空洞なら歩く。土・岩・金鉱・うなり鉱・巣の琥珀・詰めた土なら掘る（1回で傷み+1）。虫がいれば叩く（照らされた所なら2倍）"},{type:"lamp",params:"",desc:"足元に照明を置く（金鉱 2 個）。半径の中は虫が遅く、焼ける。虫が焼けるほど燃料が減る"},{type:"fill",params:"dx,dy",desc:"隣の空洞を土で塞ぐ（掘った土 1）。虫は噛み破るのに時間がかかる"},{type:"flare",params:"",desc:"照明弾（3 本、60 秒で 1 本戻る）。半径 4.5 を 10 秒照らし、中の虫を 3 秒止める"},{type:"drill",params:"",desc:"足元に掘り機を置く（金鉱 4 個）。隣の硬い結晶を、照らされている間だけ自動で掘る。溜まった結晶は隣に立つと回収"}],d={W:30,H:20,hazard:3,endTick:4600,podWarnTick:3900,podLandTick:4200,moveCd:2,digCd:2,hitCd:5,hpDirt:2,hpRock:5,hpGold:4,hpHowl:6,hpFill:1,valGold:3,valCrys:6,valHowl:12,bagCap:12,soilCap:6,playerHp:10,regen:.05,hurtInv:5,lampCost:4,lampR:3.2,lampFuel:60,depotR:3.2,podR:2.5,podFar:18,finalWarn:100,flareR:4.5,flareTicks:100,flareStun:50,flareMax:3,flareRegen:600,drillCost:12,drillMax:3,drillTicks:60,drillBuf:8,drillNoise:.03,noiseTime:.05,noiseDirt:.15,noiseRock:.25,noiseGold:1,noiseHowl:60,noiseMax:100,howlAdd:3,warnTicks:200,spawnEvery:2,swBase:5,swGrow:2.5,fightMax:500,finalMul:1.6,chargerFrom:2,bugHp:4,bugMoveT:5,chewDirt:50,chewRock:150,chewFill:120,litSlow:2.5,burn:.025,drain:.1,biteT:10,litBite:1.6,darkMax:100,lurkHp:2,leftK:.35,leftSlope:.15,amber:3,valAmber:6,hpAmber:4,amberGrow:1,lurkSteal:1,noiseHazK:.25,darkDig:2,litHit:2,gnaw:2,finalCap:10,growCap:2,swarmBite:.5},Ie={...d},z={bonus:[.25,.5,.75,1,1.33],count:[.5,.75,1,1.4,1.9],dmg:[.5,.75,1,1.6,2.4],hp:[.7,1,1.1,1.2,1.3],spd:[.8,.9,1,1.1,1.25],ambush:[.6,.8,1,1.3,1.7]},fe=["","低い","ほどほど","危ない","とても危ない","命がけ"];function ie(a){return 1+z.bonus[a-1]}const Ce={v02:{swarmBite:0,gnaw:0,finalCap:99,growCap:99,amber:5,valAmber:8,flareStun:30},v01:{swarmBite:0,gnaw:0,finalCap:99,growCap:99,valAmber:8,flareStun:30,darkMax:220,darkDig:0,noiseHazK:0,leftK:.4,leftSlope:0,amber:0,lurkSteal:0,endTick:4800,podFar:14,lampCost:6}};function We(a){if(Object.assign(d,Ie),!a)return;const t=Ce[a];t&&Object.assign(d,t)}function _(a){return Math.max(.1,1+d.noiseHazK*(a-3))}function Y(a){return Math.max(0,Math.min(1,d.leftK-d.leftSlope*(a-3)))}const R=(a,t)=>t*d.W+a;function Ae(a){switch(a){case k.DIRT:return d.hpDirt;case k.ROCK:return d.hpRock;case k.GOLD:return d.hpGold;case k.HOWL:return d.hpHowl;case k.FILL:return d.hpFill;case k.AMBER:return d.hpAmber;default:return 1/0}}function se(a){return a.gold+a.crys+a.howl+(a.amber??0)}function V(a){return a.gold*d.valGold+a.crys*d.valCrys+a.howl*d.valHowl+(a.amber??0)*d.valAmber}function U(a,t,i){const e=Math.max(1,Math.round((d.swBase+d.swGrow*Math.min(a,d.growCap))*z.count[t-1]*(i?d.finalMul:1)));return i?Math.min(e,d.finalCap):e}function E(a,t){switch(a){case k.AIR:return d.bugMoveT*(t?d.litSlow:1);case k.DIRT:return d.chewDirt;case k.FILL:return d.chewFill;case k.ROCK:case k.GOLD:case k.AMBER:return d.chewRock;default:return 1/0}}function Me(a,t,i,e){const s=a*t,n=new Float64Array(s).fill(1/0),l=[],r=[],f=(o,u)=>{l.push(o),r.push(u);let m=l.length-1;for(;m>0;){const g=m-1>>1;if(r[g]<=r[m])break;[l[g],l[m]]=[l[m],l[g]],[r[g],r[m]]=[r[m],r[g]],m=g}},h=()=>{const o=[l[0],r[0]],u=l.pop(),m=r.pop();if(l.length){l[0]=u,r[0]=m;let g=0;for(;;){const b=g*2+1,S=b+1;let w=g;if(b<l.length&&r[b]<r[w]&&(w=b),S<l.length&&r[S]<r[w]&&(w=S),w===g)break;[l[w],l[g]]=[l[g],l[w]],[r[w],r[g]]=[r[g],r[w]],g=w}}return o};for(n[i]=0,f(i,0);l.length;){const[o,u]=h();if(u>n[o])continue;const m=o%a,g=o/a|0,b=e(o);if(!(!Number.isFinite(b)&&o!==i))for(const[S,w]of ne){const p=m+S,y=g+w;if(p<0||y<0||p>=a||y>=t)continue;const M=y*a+p,v=u+(o===i?1:b);v<n[M]&&(n[M]=v,f(M,v))}}return n}const ne=[[0,-1],[1,0],[0,1],[-1,0]];function He(a){return{score:0,banked:0,mult:ie(a),hazard:a,boarded:!1,died:!1,swarms:0,firstSwarmTick:-1,bugsKilled:0,lamps:0,fills:0,flaresUsed:0,drills:0,drillYen:0,handYen:0,howlMined:0,dmgTaken:0,lurkers:0,chewed:0,fillsChewed:0,burned:0,darkSec:0,bitesLit:0,bitesDark:0,stolen:0,amberYen:0,amberShown:0,gnawed:0}}class Z{constructor(t,i=d.hazard){this.nextId=1,this.pendingFinal=!1,this.ev=[],this.seed=t,this.rng=$e(t*7919+17);const e=Math.max(1,Math.min(5,Math.round(i))),s=d.W,n=d.H,l=new Array(s*n).fill(k.DIRT),r={x:Math.floor(s/2),y:3};this.s={seed:t,tick:0,W:s,H:n,grid:l,dmg:new Array(s*n).fill(0),lit:new Array(s*n).fill(0),player:{x:r.x-1,y:r.y,hp:d.playerHp,maxHp:d.playerHp,cd:0,face:1,bag:{gold:0,crys:0,howl:0,amber:0},soil:0,flares:d.flareMax,flareCd:d.flareRegen,dark:0,hurt:0},lamps:[],flares:[],drills:[],bugs:[],nests:[],depot:r,swarm:{phase:"quiet",noise:0,n:U(0,e,!1),nest:0,timer:0,left:0,index:0,final:!1,called:!1},pod:{x:-1,y:-1,state:"none"},hazard:e,over:!1,died:!1,events:[],metrics:He(e)},this.genMap(),this.computeLit()}genMap(){const{W:t,H:i}=d,e=this.s.grid,s=this.rng;for(let f=1;f<i-1;f++)for(let h=1;h<t-1;h++)e[R(h,f)]=s()<.12+.38*(f/i)?k.ROCK:k.DIRT;for(let f=0;f<2;f++){const h=e.slice();for(let o=1;o<i-1;o++)for(let u=1;u<t-1;u++){let m=0;for(let g=-1;g<=1;g++)for(let b=-1;b<=1;b++)h[R(u+b,o+g)]===k.ROCK&&m++;e[R(u,o)]=m>=5?k.ROCK:m<=2?k.DIRT:h[R(u,o)]}}for(let f=0;f<i;f++)for(let h=0;h<t;h++)(h===0||f===0||h===t-1||f===i-1)&&(e[R(h,f)]=k.BED);const n=(f,h)=>h<=4&&Math.abs(f-this.s.depot.x)<=4,l=(f,h,o)=>{f<1||h<1||f>=t-1||h>=i-1||n(f,h)||(e[R(f,h)]=o)};for(let f=0;f<5;f++){const h=3+$(s,t-6),o=6+$(s,i-9),u=1+$(s,2),m=1;for(let g=-m;g<=m;g++)for(let b=-u;b<=u;b++)l(h+b,o+g,k.AIR)}for(let f=0;f<15;f++){let h=2+$(s,t-4),o=4+Math.floor(Math.sqrt(s())*(i-6));const u=3+$(s,3);for(let m=0;m<u;m++){l(h,o,k.GOLD);const g=$(s,4);h+=[0,1,0,-1][g],o+=[-1,0,1,0][g]}}for(let f=0;f<4;f++){let h=3+$(s,t-6),o=10+$(s,i-12);const u=[],m=5+$(s,3);for(let g=0;g<m*3&&u.length<m;g++){h>=2&&o>=9&&h<t-2&&o<i-2&&!n(h,o)&&(e[R(h,o)]!==k.CRYS&&u.push([h,o]),e[R(h,o)]=k.CRYS);const b=$(s,4);h=Math.max(2,Math.min(t-3,h+[0,1,0,-1][b])),o=Math.max(9,Math.min(i-3,o+[-1,0,1,0][b]))}for(const[g,b]of u)for(let S=-1;S<=1;S++)for(let w=-1;w<=1;w++){const p=e[R(g+w,b+S)];(p===k.DIRT||p===k.AIR)&&l(g+w,b+S,k.ROCK)}}for(let f=0;f<4;f++)for(let h=0;h<20;h++){const o=2+$(s,t-4),u=7+$(s,i-9),m=e[R(o,u)];if(m===k.DIRT||m===k.ROCK){l(o,u,k.HOWL);break}}const r=[{x:1,y:11+$(s,5)},{x:t-2,y:9+$(s,5)},{x:8+$(s,t-16),y:i-2}];for(const f of r){e[R(f.x,f.y)]=k.NEST;const h=f.x===1?1:f.x===t-2?-1:0,o=f.y===i-2?-1:0;l(f.x+h,f.y+o,k.AIR),l(f.x+2*h,f.y+2*o,k.AIR)}this.s.nests=r;for(let f=2;f<=3;f++)for(let h=this.s.depot.x-2;h<=this.s.depot.x+2;h++)e[R(h,f)]=k.AIR}get over(){return this.s.over}peek(){return this.s}getState(){return JSON.parse(JSON.stringify(this.s))}emit(t,i,e,s,n){const l={kind:t,x:i,y:e};s!==void 0&&(l.v=s),n!==void 0&&(l.s=n),this.s.events.push(l)}bugAt(t,i){return this.s.bugs.find(e=>e.x===t&&e.y===i&&e.hp>0)}pay(t){const i=this.s.player,e=this.s.metrics,s=Math.min(i.bag.gold,Math.ceil(t/d.valGold)),n=t-s*d.valGold;return n>e.banked+1e-9?!1:(i.bag.gold-=s,n>0&&(e.banked-=n),!0)}step(t={type:"wait"}){const i=this.s;if(i.over)return;i.events=[],i.tick++;const e=i.player;e.cd>0&&e.cd--,e.hurt>0&&e.hurt--,e.flares<d.flareMax&&--e.flareCd<=0&&(e.flares++,e.flareCd=d.flareRegen),this.act(t);for(const n of i.flares)n.t--;i.flares=i.flares.filter(n=>n.t>0),this.computeLit(),this.updateDrills(),this.updatePod(),this.updateSwarm(),this.updateBugs(),this.updateDark(),this.bank(),Math.max(Math.abs(e.x-i.depot.x),Math.abs(e.y-i.depot.y))<=1&&(e.hp=Math.min(e.maxHp,e.hp+d.regen)),!i.over&&e.hp<=0&&(i.over=!0,i.died=!0,i.metrics.died=!0,this.emit("down",e.x,e.y,V(e.bag))),!i.over&&i.tick>=d.endTick&&(i.over=!0,this.emit("left",e.x,e.y));const s=i.metrics;s.score=s.banked*s.mult*(s.boarded?1:i.over?Y(i.hazard):1),this.ev=i.events}act(t){const i=this.s,e=i.player,s=i.grid,n=i.metrics;switch(t.type){case"move":{if(e.cd>0)return;const l=Math.sign(t.dx),r=l?0:Math.sign(t.dy);if(!l&&!r)return;l&&(e.face=l);const f=e.x+l,h=e.y+r;if(f<0||h<0||f>=i.W||h>=i.H)return;const o=R(f,h),u=this.bugAt(f,h);if(u){const S=i.lit[o]?d.litHit:1;u.hp-=S,u.stun=Math.max(u.stun,3),e.cd=d.hitCd,this.emit("bugHit",f,h,S),u.hp<=0&&this.killBug(u,!1);return}const m=s[o];if(m===k.AIR){e.x=f,e.y=h,e.cd=d.moveCd,i.pod.state==="landed"&&f===i.pod.x&&h===i.pod.y&&this.board();return}e.cd=d.digCd+(i.lit[R(e.x,e.y)]?0:d.darkDig);const g=Ae(m);if(!Number.isFinite(g)){this.emit("hit",f,h,-1,m===k.CRYS?"hard":"bed");return}if((m===k.GOLD||m===k.HOWL||m===k.AMBER)&&se(e.bag)>=d.bagCap&&i.dmg[o]+1>=g){this.emit("bagFull",f,h);return}if(i.dmg[o]++,i.dmg[o]<g){this.emit("hit",f,h,m);return}if(s[o]=k.AIR,i.dmg[o]=0,this.emit("break",f,h,m),m===k.DIRT||m===k.FILL)e.soil=Math.min(d.soilCap,e.soil+1),m===k.DIRT&&this.addNoise(d.noiseDirt);else if(m===k.ROCK)this.addNoise(d.noiseRock);else if(m===k.GOLD)e.bag.gold++,n.handYen+=d.valGold,this.addNoise(d.noiseGold),this.emit("ore",f,h,d.valGold,"gold");else if(m===k.AMBER)e.bag.amber++,n.handYen+=d.valAmber,n.amberYen+=d.valAmber,this.addNoise(d.noiseGold),this.emit("ore",f,h,d.valAmber,"amber");else if(m===k.HOWL){e.bag.howl++,n.handYen+=d.valHowl,n.howlMined++,this.emit("ore",f,h,d.valHowl,"howl"),this.emit("howl",f,h);const S=i.swarm;S.phase==="quiet"?(this.addNoise(d.noiseHowl,!0),S.phase!=="quiet"&&(S.called=!0)):S.phase==="warn"?S.n+=d.howlAdd:S.left+=d.howlAdd}return}case"lamp":{if(i.lamps.some(l=>l.x===e.x&&l.y===e.y)||!this.pay(d.lampCost))return;i.lamps.push({id:this.nextId++,x:e.x,y:e.y,fuel:d.lampFuel}),n.lamps++,this.emit("lamp",e.x,e.y);return}case"fill":{const l=Math.sign(t.dx),r=l?0:Math.sign(t.dy);if(!l&&!r)return;const f=e.x+l,h=e.y+r;if(f<1||h<1||f>=i.W-1||h>=i.H-1||e.soil<1||s[R(f,h)]!==k.AIR||this.bugAt(f,h)||Math.max(Math.abs(f-i.depot.x),Math.abs(h-i.depot.y))<=0||i.lamps.some(o=>o.x===f&&o.y===h)||i.drills.some(o=>o.x===f&&o.y===h)||i.pod.state==="landed"&&f===i.pod.x&&h===i.pod.y)return;s[R(f,h)]=k.FILL,i.dmg[R(f,h)]=0,e.soil--,n.fills++,this.emit("fill",f,h);return}case"flare":{if(e.flares<1)return;e.flares--,i.flares.push({id:this.nextId++,x:e.x,y:e.y,t:d.flareTicks}),n.flaresUsed++;for(const l of i.bugs)Math.hypot(l.x-e.x,l.y-e.y)<=d.flareR&&(l.stun=Math.max(l.stun,d.flareStun));this.emit("flare",e.x,e.y);return}case"drill":{if(i.drills.length>=d.drillMax||i.drills.some(l=>l.x===e.x&&l.y===e.y)||!this.crysNear(e.x,e.y)||!this.pay(d.drillCost))return;i.drills.push({id:this.nextId++,x:e.x,y:e.y,buf:0,prog:0,tx:-1,ty:-1,on:!1}),n.drills++,this.emit("drill",e.x,e.y);return}default:return}}crysNear(t,i){const e=this.s.grid;for(const[s,n]of[[0,-1],[1,0],[0,1],[-1,0],[1,-1],[1,1],[-1,1],[-1,-1]]){const l=t+s,r=i+n;if(l>=0&&r>=0&&l<d.W&&r<d.H&&e[R(l,r)]===k.CRYS)return[l,r]}return null}addNoise(t,i=!1){const e=this.s.swarm;e.phase==="quiet"&&(e.noise+=i?t:t*_(this.s.hazard),e.noise>=d.noiseMax&&this.startWarn(!1,d.warnTicks))}startWarn(t,i){const e=this.s,s=e.swarm;s.phase="warn",s.final=t,s.called=!1,s.timer=i,s.noise=d.noiseMax,s.n=U(s.index,e.hazard,t),s.nest=$(this.rng,e.nests.length);const n=e.nests[s.nest];this.emit("warn",n.x,n.y,s.n,t?"final":"")}killBug(t,i){t.hp=0,this.s.metrics.bugsKilled++,i&&this.s.metrics.burned++,this.emit(i?"burn":"bugDie",t.x,t.y,t.kind==="charger"?2:1)}computeLit(){const t=this.s,{W:i,H:e}=t,s=t.lit;s.fill(0);const n=[[t.depot.x,t.depot.y,d.depotR]];for(const l of t.lamps)n.push([l.x,l.y,d.lampR]);for(const l of t.flares)n.push([l.x,l.y,d.flareR]);t.pod.state==="landed"&&n.push([t.pod.x,t.pod.y,d.podR]);for(const[l,r,f]of n){const h=Math.ceil(f);for(let o=Math.max(0,r-h);o<=Math.min(e-1,r+h);o++)for(let u=Math.max(0,l-h);u<=Math.min(i-1,l+h);u++)(u-l)**2+(o-r)**2<=f*f&&(s[o*i+u]=1)}}updateDrills(){const t=this.s,i=t.grid;for(const s of t.drills)if(s.on=!1,!(s.buf>=d.drillBuf)){if(s.tx<0||i[R(s.tx,s.ty)]!==k.CRYS){const n=this.crysNear(s.x,s.y);if(!n){s.tx=s.ty=-1;continue}[s.tx,s.ty]=n,s.prog=0}t.lit[R(s.x,s.y)]&&(s.on=!0,s.prog++,t.swarm.phase==="quiet"&&(t.swarm.noise+=d.drillNoise*_(t.hazard),t.swarm.noise>=d.noiseMax&&this.startWarn(!1,d.warnTicks)),s.prog>=d.drillTicks&&(i[R(s.tx,s.ty)]=k.AIR,s.buf++,s.prog=0,t.metrics.drillYen+=d.valCrys,this.emit("drillOre",s.tx,s.ty,d.valCrys),s.tx=s.ty=-1))}const e=t.player;for(const s of t.drills){if(s.buf<=0||Math.max(Math.abs(s.x-e.x),Math.abs(s.y-e.y))>1)continue;const n=d.bagCap-se(e.bag),l=Math.min(n,s.buf);l<=0||(s.buf-=l,e.bag.crys+=l,this.emit("collect",s.x,s.y,l*d.valCrys))}}updatePod(){const t=this.s;if(t.tick===d.podWarnTick&&(t.pod={x:-1,y:-1,state:"coming"},this.emit("podWarn",t.depot.x,t.depot.y)),t.tick===d.podLandTick){const{W:i}=t;let e=0,s=0;const n=t.player;for(let r=0;r<60&&(e=2+$(this.rng,i-4),s=2+$(this.rng,t.H-6),!(Math.abs(e-n.x)+Math.abs(s-n.y)>=d.podFar&&Math.abs(e-t.depot.x)>=4));r++);t.pod={x:e,y:s,state:"landed"};const l=t.grid;for(let r=-1;r<=0;r++)for(let f=-1;f<=1;f++){const h=R(t.pod.x+f,t.pod.y+r);l[h]!==k.BED&&l[h]!==k.NEST&&(l[h]=k.AIR)}t.bugs=t.bugs.filter(r=>!(r.x===t.pod.x&&r.y===t.pod.y)),this.emit("podLand",t.pod.x,t.pod.y),t.swarm.phase==="quiet"?this.startWarn(!0,d.finalWarn):this.pendingFinal=!0,t.player.x===t.pod.x&&t.player.y===t.pod.y&&this.board()}}board(){const t=this.s,i=t.player,e=V(i.bag);t.metrics.banked+=e,i.bag={gold:0,crys:0,howl:0,amber:0},t.metrics.boarded=!0,t.over=!0,this.emit("board",i.x,i.y,t.metrics.banked)}bank(){const t=this.s,i=t.player;if(Math.max(Math.abs(i.x-t.depot.x),Math.abs(i.y-t.depot.y))>1)return;const e=V(i.bag);e<=0||(t.metrics.banked+=e,i.bag={gold:0,crys:0,howl:0,amber:0},this.emit("bank",t.depot.x,t.depot.y,e))}updateSwarm(){const t=this.s,i=t.swarm;switch(i.phase){case"quiet":i.noise+=d.noiseTime*_(t.hazard),i.noise>=d.noiseMax&&this.startWarn(!1,d.warnTicks);break;case"warn":if(--i.timer<=0){i.phase="spawn",i.left=i.n,i.timer=0,t.metrics.swarms++,t.metrics.firstSwarmTick<0&&(t.metrics.firstSwarmTick=t.tick);const e=t.nests[i.nest];this.emit("swarm",e.x,e.y,i.n,i.final?"final":"")}break;case"spawn":if(++i.timer>=d.spawnEvery){i.timer=0;const e=t.nests[i.nest],s=i.n-i.left,n=i.index>=d.chargerFrom&&s%4===3?"charger":"mite";this.spawnBug(n,e.x,e.y,!0),--i.left<=0&&(i.phase="fight",i.timer=d.fightMax)}break;case"fight":{if(i.timer--,i.left>0){const s=t.nests[i.nest];this.spawnBug("mite",s.x,s.y,!0),i.left--}(!t.bugs.some(s=>s.swarm&&s.hp>0)||i.timer<=0)&&(t.bugs=t.bugs.filter(s=>!s.swarm),this.emit("swarmEnd",t.player.x,t.player.y,i.index),i.final||this.exposeAmber(i.nest,i.index),i.phase="quiet",i.noise=0,i.index++,i.final=!1,i.n=U(i.index,t.hazard,!1),this.pendingFinal&&(this.pendingFinal=!1,this.startWarn(!0,100)));break}}}exposeAmber(t,i){const e=this.s;if(d.amber<=0)return;const s=e.nests[t],n=e.grid,l=d.amber+Math.floor(i*d.amberGrow),r=s.x===1?1:s.x===e.W-2?-1:0,f=s.y===e.H-2?-1:0;let h=s.x+r*2,o=s.y+f*2,u=0;for(let m=0;m<l*6&&u<l;m++){const g=R(h,o),b=n[g];(b===k.DIRT||b===k.ROCK||b===k.AIR)&&!(h===e.player.x&&o===e.player.y)&&!this.bugAt(h,o)&&(n[g]=k.AMBER,e.dmg[g]=0,u++,this.emit("amber",h,o));const S=$(this.rng,4);h=Math.max(2,Math.min(e.W-3,h+[0,1,0,-1][S]+(m%3===0?r:0))),o=Math.max(5,Math.min(e.H-2,o+[-1,0,1,0][S]+(m%3===0?f:0)))}e.metrics.amberShown+=u}spawnBug(t,i,e,s){const n=this.s.hazard,r=(t==="lurk"?d.lurkHp:d.bugHp*(t==="charger"?3:1))*z.hp[n-1];this.s.bugs.push({id:this.nextId++,kind:t,x:i,y:e,hp:r,maxHp:r,prog:0,nx:i,ny:e,acd:d.biteT,stun:0,swarm:s,face:1})}updateBugs(){const t=this.s;if(!t.bugs.length)return;const{W:i,H:e}=t,s=t.player,n=t.grid,l=t.lit,r=t.hazard,f=Me(i,e,R(s.x,s.y),o=>E(n[o],!!l[o]));for(const o of t.bugs){if(o.hp<=0)continue;const u=R(o.x,o.y);if(l[u]){o.hp-=d.burn;for(const M of t.lamps)(M.x-o.x)**2+(M.y-o.y)**2<=d.lampR*d.lampR&&(M.fuel-=d.drain);if(o.hp<=0){this.killBug(o,!0);continue}}if(o.stun>0){o.stun--;continue}const m=o.swarm&&d.gnaw>0&&Math.max(Math.abs(o.x-t.depot.x),Math.abs(o.y-t.depot.y))<=1;if(Math.abs(o.x-s.x)+Math.abs(o.y-s.y)<=1){if(o.x!==s.x&&(o.face=s.x>o.x?1:-1),--o.acd<=0&&(o.acd=Math.round(d.biteT*(l[u]?d.litBite:1)),m&&this.gnaw(o),s.hurt<=0)){const M=(z.dmg[r-1]+(o.swarm?d.swarmBite:0))*(o.kind==="charger"?2:1);if(s.hp-=M,s.hurt=d.hurtInv,t.metrics.dmgTaken+=M,l[R(s.x,s.y)]?t.metrics.bitesLit++:t.metrics.bitesDark++,this.emit("bite",s.x,s.y,M),o.kind==="lurk"&&d.lurkSteal>0&&this.steal(o))continue}continue}if(m&&t.metrics.banked>0){o.x!==t.depot.x&&(o.face=t.depot.x>o.x?1:-1),--o.acd<=0&&(o.acd=Math.round(d.biteT*(l[u]?d.litBite:1)),this.gnaw(o));continue}let g=-1,b=1/0;for(const[M,v]of ne){const T=o.x+M,C=o.y+v;if(T<0||C<0||T>=i||C>=e)continue;const A=C*i+T,L=f[A]+E(n[A],!!l[A]);L<b&&(b=L,g=A)}if(g<0||!Number.isFinite(b))continue;const S=g%i,w=g/i|0;(S!==o.nx||w!==o.ny)&&(o.nx=S,o.ny=w,o.prog=0),S!==o.x&&(o.face=S>o.x?1:-1);const p=z.spd[r-1]*(o.kind==="charger"?.67:o.kind==="lurk"?.8:1),y=n[g];if(o.prog+=y!==k.AIR&&l[u]?p/d.litSlow:p,y===k.AIR){if(o.prog>=d.bugMoveT*(l[g]||l[u]?d.litSlow:1)){if(S===s.x&&w===s.y)continue;o.x=S,o.y=w,o.prog=0}}else o.prog>=E(y,!1)&&(n[g]=k.AIR,t.dmg[g]=0,o.prog=0,t.metrics.chewed++,y===k.FILL&&t.metrics.fillsChewed++,this.emit("chew",S,w,y))}t.bugs=t.bugs.filter(o=>o.hp>0);const h=t.lamps.length;for(const o of t.lamps)o.fuel<=0&&this.emit("lampOut",o.x,o.y);t.lamps=t.lamps.filter(o=>o.fuel>0),t.lamps.length!==h&&this.computeLit()}gnaw(t){const i=this.s,e=Math.min(i.metrics.banked,d.gnaw*z.dmg[i.hazard-1]*(t.kind==="charger"?2:1));e<=0||(i.metrics.banked-=e,i.metrics.gnawed+=e,this.emit("gnaw",t.x,t.y,e))}steal(t){const i=this.s,e=i.player.bag,s=[["howl",d.valHowl],["amber",d.valAmber],["crys",d.valCrys],["gold",d.valGold]];for(const[n,l]of s)if(e[n]>0)return e[n]--,i.metrics.stolen+=l,t.hp=0,this.emit("steal",t.x,t.y,l,n),!0;return!1}updateDark(){const t=this.s,i=t.player,e=R(i.x,i.y);if(t.lit[e]){i.dark=Math.max(0,i.dark-3);return}if(i.dark++,t.metrics.darkSec+=.1,i.dark<d.darkMax/z.ambush[t.hazard-1])return;i.dark=0;const s=[],n=[];for(let f=Math.max(1,i.y-3);f<=Math.min(t.H-2,i.y+3);f++)for(let h=Math.max(1,i.x-3);h<=Math.min(t.W-2,i.x+3);h++){const o=Math.abs(h-i.x)+Math.abs(f-i.y);if(o<2||o>3)continue;const u=R(h,f);t.lit[u]||(t.grid[u]===k.AIR&&!this.bugAt(h,f)?s.push(u):t.grid[u]===k.DIRT&&n.push(u))}const l=s.length?s:n;if(!l.length)return;const r=l[$(this.rng,l.length)];t.grid[r]=k.AIR,t.dmg[r]=0,this.spawnBug("lurk",r%t.W,r/t.W|0,!1),t.metrics.lurkers++,this.emit("lurk",r%t.W,r/t.W|0)}}function Le(a){const t=a.swarm;if(t.phase==="quiet"){const i=t.noise+d.noiseHowl>=d.noiseMax,e=U(t.index,a.hazard,!1),s=i?d.warnTicks/10:Math.round((d.noiseMax-t.noise-d.noiseHowl)/(d.noiseTime*_(a.hazard)*10)+d.warnTicks/10);return{n:e,sec:s,now:i}}return{n:d.howlAdd,sec:t.phase==="warn"?Math.ceil(t.timer/10):0,now:!0}}function I(a,t,i=0){let e=a*374761393+t*668265263+i*1442695041|0;return e=Math.imul(e^e>>>13,1274126177),e^=e>>>16,(e>>>0)/4294967296}function F(a,t){const i=parseInt(a.slice(1),16),e=s=>Math.max(0,Math.min(255,Math.round(t>=0?s+(255-s)*t:s*(1+t))));return`rgb(${e(i>>16&255)},${e(i>>8&255)},${e(i&255)})`}function q(a,t){return t>0?F(a,Math.min(1,t)):a}function le(a,t,i,e,s=.35){a.save(),a.fillStyle=`rgba(0,0,0,${s})`,a.beginPath(),a.ellipse(t,i,e/2,e/7,0,0,Math.PI*2),a.fill(),a.restore()}function he(a,t,i,e,s,n){a.fillStyle="#6b4a2f",a.fillRect(t,i,e,e);for(let l=0;l<7;l++){const r=t+I(s,n,l)*(e-3),f=i+I(s,n,l+20)*(e-3);a.fillStyle=l%2?"#553821":"#85603e",a.fillRect(r,f,2+(l%3===0?1:0),2)}a.fillStyle="rgba(255,220,170,0.10)",a.fillRect(t,i,e,2),a.strokeStyle="rgba(0,0,0,0.35)",a.strokeRect(t+.5,i+.5,e-1,e-1)}function G(a,t,i,e,s,n,l="#707070"){a.fillStyle=l,a.fillRect(t,i,e,e),a.strokeStyle=F(l,-.45),a.lineWidth=1;const r=e/2,f=(n+s)%2?e*.5:e*.25;if(a.beginPath(),a.moveTo(t,i+r+.5),a.lineTo(t+e,i+r+.5),a.moveTo(t+f+.5,i),a.lineTo(t+f+.5,i+r),a.moveTo(t+(f+e*.5)%e+.5,i+r),a.lineTo(t+(f+e*.5)%e+.5,i+e),a.stroke(),a.fillStyle=F(l,.25),a.fillRect(t,i,e,1.5),a.fillRect(t,i,1.5,e),a.fillStyle=F(l,-.5),a.fillRect(t,i+e-1.5,e,1.5),a.fillRect(t+e-1.5,i,1.5,e),I(s,n,77)<.4){a.strokeStyle=F(l,-.55),a.beginPath();const h=t+e*(.3+.4*I(s,n,5));a.moveTo(h,i+3),a.lineTo(h+e*.12,i+e*.3),a.lineTo(h-e*.05,i+e*.42),a.stroke()}}function de(a,t,i,e,s,n,l){G(a,t,i,e,s,n,"#5c5c5c");const r=3;for(let f=0;f<r;f++){const h=t+e*(.22+.56*I(s,n,f+30)),o=i+e*(.22+.56*I(s,n,f+40)),u=e*(.13+.06*I(s,n,f+50));a.fillStyle=l,a.beginPath(),a.moveTo(h,o-u),a.lineTo(h+u*.75,o),a.lineTo(h,o+u),a.lineTo(h-u*.75,o),a.closePath(),a.fill(),a.strokeStyle=F(l,-.5),a.stroke(),a.fillStyle="rgba(255,255,255,0.75)",a.fillRect(h-u*.3,o-u*.5,2,2)}}function ce(a,t,i,e,s={}){const n=s.face??1,l=e/10,r=s.walk??0,f=r*Math.PI*2,h=r>0?Math.sin(f):0,o=r>0?-Math.abs(Math.sin(f))*l*.9:s.idle!==void 0?Math.sin(s.idle/420)*l*.25:0,u=(s.squash??0)+(s.idle!==void 0&&r===0?Math.sin(s.idle/420)*.02:0),m=s.flash??0;a.save(),s.glow&&(a.fillStyle=s.glow,a.beginPath(),a.arc(t,i,e*.62,0,Math.PI*2),a.fill());const g=i+l*4.6;a.translate(t,g+o),a.scale(1-u*.5,1+u),a.translate(-t,-g),a.lineJoin="round",a.lineCap="round";const b=s.swing??0,S=b>0?b<.35?-(b/.35)*1.1:-1.1+(b-.35)/.65*2.3:r>0?h*.15:0;if(a.save(),a.translate(t+n*l*1.6,i+l*.2),a.rotate(n*S),a.translate(-(t+n*l*1.6),-(i+l*.2)),a.strokeStyle="#8a5a2b",a.lineWidth=Math.max(1.5,l*.8),a.beginPath(),a.moveTo(t+n*l*2,i+l*1.5),a.lineTo(t+n*l*4.2,i-l*2.5),a.stroke(),(s.tool??"pick")==="pick")a.strokeStyle=q("#d8dde3",m),a.lineWidth=Math.max(1.5,l*.9),a.beginPath(),a.moveTo(t+n*l*2.6,i-l*3.6),a.quadraticCurveTo(t+n*l*4.4,i-l*3.4,t+n*l*5.6,i-l*1.6),a.stroke();else if(s.tool==="gun"){const w=b>0?(1-b)*l*.8:0;a.fillStyle="#2a2f36",a.strokeStyle="#c9d2dc",a.lineWidth=1,a.beginPath(),a.rect(Math.min(t+n*l*2.4,t+n*(l*7-w)),i-l*3.2-w*.4,Math.abs(l*4.6-w),l*1.3),a.fill(),a.stroke(),a.fillStyle="#5a4630",a.fillRect(Math.min(t+n*l*1.2,t+n*l*2.6),i-l*2.6,l*1.4,l*1.6)}else a.strokeStyle="#e8eef5",a.lineWidth=Math.max(1.5,l*.9),a.beginPath(),a.moveTo(t+n*l*4.2,i-l*2.5),a.lineTo(t+n*l*5.4,i-l*5),a.stroke();if(b>.35&&b<.9&&(a.strokeStyle="rgba(255,255,255,0.35)",a.lineWidth=l*1.2,a.beginPath(),a.arc(t+n*l*1.6,i+l*.2,l*5.2,n>0?-1.9:Math.PI+1.9-1.4,n>0?-1.9+1.4:Math.PI+1.9),a.stroke()),a.restore(),a.strokeStyle="#2b2f3a",a.lineWidth=Math.max(1.5,l*1.1),a.beginPath(),a.moveTo(t-l*1,i+l*2),a.lineTo(t-l*1.3+h*l*1.4,i+l*4.6-Math.max(0,h)*l*.6),a.moveTo(t+l*1,i+l*2),a.lineTo(t+l*1.3-h*l*1.4,i+l*4.6-Math.max(0,-h)*l*.6),a.stroke(),a.fillStyle=q(s.body??"#2f7fd8",m),a.strokeStyle="#ffffff",a.lineWidth=Math.max(1,l*.5),a.beginPath(),a.moveTo(t-l*2.2,i+l*2.4),a.lineTo(t-l*1.8,i-l*1.2),a.lineTo(t+l*1.8,i-l*1.2),a.lineTo(t+l*2.2,i+l*2.4),a.closePath(),a.fill(),a.stroke(),a.fillStyle=q("#f2c9a0",m),a.beginPath(),a.arc(t,i-l*2.8,l*1.9,0,Math.PI*2),a.fill(),a.stroke(),a.fillStyle=q("#f1c40f",m),a.beginPath(),a.arc(t,i-l*3.1,l*2.05,Math.PI,0),a.closePath(),a.fill(),(s.lamp??!0)&&(a.fillStyle="#fffbe0",a.beginPath(),a.arc(t+n*l*1.2,i-l*4.1,l*.6,0,Math.PI*2),a.fill()),a.fillStyle="#1a1a1a",m>.3){a.strokeStyle="#1a1a1a",a.lineWidth=Math.max(1,l*.4);for(const w of[t+n*l*.4,t+n*l*1.3])a.beginPath(),a.moveTo(w-l*.35,i-l*2.8),a.lineTo(w+l*.35,i-l*2.4),a.moveTo(w-l*.35,i-l*2),a.lineTo(w+l*.35,i-l*2.4),a.stroke()}else{const p=s.idle!==void 0&&s.idle%3100<110?l*.15:l*.8;a.fillRect(t+n*l*.4-l*.35,i-l*2.7+(l*.8-p)/2,l*.7,p),a.fillRect(t+n*l*1.3-l*.35,i-l*2.7+(l*.8-p)/2,l*.7,p)}a.restore()}function ze(a,t,i,e,s,n=1/0){a.save(),a.font=`${Math.max(10,Math.round(e*.62))}px sans-serif`,a.textBaseline="middle";let l=t,r=i;for(const f of s){const h=e+4+a.measureText(f.label).width+10;l+h-t>n&&l>t&&(l=t,r+=e+4),f.draw(a,l,r,e),a.fillStyle="#cfd6e0",a.fillText(f.label,l+e+4,r+e/2),l+=h}return a.restore(),r+e-i}function Oe(a,t,i,e,s,n,l,r){a.fillStyle=(s+n)%2?"#2a1f18":"#2d2119",a.fillRect(t,i,e,e),a.fillStyle="rgba(0,0,0,0.25)";for(let f=0;f<3;f++){const h=t+e*I(s,n,f+70),o=i+e*I(s,n,f+80);a.fillRect(h,o,3,2)}}function pe(a,t,i,e,s,n,l,r=0){const f=t+e/2,h=i+e/2;a.save(),a.save(),a.translate(f,h),a.rotate(s),a.fillStyle="#6d6d6d",a.fillRect(0,-e*.07,e*.42,e*.14);const o=e*.42;if(a.fillStyle=l?"#cfd6de":"#8a8f96",a.beginPath(),a.moveTo(o,-e*.16),a.lineTo(o+e*.3,0),a.lineTo(o,e*.16),a.closePath(),a.fill(),a.strokeStyle="#333",a.stroke(),l){a.strokeStyle="#555";const m=n/60%1;for(let g=0;g<3;g++){const b=o+(g/3+m)%1*e*.28,S=e*.16*(1-(b-o)/(e*.3));a.beginPath(),a.moveTo(b,-S),a.lineTo(b+e*.04,S),a.stroke()}}a.restore();const u=l?Math.sin(n/25)*.8:0;a.fillStyle=l?"#f0b429":"#9c8a5a",a.strokeStyle="#3a2a08",a.lineWidth=2,a.beginPath(),a.roundRect(t+e*.16+u,i+e*.28,e*.68,e*.56,4),a.fill(),a.stroke(),a.fillStyle="#2b2b2b";for(let m=0;m<3;m++)a.fillRect(t+e*(.22+m*.2)+u,i+e*.72,e*.08,e*.1);a.fillStyle="#555",a.fillRect(t+e*.62+u,i+e*.1,e*.12,e*.2),a.fillStyle=l?"#fff2a8":"#555",a.beginPath(),a.arc(f+u,i+e*.5,e*.1,0,Math.PI*2),a.fill(),a.stroke(),r>0&&(a.fillStyle="#111",a.fillRect(t+e*.16,i+e*.9,e*.68,e*.08),a.fillStyle=r>=1?"#ff5a4a":"#7fe07f",a.fillRect(t+e*.16,i+e*.9,e*.68*Math.min(1,r),e*.08)),a.restore(),a.lineWidth=1}function x(a,t,i,e,s=0,n=0){a.save(),le(a,t,i+e*.5,e*2.4*(1-s*.5),.45*(1-s*.6));const l=i-s*e*5-e*.3;a.fillStyle="#56606c",a.strokeStyle="#1d2228",a.lineWidth=2,a.beginPath(),a.roundRect(t-e*.9,l-e*1.1,e*1.8,e*2,e*.3),a.fill(),a.stroke(),a.fillStyle="#8fd0ff",a.beginPath(),a.roundRect(t-e*.5,l-e*1,e*1,e*.45,4),a.fill();for(const r of[-1,1]){a.fillStyle="#3c444e",a.beginPath(),a.roundRect(t+r*e*1.25-e*.35,l-e*.5,e*.7,e*1.1,5),a.fill(),a.stroke();const f=.6+.4*Math.sin(n/50+r);a.fillStyle=`rgba(255,${150+Math.round(f*80)},60,${.5+s*.4})`,a.beginPath(),a.ellipse(t+r*e*1.25,l+e*.7,e*.25,e*(.3+f*.3),0,0,Math.PI*2),a.fill()}a.fillStyle="#ffd84a",a.fillRect(t-e*.9,l+e*.6,e*1.8,e*.12),a.restore()}function ue(a,t,i,e,s=0,n=0){const l=t+e/2,r=i+e*.82;a.save();const f=.5+.5*Math.sin(s/300+t*.05),h=a.createRadialGradient(l,r-e*.3,2,l,r-e*.3,e*.7);h.addColorStop(0,`rgba(210,140,255,${.35+.25*f})`),h.addColorStop(1,"rgba(210,140,255,0)"),a.fillStyle=h,a.fillRect(t-e*.2,i-e*.2,e*1.4,e*1.4),a.fillStyle="#4a3a2a",a.beginPath(),a.ellipse(l,r,e*.32,e*.1,0,0,Math.PI*2),a.fill();const o=[[-.16,.42,-.25],[.15,.36,.3],[0,.6-n*.2,0]];for(const[u,m,g]of o){const b=l+u*e;a.fillStyle="#9b59d0",a.strokeStyle="#3a1e57",a.lineWidth=1.2,a.beginPath(),a.moveTo(b-e*.08,r),a.lineTo(b-e*.08+g*e*.2,r-m*e*.8),a.lineTo(b+g*e*.24,r-m*e),a.lineTo(b+e*.08+g*e*.2,r-m*e*.8),a.lineTo(b+e*.08,r),a.closePath(),a.fill(),a.stroke(),a.fillStyle="rgba(240,210,255,0.7)",a.beginPath(),a.moveTo(b-e*.04,r-e*.05),a.lineTo(b-e*.04+g*e*.2,r-m*e*.75),a.lineTo(b+g*e*.18,r-m*e*.85),a.closePath(),a.fill()}a.restore()}function De(a,t,i,e,s,n,l="#9ad8ff",r=0){const f=Math.min(1,r/20),h=.5+.5*Math.sin(n/(220-f*120)),o=s*(.85+.25*f+.1*h),u=Math.sin(n/300)*3;a.save(),a.translate(t,i+u),a.rotate(e),a.shadowColor=l,a.shadowBlur=8+8*h,a.fillStyle=l,a.strokeStyle="rgba(10,20,40,0.85)",a.lineWidth=2,a.beginPath(),a.moveTo(o*.6,0),a.lineTo(-o*.2,-o*.42),a.lineTo(-o*.05,0),a.lineTo(-o*.2,o*.42),a.closePath(),a.fill(),a.shadowBlur=0,a.stroke(),a.restore()}function Fe(a,t,i,e,s,n,l){if(s<=0)return;a.save(),a.strokeStyle=`rgba(0,0,0,${.5+.4*s})`,a.lineWidth=1+s*1.5;const r=1+Math.round(s*4);for(let f=0;f<r;f++){const h=I(n,l,f+90)*Math.PI*2;let o=t+e/2,u=i+e/2;a.beginPath(),a.moveTo(o,u);for(let m=0;m<3;m++){const g=h+(I(n,l,f*7+m)-.5)*1.2;o+=Math.cos(g)*e*.16*(.5+s),u+=Math.sin(g)*e*.16*(.5+s),a.lineTo(o,u)}a.stroke()}a.restore(),a.lineWidth=1}function me(a,t,i,e,s,n=0,l=0){const r=t+e/2,f=i+e*.95,h=i+e*.3;a.save(),a.lineCap="round",a.strokeStyle="#3b3f4a",a.lineWidth=Math.max(2,e*.07),a.beginPath(),a.moveTo(r,h+e*.12),a.lineTo(r-e*.26,f),a.moveTo(r,h+e*.12),a.lineTo(r+e*.26,f),a.moveTo(r,h+e*.12),a.lineTo(r,f),a.stroke();const o=Math.max(0,Math.min(1,s)),u=.85+.15*Math.sin(n/90+t),m=a.createRadialGradient(r,h,1,r,h,e*.75);m.addColorStop(0,`rgba(255,230,140,${.75*o*u})`),m.addColorStop(1,"rgba(255,200,90,0)"),a.fillStyle=m,a.fillRect(r-e,h-e,e*2,e*2),a.fillStyle="#2b2e36",a.fillRect(r-e*.17,h-e*.05,e*.34,e*.16),a.fillStyle=l>0?"#ffffff":`rgb(${200+55*o},${170+70*o},${80+60*o})`,a.beginPath(),a.arc(r,h-e*.06,e*.15,0,Math.PI*2),a.fill(),a.strokeStyle="#111",a.lineWidth=1.5,a.stroke(),a.fillStyle="rgba(0,0,0,0.6)",a.fillRect(t+e*.12,i+e*.04,e*.76,e*.09),a.fillStyle=o>.5?"#ffd34a":o>.25?"#ff9a3a":"#ff4a3a",a.fillRect(t+e*.12,i+e*.04,e*.76*o,e*.09),a.restore()}function ge(a,t,i,e,s,n,l=0){G(a,t,i,e,s,n,"#4a3d4f");const r=t+e/2,f=i+e/2,h=.5+.5*Math.sin(l/260+s);a.save(),a.fillStyle=`rgba(230,60,140,${.25+.25*h})`,a.beginPath(),a.arc(r,f,e*.42,0,Math.PI*2),a.fill();for(const[o,u,m]of[[-.18,-.1,.16],[.15,.08,.13],[-.02,.2,.1]])a.fillStyle="#e0408f",a.beginPath(),a.moveTo(r+o*e,f+(u-m)*e),a.lineTo(r+(o+m*.8)*e,f+u*e),a.lineTo(r+o*e,f+(u+m)*e),a.lineTo(r+(o-m*.8)*e,f+u*e),a.closePath(),a.fill(),a.fillStyle="rgba(255,220,240,0.8)",a.fillRect(r+(o-.03)*e,f+(u-m*.6)*e,e*.05,e*.07);a.strokeStyle=`rgba(255,120,190,${.7*(1-h)})`,a.lineWidth=1.5,a.beginPath(),a.arc(r,f,e*(.3+.25*h),0,Math.PI*2),a.stroke(),a.restore()}function be(a,t,i,e,s,n,l=0){a.fillStyle="#7a5a36",a.fillRect(t,i,e,e),a.fillStyle="#5e4428";for(let r=0;r<4;r++)a.fillRect(t,i+(r+.5)*(e/4)-1.5,e,3);if(a.strokeStyle="#3a2a18",a.lineWidth=2,a.strokeRect(t+1.5,i+1.5,e-3,e-3),a.fillStyle="rgba(255,230,180,0.18)",a.fillRect(t+3,i+3,e-6,3),l>0){a.fillStyle="rgba(20,10,5,0.7)";const r=e*.12+l*e*.25;a.beginPath(),a.arc(t+e*(.3+I(s,n)*.4),i+e*.5,r,0,Math.PI*2),a.fill()}}function ye(a,t,i,e,s=0,n=0){a.fillStyle="#2a1a22",a.fillRect(t,i,e,e);const l=t+e/2,r=i+e/2,f=a.createRadialGradient(l,r,2,l,r,e*.5);f.addColorStop(0,"#000"),f.addColorStop(.7,"#1a0d12"),f.addColorStop(1,"#4a2a33"),a.fillStyle=f,a.beginPath(),a.ellipse(l,r,e*.44,e*.4,0,0,Math.PI*2),a.fill(),a.strokeStyle="#6b3a46",a.lineWidth=2,a.stroke();const h=Math.sin(n/700+t)>-.9?1:0;if(a.fillStyle=s>0?`rgba(255,${80-60*s},60,1)`:"rgba(255,90,60,0.8)",h&&(a.beginPath(),a.arc(l-e*.11,r,e*.05,0,Math.PI*2),a.arc(l+e*.11,r,e*.05,0,Math.PI*2),a.fill()),s>0){const o=.5+.5*Math.sin(n/120);a.strokeStyle=`rgba(255,60,60,${.4+.5*o})`,a.lineWidth=3,a.strokeRect(t+1,i+1,e-2,e-2)}}function Be(a,t,i,e,s,n=0){a.save(),a.translate(t,i),a.rotate(.3),a.fillStyle="#b8202a",a.fillRect(-e*.05,-e*.36,e*.1,e*.36);const l=e*(.12+.06*Math.sin(n/40)),r=a.createRadialGradient(0,-e*.38,0,0,-e*.38,l*3);r.addColorStop(0,`rgba(255,255,230,${s})`),r.addColorStop(.4,`rgba(255,120,80,${.8*s})`),r.addColorStop(1,"rgba(255,60,40,0)"),a.fillStyle=r,a.beginPath(),a.arc(0,-e*.38,l*3,0,Math.PI*2),a.fill(),a.restore()}function ke(a,t,i,e,s,n,l=0){a.fillStyle="#4a3220",a.fillRect(t,i,e,e);const r=I(s,n,3),f=.5+.5*Math.sin(l/380+s*1.7+n);for(let h=0;h<3;h++){const o=t+e*(.28+.44*I(s,n,10+h)),u=i+e*(.28+.44*I(s,n,20+h)),m=e*(.16+.1*I(s,n,30+h)),g=a.createRadialGradient(o-m*.3,u-m*.3,m*.1,o,u,m);g.addColorStop(0,"#fff1b8"),g.addColorStop(.45,`rgba(255,${170+40*f},40,1)`),g.addColorStop(1,"#a8560e"),a.fillStyle=g,a.beginPath(),a.ellipse(o,u,m,m*(.75+.3*r),r*2,0,Math.PI*2),a.fill(),a.fillStyle="rgba(60,25,5,0.55)",a.beginPath(),a.ellipse(o+m*.15,u+m*.1,m*.28,m*.18,.6,0,Math.PI*2),a.fill()}a.strokeStyle=`rgba(255,200,90,${.25+.35*f})`,a.lineWidth=1.5,a.strokeRect(t+1.5,i+1.5,e-3,e-3)}function ee(a,t,i,e,s,n=1,l={}){const r=e/10,f=(l.walk??0)*Math.PI*2,h=l.cling??"floor";a.save(),a.translate(t,i);const o=h==="ceil"?Math.PI:h==="left"?Math.PI/2:h==="right"?-Math.PI/2:0;a.rotate(o),a.translate(0,r*1.6),a.scale(h==="ceil"?-n:n,1),a.lineCap="round",a.lineJoin="round";const u=s==="mite"?"#8a6a34":s==="charger"?"#6a2f2a":"#2e3550",m=l.flash?q(u,l.flash):u,g=F(u,-.6),b=Math.abs(Math.sin(f))*r*.5;if(l.swarm){const y=.5+.5*Math.sin((l.t??0)*7);a.fillStyle=`rgba(255,60,90,${.18+.2*y})`,a.beginPath(),a.ellipse(0,r*1.2,r*4.6,r*1.1,0,0,Math.PI*2),a.fill()}a.strokeStyle=g,a.lineWidth=Math.max(1,r*(s==="charger"?.75:.55));const S=s==="lurk"?4:3;for(let y=0;y<S;y++){const M=(y-(S-1)/2)*r*(s==="lurk"?1.6:1.5),v=Math.max(0,Math.sin(f+y*2.1))*r*.9;a.beginPath(),a.moveTo(M,-r*1-b),a.lineTo(M+r*.9,-r*1.9-v-b),a.lineTo(M+r*1.5+Math.sin(f+y)*r*.4,r*1.2-v*.6),a.stroke()}if(a.fillStyle=m,a.strokeStyle=g,a.lineWidth=Math.max(1,r*.45),s==="lurk"){a.beginPath(),a.ellipse(-r*.6,-r*1.4-b,r*3.6,r*1.2,.05,0,Math.PI*2),a.fill(),a.stroke();const y=.5+.5*Math.sin((l.t??0)*5);a.fillStyle=`rgba(150,220,255,${.5+.5*y})`,a.beginPath(),a.arc(-r*4.2,-r*1.8-b,r*.7,0,Math.PI*2),a.fill()}else{const y=s==="charger"?4:3,M=s==="charger"?3:2.3;a.beginPath(),a.ellipse(-r*.5,-r*1-b,r*y,r*M,0,Math.PI,0),a.closePath(),a.fill(),a.stroke(),a.strokeStyle=F(u,.35),a.lineWidth=Math.max(1,r*.35),a.beginPath(),a.moveTo(-r*.5,-r*(1+M)-b),a.lineTo(-r*.5,-r*1-b),a.stroke(),a.fillStyle="rgba(255,255,255,0.25)",a.beginPath(),a.ellipse(-r*1.6,-r*(1+M*.65)-b,r*.9,r*.45,-.3,0,Math.PI*2),a.fill()}const w=s==="lurk"?r*3.2:s==="charger"?r*3.8:r*2.8,p=l.bite??0;a.fillStyle=F(u,-.25),a.beginPath(),a.arc(w,-r*1.3-b,r*(s==="charger"?1.5:1.1),0,Math.PI*2),a.fill(),a.strokeStyle="#e8d8b0",a.lineWidth=Math.max(1,r*.45),a.beginPath(),a.moveTo(w+r*.8,-r*1.7-b),a.lineTo(w+r*2,-r*(1.9+p*.9)-b),a.moveTo(w+r*.8,-r*.9-b),a.lineTo(w+r*2,-r*(.7-p*.9)-b),a.stroke(),s==="charger"&&(a.strokeStyle="#d8c8a0",a.lineWidth=Math.max(1.5,r*.7),a.beginPath(),a.moveTo(w,-r*2.4-b),a.quadraticCurveTo(w+r*1.6,-r*4.4-b,w+r*2.6,-r*3.6-b),a.stroke()),a.strokeStyle=g,a.lineWidth=Math.max(1,r*.3),a.beginPath(),a.moveTo(w,-r*2.2-b),a.quadraticCurveTo(w+r*1.2,-r*(3.6+Math.sin(f)*.4)-b,w+r*2.4,-r*3.3-b),a.stroke(),a.restore()}const W=a=>a<0?0:a>1?1:a,Q=(a,t,i)=>a+(t-a)*i,Ge=a=>1-Math.pow(1-W(a),3),Ee=a=>-(Math.cos(Math.PI*W(a))-1)/2,Se=a=>{const e=W(a);return 1+2.70158*Math.pow(e-1,3)+1.70158*Math.pow(e-1,2)};let te=1234567;function ve(){return te=te*1664525+1013904223>>>0,te/4294967296}const O=(a,t)=>a+(t-a)*ve();class Ne{constructor(t=100,i=2.5){this.dur=t,this.jump=i,this.m=new Map}get(t,i,e,s){let n=this.m.get(t);if(n||(n={fx:i,fy:e,tx:i,ty:e,t0:s,moving:-1e9,face:1},this.m.set(t,n)),n.tx!==i||n.ty!==e){const f=W((s-n.t0)/this.dur),h=Q(n.fx,n.tx,f),o=Q(n.fy,n.ty,f),u=Math.abs(i-h)>this.jump||Math.abs(e-o)>this.jump;i!==n.tx&&(n.face=i>n.tx?1:-1),n.fx=u?i:h,n.fy=u?e:o,n.tx=i,n.ty=e,n.t0=s,n.moving=s}const l=Ee((s-n.t0)/this.dur),r=s-n.moving<this.dur*1.6;return{x:Q(n.fx,n.tx,l),y:Q(n.fy,n.ty,l),walk:r?(s-n.moving)/(this.dur*2)%1:0,moving:r,face:n.face}}keep(t){const i=new Set(t);for(const e of this.m.keys())i.has(e)||this.m.delete(e)}}class Ke{constructor(t=900){this.cap=t,this.ps=[]}clear(){this.ps=[]}emit(t,i,e={}){const s=e.count??8,n=e.colors??["#ffffff"];for(let l=0;l<s;l++){this.ps.length>=this.cap&&this.ps.shift();const r=e.angle!==void 0?e.angle+O(-(e.spread??Math.PI),e.spread??Math.PI):O(0,Math.PI*2),f=O(...e.speed??[40,160]),h=O(...e.life??[.3,.7]),o=e.jitter??0;this.ps.push({x:t+O(-o,o),y:i+O(-o,o),vx:Math.cos(r)*f,vy:Math.sin(r)*f,life:h,max:h,size:O(...e.size??[2,4]),color:n[Math.floor(ve()*n.length)],shape:e.shape??"square",g:e.gravity??420,drag:e.drag??1.5,spin:O(-8,8),rot:O(0,Math.PI),floor:e.floor??null})}}update(t){for(const i of this.ps){i.life-=t,i.vy+=i.g*t;const e=Math.exp(-i.drag*t);i.vx*=e,i.vy*=e,i.x+=i.vx*t,i.y+=i.vy*t,i.rot+=i.spin*t,i.floor!==null&&i.y>i.floor&&(i.y=i.floor,i.vy*=-.35,i.vx*=.6,i.spin*=.5)}this.ps=this.ps.filter(i=>i.life>0)}draw(t,i,e=0){t.save();for(const s of this.ps){const n=W(s.life/s.max),l=s.x-i,r=s.y-e;switch(t.globalAlpha=s.shape==="smoke"?n*.45:Math.min(1,n*1.6),t.fillStyle=s.color,t.strokeStyle=s.color,s.shape){case"circle":t.beginPath(),t.arc(l,r,s.size*(.5+.5*n),0,Math.PI*2),t.fill();break;case"smoke":t.beginPath(),t.arc(l,r,s.size*(1.8-n),0,Math.PI*2),t.fill();break;case"ring":t.lineWidth=Math.max(1,s.size*.4*n),t.beginPath(),t.arc(l,r,s.size*(1+(1-n)*4),0,Math.PI*2),t.stroke();break;case"spark":{t.lineWidth=Math.max(1,s.size*.5),t.lineCap="round",t.beginPath(),t.moveTo(l,r),t.lineTo(l-s.vx*.04,r-s.vy*.04),t.stroke();break}case"drop":t.lineWidth=1.2,t.beginPath(),t.moveTo(l,r),t.lineTo(l-s.vx*.025,r-s.vy*.025),t.stroke();break;default:t.translate(l,r),t.rotate(s.rot),t.fillRect(-s.size/2,-s.size/2,s.size,s.size),t.setTransform(1,0,0,1,0,0)}}t.restore()}get count(){return this.ps.length}}class Ye{constructor(){this.fs=[],this.avoid=null}clear(){this.fs=[]}add(t,i,e,s="#fff",n=14,l=.9){const r=this.fs.filter(f=>Math.abs(f.x-t)<20&&f.t<.3).length;this.fs.push({x:t+r*6,y:i-r*10,text:e,color:s,t:0,max:l,size:n}),this.fs.length>60&&this.fs.shift()}addMerge(t,i,e,s="#fff",n=14,l=.9,r=70){const f=this.fs.find(h=>h.base===e&&h.t<h.max*.6&&Math.abs(h.x-t)<r&&Math.abs(h.y-i)<r);if(!f){this.add(t,i,e,s,n,l);const h=this.fs[this.fs.length-1];h.base=e,h.n=1;return}f.n=(f.n??1)+1,f.text=`${e} ×${f.n}`,f.size=Math.min(n*1.8,n+f.n*.6),f.t=Math.min(f.t,f.max*.2)}addSum(t,i,e,s,n="#fff",l=12,r=.7,f=60,h=o=>`${Math.round(o)}`){const o="sum:"+e,u=this.fs.find(m=>m.base===o&&m.t<m.max*.6&&Math.abs(m.x-t)<f&&Math.abs(m.y-i)<f);if(!u){this.add(t,i,h(s),n,l,r);const m=this.fs[this.fs.length-1];m.base=o,m.sum=s,m.n=1,m.fmt=h;return}u.sum=(u.sum??0)+s,u.n=(u.n??1)+1,u.text=(u.fmt??h)(u.sum),u.size=Math.min(l*1.9,l+Math.sqrt(u.n)*1.2),u.t=Math.min(u.t,u.max*.2)}update(t){for(const i of this.fs)i.t+=t;this.fs=this.fs.filter(i=>i.t<i.max)}draw(t,i,e=0){t.save(),t.textAlign="center";let s=0;const n=[];for(const l of this.fs){const r=l.t/l.max,f=r<.18?Se(r/.18):1,h=Ge(r)*26;let o=l.y-e-h;const u=this.avoid;u&&o>u.y0-l.size*.4&&o-l.size<u.y1&&(o=u.y1+l.size+2+s,s+=l.size+4),t.font=`bold ${Math.round(l.size*(.6+.4*f))}px sans-serif`;const m=t.measureText(l.text).width/2+2,g=l.x-i;for(let b=0;b<5;b++){const S=n.find(w=>g+m>w.x0&&g-m<w.x1&&o>w.y0&&o-l.size<w.y1);if(!S)break;o=S.y0-1}u&&o>u.y0-l.size*.4&&o-l.size<u.y1&&(o=u.y1+l.size+2+s,s+=l.size+4),n.push({x0:g-m,x1:g+m,y0:o-l.size,y1:o+1}),t.globalAlpha=r>.7?1-(r-.7)/.3:1,t.lineWidth=3,t.strokeStyle="rgba(0,0,0,0.8)",t.strokeText(l.text,l.x-i,o),t.fillStyle=l.color,t.fillText(l.text,l.x-i,o)}t.restore()}}class qe{constructor(){this.trauma=0}add(t){this.trauma=Math.min(1,this.trauma+t)}update(t){this.trauma=Math.max(0,this.trauma-t*1.6)}offset(t,i=10){const e=this.trauma*this.trauma*i;return{x:e*Math.sin(t*.061+1.3)*Math.cos(t*.023),y:e*Math.sin(t*.047+.4)*Math.cos(t*.031+2)}}}class je{constructor(){this.m=new Map}hit(t,i,e=120){this.m.set(t,i+e)}level(t,i,e=120){const s=this.m.get(t);if(s===void 0)return 0;const n=s-i;return n<=0?(this.m.delete(t),0):W(n/e)}}class _e{constructor(t=.5){this.scale=t,this.cv=null}draw(t,i,e,s,n,l,r,f,h){if(l<=.01)return;const o=this.scale,u=Math.max(1,Math.round(s*o)),m=Math.max(1,Math.round(n*o));(!this.cv||this.cv.width!==u||this.cv.height!==m)&&(this.cv=Object.assign(document.createElement("canvas"),{width:u,height:m}));const g=this.cv.getContext("2d");g.globalCompositeOperation="source-over",g.clearRect(0,0,u,m),g.fillStyle=r,g.globalAlpha=l,g.fillRect(0,0,u,m),g.globalAlpha=1,g.globalCompositeOperation="destination-out";for(const b of f){const S=b.flicker?1+Math.sin(h*.013+b.x)*b.flicker*.5+Math.sin(h*.031+b.y)*b.flicker*.5:1,w=b.r*S*o,p=b.x*o,y=b.y*o;if(!Number.isFinite(p)||!Number.isFinite(y)||!Number.isFinite(w)||w<=0)continue;const M=g.createRadialGradient(p,y,w*.15,p,y,w);M.addColorStop(0,`rgba(0,0,0,${b.power??1})`),M.addColorStop(1,"rgba(0,0,0,0)"),g.fillStyle=M,g.fillRect(p-w,y-w,w*2,w*2)}g.globalCompositeOperation="source-over",t.drawImage(this.cv,i,e,s,n)}}function Ue(a){let t=performance.now(),i=0;const e=s=>{var l;const n=Math.min(.1,(s-t)/1e3);if(t=s,!((l=a.paused)!=null&&l.call(a))){i+=n*1e3;let r=0;for(;i>=a.tickMs&&r<(a.maxCatchUp??5);)a.step(),i-=a.tickMs,r++;r>=(a.maxCatchUp??5)&&(i=0)}a.draw(n,s),requestAnimationFrame(e)};requestAnimationFrame(e)}class Je{constructor(){this.cur=null,this.wait=[]}push(t,i,e=t,s=0,n=s){if(this.cur&&this.cur.key===e&&e!==t){this.cur.n++,this.cur.text=t,this.cur.t0=Math.max(this.cur.t0,s-300);return}const l=this.wait.find(r=>r.key===e&&e!==t);if(l){l.n++,l.text=t,l.at=n;return}this.wait.push({text:t,color:i,key:e,n:1,t0:0,at:n}),this.wait.length>6&&this.wait.shift()}get(t,i=2200,e=0,s=t){if(e>0&&this.wait.length>1){const l=this.wait[this.wait.length-1];this.wait=this.wait.filter(r=>r===l||r.key==="end"||s-(r.at??s)<=e)}const n=this.wait.length>2?i*.55:i;return this.cur&&t-this.cur.t0>=n&&(this.cur=null),!this.cur&&this.wait.length&&(this.cur=this.wait.shift(),this.cur.t0=t),this.cur?{b:this.cur,k:(t-this.cur.t0)/n}:null}clear(){this.cur=null,this.wait=[]}}const c=32,ae=a=>`${Math.floor(a/600)}:${String(Math.floor(a/10)%60).padStart(2,"0")}`,H=76,we=62;class Ze{constructor(t){this.canvas=t,this.interp=new Ne(190,2.5),this.parts=new Ke(700),this.floats=new Ye,this.shake=new qe,this.flash=new je,this.light=new _e(.5),this.banners=new Je,this.swingT=-1e9,this.hurtT=-1e9,this.lastTick=-1,this.speed=1,this.pathCache={key:"",path:[],alt:[],block:-1},this.W=d.W*c,this.H=H+d.H*c+we,t.width=this.W,t.height=this.H,this.ctx=t.getContext("2d")}reset(){this.banners.clear(),this.parts.clear(),this.floats.clear(),this.lastTick=-1}clingOf(t,i,e){const s=(n,l)=>n<0||l<0||n>=t.W||l>=t.H||t.grid[l*t.W+n]!==k.AIR;return s(i,e+1)?"floor":s(i-1,e)?"left":s(i+1,e)?"right":s(i,e-1)?"ceil":"floor"}bugPath(t,i,e=-1){const s=t.nests[i],n=Me(t.W,t.H,R(t.player.x,t.player.y),h=>E(h===e?k.FILL:t.grid[h],!!t.lit[h])),l=[];let r=R(s.x,s.y);const f=R(t.player.x,t.player.y);for(let h=0;h<400&&r!==f;h++){l.push(r);const o=r%t.W,u=r/t.W|0;let m=-1,g=1/0;for(const[b,S]of ne){const w=o+b,p=u+S;if(w<0||p<0||w>=t.W||p>=t.H)continue;const y=p*t.W+w,M=n[y]+E(y===e?k.FILL:t.grid[y],!!t.lit[y]);M<g&&(g=M,m=y)}if(m<0||!Number.isFinite(g))break;r=m}return l.push(f),l}toWorld(t,i){return{x:Math.floor(t/c),y:Math.floor((i-H)/c)}}consume(t,i=t.events){if(t.tick===this.lastTick)return;this.lastTick=t.tick;const e=performance.now(),s=t.tick*100,n=f=>f*c+c/2,l=f=>f*c+c/2,r=f=>["左の壁","右の壁","底"][f]??"巣穴";for(const f of i){const h=n(f.x),o=l(f.y);switch(f.kind){case"hit":{if(this.swingT=e,f.v===-1)this.parts.emit(h,o,{count:6,colors:["#9ef","#fff"],speed:[40,120],life:[.2,.4],size:[2,3],shape:"spark"}),this.floats.addMerge(h,o-8,f.s==="hard"?"硬すぎる！掘り機で":"岩盤","#9ef",12,.8);else{const u=f.v===k.ROCK?"#8a8a8a":f.v===k.GOLD?"#ffd34a":f.v===k.HOWL?"#e0408f":"#a07a4c";this.parts.emit(h,o,{count:5,colors:[u,"#ddd"],speed:[40,120],life:[.25,.5],size:[2,4],gravity:300,drag:2}),this.flash.hit(`t${f.x},${f.y}`,e,110),this.shake.add(.03)}break}case"break":{this.swingT=e;const u=f.v===k.ROCK?"#8a8a8a":f.v===k.FILL?"#7a5a36":"#a07a4c";this.parts.emit(h,o,{count:12,colors:[u,"#6b5a48","#444"],speed:[60,200],life:[.4,.9],size:[3,6],gravity:500,drag:1.5,floor:o+c/2}),this.parts.emit(h,o,{count:4,colors:["rgba(180,160,130,0.5)"],speed:[10,40],life:[.6,1.1],size:[5,9],shape:"smoke",gravity:-30}),this.shake.add(f.v===k.ROCK?.1:.05);break}case"ore":{const u=f.s==="howl"?"#ff5fb0":f.s==="amber"?"#ffb040":"#ffd34a";this.parts.emit(h,o,{count:f.s==="howl"?24:14,colors:[u,"#fff"],speed:[50,180],life:[.4,.9],size:[2,4],shape:"spark",drag:2}),this.floats.add(h,o-10,`${f.s==="howl"?"うなり鉱":f.s==="amber"?"琥珀":"金"} +¥${f.v}`,u,f.s==="howl"?18:f.s==="amber"?16:14,1.1);break}case"howl":this.shake.add(.35),this.parts.emit(h,o,{count:3,colors:["rgba(255,80,160,0.8)"],speed:[0,0],life:[.8,1.2],size:[30,60],shape:"ring"}),this.banners.push(t.swarm.phase==="warn"&&t.swarm.timer>=d.warnTicks-1?`うなり鉱が鳴った！ 群れ ${t.swarm.n} 体が ${Math.ceil(t.swarm.timer/10)} 秒で来る`:"うなり鉱が鳴った！ 騒ぎ +"+d.noiseHowl,"#ff5fb0","howl",e,s);break;case"bagFull":this.floats.addMerge(h,o-10,"袋がいっぱい！ 受け皿へ","#ffb0a0",13,1.2);break;case"bank":this.floats.add(h,o-30,`預けた +¥${f.v}`,"#ffe27a",20,1.4),this.parts.emit(h,o-10,{count:16,colors:["#ffd34a","#fff3b0"],speed:[60,160],angle:-Math.PI/2,spread:1.2,life:[.5,1],size:[3,5],shape:"circle",gravity:400});break;case"lamp":this.parts.emit(h,o,{count:1,colors:["rgba(255,230,150,0.9)"],speed:[0,0],life:[.7,.7],size:[d.lampR*c*1.8,d.lampR*c*2],shape:"ring"}),this.floats.add(h,o-18,`照明 −¥${d.lampCost}`,"#ffe9a0",13,1);break;case"lampOut":this.parts.emit(h,o-6,{count:10,colors:["#555","#888"],speed:[10,50],life:[.6,1.2],size:[4,8],shape:"smoke",gravity:-40}),this.banners.push("照明が消えた","#ff9a3a","lampOut",e,s);break;case"fill":this.parts.emit(h,o,{count:10,colors:["#7a5a36","#5e4428"],speed:[30,90],life:[.3,.6],size:[3,5],gravity:400}),this.floats.addMerge(h,o-10,"塞いだ","#d8b98a",12,.8);break;case"flare":this.parts.emit(h,o,{count:30,colors:["#fff","#ffb080","#ff5040"],speed:[80,260],life:[.3,.8],size:[2,4],shape:"spark",drag:2}),this.parts.emit(h,o,{count:1,colors:["rgba(255,180,150,0.9)"],speed:[0,0],life:[.5,.5],size:[d.flareR*c*2,d.flareR*c*2.2],shape:"ring"}),this.shake.add(.15);break;case"drill":this.floats.add(h,o-18,`掘り機 −¥${d.drillCost}`,"#9ef",13,1),this.shake.add(.1);break;case"drillOre":this.parts.emit(h,o,{count:14,colors:["#5ef0ff","#fff"],speed:[40,150],life:[.4,.8],size:[2,4],shape:"spark",drag:2}),this.floats.addSum(h,o-10,"drill",f.v??0,"#5ef0ff",13,.9,80,u=>`結晶 +¥${Math.round(u)}`);break;case"collect":this.floats.add(h,o-22,`回収 +¥${f.v}`,"#5ef0ff",15,1.1);break;case"bugHit":this.parts.emit(h,o,{count:8,colors:["#9f6","#ff9","#fff"],speed:[60,160],life:[.2,.4],size:[2,3],shape:"spark"}),this.floats.addMerge(h,o-12,`${f.v}`,(f.v??1)>1?"#ffe27a":"#fff",(f.v??1)>1?16:13,.6,30),this.swingT=e,this.shake.add(.04);break;case"bugDie":case"burn":this.parts.emit(h,o,{count:14,colors:f.kind==="burn"?["#ffb040","#ff6020","#333"]:["#8bd14a","#4a6a2a","#d8e88a"],speed:[60,180],life:[.3,.7],size:[3,5],gravity:300,drag:1.5}),this.floats.addMerge(h,o-14,f.kind==="burn"?"焼けた":"撃退",f.kind==="burn"?"#ffb040":"#bdf28a",13,.8,60),this.shake.add((f.v??1)>1?.2:.07);break;case"bite":this.hurtT=e,this.flash.hit("player",e,160),this.floats.add(h,o-18,`−${(f.v??1).toFixed(1).replace(/\.0$/,"")}`,"#ff5a4a",16,.8),this.shake.add(.25);break;case"chew":this.parts.emit(h,o,{count:8,colors:["#6b4a2a","#333"],speed:[30,90],life:[.3,.6],size:[2,4],gravity:300}),f.v===k.FILL&&this.floats.addMerge(h,o-10,"塞いだ土を破られた","#ff9a8a",12,1,60);break;case"lurk":this.parts.emit(h,o,{count:10,colors:["#333","#6b4a2a"],speed:[30,100],life:[.3,.7],size:[3,5],gravity:300}),this.floats.add(h,o-14,"闇から！","#ff7a6a",14,1),this.shake.add(.12);break;case"warn":this.banners.push(f.s==="final"?`最後の群れ ${f.v} 体が ${d.warnTicks/10} 秒後に ${r(t.swarm.nest)}から — ポッドへ走れ`:`群れの予告: ${f.v} 体が ${Math.ceil(t.swarm.timer/10)} 秒後に ${r(t.swarm.nest)}の巣穴から`,"#ff6b5a","warn",e,s),this.shake.add(.2);break;case"swarm":this.banners.push(`群れが来た！ ${f.v} 体`,"#ff3a3a","swarm",e,s),this.shake.add(.4);break;case"swarmEnd":this.banners.push(`群れが去った — ${r(t.swarm.nest)}の巣穴に琥珀が出た`,"#ffc060","swarmEnd",e,s);break;case"amber":this.parts.emit(h,o,{count:10,colors:["#ffd070","#ff9a30","#fff3c0"],speed:[30,120],life:[.5,1.1],size:[2,4],shape:"spark",drag:2}),this.flash.hit(`t${f.x},${f.y}`,e,400);break;case"steal":this.parts.emit(h,o,{count:12,colors:["#334","#9ad8ff"],speed:[40,140],life:[.3,.7],size:[2,4],gravity:200}),this.floats.add(h,o-16,`奪われた −¥${f.v}`,"#9ad8ff",15,1.2),this.banners.push("闇の虫に袋から奪われた — 作業する所を照らせ","#9ad8ff","steal",e,s),this.shake.add(.15);break;case"gnaw":this.parts.emit(h,o,{count:8,colors:["#ffd84a","#c89a2a","#ff6b5a"],speed:[40,150],life:[.3,.7],size:[2,4],gravity:260}),this.floats.add(h,o-14,`かじられた −¥${Math.round((f.v??0)*10)/10}`,"#ff8a5a",14,1),this.banners.push("群れが受け皿をかじっている！ 塞いで光の中で焼け・照明弾で止めろ","#ff8a5a","gnaw",e,s),this.shake.add(.1);break;case"podWarn":this.banners.push(`帰りのポッドが 7:00 に着く（遠い所）。${ae(d.endTick)} に出る`,"#9ad8ff","pod",e,s);break;case"podLand":this.parts.emit(h,o,{count:30,colors:["#ccc","#888","#fff"],speed:[60,240],life:[.5,1.2],size:[3,7],gravity:400}),this.banners.push("ポッドが着いた！ 乗れば持ち帰れる","#9ad8ff","podLand",e,s),this.shake.add(.6);break;case"board":this.banners.push(`乗った！ ¥${Math.round(f.v??0)} × ${ie(t.hazard).toFixed(2)} = ${Math.round(t.metrics.score)} 点`,"#ffe27a","end",e,s);break;case"down":this.banners.push(`倒れた… 受け皿の ${Math.round(Y(t.hazard)*100)}% だけ（${Math.round(t.metrics.score)} 点）`,"#ff4a4a","end",e,s),this.shake.add(.6);break;case"left":this.banners.push(`置いていかれた… 受け皿の ${Math.round(Y(t.hazard)*100)}% だけ（${Math.round(t.metrics.score)} 点）`,"#ff4a4a","end",e,s);break}}}draw(t,i,e){const s=this.ctx;this.parts.update(e),this.floats.update(e),this.shake.update(e),s.save(),s.fillStyle="#0c0a0e",s.fillRect(0,0,this.W,this.H);const n=this.shake.offset(i,9);s.save(),s.translate(n.x,H+n.y),this.drawBoard(t,i),s.restore(),this.drawHud(t,i),this.drawLegendBar(),this.drawBanner(i,t),this.drawHazardCard(t);const l=1-W((i-this.hurtT)/400);if(l>0){const r=s.createRadialGradient(this.W/2,H+d.H*c/2,d.H*c*.35,this.W/2,H+d.H*c/2,this.W*.6);r.addColorStop(0,"rgba(255,0,0,0)"),r.addColorStop(1,`rgba(255,30,20,${.45*l})`),s.fillStyle=r,s.fillRect(0,H,this.W,d.H*c)}s.restore()}drawBoard(t,i){const e=this.ctx,{W:s,H:n,grid:l}=t;for(let p=0;p<n;p++)for(let y=0;y<s;y++){const M=l[p*s+y],v=y*c,T=p*c;switch(M){case k.AIR:Oe(e,v,T,c,y,p);break;case k.DIRT:he(e,v,T,c,y,p);break;case k.ROCK:G(e,v,T,c,y,p);break;case k.GOLD:de(e,v,T,c,y,p,"#ffd34a");break;case k.CRYS:G(e,v,T,c,y,p,"#3d4656"),ue(e,v,T,c,i/1e3+y,0);break;case k.HOWL:ge(e,v,T,c,y,p,i);break;case k.FILL:be(e,v,T,c,y,p,0);break;case k.AMBER:ke(e,v,T,c,y,p,i);break;case k.BED:G(e,v,T,c,y,p,"#24232b");break;case k.NEST:{const L=t.nests.findIndex(oe=>oe.x===y&&oe.y===p),Re=t.swarm.phase==="warn"&&t.swarm.nest===L?1-t.swarm.timer/d.warnTicks:0;ye(e,v,T,c,Re,i);break}}const C=t.dmg[p*s+y];if(C>0&&M!==k.AIR){const L=M===k.DIRT?d.hpDirt:M===k.ROCK?d.hpRock:M===k.GOLD?d.hpGold:M===k.HOWL?d.hpHowl:M===k.AMBER?d.hpAmber:1;Fe(e,v,T,c,W(C/L),y,p)}const A=this.flash.level(`t${y},${p}`,i,110);A>0&&(e.fillStyle=`rgba(255,255,255,${.35*A})`,e.fillRect(v,T,c,c))}const r=t.depot.x*c+c/2,f=t.depot.y*c+c/2;if(x(e,r,f,c*1.2,0,i/1e3),e.fillStyle="#ffe27a",e.font="bold 11px sans-serif",e.textAlign="center",e.fillText("受け皿",r,f-c*.9),t.pod.state!=="none"){const p=t.pod.x*c+c/2,y=t.pod.y*c+c/2;if(t.pod.state==="landed")x(e,p,y,c*1.2,0,i/1e3);else{const M=(d.podLandTick-t.tick)/10;e.save(),e.setLineDash([5,4]),e.strokeStyle="#9ad8ff",e.lineWidth=2,e.strokeRect(p-c*.75,y-c*.75,c*1.5,c*1.5),e.restore(),e.fillStyle="#9ad8ff",e.fillText(`ポッド ${Math.ceil(M)} 秒`,p,y-c*.9),x(e,p,y-M/30*c*3-4,c,Math.min(1,M/30),i/1e3)}}for(const p of t.lamps)me(e,p.x*c,p.y*c,c,p.fuel/d.lampFuel,i,0);for(const p of t.drills){const y=p.tx>=0?Math.atan2(p.ty-p.y,p.tx-p.x):0;pe(e,p.x*c,p.y*c,c,y,p.on?i/60:0,p.on,p.buf/d.drillBuf),p.buf>0&&(e.fillStyle="#5ef0ff",e.font="bold 11px sans-serif",e.fillText(`¥${p.buf*d.valCrys}`,p.x*c+c/2,p.y*c-2)),!p.on&&p.tx>=0&&(e.fillStyle="#ff9a8a",e.font="10px sans-serif",e.fillText("暗くて止まっている",p.x*c+c/2,p.y*c+c+10))}for(const p of t.flares)Be(e,p.x*c+c/2,p.y*c+c,c,Math.min(1,p.t/30),i);const h=[];for(const p of t.bugs){h.push(p.id);const y=this.interp.get(p.id,p.x,p.y,i),M=y.x*c+c/2,v=y.y*c+c/2,T=p.kind==="charger"?c*1.1:c*.82,C=this.clingOf(t,Math.round(y.x),Math.round(y.y));C==="floor"&&le(e,M,v+c*.44,T*.55);const A=Math.abs(p.x-t.player.x)+Math.abs(p.y-t.player.y)<=1;ee(e,M,v+(C==="floor"?c*.08:0),T,p.kind,p.face,{walk:y.moving?y.walk:0,flash:p.stun>0?.5:0,swarm:p.swarm,t:i/1e3,cling:C,bite:A?.5+.5*Math.sin(i/70):0}),p.hp<p.maxHp&&(e.fillStyle="rgba(0,0,0,0.6)",e.fillRect(M-10,v-T*.6,20,3),e.fillStyle="#9f6",e.fillRect(M-10,v-T*.6,20*W(p.hp/p.maxHp),3))}this.interp.keep([...h,"p"]);const o=t.player,u=this.interp.get("p",o.x,o.y,i),m=u.x*c+c/2,g=u.y*c+c/2;le(e,m,g+c*.45,c*.5);const b=W((i-this.swingT)/220);ce(e,m,g,c,{face:o.face,tool:"pick",lamp:!0,walk:u.walk,swing:b<1?Math.sin(b*Math.PI):0,flash:this.flash.level("player",i,160),idle:i,body:"#e07b39"});const S=[{x:m,y:g,r:c*2.2,power:.85,flicker:.05},{x:r,y:f,r:d.depotR*c*1.25,power:1}];for(const p of t.lamps)S.push({x:p.x*c+c/2,y:p.y*c+c/2,r:d.lampR*c*1.25*(.6+.4*(p.fuel/d.lampFuel)),power:1,flicker:.06});for(const p of t.flares)S.push({x:p.x*c+c/2,y:p.y*c+c/2,r:d.flareR*c*1.25,power:Math.min(1,p.t/30),flicker:.15});t.pod.state==="landed"&&S.push({x:t.pod.x*c+c/2,y:t.pod.y*c+c/2,r:d.podR*c*1.3,power:1});for(const p of t.drills)p.on&&S.push({x:p.x*c+c/2,y:p.y*c+c/2,r:c*.9,power:.6,flicker:.2});this.light.draw(e,0,0,s*c,n*c,.86,"#05040a",S,i),e.save(),e.strokeStyle="rgba(255,220,130,0.55)",e.lineWidth=1.5,e.setLineDash([4,4]),e.beginPath();for(let p=0;p<n;p++)for(let y=0;y<s;y++)t.lit[p*s+y]&&(y+1<s&&!t.lit[p*s+y+1]&&(e.moveTo((y+1)*c,p*c),e.lineTo((y+1)*c,(p+1)*c)),y>0&&!t.lit[p*s+y-1]&&(e.moveTo(y*c,p*c),e.lineTo(y*c,(p+1)*c)),p+1<n&&!t.lit[(p+1)*s+y]&&(e.moveTo(y*c,(p+1)*c),e.lineTo((y+1)*c,(p+1)*c)),p>0&&!t.lit[(p-1)*s+y]&&(e.moveTo(y*c,p*c),e.lineTo((y+1)*c,p*c)));e.stroke(),e.restore(),t.swarm.phase!=="quiet"&&this.drawBugPath(t,i);for(const p of t.bugs){const y=this.interp.get(p.id,p.x,p.y,i),M=y.x*c+c/2+p.face*5,v=y.y*c+c/2-3;e.fillStyle=p.swarm?"#ff4030":"#ffb030",e.beginPath(),e.arc(M-3,v,2,0,Math.PI*2),e.arc(M+3,v,2,0,Math.PI*2),e.fill()}const w=t.bugs.filter(p=>p.swarm&&p.hp>0);if(w.length){const p=w.reduce((A,L)=>Math.abs(L.x-o.x)+Math.abs(L.y-o.y)<Math.abs(A.x-o.x)+Math.abs(A.y-o.y)?L:A),y=this.interp.get(p.id,p.x,p.y,i),M=y.x*c+c/2,v=y.y*c-6,T=`残り ${w.length+t.swarm.left}`;e.font="bold 12px sans-serif",e.textAlign="center";const C=e.measureText(T).width+8;e.fillStyle="rgba(40,0,0,0.75)",e.fillRect(M-C/2,v-11,C,15),e.fillStyle="#ff8a7a",e.fillText(T,M,v)}for(let p=0;p<l.length;p++){if(l[p]!==k.HOWL)continue;const y=.5+.5*Math.sin(i/260+p);e.strokeStyle=`rgba(255,95,176,${.25+.4*y})`,e.lineWidth=2,e.strokeRect(p%s*c+2,(p/s|0)*c+2,c-4,c-4)}for(let p=0;p<l.length;p++)l[p]!==k.CRYS||t.lit[p]||(e.fillStyle=`rgba(94,240,255,${.18+.08*Math.sin(i/500+p)})`,e.fillRect(p%s*c+c*.35,(p/s|0)*c+c*.35,c*.3,c*.3));if(t.swarm.phase==="warn"){const p=t.nests[t.swarm.nest],y=p.x*c+c/2,M=p.y*c+c/2,v=.5+.5*Math.sin(i/120);e.strokeStyle=`rgba(255,60,60,${.5+.4*v})`,e.lineWidth=3,e.beginPath(),e.arc(y,M,c*(.8+.3*v),0,Math.PI*2),e.stroke(),e.fillStyle="#ff6b5a",e.font="bold 14px sans-serif",e.textAlign="center";const T=Math.min(s*c-70,Math.max(70,y)),C=M-c*1.1<14?M+c*1.4:M-c*1.1;e.fillText(`${t.swarm.n} 体 · ${Math.ceil(t.swarm.timer/10)} 秒`,T,C)}if(t.pod.state!=="none"){const p=Math.atan2(t.pod.y-o.y,t.pod.x-o.x);Math.hypot(t.pod.x-o.x,t.pod.y-o.y)>2&&De(e,m+Math.cos(p)*c*1.3,g+Math.sin(p)*c*1.3,p,12,i,"#9ad8ff")}e.strokeStyle="rgba(255,230,150,0.9)",e.lineWidth=2,e.beginPath(),e.ellipse(m,g+c*.46,c*.4,c*.12,0,0,Math.PI*2),e.stroke(),this.parts.draw(e,0,0),this.floats.draw(e,0,0)}drawBugPath(t,i){const e=this.ctx,s=t.W,n=`${t.tick}`,l=this.pathCache;if(l.key!==n){l.key=n,l.path=this.bugPath(t,t.swarm.nest);const o=l.path.length>=2?l.path[l.path.length-2]:-1,u=o>=0&&t.grid[o]===k.AIR&&!(o%s===t.depot.x&&(o/s|0)===t.depot.y)&&t.player.soil>0;l.block=u?o:-1,l.alt=u?this.bugPath(t,t.swarm.nest,o):[]}const r=o=>o.filter(u=>t.lit[u]).length,f=(o,u,m,g)=>{o.length<2||(e.save(),e.strokeStyle=u,e.lineWidth=2.5,e.setLineDash(g),e.lineDashOffset=-i/40,e.beginPath(),o.forEach((b,S)=>{const w=b%s*c+c/2+m,p=(b/s|0)*c+c/2+m;S===0?e.moveTo(w,p):e.lineTo(w,p)}),e.stroke(),e.restore())},h=t.swarm.phase==="warn"?.75:.4;if(f(l.path,`rgba(255,70,60,${h})`,0,[6,6]),l.block>=0&&l.alt.length){const o=new Set(l.path);let u=0;for(;u<l.alt.length-1&&l.alt[u]===l.path[u];)u++;const m=l.alt.slice(Math.max(0,u-1));f(m,`rgba(255,220,90,${Math.min(1,h+.2)})`,0,[3,4]);for(const T of m)o.has(T)||(e.fillStyle=`rgba(255,220,90,${h*.5})`,e.beginPath(),e.arc(T%s*c+c/2,(T/s|0)*c+c/2,2.5,0,Math.PI*2),e.fill());const g=l.block%s*c,b=(l.block/s|0)*c;e.save(),e.strokeStyle=`rgba(255,220,90,${.6+.3*Math.sin(i/150)})`,e.lineWidth=2,e.setLineDash([4,3]),e.strokeRect(g+2,b+2,c-4,c-4),e.restore();const S=r(l.path),w=r(l.alt),p=`F で塞ぐと: 道 ${l.path.length-1}→${l.alt.length-1} マス・光の中 ${S}→${w}`;e.font="bold 12px sans-serif",e.textAlign="center";const y=Math.min(s*c-150,Math.max(150,g+c/2)),M=b>30?b-6:b+c+14,v=e.measureText(p).width+10;e.fillStyle="rgba(0,0,0,0.65)",e.fillRect(y-v/2,M-12,v,16),e.fillStyle=w>S?"#ffe27a":"#ccc",e.fillText(p,y,M)}}drawHazardCard(t){if(t.tick>30)return;const i=this.ctx,e=172,s=(this.W-e*5-16)/2,n=H+40;i.save(),i.fillStyle="rgba(8,6,12,0.82)",i.fillRect(s-12,n-34,e*5+40,236),i.fillStyle="#fff",i.font="bold 18px sans-serif",i.textAlign="center",i.fillText(t.tick===0?"危険度を選ぶ（1〜5 キー）→ Enter か動くキーで出発 — 倍率は高いほど上、倒れた時に残る分は下":"危険度を選ぶ（1〜5 キーで選び直し）— 倍率は高いほど上、倒れた時に残る分は下",this.W/2,n-10);for(let l=1;l<=5;l++){const r=s+(l-1)*(e+4),f=l===t.hazard;i.fillStyle=f?"rgba(255,226,122,0.18)":"rgba(255,255,255,0.05)",i.fillRect(r,n,e,190),i.strokeStyle=f?"#ffe27a":"#555",i.lineWidth=f?3:1,i.strokeRect(r,n,e,190),i.fillStyle=["#9f9","#cf9","#fd6","#f96","#f55"][l-1],i.font="bold 20px sans-serif",i.fillText(`${l} ${fe[l]}`,r+e/2,n+28),i.fillStyle="#ffe27a",i.font="bold 26px sans-serif",i.fillText(`×${ie(l).toFixed(2)}`,r+e/2,n+62),i.font="13px sans-serif",i.fillStyle="#ddd",[`最初の群れ ${U(0,l,!1)} 体`,`噛む強さ ${z.dmg[l-1]}`,`騒ぎの溜まり ×${_(l).toFixed(1)}`,`闇の虫 ×${z.ambush[l-1]}`].forEach((u,m)=>i.fillText(u,r+e/2,n+90+m*19));const o=Y(l);i.fillStyle=o<.2?"#ff7a6a":"#bbb",i.font="bold 13px sans-serif",i.fillText(`倒れたら受け皿の ${Math.round(o*100)}%`,r+e/2,n+176)}i.restore()}drawHud(t,i){const e=this.ctx,s=t.metrics,n=t.player;e.fillStyle="#15121a",e.fillRect(0,0,this.W,H),e.textAlign="left",e.textBaseline="alphabetic",e.fillStyle="#fff",e.font="bold 18px sans-serif",e.fillText(`${ae(t.tick)} / ${ae(d.endTick)}`,10,24),e.fillStyle=["#9f9","#cf9","#fd6","#f96","#f55"][t.hazard-1],e.fillText(`危険度 ${t.hazard}（${fe[t.hazard]}）×${s.mult.toFixed(2)}`,120,24),e.fillStyle="#ffe27a",e.fillText(`受け皿 ¥${Math.round(s.banked)} → ${Math.round(s.banked*s.mult)} 点`,400,24),e.fillStyle="#333",e.fillRect(700,10,140,14),e.fillStyle=n.hp>n.maxHp*.4?"#5c5":"#e44",e.fillRect(700,10,140*W(n.hp/n.maxHp),14),e.fillStyle="#fff",e.font="12px sans-serif",e.fillText(`HP ${Math.ceil(n.hp)}/${n.maxHp}`,846,22),e.font="14px sans-serif",e.fillStyle="#ddd",e.fillText(`袋 ${se(n.bag)}/${d.bagCap}（¥${V(n.bag)}: 金 ${n.bag.gold}・結晶 ${n.bag.crys}・うなり ${n.bag.howl}・琥珀 ${n.bag.amber}）　土 ${n.soil}/${d.soilCap}　照明弾 ${n.flares}/${d.flareMax}　照明 ${t.lamps.length}　掘り機 ${t.drills.length}/${d.drillMax}`,10,46);const l=t.swarm,r=10,f=56,h=220;e.fillStyle="#333",e.fillRect(r,f,h,12);const o=W(l.noise/d.noiseMax);e.fillStyle=l.phase==="quiet"?o>.7?"#f96":"#c9a":"#f44",e.fillRect(r,f,h*o,12),e.strokeStyle="#ff5fb0";const u=W((l.noise+d.noiseHowl)/d.noiseMax);l.phase==="quiet"&&(e.setLineDash([3,3]),e.strokeRect(r+h*o,f,h*(u-o),12),e.setLineDash([])),e.fillStyle="#fff",e.font="13px sans-serif";let m="";if(l.phase==="quiet"){const g=Le(t);m=`騒ぎ ${Math.floor(l.noise)}/100　次の群れ ${l.n} 体　｜　うなり鉱を今掘ると: ${g.now?`群れ ${g.n} 体が ${g.sec} 秒で来る`:`騒ぎ +${d.noiseHowl}（あと ${g.sec} 秒で群れ）`}`}else l.phase==="warn"?m=`群れの予告！ ${l.n} 体が ${Math.ceil(l.timer/10)} 秒後に${["左の壁","右の壁","底"][l.nest]}から${l.called?"（自分で呼んだ）":""}${l.final?"（最後の群れ）":""}`:m=`群れ！ 残り ${t.bugs.filter(g=>g.swarm).length+l.left} 体　受け皿の隣の虫はかじる（−¥${(d.gnaw*z.dmg[t.hazard-1]).toFixed(1)}/回、かじられた ¥${Math.round(t.metrics.gnawed)}）・照らした所で叩くと 2 倍`;t.pod.state==="coming"&&(m+=`　｜　ポッドまで ${Math.ceil((d.podLandTick-t.tick)/10)} 秒`),t.pod.state==="landed"&&(m+=`　｜　ポッドが出るまで ${Math.ceil((d.endTick-t.tick)/10)} 秒`),e.fillText(m,r+h+10,f+11),t.over&&(e.fillStyle="rgba(0,0,0,0.55)",e.fillRect(0,H+d.H*c*.38,this.W,70),e.fillStyle=s.boarded?"#ffe27a":"#ff6b5a",e.font="bold 26px sans-serif",e.textAlign="center",e.fillText(s.boarded?`帰還！ ¥${Math.round(s.banked)} × ${s.mult.toFixed(2)} = ${Math.round(s.score)} 点`:`${t.died?"倒れた":"置いていかれた"}… ${Math.round(s.score)} 点（受け皿の ${Math.round(Y(t.hazard)*100)}%）`,this.W/2,H+d.H*c*.38+34),e.font="14px sans-serif",e.fillStyle="#ddd",e.fillText(`手で掘った ¥${s.handYen}（琥珀 ¥${s.amberYen}）・掘り機の結晶 ¥${s.drillYen}・奪われた ¥${s.stolen}・撃退 ${s.bugsKilled}（光で焼けた ${s.burned}）・群れ ${s.swarms} 回　Enter でもう一度`,this.W/2,H+d.H*c*.38+58),e.textAlign="left")}drawLegendBar(){const t=this.ctx,i=H+d.H*c+6;t.fillStyle="#15121a",t.fillRect(0,i-6,this.W,we);const e=[{label:"自分",draw:(s,n,l,r)=>ce(s,n+r/2,l+r/2,r,{tool:"pick",lamp:!0,body:"#e07b39"})},{label:"虫",draw:(s,n,l,r)=>ee(s,n+r/2,l+r/2,r,"mite",1,{swarm:!0})},{label:"闇の虫（奪う）",draw:(s,n,l,r)=>ee(s,n+r/2,l+r/2,r,"lurk",1,{})},{label:"土",draw:(s,n,l,r)=>he(s,n,l,r,1,1)},{label:"岩",draw:(s,n,l,r)=>G(s,n,l,r,1,1)},{label:`金鉱¥${d.valGold}`,draw:(s,n,l,r)=>de(s,n,l,r,1,1,"#ffd34a")},{label:`うなり鉱¥${d.valHowl}（呼ぶ）`,draw:(s,n,l,r)=>ge(s,n,l,r,1,1,0)},{label:`硬い結晶¥${d.valCrys}（掘り機）`,draw:(s,n,l,r)=>(G(s,n,l,r,1,1,"#3d4656"),ue(s,n,l,r,0,0))},{label:`巣の琥珀¥${d.valAmber}`,draw:(s,n,l,r)=>ke(s,n,l,r,1,1,0)},{label:"塞いだ土",draw:(s,n,l,r)=>be(s,n,l,r,1,1)},{label:"照明",draw:(s,n,l,r)=>me(s,n,l,r,1,0)},{label:"掘り機",draw:(s,n,l,r)=>pe(s,n,l,r,0,0,!0,0)},{label:"巣穴",draw:(s,n,l,r)=>ye(s,n,l,r,0,0)}];ze(t,8,i+2,24,e,this.W-16)}drawBanner(t,i){const e=this.banners.get(t,2400,6e3,i.tick*100);if(!e)return;const s=this.ctx,n=e.k,l=n<.12?Se(n/.12):n>.85?1-(n-.85)/.15:1,r=H+d.H*c-48;s.save(),s.globalAlpha=W(l),s.font="bold 24px sans-serif",s.textAlign="center";const f=e.b.text+(e.b.n>1?` ×${e.b.n}`:""),h=s.measureText(f).width+40;s.fillStyle="rgba(0,0,0,0.7)",s.fillRect(this.W/2-h/2,r-26*Math.min(1,l),h,40),s.fillStyle=e.b.color,s.fillText(f,this.W/2,r+2),s.restore()}}class Qe{constructor(){this.pressed=new Set,this.tapped=new Set,this.edge=[],this.queued=[],this.dir={dx:1,dy:0},window.addEventListener("keydown",t=>{const i=t.key.toLowerCase();!t.repeat&&["l","f","g"," "].includes(i)&&this.edge.push(i),this.pressed.add(i),this.tapped.add(i),["arrowup","arrowdown","arrowleft","arrowright"," "].includes(i)&&t.preventDefault()}),window.addEventListener("keyup",t=>this.pressed.delete(t.key.toLowerCase())),window.addEventListener("blur",()=>this.pressed.clear())}push(t){this.queued.push(t)}poll(t){const i=f=>f.some(h=>this.pressed.has(h)||this.tapped.has(h)),e=(i(["d","arrowright"])?1:0)-(i(["a","arrowleft"])?1:0),s=(i(["s","arrowdown"])?1:0)-(i(["w","arrowup"])?1:0);(e||s)&&(this.dir=e?{dx:e,dy:0}:{dx:0,dy:s});let n={type:"wait"};const l=this.queued.shift(),r=l?"":this.edge.shift();if(l)n=l;else if(r==="l")n={type:"lamp"};else if(r==="f")n={type:"fill",dx:this.dir.dx,dy:this.dir.dy};else if(r==="g")n={type:"drill"};else if(r===" ")n={type:"flare"};else if((e||s)&&t.player.cd<=0)n={type:"move",dx:e,dy:e?0:s};else if((e||s)&&t.player.cd>0)return n;return this.tapped.clear(),n}}function Ve(a){return{version:1,takeControl:()=>a.setAiControlled(!0),release:()=>a.setAiControlled(!1),reset(t){return a.setGame(new Z(t,a.hazard())),a.getGame().getState()},getState:()=>a.getGame().getState(),step(t){return a.getGame().step(t??{type:"wait"}),a.afterStep(),a.getGame().getState()},run(t){const i=a.getGame();for(const e of t)if(i.step(e),a.afterStep(),i.over)break;return i.getState()},getActionSpec:()=>Pe}}const Xe=100,X=new URLSearchParams(location.search);We(X.get("preset"));for(const a of(X.get("tune")??"").split(",").filter(Boolean)){const[t,i]=a.split("=");t in d&&(d[t]=Number(i))}let B=Number(X.get("hz")??d.hazard);const j=document.getElementById("game"),K=new Ze(j),re=new Qe;let P=new Z(Number(X.get("seed")??1),B),J=!1,N=!1;const D=document.getElementById("hz");D&&(D.value=String(B),D.addEventListener("change",()=>{B=Number(D.value),P=new Z(P.seed,B),K.reset(),D.blur(),N=!1}));const Te=()=>K.consume(P.peek(),P.ev);window.__AIP__=Ve({getGame:()=>P,setGame:a=>{P=a,K.reset()},afterStep:Te,setAiControlled:a=>J=a,hazard:()=>B});window.__setHazard__=a=>{a>=1&&a<=5&&(B=a,D&&(D.value=String(a)))};window.addEventListener("keydown",a=>{const t=a.key.toLowerCase();if(t==="enter"&&P.over&&!J){P=new Z(P.seed+1,B),K.reset(),N=!1;return}if(!N&&!J&&/^(enter| |arrow\w+|[wasd])$/.test(t)){N=!0;return}/^[1-5]$/.test(t)&&(!N||P.peek().tick<30)&&!J&&(B=Number(t),D&&(D.value=t),P=new Z(P.seed,B),K.reset())});j.addEventListener("pointerdown",a=>{N=!0;const t=j.getBoundingClientRect(),i=(a.clientX-t.left)/t.width*j.width,e=(a.clientY-t.top)/t.height*j.height,s=K.toWorld(i,e),n=P.peek().player,l=Math.sign(s.x-n.x),r=Math.sign(s.y-n.y);Math.abs(s.x-n.x)>=Math.abs(s.y-n.y)&&l?re.push({type:"move",dx:l,dy:0}):r&&re.push({type:"move",dx:0,dy:r})});Ue({tickMs:Xe,paused:()=>J||P.over||!N,step:()=>{P.step(re.poll(P.peek())),Te()},draw:(a,t)=>K.draw(P.peek(),t,a)});
+
+</script>
+<script>
+"use strict";
+var __BOTLIB__ = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // headless/simulate.ts
+  var simulate_exports = {};
+  __export(simulate_exports, {
+    Bot: () => Bot,
+    STRATEGIES: () => STRATEGIES,
+    bagValue: () => bagValue,
+    botOpts: () => botOpts,
+    leftOf: () => leftOf,
+    runOne: () => runOne,
+    summarize: () => summarize
+  });
+
+  // src/core/rng.ts
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = a + 1831565813 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function randInt(rng, n) {
+    return Math.floor(rng() * n);
+  }
+
+  // src/core/types.ts
+  var T = {
+    AIR: 0,
+    DIRT: 1,
+    ROCK: 2,
+    /** 金鉱: 手で掘れる（¥3） */
+    GOLD: 3,
+    /** 硬い結晶: 手では掘れない。照らされた掘り機だけが掘る（¥6） */
+    CRYS: 4,
+    /** うなり鉱: 手で掘れる（¥12）が、掘ると群れを呼ぶ（騒ぎ +60） */
+    HOWL: 5,
+    /** 詰めた土: プレイヤーが塞いだマス。虫は噛み破るのが遅い */
+    FILL: 6,
+    /** 岩盤（外枠） */
+    BED: 7,
+    /** 巣穴: 群れが出てくる口 */
+    NEST: 8,
+    /** 巣の琥珀: 群れが去った巣穴のまわりに露出する（手で掘れる、¥8） */
+    AMBER: 9
+  };
+
+  // src/core/game.ts
+  var TUNE = {
+    W: 30,
+    H: 20,
+    /** 既定の危険度 */
+    hazard: 3,
+    /** 8:00 で終わり */
+    endTick: 4600,
+    /** 6:30 に帰りのポッドの場所を予告 */
+    podWarnTick: 3900,
+    /** 7:00 にポッドが着き、最後の群れの予告 */
+    podLandTick: 4200,
+    moveCd: 2,
+    digCd: 2,
+    /** 叩く待ち（tick） */
+    hitCd: 5,
+    hpDirt: 2,
+    hpRock: 5,
+    hpGold: 4,
+    hpHowl: 6,
+    hpFill: 1,
+    valGold: 3,
+    valCrys: 6,
+    valHowl: 12,
+    bagCap: 12,
+    soilCap: 6,
+    playerHp: 10,
+    /** 受け皿の隣で回復（/tick） */
+    regen: 0.05,
+    hurtInv: 5,
+    lampCost: 4,
+    lampR: 3.2,
+    lampFuel: 60,
+    depotR: 3.2,
+    podR: 2.5,
+    /** 帰りのポッドは自分からこれ以上離れた所に着く */
+    podFar: 18,
+    /** 最後の群れの予告（tick） */
+    finalWarn: 100,
+    flareR: 4.5,
+    flareTicks: 100,
+    flareStun: 50,
+    flareMax: 3,
+    flareRegen: 600,
+    drillCost: 12,
+    drillMax: 3,
+    drillTicks: 60,
+    drillBuf: 8,
+    /** 動いている掘り機 1 台の騒ぎ（/tick） */
+    drillNoise: 0.03,
+    /** 時間で溜まる騒ぎ（/tick） */
+    noiseTime: 0.05,
+    noiseDirt: 0.15,
+    noiseRock: 0.25,
+    noiseGold: 1,
+    noiseHowl: 60,
+    noiseMax: 100,
+    /** 群れの最中にうなり鉱を掘ると足される虫 */
+    howlAdd: 3,
+    warnTicks: 200,
+    spawnEvery: 2,
+    swBase: 5,
+    swGrow: 2.5,
+    fightMax: 500,
+    finalMul: 1.6,
+    /** 群れが始まってからの何回目で大きな虫が混ざるか */
+    chargerFrom: 2,
+    bugHp: 4,
+    bugMoveT: 5,
+    chewDirt: 50,
+    chewRock: 150,
+    chewFill: 120,
+    /** 照らされたマスでは遅くなる（進みが 1/litSlow） */
+    litSlow: 2.5,
+    /** 照らされたマスで焼ける（hp/tick） */
+    burn: 0.025,
+    /** 焼ける虫 1 体が照明の燃料を減らす（/tick） */
+    drain: 0.1,
+    biteT: 10,
+    /** 照らされたマスの虫は噛むのが遅い（間隔 ×） */
+    litBite: 1.6,
+    /** 暗い所に居続けると闇から虫（tick、危険度で割る） */
+    darkMax: 100,
+    lurkHp: 2,
+    /** 乗れなかった・倒れた時に残る割合（危険度 3 の値） */
+    leftK: 0.35,
+    /** 危険度が 1 上がるごとに残る割合が減る（v0.2.0、危険度 5 は 0.05） */
+    leftSlope: 0.15,
+    /** 群れが去ると巣穴のまわりに露出する巣の琥珀のマス（v0.2.0、0 で無し） */
+    amber: 3,
+    /** 巣の琥珀の値打ちと硬さ */
+    valAmber: 6,
+    hpAmber: 4,
+    /** 何回目の群れから琥珀が 1 マスずつ増えるか（後の群れほど多い） */
+    amberGrow: 1,
+    /** 闇の虫が噛むと袋から鉱石を 1 個奪って闇へ逃げる（v0.2.0、0 で無し） */
+    lurkSteal: 1,
+    /** 危険度が 1 上がるごとに騒ぎ（時間・掘る・掘り機）の溜まり方が増える割合（v0.2.0、0 で無し。うなり鉱は別） */
+    noiseHazK: 0.25,
+    /** 暗い所（自分の足元が照らされていない）で掘ると手元が見えず遅い（掘る待ち +tick、v0.2.0、0 で無し） */
+    darkDig: 2,
+    /** 照らされたマスで叩くと何倍 */
+    litHit: 2,
+    /** 受け皿の隣（8 マス）に来た群れの虫は受け皿をかじる: 1 回 ¥gnaw×危険度の噛む強さ（v0.3.0、0 で無し） */
+    gnaw: 2,
+    /** 最後の群れの数の上限（v0.3.0、危険度 5 の崖を削る） */
+    finalCap: 10,
+    /** 群れの回数で数が伸びるのは何回目まで（v0.3.0） */
+    growCap: 2,
+    /** 群れの虫の噛む強さに足す（v0.3.0、危険度の表に足す。闇の虫は足さない） */
+    swarmBite: 0.5
+  };
+  var DEFAULT_TUNE = { ...TUNE };
+  var HAZ = {
+    bonus: [0.25, 0.5, 0.75, 1, 1.33],
+    count: [0.5, 0.75, 1, 1.4, 1.9],
+    dmg: [0.5, 0.75, 1, 1.6, 2.4],
+    hp: [0.7, 1, 1.1, 1.2, 1.3],
+    spd: [0.8, 0.9, 1, 1.1, 1.25],
+    ambush: [0.6, 0.8, 1, 1.3, 1.7]
+  };
+  function multOf(h) {
+    return 1 + HAZ.bonus[h - 1];
+  }
+  var PRESETS = {
+    v02: { swarmBite: 0, gnaw: 0, finalCap: 99, growCap: 99, amber: 5, valAmber: 8, flareStun: 30 },
+    v01: { swarmBite: 0, gnaw: 0, finalCap: 99, growCap: 99, valAmber: 8, flareStun: 30, darkMax: 220, darkDig: 0, noiseHazK: 0, leftK: 0.4, leftSlope: 0, amber: 0, lurkSteal: 0, endTick: 4800, podFar: 14, lampCost: 6 }
+  };
+  function applyPreset(name) {
+    Object.assign(TUNE, DEFAULT_TUNE);
+    if (!name) return;
+    const p = PRESETS[name];
+    if (p) Object.assign(TUNE, p);
+  }
+  function noiseOf(h) {
+    return Math.max(0.1, 1 + TUNE.noiseHazK * (h - 3));
+  }
+  function leftOf(h) {
+    return Math.max(0, Math.min(1, TUNE.leftK - TUNE.leftSlope * (h - 3)));
+  }
+  var idx = (x, y) => y * TUNE.W + x;
+  function hpOf(t) {
+    switch (t) {
+      case T.DIRT:
+        return TUNE.hpDirt;
+      case T.ROCK:
+        return TUNE.hpRock;
+      case T.GOLD:
+        return TUNE.hpGold;
+      case T.HOWL:
+        return TUNE.hpHowl;
+      case T.FILL:
+        return TUNE.hpFill;
+      case T.AMBER:
+        return TUNE.hpAmber;
+      default:
+        return Infinity;
+    }
+  }
+  function bagCount(b) {
+    return b.gold + b.crys + b.howl + (b.amber ?? 0);
+  }
+  function bagValue(b) {
+    return b.gold * TUNE.valGold + b.crys * TUNE.valCrys + b.howl * TUNE.valHowl + (b.amber ?? 0) * TUNE.valAmber;
+  }
+  function swarmSize(index, h, final) {
+    const n = Math.max(1, Math.round((TUNE.swBase + TUNE.swGrow * Math.min(index, TUNE.growCap)) * HAZ.count[h - 1] * (final ? TUNE.finalMul : 1)));
+    return final ? Math.min(n, TUNE.finalCap) : n;
+  }
+  function bugEnter(t, lit) {
+    switch (t) {
+      case T.AIR:
+        return TUNE.bugMoveT * (lit ? TUNE.litSlow : 1);
+      case T.DIRT:
+        return TUNE.chewDirt;
+      case T.FILL:
+        return TUNE.chewFill;
+      case T.ROCK:
+      case T.GOLD:
+      case T.AMBER:
+        return TUNE.chewRock;
+      default:
+        return Infinity;
+    }
+  }
+  function dijkstra(W, H, start, cost) {
+    const n = W * H;
+    const dist = new Float64Array(n).fill(Infinity);
+    const heap = [];
+    const hd = [];
+    const push = (i, d) => {
+      heap.push(i);
+      hd.push(d);
+      let k = heap.length - 1;
+      while (k > 0) {
+        const p = k - 1 >> 1;
+        if (hd[p] <= hd[k]) break;
+        [heap[p], heap[k]] = [heap[k], heap[p]];
+        [hd[p], hd[k]] = [hd[k], hd[p]];
+        k = p;
+      }
+    };
+    const pop = () => {
+      const top = [heap[0], hd[0]];
+      const li = heap.pop();
+      const ld = hd.pop();
+      if (heap.length) {
+        heap[0] = li;
+        hd[0] = ld;
+        let k = 0;
+        for (; ; ) {
+          const l = k * 2 + 1;
+          const r = l + 1;
+          let m = k;
+          if (l < heap.length && hd[l] < hd[m]) m = l;
+          if (r < heap.length && hd[r] < hd[m]) m = r;
+          if (m === k) break;
+          [heap[m], heap[k]] = [heap[k], heap[m]];
+          [hd[m], hd[k]] = [hd[k], hd[m]];
+          k = m;
+        }
+      }
+      return top;
+    };
+    dist[start] = 0;
+    push(start, 0);
+    while (heap.length) {
+      const [u, d] = pop();
+      if (d > dist[u]) continue;
+      const ux = u % W;
+      const uy = u / W | 0;
+      const cu = cost(u);
+      if (!Number.isFinite(cu) && u !== start) continue;
+      for (const [dx, dy] of DIRS) {
+        const vx = ux + dx;
+        const vy = uy + dy;
+        if (vx < 0 || vy < 0 || vx >= W || vy >= H) continue;
+        const v = vy * W + vx;
+        const nd = d + (u === start ? 1 : cu);
+        if (nd < dist[v]) {
+          dist[v] = nd;
+          push(v, nd);
+        }
+      }
+    }
+    return dist;
+  }
+  var DIRS = [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+    [-1, 0]
+  ];
+  function emptyMetrics(h) {
+    return {
+      score: 0,
+      banked: 0,
+      mult: multOf(h),
+      hazard: h,
+      boarded: false,
+      died: false,
+      swarms: 0,
+      firstSwarmTick: -1,
+      bugsKilled: 0,
+      lamps: 0,
+      fills: 0,
+      flaresUsed: 0,
+      drills: 0,
+      drillYen: 0,
+      handYen: 0,
+      howlMined: 0,
+      dmgTaken: 0,
+      lurkers: 0,
+      chewed: 0,
+      fillsChewed: 0,
+      burned: 0,
+      darkSec: 0,
+      bitesLit: 0,
+      bitesDark: 0,
+      stolen: 0,
+      amberYen: 0,
+      amberShown: 0,
+      gnawed: 0
+    };
+  }
+  var Game = class {
+    constructor(seed, hazard = TUNE.hazard) {
+      this.nextId = 1;
+      this.pendingFinal = false;
+      /** 前の tick の出来事（描画が拾う） */
+      this.ev = [];
+      this.seed = seed;
+      this.rng = mulberry32(seed * 7919 + 17);
+      const h = Math.max(1, Math.min(5, Math.round(hazard)));
+      const W = TUNE.W;
+      const H = TUNE.H;
+      const grid = new Array(W * H).fill(T.DIRT);
+      const depot = { x: Math.floor(W / 2), y: 3 };
+      this.s = {
+        seed,
+        tick: 0,
+        W,
+        H,
+        grid,
+        dmg: new Array(W * H).fill(0),
+        lit: new Array(W * H).fill(0),
+        player: {
+          x: depot.x - 1,
+          y: depot.y,
+          hp: TUNE.playerHp,
+          maxHp: TUNE.playerHp,
+          cd: 0,
+          face: 1,
+          bag: { gold: 0, crys: 0, howl: 0, amber: 0 },
+          soil: 0,
+          flares: TUNE.flareMax,
+          flareCd: TUNE.flareRegen,
+          dark: 0,
+          hurt: 0
+        },
+        lamps: [],
+        flares: [],
+        drills: [],
+        bugs: [],
+        nests: [],
+        depot,
+        swarm: { phase: "quiet", noise: 0, n: swarmSize(0, h, false), nest: 0, timer: 0, left: 0, index: 0, final: false, called: false },
+        pod: { x: -1, y: -1, state: "none" },
+        hazard: h,
+        over: false,
+        died: false,
+        events: [],
+        metrics: emptyMetrics(h)
+      };
+      this.genMap();
+      this.computeLit();
+    }
+    // ─────────────── 地形を作る ───────────────
+    genMap() {
+      const { W, H } = TUNE;
+      const g = this.s.grid;
+      const r = this.rng;
+      for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) g[idx(x, y)] = r() < 0.12 + 0.38 * (y / H) ? T.ROCK : T.DIRT;
+      for (let pass = 0; pass < 2; pass++) {
+        const c = g.slice();
+        for (let y = 1; y < H - 1; y++)
+          for (let x = 1; x < W - 1; x++) {
+            let n = 0;
+            for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (c[idx(x + dx, y + dy)] === T.ROCK) n++;
+            g[idx(x, y)] = n >= 5 ? T.ROCK : n <= 2 ? T.DIRT : c[idx(x, y)];
+          }
+      }
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) if (x === 0 || y === 0 || x === W - 1 || y === H - 1) g[idx(x, y)] = T.BED;
+      const inStart = (x, y) => y <= 4 && Math.abs(x - this.s.depot.x) <= 4;
+      const setIf = (x, y, t) => {
+        if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1 || inStart(x, y)) return;
+        g[idx(x, y)] = t;
+      };
+      for (let k = 0; k < 5; k++) {
+        const cx = 3 + randInt(r, W - 6);
+        const cy = 6 + randInt(r, H - 9);
+        const rx = 1 + randInt(r, 2);
+        const ry = 1;
+        for (let dy = -ry; dy <= ry; dy++) for (let dx = -rx; dx <= rx; dx++) setIf(cx + dx, cy + dy, T.AIR);
+      }
+      for (let k = 0; k < 15; k++) {
+        let x = 2 + randInt(r, W - 4);
+        let y = 4 + Math.floor(Math.sqrt(r()) * (H - 6));
+        const n = 3 + randInt(r, 3);
+        for (let i = 0; i < n; i++) {
+          setIf(x, y, T.GOLD);
+          const d = randInt(r, 4);
+          x += [0, 1, 0, -1][d];
+          y += [-1, 0, 1, 0][d];
+        }
+      }
+      for (let k = 0; k < 4; k++) {
+        let x = 3 + randInt(r, W - 6);
+        let y = 10 + randInt(r, H - 12);
+        const cells = [];
+        const n = 5 + randInt(r, 3);
+        for (let i = 0; i < n * 3 && cells.length < n; i++) {
+          if (x >= 2 && y >= 9 && x < W - 2 && y < H - 2 && !inStart(x, y)) {
+            if (g[idx(x, y)] !== T.CRYS) cells.push([x, y]);
+            g[idx(x, y)] = T.CRYS;
+          }
+          const d = randInt(r, 4);
+          x = Math.max(2, Math.min(W - 3, x + [0, 1, 0, -1][d]));
+          y = Math.max(9, Math.min(H - 3, y + [-1, 0, 1, 0][d]));
+        }
+        for (const [cx, cy] of cells)
+          for (let dy = -1; dy <= 1; dy++)
+            for (let dx = -1; dx <= 1; dx++) {
+              const t = g[idx(cx + dx, cy + dy)];
+              if (t === T.DIRT || t === T.AIR) setIf(cx + dx, cy + dy, T.ROCK);
+            }
+      }
+      for (let k = 0; k < 4; k++) {
+        for (let tries = 0; tries < 20; tries++) {
+          const x = 2 + randInt(r, W - 4);
+          const y = 7 + randInt(r, H - 9);
+          const t = g[idx(x, y)];
+          if (t === T.DIRT || t === T.ROCK) {
+            setIf(x, y, T.HOWL);
+            break;
+          }
+        }
+      }
+      const nests = [
+        { x: 1, y: 11 + randInt(r, 5) },
+        { x: W - 2, y: 9 + randInt(r, 5) },
+        { x: 8 + randInt(r, W - 16), y: H - 2 }
+      ];
+      for (const n of nests) {
+        g[idx(n.x, n.y)] = T.NEST;
+        const ix = n.x === 1 ? 1 : n.x === W - 2 ? -1 : 0;
+        const iy = n.y === H - 2 ? -1 : 0;
+        setIf(n.x + ix, n.y + iy, T.AIR);
+        setIf(n.x + 2 * ix, n.y + 2 * iy, T.AIR);
+      }
+      this.s.nests = nests;
+      for (let y = 2; y <= 3; y++) for (let x = this.s.depot.x - 2; x <= this.s.depot.x + 2; x++) g[idx(x, y)] = T.AIR;
+    }
+    // ─────────────── 読み出し ───────────────
+    get over() {
+      return this.s.over;
+    }
+    /** 中身をそのまま返す（ボット・描画用、書き換えないこと） */
+    peek() {
+      return this.s;
+    }
+    getState() {
+      return JSON.parse(JSON.stringify(this.s));
+    }
+    emit(kind, x, y, v, str) {
+      const e = { kind, x, y };
+      if (v !== void 0) e.v = v;
+      if (str !== void 0) e.s = str;
+      this.s.events.push(e);
+    }
+    bugAt(x, y) {
+      return this.s.bugs.find((b) => b.x === x && b.y === y && b.hp > 0);
+    }
+    /** 金鉱を袋から先に払い、足りない分を受け皿から。払えなければ false */
+    pay(yen) {
+      const p = this.s.player;
+      const m = this.s.metrics;
+      const fromBag = Math.min(p.bag.gold, Math.ceil(yen / TUNE.valGold));
+      const rest = yen - fromBag * TUNE.valGold;
+      if (rest > m.banked + 1e-9) return false;
+      p.bag.gold -= fromBag;
+      if (rest > 0) m.banked -= rest;
+      return true;
+    }
+    // ─────────────── 1 tick ───────────────
+    step(a = { type: "wait" }) {
+      const s = this.s;
+      if (s.over) return;
+      s.events = [];
+      s.tick++;
+      const p = s.player;
+      if (p.cd > 0) p.cd--;
+      if (p.hurt > 0) p.hurt--;
+      if (p.flares < TUNE.flareMax && --p.flareCd <= 0) {
+        p.flares++;
+        p.flareCd = TUNE.flareRegen;
+      }
+      this.act(a);
+      for (const f of s.flares) f.t--;
+      s.flares = s.flares.filter((f) => f.t > 0);
+      this.computeLit();
+      this.updateDrills();
+      this.updatePod();
+      this.updateSwarm();
+      this.updateBugs();
+      this.updateDark();
+      this.bank();
+      if (Math.max(Math.abs(p.x - s.depot.x), Math.abs(p.y - s.depot.y)) <= 1) p.hp = Math.min(p.maxHp, p.hp + TUNE.regen);
+      if (!s.over && p.hp <= 0) {
+        s.over = true;
+        s.died = true;
+        s.metrics.died = true;
+        this.emit("down", p.x, p.y, bagValue(p.bag));
+      }
+      if (!s.over && s.tick >= TUNE.endTick) {
+        s.over = true;
+        this.emit("left", p.x, p.y);
+      }
+      const m = s.metrics;
+      m.score = m.banked * m.mult * (m.boarded ? 1 : s.over ? leftOf(s.hazard) : 1);
+      this.ev = s.events;
+    }
+    act(a) {
+      const s = this.s;
+      const p = s.player;
+      const g = s.grid;
+      const m = s.metrics;
+      switch (a.type) {
+        case "move": {
+          if (p.cd > 0) return;
+          const dx = Math.sign(a.dx);
+          const dy = dx ? 0 : Math.sign(a.dy);
+          if (!dx && !dy) return;
+          if (dx) p.face = dx;
+          const nx = p.x + dx;
+          const ny = p.y + dy;
+          if (nx < 0 || ny < 0 || nx >= s.W || ny >= s.H) return;
+          const i = idx(nx, ny);
+          const bug = this.bugAt(nx, ny);
+          if (bug) {
+            const d = s.lit[i] ? TUNE.litHit : 1;
+            bug.hp -= d;
+            bug.stun = Math.max(bug.stun, 3);
+            p.cd = TUNE.hitCd;
+            this.emit("bugHit", nx, ny, d);
+            if (bug.hp <= 0) this.killBug(bug, false);
+            return;
+          }
+          const t = g[i];
+          if (t === T.AIR) {
+            p.x = nx;
+            p.y = ny;
+            p.cd = TUNE.moveCd;
+            if (s.pod.state === "landed" && nx === s.pod.x && ny === s.pod.y) this.board();
+            return;
+          }
+          p.cd = TUNE.digCd + (s.lit[idx(p.x, p.y)] ? 0 : TUNE.darkDig);
+          const hp = hpOf(t);
+          if (!Number.isFinite(hp)) {
+            this.emit("hit", nx, ny, -1, t === T.CRYS ? "hard" : "bed");
+            return;
+          }
+          const ore = t === T.GOLD || t === T.HOWL || t === T.AMBER;
+          if (ore && bagCount(p.bag) >= TUNE.bagCap && s.dmg[i] + 1 >= hp) {
+            this.emit("bagFull", nx, ny);
+            return;
+          }
+          s.dmg[i]++;
+          if (s.dmg[i] < hp) {
+            this.emit("hit", nx, ny, t);
+            return;
+          }
+          g[i] = T.AIR;
+          s.dmg[i] = 0;
+          this.emit("break", nx, ny, t);
+          if (t === T.DIRT || t === T.FILL) {
+            p.soil = Math.min(TUNE.soilCap, p.soil + 1);
+            if (t === T.DIRT) this.addNoise(TUNE.noiseDirt);
+          } else if (t === T.ROCK) this.addNoise(TUNE.noiseRock);
+          else if (t === T.GOLD) {
+            p.bag.gold++;
+            m.handYen += TUNE.valGold;
+            this.addNoise(TUNE.noiseGold);
+            this.emit("ore", nx, ny, TUNE.valGold, "gold");
+          } else if (t === T.AMBER) {
+            p.bag.amber++;
+            m.handYen += TUNE.valAmber;
+            m.amberYen += TUNE.valAmber;
+            this.addNoise(TUNE.noiseGold);
+            this.emit("ore", nx, ny, TUNE.valAmber, "amber");
+          } else if (t === T.HOWL) {
+            p.bag.howl++;
+            m.handYen += TUNE.valHowl;
+            m.howlMined++;
+            this.emit("ore", nx, ny, TUNE.valHowl, "howl");
+            this.emit("howl", nx, ny);
+            const sw = s.swarm;
+            if (sw.phase === "quiet") {
+              this.addNoise(TUNE.noiseHowl, true);
+              if (sw.phase !== "quiet") sw.called = true;
+            } else if (sw.phase === "warn") sw.n += TUNE.howlAdd;
+            else sw.left += TUNE.howlAdd;
+          }
+          return;
+        }
+        case "lamp": {
+          if (s.lamps.some((l) => l.x === p.x && l.y === p.y)) return;
+          if (!this.pay(TUNE.lampCost)) return;
+          s.lamps.push({ id: this.nextId++, x: p.x, y: p.y, fuel: TUNE.lampFuel });
+          m.lamps++;
+          this.emit("lamp", p.x, p.y);
+          return;
+        }
+        case "fill": {
+          const dx = Math.sign(a.dx);
+          const dy = dx ? 0 : Math.sign(a.dy);
+          if (!dx && !dy) return;
+          const nx = p.x + dx;
+          const ny = p.y + dy;
+          if (nx < 1 || ny < 1 || nx >= s.W - 1 || ny >= s.H - 1) return;
+          if (p.soil < 1 || g[idx(nx, ny)] !== T.AIR || this.bugAt(nx, ny)) return;
+          if (Math.max(Math.abs(nx - s.depot.x), Math.abs(ny - s.depot.y)) <= 0) return;
+          if (s.lamps.some((l) => l.x === nx && l.y === ny) || s.drills.some((d) => d.x === nx && d.y === ny)) return;
+          if (s.pod.state === "landed" && nx === s.pod.x && ny === s.pod.y) return;
+          g[idx(nx, ny)] = T.FILL;
+          s.dmg[idx(nx, ny)] = 0;
+          p.soil--;
+          m.fills++;
+          this.emit("fill", nx, ny);
+          return;
+        }
+        case "flare": {
+          if (p.flares < 1) return;
+          p.flares--;
+          s.flares.push({ id: this.nextId++, x: p.x, y: p.y, t: TUNE.flareTicks });
+          m.flaresUsed++;
+          for (const b of s.bugs) if (Math.hypot(b.x - p.x, b.y - p.y) <= TUNE.flareR) b.stun = Math.max(b.stun, TUNE.flareStun);
+          this.emit("flare", p.x, p.y);
+          return;
+        }
+        case "drill": {
+          if (s.drills.length >= TUNE.drillMax) return;
+          if (s.drills.some((d) => d.x === p.x && d.y === p.y)) return;
+          if (!this.crysNear(p.x, p.y)) return;
+          if (!this.pay(TUNE.drillCost)) return;
+          s.drills.push({ id: this.nextId++, x: p.x, y: p.y, buf: 0, prog: 0, tx: -1, ty: -1, on: false });
+          m.drills++;
+          this.emit("drill", p.x, p.y);
+          return;
+        }
+        default:
+          return;
+      }
+    }
+    /** (x,y) のまわり 8 マスの硬い結晶（無ければ null） */
+    crysNear(x, y) {
+      const g = this.s.grid;
+      for (const [dx, dy] of [
+        [0, -1],
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+        [-1, -1]
+      ]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx >= 0 && ny >= 0 && nx < TUNE.W && ny < TUNE.H && g[idx(nx, ny)] === T.CRYS) return [nx, ny];
+      }
+      return null;
+    }
+    addNoise(v, raw = false) {
+      const sw = this.s.swarm;
+      if (sw.phase !== "quiet") return;
+      sw.noise += raw ? v : v * noiseOf(this.s.hazard);
+      if (sw.noise >= TUNE.noiseMax) this.startWarn(false, TUNE.warnTicks);
+    }
+    startWarn(final, ticks) {
+      const s = this.s;
+      const sw = s.swarm;
+      sw.phase = "warn";
+      sw.final = final;
+      sw.called = false;
+      sw.timer = ticks;
+      sw.noise = TUNE.noiseMax;
+      sw.n = swarmSize(sw.index, s.hazard, final);
+      sw.nest = randInt(this.rng, s.nests.length);
+      const n = s.nests[sw.nest];
+      this.emit("warn", n.x, n.y, sw.n, final ? "final" : "");
+    }
+    killBug(b, burned) {
+      b.hp = 0;
+      this.s.metrics.bugsKilled++;
+      if (burned) this.s.metrics.burned++;
+      this.emit(burned ? "burn" : "bugDie", b.x, b.y, b.kind === "charger" ? 2 : 1);
+    }
+    computeLit() {
+      const s = this.s;
+      const { W, H } = s;
+      const lit = s.lit;
+      lit.fill(0);
+      const src = [[s.depot.x, s.depot.y, TUNE.depotR]];
+      for (const l of s.lamps) src.push([l.x, l.y, TUNE.lampR]);
+      for (const f of s.flares) src.push([f.x, f.y, TUNE.flareR]);
+      if (s.pod.state === "landed") src.push([s.pod.x, s.pod.y, TUNE.podR]);
+      for (const [sx, sy, r] of src) {
+        const R = Math.ceil(r);
+        for (let y = Math.max(0, sy - R); y <= Math.min(H - 1, sy + R); y++)
+          for (let x = Math.max(0, sx - R); x <= Math.min(W - 1, sx + R); x++) if ((x - sx) ** 2 + (y - sy) ** 2 <= r * r) lit[y * W + x] = 1;
+      }
+    }
+    updateDrills() {
+      const s = this.s;
+      const g = s.grid;
+      for (const d of s.drills) {
+        d.on = false;
+        if (d.buf >= TUNE.drillBuf) continue;
+        if (d.tx < 0 || g[idx(d.tx, d.ty)] !== T.CRYS) {
+          const c = this.crysNear(d.x, d.y);
+          if (!c) {
+            d.tx = d.ty = -1;
+            continue;
+          }
+          [d.tx, d.ty] = c;
+          d.prog = 0;
+        }
+        if (!s.lit[idx(d.x, d.y)]) continue;
+        d.on = true;
+        d.prog++;
+        if (s.swarm.phase === "quiet") {
+          s.swarm.noise += TUNE.drillNoise * noiseOf(s.hazard);
+          if (s.swarm.noise >= TUNE.noiseMax) this.startWarn(false, TUNE.warnTicks);
+        }
+        if (d.prog >= TUNE.drillTicks) {
+          g[idx(d.tx, d.ty)] = T.AIR;
+          d.buf++;
+          d.prog = 0;
+          s.metrics.drillYen += TUNE.valCrys;
+          this.emit("drillOre", d.tx, d.ty, TUNE.valCrys);
+          d.tx = d.ty = -1;
+        }
+      }
+      const p = s.player;
+      for (const d of s.drills) {
+        if (d.buf <= 0 || Math.max(Math.abs(d.x - p.x), Math.abs(d.y - p.y)) > 1) continue;
+        const room = TUNE.bagCap - bagCount(p.bag);
+        const k = Math.min(room, d.buf);
+        if (k <= 0) continue;
+        d.buf -= k;
+        p.bag.crys += k;
+        this.emit("collect", d.x, d.y, k * TUNE.valCrys);
+      }
+    }
+    updatePod() {
+      const s = this.s;
+      if (s.tick === TUNE.podWarnTick) {
+        s.pod = { x: -1, y: -1, state: "coming" };
+        this.emit("podWarn", s.depot.x, s.depot.y);
+      }
+      if (s.tick === TUNE.podLandTick) {
+        const { W } = s;
+        let x = 0;
+        let y = 0;
+        const p = s.player;
+        for (let k = 0; k < 60; k++) {
+          x = 2 + randInt(this.rng, W - 4);
+          y = 2 + randInt(this.rng, s.H - 6);
+          if (Math.abs(x - p.x) + Math.abs(y - p.y) >= TUNE.podFar && Math.abs(x - s.depot.x) >= 4) break;
+        }
+        s.pod = { x, y, state: "landed" };
+        const g = s.grid;
+        for (let dy = -1; dy <= 0; dy++)
+          for (let dx = -1; dx <= 1; dx++) {
+            const i = idx(s.pod.x + dx, s.pod.y + dy);
+            if (g[i] !== T.BED && g[i] !== T.NEST) g[i] = T.AIR;
+          }
+        s.bugs = s.bugs.filter((b) => !(b.x === s.pod.x && b.y === s.pod.y));
+        this.emit("podLand", s.pod.x, s.pod.y);
+        if (s.swarm.phase === "quiet") this.startWarn(true, TUNE.finalWarn);
+        else this.pendingFinal = true;
+        if (s.player.x === s.pod.x && s.player.y === s.pod.y) this.board();
+      }
+    }
+    board() {
+      const s = this.s;
+      const p = s.player;
+      const v = bagValue(p.bag);
+      s.metrics.banked += v;
+      p.bag = { gold: 0, crys: 0, howl: 0, amber: 0 };
+      s.metrics.boarded = true;
+      s.over = true;
+      this.emit("board", p.x, p.y, s.metrics.banked);
+    }
+    bank() {
+      const s = this.s;
+      const p = s.player;
+      if (Math.max(Math.abs(p.x - s.depot.x), Math.abs(p.y - s.depot.y)) > 1) return;
+      const v = bagValue(p.bag);
+      if (v <= 0) return;
+      s.metrics.banked += v;
+      p.bag = { gold: 0, crys: 0, howl: 0, amber: 0 };
+      this.emit("bank", s.depot.x, s.depot.y, v);
+    }
+    updateSwarm() {
+      const s = this.s;
+      const sw = s.swarm;
+      switch (sw.phase) {
+        case "quiet":
+          sw.noise += TUNE.noiseTime * noiseOf(s.hazard);
+          if (sw.noise >= TUNE.noiseMax) this.startWarn(false, TUNE.warnTicks);
+          break;
+        case "warn":
+          if (--sw.timer <= 0) {
+            sw.phase = "spawn";
+            sw.left = sw.n;
+            sw.timer = 0;
+            s.metrics.swarms++;
+            if (s.metrics.firstSwarmTick < 0) s.metrics.firstSwarmTick = s.tick;
+            const n = s.nests[sw.nest];
+            this.emit("swarm", n.x, n.y, sw.n, sw.final ? "final" : "");
+          }
+          break;
+        case "spawn":
+          if (++sw.timer >= TUNE.spawnEvery) {
+            sw.timer = 0;
+            const n = s.nests[sw.nest];
+            const k = sw.n - sw.left;
+            const kind = sw.index >= TUNE.chargerFrom && k % 4 === 3 ? "charger" : "mite";
+            this.spawnBug(kind, n.x, n.y, true);
+            if (--sw.left <= 0) {
+              sw.phase = "fight";
+              sw.timer = TUNE.fightMax;
+            }
+          }
+          break;
+        case "fight": {
+          sw.timer--;
+          if (sw.left > 0) {
+            const n = s.nests[sw.nest];
+            this.spawnBug("mite", n.x, n.y, true);
+            sw.left--;
+          }
+          const alive = s.bugs.some((b) => b.swarm && b.hp > 0);
+          if (!alive || sw.timer <= 0) {
+            s.bugs = s.bugs.filter((b) => !b.swarm);
+            this.emit("swarmEnd", s.player.x, s.player.y, sw.index);
+            if (!sw.final) this.exposeAmber(sw.nest, sw.index);
+            sw.phase = "quiet";
+            sw.noise = 0;
+            sw.index++;
+            sw.final = false;
+            sw.n = swarmSize(sw.index, s.hazard, false);
+            if (this.pendingFinal) {
+              this.pendingFinal = false;
+              this.startWarn(true, 100);
+            }
+          }
+          break;
+        }
+      }
+    }
+    /** 群れが去った巣穴のまわり（虫が噛み進んだ跡）に巣の琥珀が露出する。後の群れほど多い */
+    exposeAmber(nest, index) {
+      const s = this.s;
+      if (TUNE.amber <= 0) return;
+      const n = s.nests[nest];
+      const g = s.grid;
+      const want = TUNE.amber + Math.floor(index * TUNE.amberGrow);
+      const ix = n.x === 1 ? 1 : n.x === s.W - 2 ? -1 : 0;
+      const iy = n.y === s.H - 2 ? -1 : 0;
+      let x = n.x + ix * 2;
+      let y = n.y + iy * 2;
+      let put = 0;
+      for (let k = 0; k < want * 6 && put < want; k++) {
+        const i = idx(x, y);
+        const t = g[i];
+        if ((t === T.DIRT || t === T.ROCK || t === T.AIR) && !(x === s.player.x && y === s.player.y) && !this.bugAt(x, y)) {
+          g[i] = T.AMBER;
+          s.dmg[i] = 0;
+          put++;
+          this.emit("amber", x, y);
+        }
+        const d = randInt(this.rng, 4);
+        x = Math.max(2, Math.min(s.W - 3, x + [0, 1, 0, -1][d] + (k % 3 === 0 ? ix : 0)));
+        y = Math.max(5, Math.min(s.H - 2, y + [-1, 0, 1, 0][d] + (k % 3 === 0 ? iy : 0)));
+      }
+      s.metrics.amberShown += put;
+    }
+    spawnBug(kind, x, y, swarm) {
+      const h = this.s.hazard;
+      const base = kind === "lurk" ? TUNE.lurkHp : TUNE.bugHp * (kind === "charger" ? 3 : 1);
+      const hp = base * HAZ.hp[h - 1];
+      this.s.bugs.push({ id: this.nextId++, kind, x, y, hp, maxHp: hp, prog: 0, nx: x, ny: y, acd: TUNE.biteT, stun: 0, swarm, face: 1 });
+    }
+    updateBugs() {
+      const s = this.s;
+      if (!s.bugs.length) return;
+      const { W, H } = s;
+      const p = s.player;
+      const g = s.grid;
+      const lit = s.lit;
+      const h = s.hazard;
+      const dist = dijkstra(W, H, idx(p.x, p.y), (i) => bugEnter(g[i], !!lit[i]));
+      for (const b of s.bugs) {
+        if (b.hp <= 0) continue;
+        const bi = idx(b.x, b.y);
+        if (lit[bi]) {
+          b.hp -= TUNE.burn;
+          for (const l of s.lamps) if ((l.x - b.x) ** 2 + (l.y - b.y) ** 2 <= TUNE.lampR * TUNE.lampR) l.fuel -= TUNE.drain;
+          if (b.hp <= 0) {
+            this.killBug(b, true);
+            continue;
+          }
+        }
+        if (b.stun > 0) {
+          b.stun--;
+          continue;
+        }
+        const atDepot = b.swarm && TUNE.gnaw > 0 && Math.max(Math.abs(b.x - s.depot.x), Math.abs(b.y - s.depot.y)) <= 1;
+        if (Math.abs(b.x - p.x) + Math.abs(b.y - p.y) <= 1) {
+          if (b.x !== p.x) b.face = p.x > b.x ? 1 : -1;
+          if (--b.acd <= 0) {
+            b.acd = Math.round(TUNE.biteT * (lit[bi] ? TUNE.litBite : 1));
+            if (atDepot) this.gnaw(b);
+            if (p.hurt <= 0) {
+              const d = (HAZ.dmg[h - 1] + (b.swarm ? TUNE.swarmBite : 0)) * (b.kind === "charger" ? 2 : 1);
+              p.hp -= d;
+              p.hurt = TUNE.hurtInv;
+              s.metrics.dmgTaken += d;
+              if (lit[idx(p.x, p.y)]) s.metrics.bitesLit++;
+              else s.metrics.bitesDark++;
+              this.emit("bite", p.x, p.y, d);
+              if (b.kind === "lurk" && TUNE.lurkSteal > 0 && this.steal(b)) continue;
+            }
+          }
+          continue;
+        }
+        if (atDepot && s.metrics.banked > 0) {
+          if (b.x !== s.depot.x) b.face = s.depot.x > b.x ? 1 : -1;
+          if (--b.acd <= 0) {
+            b.acd = Math.round(TUNE.biteT * (lit[bi] ? TUNE.litBite : 1));
+            this.gnaw(b);
+          }
+          continue;
+        }
+        let best = -1;
+        let bd = Infinity;
+        for (const [dx, dy] of DIRS) {
+          const nx = b.x + dx;
+          const ny = b.y + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const ni = ny * W + nx;
+          const c = dist[ni] + bugEnter(g[ni], !!lit[ni]);
+          if (c < bd) {
+            bd = c;
+            best = ni;
+          }
+        }
+        if (best < 0 || !Number.isFinite(bd)) continue;
+        const tx = best % W;
+        const ty = best / W | 0;
+        if (tx !== b.nx || ty !== b.ny) {
+          b.nx = tx;
+          b.ny = ty;
+          b.prog = 0;
+        }
+        if (tx !== b.x) b.face = tx > b.x ? 1 : -1;
+        const sp = HAZ.spd[h - 1] * (b.kind === "charger" ? 0.67 : b.kind === "lurk" ? 0.8 : 1);
+        const t = g[best];
+        b.prog += t !== T.AIR && lit[bi] ? sp / TUNE.litSlow : sp;
+        if (t === T.AIR) {
+          if (b.prog >= TUNE.bugMoveT * (lit[best] || lit[bi] ? TUNE.litSlow : 1)) {
+            if (tx === p.x && ty === p.y) continue;
+            b.x = tx;
+            b.y = ty;
+            b.prog = 0;
+          }
+        } else if (b.prog >= bugEnter(t, false)) {
+          g[best] = T.AIR;
+          s.dmg[best] = 0;
+          b.prog = 0;
+          s.metrics.chewed++;
+          if (t === T.FILL) s.metrics.fillsChewed++;
+          this.emit("chew", tx, ty, t);
+        }
+      }
+      s.bugs = s.bugs.filter((b) => b.hp > 0);
+      const before = s.lamps.length;
+      for (const l of s.lamps) if (l.fuel <= 0) this.emit("lampOut", l.x, l.y);
+      s.lamps = s.lamps.filter((l) => l.fuel > 0);
+      if (s.lamps.length !== before) this.computeLit();
+    }
+    /** 群れの虫が受け皿をかじる（受け皿の額が減る） */
+    gnaw(b) {
+      const s = this.s;
+      const v = Math.min(s.metrics.banked, TUNE.gnaw * HAZ.dmg[s.hazard - 1] * (b.kind === "charger" ? 2 : 1));
+      if (v <= 0) return;
+      s.metrics.banked -= v;
+      s.metrics.gnawed += v;
+      this.emit("gnaw", b.x, b.y, v);
+    }
+    /** 闇の虫が袋から一番高い鉱石を 1 個奪って闇へ逃げる。奪えたら true（虫は消える） */
+    steal(b) {
+      const s = this.s;
+      const bag = s.player.bag;
+      const order = [
+        ["howl", TUNE.valHowl],
+        ["amber", TUNE.valAmber],
+        ["crys", TUNE.valCrys],
+        ["gold", TUNE.valGold]
+      ];
+      for (const [k, v] of order) {
+        if (bag[k] > 0) {
+          bag[k]--;
+          s.metrics.stolen += v;
+          b.hp = 0;
+          this.emit("steal", b.x, b.y, v, k);
+          return true;
+        }
+      }
+      return false;
+    }
+    updateDark() {
+      const s = this.s;
+      const p = s.player;
+      const i = idx(p.x, p.y);
+      if (s.lit[i]) {
+        p.dark = Math.max(0, p.dark - 3);
+        return;
+      }
+      p.dark++;
+      s.metrics.darkSec += 0.1;
+      if (p.dark < TUNE.darkMax / HAZ.ambush[s.hazard - 1]) return;
+      p.dark = 0;
+      const cand = [];
+      const cand2 = [];
+      for (let y = Math.max(1, p.y - 3); y <= Math.min(s.H - 2, p.y + 3); y++)
+        for (let x = Math.max(1, p.x - 3); x <= Math.min(s.W - 2, p.x + 3); x++) {
+          const d = Math.abs(x - p.x) + Math.abs(y - p.y);
+          if (d < 2 || d > 3) continue;
+          const j2 = idx(x, y);
+          if (s.lit[j2]) continue;
+          if (s.grid[j2] === T.AIR && !this.bugAt(x, y)) cand.push(j2);
+          else if (s.grid[j2] === T.DIRT) cand2.push(j2);
+        }
+      const pool = cand.length ? cand : cand2;
+      if (!pool.length) return;
+      const j = pool[randInt(this.rng, pool.length)];
+      s.grid[j] = T.AIR;
+      s.dmg[j] = 0;
+      this.spawnBug("lurk", j % s.W, j / s.W | 0, false);
+      s.metrics.lurkers++;
+      this.emit("lurk", j % s.W, j / s.W | 0);
+    }
+  };
+
+  // headless/simulate.ts
+  var STRATEGIES = [
+    "hint",
+    // おすすめ: 危険度 3（v0.2.0〜、v0.1.0 は 4）・鉱脈で照らす・群れの予告で受け皿へ戻って塞ぐ・掘り機＋照明で結晶・うなり鉱は危険度 3 以下なら見つけ次第、4 以上は掘らない（v0.3.0）
+    "p01",
+    // 野望型: 危険度 5・うなり鉱は見つけ次第・掘り機 3・虫が近づくまで帰らない
+    "p02",
+    // あき型: 危険度 2・うなり鉱は掘らない・予告ですぐ帰る・こまめに預ける
+    "nolamp",
+    // 照明を置かない
+    "nofill",
+    // 塞がない
+    "halffill",
+    // 巣穴の側だけ塞ぐ（籠もらない）
+    "nodrill",
+    // 掘り機を置かない
+    "noprovoke",
+    // うなり鉱を掘らない（あとは hint）
+    "anyhowl",
+    // うなり鉱を見つけ次第掘る（あとは hint）
+    "nearhowl",
+    // うなり鉱は家の近くで静かな時だけ（v0.2.0 の hint の型）
+    "noflare",
+    // 照明弾を使わない
+    "nohome",
+    // 予告でも帰らない（その場で戦う）
+    "random"
+  ];
+  var BASE = {
+    hz: 3,
+    lamp: 1,
+    fill: 1,
+    drill: 1,
+    flare: 1,
+    howl: 1,
+    howlNear: 40,
+    howlHz: 3,
+    home: 1,
+    depositAt: 10,
+    darkLamp: 9999,
+    lampOre: 7,
+    lampGap: 4,
+    drillMax: 2,
+    collectAt: 5,
+    reserve: 0,
+    flareAt: 3,
+    darkPen: 1,
+    podSlack: 60,
+    miss: 0.05
+  };
+  var DEF = {
+    hint: {},
+    p01: { hz: 5, howl: 2, howlHz: 0, drillMax: 3, home: 2, depositAt: 12, darkLamp: 120, lampOre: 0, flareAt: 4 },
+    p02: { hz: 2, howl: 0, howlHz: 0, depositAt: 6, darkLamp: 30, lampOre: 0, lampGap: 3, drillMax: 1, flareAt: 2, podSlack: 150 },
+    nolamp: { lamp: 0 },
+    nofill: { fill: 0 },
+    halffill: { fill: 2 },
+    nodrill: { drill: 0 },
+    noprovoke: { howl: 0, howlHz: 0 },
+    anyhowl: { howl: 2, howlHz: 0 },
+    /** v0.2.0 の hint の型（うなり鉱は家の近くで呼ぶ） */
+    nearhowl: { howl: 1, howlHz: 0 },
+    noflare: { flare: 0 },
+    nohome: { home: 0 },
+    random: {}
+  };
+  function botOpts(st, over = {}, preset = null) {
+    const o = { ...BASE, ...DEF[st] };
+    if (preset === "v01" || preset === "v02") o.howlHz = 0;
+    if (preset === "v01") {
+      if (DEF[st].hz === void 0) o.hz = 4;
+      o.darkLamp = DEF[st].darkLamp ?? 60;
+      o.lampOre = 0;
+    }
+    const r = { ...o, ...over };
+    if (r.howlHz > 0) r.howl = r.hz <= r.howlHz ? 2 : 0;
+    return r;
+  }
+  function pCost(s, i, o) {
+    const t = s.grid[i];
+    let c;
+    switch (t) {
+      case T.AIR:
+        c = TUNE.moveCd;
+        break;
+      case T.DIRT:
+        c = TUNE.digCd * TUNE.hpDirt + TUNE.moveCd;
+        break;
+      case T.FILL:
+        c = TUNE.digCd * TUNE.hpFill + TUNE.moveCd;
+        break;
+      case T.ROCK:
+        c = TUNE.digCd * TUNE.hpRock + TUNE.moveCd;
+        break;
+      case T.GOLD:
+        c = TUNE.digCd * TUNE.hpGold + TUNE.moveCd;
+        break;
+      case T.AMBER:
+        c = TUNE.digCd * TUNE.hpAmber + TUNE.moveCd;
+        break;
+      case T.HOWL:
+        c = o.howl ? TUNE.digCd * TUNE.hpHowl + TUNE.moveCd : 60;
+        break;
+      default:
+        return Infinity;
+    }
+    if (!s.lit[i]) c += o.darkPen;
+    if (t !== T.AIR && !s.lit[i]) c += TUNE.darkDig * (t === T.DIRT ? TUNE.hpDirt : t === T.ROCK ? TUNE.hpRock : t === T.FILL ? TUNE.hpFill : 4);
+    return c;
+  }
+  function pathFrom(s, o, bugPen) {
+    const { W, H } = s;
+    const n = W * H;
+    const dist = new Float64Array(n).fill(Infinity);
+    const prev = new Int32Array(n).fill(-1);
+    const start = idx(s.player.x, s.player.y);
+    dist[start] = 0;
+    const hp = [start];
+    const hd = [0];
+    const swap = (a, b) => {
+      [hp[a], hp[b]] = [hp[b], hp[a]];
+      [hd[a], hd[b]] = [hd[b], hd[a]];
+    };
+    while (hp.length) {
+      const u = hp[0];
+      const d = hd[0];
+      const lu = hp.pop();
+      const ld = hd.pop();
+      if (hp.length) {
+        hp[0] = lu;
+        hd[0] = ld;
+        let k = 0;
+        for (; ; ) {
+          const l = 2 * k + 1;
+          const r = l + 1;
+          let m = k;
+          if (l < hp.length && hd[l] < hd[m]) m = l;
+          if (r < hp.length && hd[r] < hd[m]) m = r;
+          if (m === k) break;
+          swap(m, k);
+          k = m;
+        }
+      }
+      if (d > dist[u]) continue;
+      const ux = u % W;
+      const uy = u / W | 0;
+      for (const [dx, dy] of DIRS) {
+        const vx = ux + dx;
+        const vy = uy + dy;
+        if (vx < 0 || vy < 0 || vx >= W || vy >= H) continue;
+        const v = vy * W + vx;
+        const c = pCost(s, v, o) + (bugPen.has(v) ? 30 : 0);
+        if (!Number.isFinite(c)) continue;
+        const nd = d + c;
+        if (nd < dist[v]) {
+          dist[v] = nd;
+          prev[v] = u;
+          hp.push(v);
+          hd.push(nd);
+          let k = hp.length - 1;
+          while (k > 0) {
+            const p = k - 1 >> 1;
+            if (hd[p] <= hd[k]) break;
+            swap(p, k);
+            k = p;
+          }
+        }
+      }
+    }
+    return { dist, prev };
+  }
+  var Bot = class {
+    constructor(st, seed = 1, over = {}, preset = null) {
+      this.st = st;
+      /** 今向かっている所（説明用） */
+      this.goal = "";
+      this.o = botOpts(st, over, preset);
+      this.rng = mulberry32(seed * 31 + 7);
+    }
+    stepTo(s, prev, target) {
+      const start = idx(s.player.x, s.player.y);
+      if (target === start) return { type: "wait" };
+      let v = target;
+      let guard = 0;
+      while (prev[v] !== start && prev[v] >= 0 && guard++ < 2e3) v = prev[v];
+      if (prev[v] !== start) return { type: "wait" };
+      const dx = v % s.W - s.player.x;
+      const dy = (v / s.W | 0) - s.player.y;
+      return { type: "move", dx, dy };
+    }
+    decide(s) {
+      if (s.over) return { type: "wait" };
+      const o = this.o;
+      const p = s.player;
+      const W = s.W;
+      if (this.st === "random") {
+        const r = this.rng();
+        if (r < 0.02) return { type: "lamp" };
+        if (r < 0.03) return { type: "flare" };
+        if (r < 0.04) return { type: "drill" };
+        const [dx, dy] = DIRS[Math.floor(this.rng() * 4)];
+        return r < 0.06 ? { type: "fill", dx, dy } : { type: "move", dx, dy };
+      }
+      if (p.cd > 0) return { type: "wait" };
+      const here = idx(p.x, p.y);
+      const lit = s.lit;
+      const sw = s.swarm;
+      const bugs = s.bugs.filter((b) => b.hp > 0);
+      const near = (r) => bugs.filter((b) => Math.abs(b.x - p.x) + Math.abs(b.y - p.y) <= r);
+      const adj = near(1);
+      if (adj.length && p.cd <= 0) {
+        if (o.flare && p.flares > 0 && near(3).length >= o.flareAt && !s.flares.some((f) => Math.hypot(f.x - p.x, f.y - p.y) < 3)) return { type: "flare" };
+        if (this.rng() >= o.miss) {
+          const b = adj.sort((a, c) => a.hp - c.hp)[0];
+          if (b.x !== p.x || b.y !== p.y) return { type: "move", dx: b.x - p.x, dy: b.x !== p.x ? 0 : b.y - p.y };
+        }
+      }
+      if (o.flare && p.flares > 0 && near(3).length >= o.flareAt + 1) return { type: "flare" };
+      const bugPen = new Set(bugs.map((b) => idx(b.x, b.y)));
+      const { dist, prev } = pathFrom(s, o, bugPen);
+      const depotI = idx(s.depot.x, s.depot.y);
+      const atDepot = Math.max(Math.abs(p.x - s.depot.x), Math.abs(p.y - s.depot.y)) <= 1;
+      const afford = (yen) => p.bag.gold * TUNE.valGold + s.metrics.banked >= yen + o.reserve;
+      if (s.pod.state === "landed") {
+        this.goal = "\u30DD\u30C3\u30C9\u3078";
+        const pi = idx(s.pod.x, s.pod.y);
+        return this.stepTo(s, prev, pi);
+      }
+      if (s.pod.state === "coming") {
+        if (!atDepot) {
+          this.goal = "\u9810\u3051\u3066\u5F85\u3064";
+          return this.stepTo(s, prev, depotI);
+        }
+        return this.defend(s, dist, prev, here);
+      }
+      const danger = sw.phase === "spawn" || sw.phase === "fight" || sw.phase === "warn" && o.home === 1;
+      const bugsClose = near(6).filter((b) => b.swarm || b.kind === "lurk").length;
+      if (danger && o.home === 1 || o.home === 2 && bugsClose >= 2 || o.home === 0 && bugsClose >= 1 && (sw.phase === "spawn" || sw.phase === "fight")) {
+        if (o.home === 0) return this.defend(s, dist, prev, here);
+        if (!atDepot) {
+          this.goal = "\u53D7\u3051\u76BF\u3078\u623B\u308B";
+          return this.stepTo(s, prev, depotI);
+        }
+        return this.defend(s, dist, prev, here);
+      }
+      if (bagCount(p.bag) >= Math.min(o.depositAt, TUNE.bagCap)) {
+        this.goal = "\u9810\u3051\u306B\u884C\u304F";
+        return this.stepTo(s, prev, depotI);
+      }
+      if (o.lamp && !lit[here] && afford(TUNE.lampCost) && !s.lamps.some((l) => Math.hypot(l.x - p.x, l.y - p.y) < o.lampGap)) {
+        if (p.dark >= o.darkLamp) return { type: "lamp" };
+        if (o.lampOre > 0) {
+          let c = 0;
+          for (let y = Math.max(1, p.y - 3); y <= Math.min(s.H - 2, p.y + 3); y++)
+            for (let x = Math.max(1, p.x - 3); x <= Math.min(W - 2, p.x + 3); x++) {
+              if ((x - p.x) ** 2 + (y - p.y) ** 2 > TUNE.lampR * TUNE.lampR) continue;
+              const t = s.grid[idx(x, y)];
+              if (t === T.GOLD || t === T.AMBER || t === T.HOWL && o.howl) c++;
+            }
+          if (c >= o.lampOre) return { type: "lamp" };
+        }
+      }
+      if (o.drill) {
+        for (const d of s.drills) {
+          if (d.buf >= o.collectAt && bagCount(p.bag) + d.buf <= TUNE.bagCap) {
+            const nb = this.bestNeighbor(s, dist, d.x, d.y, true);
+            if (nb >= 0) {
+              this.goal = "\u6398\u308A\u6A5F\u306E\u7D50\u6676\u3092\u56DE\u53CE";
+              return this.stepTo(s, prev, nb);
+            }
+          }
+          if (!d.on && d.tx >= 0 && !lit[idx(d.x, d.y)] && afford(TUNE.lampCost) && o.lamp) {
+            if (d.x === p.x && d.y === p.y) return { type: "lamp" };
+            if (dist[idx(d.x, d.y)] < 80) {
+              this.goal = "\u6398\u308A\u6A5F\u3092\u7167\u3089\u3057\u306B";
+              return this.stepTo(s, prev, idx(d.x, d.y));
+            }
+          }
+        }
+        if (s.drills.length < Math.min(o.drillMax, TUNE.drillMax) && afford(TUNE.drillCost + (o.lamp ? TUNE.lampCost : 0)) && s.tick < TUNE.podWarnTick - 600) {
+          let best2 = -1;
+          let bv2 = -Infinity;
+          for (let i = 0; i < s.grid.length; i++) {
+            if (!Number.isFinite(dist[i]) || dist[i] > 160) continue;
+            if (s.drills.some((d) => Math.abs(d.x - i % W) <= 2 && Math.abs(d.y - (i / W | 0)) <= 2)) continue;
+            const x = i % W;
+            const y = i / W | 0;
+            let c = 0;
+            for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (s.grid[idx(x + dx, y + dy)] === T.CRYS) c++;
+            if (c < 2) continue;
+            const v = c * 10 - dist[i] * 0.15;
+            if (v > bv2) {
+              bv2 = v;
+              best2 = i;
+            }
+          }
+          if (best2 >= 0) {
+            if (best2 === here) {
+              if (!lit[here] && o.lamp && !s.lamps.some((l) => l.x === p.x && l.y === p.y)) return { type: "lamp" };
+              return { type: "drill" };
+            }
+            this.goal = "\u6398\u308A\u6A5F\u3092\u7F6E\u304D\u306B";
+            return this.stepTo(s, prev, best2);
+          }
+        }
+      }
+      let best = -1;
+      let bv = -Infinity;
+      for (let i = 0; i < s.grid.length; i++) {
+        const t = s.grid[i];
+        if (!Number.isFinite(dist[i])) continue;
+        let val = 0;
+        if (t === T.GOLD) val = TUNE.valGold;
+        else if (t === T.AMBER) val = TUNE.valAmber;
+        else if (t === T.HOWL) {
+          if (o.howl === 0) continue;
+          if (o.howl === 1) {
+            if (sw.phase !== "quiet" || s.tick > TUNE.podWarnTick - 400) continue;
+            const back = dist[i];
+            if (back > o.howlNear + 40) continue;
+            const dx = i % W - s.depot.x;
+            const dy = (i / W | 0) - s.depot.y;
+            if (Math.abs(dx) + Math.abs(dy) > o.howlNear / 3) continue;
+          }
+          val = TUNE.valHowl;
+        } else continue;
+        const v = val * 8 - dist[i];
+        if (v > bv) {
+          bv = v;
+          best = i;
+        }
+      }
+      if (best >= 0) {
+        this.goal = "\u6398\u308B";
+        return this.stepTo(s, prev, best);
+      }
+      this.goal = "\u53D7\u3051\u76BF\u3067\u5F85\u3064";
+      if (!atDepot) return this.stepTo(s, prev, depotI);
+      return this.defend(s, dist, prev, here);
+    }
+    /** (x,y) の隣で一番近いマス（空洞にできる所） */
+    bestNeighbor(s, dist, x, y, diag = false) {
+      let best = -1;
+      let bd = Infinity;
+      const ds = diag ? [
+        [0, -1],
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+        [1, 1],
+        [-1, 1],
+        [1, -1],
+        [-1, -1]
+      ] : DIRS;
+      for (const [dx, dy] of ds) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 1 || ny < 1 || nx >= s.W - 1 || ny >= s.H - 1) continue;
+        const i = idx(nx, ny);
+        if (dist[i] < bd) {
+          bd = dist[i];
+          best = i;
+        }
+      }
+      return best;
+    }
+    /** 構える: 照らされた所に立ち、虫の来る側の隣を塞ぎ、照明が無ければ置く */
+    defend(s, _dist, prev, here) {
+      const o = this.o;
+      const p = s.player;
+      this.goal = "\u69CB\u3048\u308B";
+      if (!s.lit[here]) {
+        if (o.lamp && p.bag.gold * TUNE.valGold + s.metrics.banked >= TUNE.lampCost && !s.lamps.some((l) => l.x === p.x && l.y === p.y)) return { type: "lamp" };
+        let best = -1;
+        let bd = Infinity;
+        for (let i = 0; i < s.grid.length; i++) if (s.lit[i] && s.grid[i] === T.AIR && Number.isFinite(_dist[i]) && _dist[i] < bd) bd = _dist[i], best = i;
+        if (best >= 0 && bd < 40) return this.stepTo(s, prev, best);
+      }
+      if (o.fill && p.soil > 0 && s.swarm.phase !== "quiet") {
+        const n = s.nests[s.swarm.nest];
+        const nd = o.fill === 2 ? dijkstra(s.W, s.H, idx(n.x, n.y), (i) => bugEnter(s.grid[i], !!s.lit[i])) : null;
+        let bi = -1;
+        let bv = Infinity;
+        for (const [dx, dy] of DIRS) {
+          const x = p.x + dx;
+          const y = p.y + dy;
+          const i = idx(x, y);
+          if (s.grid[i] !== T.AIR) continue;
+          if (x === s.depot.x && y === s.depot.y) continue;
+          if (s.bugs.some((b) => b.x === x && b.y === y)) continue;
+          if (s.lamps.some((l) => l.x === x && l.y === y) || s.drills.some((d) => d.x === x && d.y === y)) continue;
+          const v = nd ? nd[i] : 0;
+          if (nd && v >= nd[here]) continue;
+          if (v < bv) bv = v, bi = i;
+        }
+        if (bi >= 0) return { type: "fill", dx: bi % s.W - p.x, dy: (bi / s.W | 0) - p.y };
+      }
+      return { type: "wait" };
+    }
+  };
+  function runOne(seed, st, tune = {}, bot = {}, preset = null) {
+    applyPreset(preset);
+    Object.assign(TUNE, tune);
+    const b = new Bot(st, seed, bot, preset);
+    const g = new Game(seed, b.o.hz);
+    const curve = [];
+    while (!g.over) {
+      g.step(b.decide(g.peek()));
+      if (g.peek().tick % 600 === 0) curve.push(g.peek().metrics.banked);
+    }
+    const s = g.peek();
+    const m = s.metrics;
+    applyPreset(null);
+    return {
+      seed,
+      hz: s.hazard,
+      score: m.score,
+      banked: m.banked,
+      boarded: m.boarded,
+      died: m.died,
+      swarms: m.swarms,
+      firstSwarm: m.firstSwarmTick,
+      kills: m.bugsKilled,
+      burned: m.burned,
+      lamps: m.lamps,
+      fills: m.fills,
+      fillsChewed: m.fillsChewed,
+      flares: m.flaresUsed,
+      drills: m.drills,
+      drillYen: m.drillYen,
+      handYen: m.handYen,
+      howl: m.howlMined,
+      dmg: m.dmgTaken,
+      lurkers: m.lurkers,
+      darkSec: m.darkSec,
+      bitesLit: m.bitesLit,
+      bitesDark: m.bitesDark,
+      deathTick: m.died ? s.tick : -1,
+      stolen: m.stolen,
+      amberYen: m.amberYen,
+      amberShown: m.amberShown,
+      gnawed: m.gnawed,
+      leftBehind: !m.boarded && !m.died,
+      curve
+    };
+  }
+  function summarize(rs) {
+    const n = rs.length || 1;
+    const avg = (f) => rs.reduce((a, r) => a + f(r), 0) / n;
+    const sd = (f) => {
+      const m = avg(f);
+      return Math.sqrt(rs.reduce((a, r) => a + (f(r) - m) ** 2, 0) / Math.max(1, n - 1));
+    };
+    const fs = rs.filter((r) => r.firstSwarm >= 0);
+    return {
+      runs: rs.length,
+      score: +avg((r) => r.score).toFixed(2),
+      scoreSE: +(sd((r) => r.score) / Math.sqrt(n)).toFixed(2),
+      banked: +avg((r) => r.banked).toFixed(1),
+      boarded: +avg((r) => +r.boarded).toFixed(3),
+      died: +avg((r) => +r.died).toFixed(3),
+      swarms: +avg((r) => r.swarms).toFixed(2),
+      firstSwarmSec: fs.length ? +(fs.reduce((a, r) => a + r.firstSwarm, 0) / fs.length / 10).toFixed(1) : -1,
+      firstIn5min: +(rs.filter((r) => r.firstSwarm >= 0 && r.firstSwarm <= 3e3).length / n).toFixed(3),
+      kills: +avg((r) => r.kills).toFixed(1),
+      burned: +avg((r) => r.burned).toFixed(1),
+      lamps: +avg((r) => r.lamps).toFixed(2),
+      fills: +avg((r) => r.fills).toFixed(1),
+      fillsChewed: +avg((r) => r.fillsChewed).toFixed(1),
+      flares: +avg((r) => r.flares).toFixed(2),
+      drills: +avg((r) => r.drills).toFixed(2),
+      drillYen: +avg((r) => r.drillYen).toFixed(1),
+      handYen: +avg((r) => r.handYen).toFixed(1),
+      howl: +avg((r) => r.howl).toFixed(2),
+      dmg: +avg((r) => r.dmg).toFixed(2),
+      lurkers: +avg((r) => r.lurkers).toFixed(2),
+      darkSec: +avg((r) => r.darkSec).toFixed(1),
+      bitesLit: +avg((r) => r.bitesLit).toFixed(2),
+      bitesDark: +avg((r) => r.bitesDark).toFixed(2),
+      stolen: +avg((r) => r.stolen).toFixed(1),
+      amberYen: +avg((r) => r.amberYen).toFixed(1),
+      gnawed: +avg((r) => r.gnawed).toFixed(1),
+      leftBehind: +avg((r) => +r.leftBehind).toFixed(3)
+    };
+  }
+  function parseKV(v) {
+    const o = {};
+    for (const kv of (v ?? "").split(",").filter(Boolean)) {
+      const [k, x] = kv.split("=");
+      o[k] = Number(x);
+    }
+    return o;
+  }
+  function main(argv) {
+    const arg = (k, d) => {
+      const i = argv.indexOf("--" + k);
+      return i >= 0 ? argv[i + 1] : d;
+    };
+    const [a, b] = arg("seeds", "1-40").split("-").map(Number);
+    const strats = arg("strategies", "hint,p01,p02,nolamp,nofill,nodrill,noprovoke,random").split(",");
+    const tune = parseKV(arg("tune"));
+    const bot = parseKV(arg("bot"));
+    if (arg("hz")) bot.hz = Number(arg("hz"));
+    const preset = arg("preset") ?? null;
+    const out = {};
+    for (const st of strats) {
+      const rs = [];
+      for (let s = a; s <= (b ?? a); s++) rs.push(runOne(s, st, tune, bot, preset));
+      out[st] = summarize(rs);
+    }
+    console.log(JSON.stringify({ seeds: `${a}-${b ?? a}`, preset, tune, bot, results: out }, null, 1));
+  }
+  if (typeof process !== "undefined" && process?.argv && /simulate/.test(process.argv[1] ?? "")) main(process.argv.slice(2));
+  return __toCommonJS(simulate_exports);
+})();
+
+</script>
+<script>
+(() => {
+  const CFG = {"name":"065-mining-lampdelve","title":"Lampdelve (065)","version":"0.3.0","strategies":["hint","p01","p02","nolamp","nofill","halffill","nodrill","noprovoke","anyhowl","nearhowl","noflare","nohome","random"],"maxTicks":5000,"actions":[{"label":"危険度1","key":"1","show":"s.tick < 30","text":"'1 低い ×1.25' + (s.hazard === 1 ? ' ✓' : '')"},{"label":"危険度2","key":"2","show":"s.tick < 30","text":"'2 ほどほど ×1.5' + (s.hazard === 2 ? ' ✓' : '')"},{"label":"危険度3","key":"3","show":"s.tick < 30","text":"'3 危ない ×1.75' + (s.hazard === 3 ? ' ✓' : '')"},{"label":"危険度4","key":"4","show":"s.tick < 30","text":"'4 とても危ない ×2.0' + (s.hazard === 4 ? ' ✓' : '')"},{"label":"危険度5","key":"5","show":"s.tick < 30","text":"'5 命がけ ×2.33' + (s.hazard === 5 ? ' ✓' : '')"},{"label":"照明","key":"l","when":"s.player.bag.gold * 3 + s.metrics.banked >= 4","text":"'L 照明 ¥4（照明 ' + s.lamps.length + '）'"},{"label":"塞ぐ","key":"f","when":"s.player.soil >= 1","text":"'F 塞ぐ（土 ' + s.player.soil + '/6）'"},{"label":"照明弾","key":" ","when":"s.player.flares >= 1","text":"'照明弾（' + s.player.flares + ' 本）'"},{"label":"掘り機","key":"g","when":"s.player.bag.gold * 3 + s.metrics.banked >= 12","text":"'G 掘り機 ¥12（' + s.drills.length + ' 台）'"}],"shop":[],"help":"横から見た暗い洞窟（30×20）。降りたポッド（受け皿）から掘り進み、金鉱 ¥3・硬い結晶 ¥6・うなり鉱 ¥12・巣の琥珀 ¥6 を袋（12 個）に入れて受け皿へ預ける。ラン前に危険度 1〜5 を選ぶ（点の倍率 ×1.25〜×2.33、群れの数・噛む強さ・騒ぎの溜まり方が上がり、倒れた時に残る割合が 65〜5% に下がる）。照明 ¥4 の輪の中は虫が遅く、焼け、叩くと 2 倍。暗い所は掘るのが遅く、10 秒いると闇の虫が袋の一番高い鉱石を奪う。騒ぎが 100 で群れの予告 20 秒（何体・どの巣穴）、うなり鉱を掘ると騒ぎ +60（自分で呼ぶ）。群れの虫が受け皿の隣に来ると受け皿をかじる（¥2×噛む強さ）＝戻って塞ぐ（F、掘った土）と照明弾（Space、5 秒止める）で守る。硬い結晶は照らされた掘り機（G、¥12）だけが掘る。群れが去ると巣穴のまわりに巣の琥珀。7:00 に遠くへ帰りのポッドが着き、7:40 までに乗れば（受け皿＋袋）×倍率。十字で歩く・掘る（壁に向かって押す、虫がいれば叩く）。自分で操作ではラン前に 1〜5 のボタンで危険度を選ぶ。観戦: hint はおすすめ（危険度 3・鉱脈で照らす・予告で戻って塞ぐ・掘り機＋照明で結晶・うなり鉱は危険度 3 以下なら見つけ次第）、p01 は危険度 5 の野望型（うなり鉱は見つけ次第・掘り機 3・虫が近づくまで帰らない）、p02 は危険度 2 の慎重型、nolamp・nofill・halffill・nodrill・noprovoke・anyhowl・nearhowl・noflare・nohome は一つだけ外した型、random は対照。観戦の危険度は型の危険度に合わせる。","hud":["(() => { const m = s.metrics; const t = (k) => Math.floor(k / 600) + ':' + String(Math.floor(k / 10) % 60).padStart(2, '0'); const b = s.player.bag; const bv = b.gold * 3 + b.crys * 6 + b.howl * 12 + b.amber * 6; if (s.over) return (m.boarded ? '乗った！ ' : m.died ? '倒れた… ' : '置いていかれた… ') + '点 ' + m.score.toFixed(1) + '（危険度 ' + s.hazard + ' ×' + m.mult.toFixed(2) + '）'; return t(s.tick) + ' / 7:40　危険度 ' + s.hazard + ' ×' + m.mult.toFixed(2) + '　受け皿 ¥' + Math.round(m.banked) + '　袋 ¥' + bv + '　HP ' + Math.ceil(s.player.hp) + '/' + s.player.maxHp; })()","(() => { const w = s.swarm; const ph = { quiet: '静か', warn: '群れの予告！', spawn: '群れが来る', fight: '群れと戦い中' }[w.phase] || w.phase; const nest = s.nests[w.nest]; const where = nest ? (nest.x < s.depot.x ? '左' : '右') + (nest.y < s.depot.y ? '上' : '下') + 'の巣穴' : ''; if (w.phase === 'quiet') return '騒ぎ ' + Math.floor(w.noise) + '/100　' + ph + '　次の群れ ' + w.n + ' 体' + (w.final ? '（最後）' : ''); if (w.phase === 'warn') return ph + ' ' + Math.ceil(w.timer / 10) + ' 秒で ' + w.n + ' 体（' + where + '）' + (w.called ? '＝うなり鉱で呼んだ' : ''); return ph + '　残り ' + (w.left + s.bugs.filter((b) => b.swarm).length) + ' 体（' + where + '）'; })()","(() => { const p = s.pod; const d = Math.abs(p.x - s.player.x) + Math.abs(p.y - s.player.y); if (p.state === 'landed') return '帰りのポッドが着いた！あと ' + Math.max(0, Math.ceil((4600 - s.tick) / 10)) + ' 秒　ここから ' + d + ' マス'; if (p.state === 'coming') return '6:30 帰りのポッドの場所を予告（' + d + ' マス先）、7:00 に着く'; return '照明 ' + s.lamps.length + '　掘り機 ' + s.drills.length + '　照明弾 ' + s.player.flares + '　土 ' + s.player.soil + '/6' + (s.player.dark > 40 ? '　暗い！闇の虫が来る' : ''); })()","(() => { const m = s.metrics; return 'かじられた ¥' + Math.round(m.gnawed) + '　奪われた ¥' + Math.round(m.stolen) + '　琥珀 ¥' + Math.round(m.amberYen) + '　焼けた虫 ' + m.burned + '　塞いだ ' + m.fills; })()"],"stick":false,"wide":true,"hasBot":true,"botSeed":true,"botShadow":false,"preReset":"window.__setHazard__ && window.__setHazard__(mode === 'watch' && B ? B.botOpts(st).hz : 3)"};
+  const $ = (id) => document.getElementById(id);
+  // 055: 数字キーは code（Digit1 など）も付ける（e.code で数字を読むゲームがある）
+  const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, code: /^[0-9]$/.test(k) ? 'Digit' + k : k === ' ' ? 'Space' : k === 'Enter' ? 'Enter' : '', bubbles: true }));
+  let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null, realRate = 0;
+
+  function aip() { return window.__AIP__; }
+  const preResetFn = CFG.preReset ? (() => { try { return new Function('st', 'B', 'mode', 'return (' + CFG.preReset + ');'); } catch { return null; } })() : null;
+  const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
+  const actFns = CFG.actions.map((a) => {
+    const mk = (e) => { if (!e) return null; try { return new Function('s', 'return (' + e + ');'); } catch { return null; } };
+    return { when: mk(a.when), text: mk(a.text), show: mk(a.show) };
+  });
+  const actBtns = [];
+  function acts(s) {
+    actBtns.forEach((b, i) => {
+      const f = actFns[i];
+      if (!f) return;
+      if (f.show) { let v = true; try { v = !!f.show(s); } catch { v = true; } if (b.hidden === v) b.hidden = !v; }
+      if (f.when) { let on = false; try { on = !!f.when(s); } catch { on = false; } b.classList.toggle('off', !on); b.classList.toggle('on', on); }
+      if (f.text) { let t = CFG.actions[i].label; try { t = String(f.text(s) ?? t); } catch { /* 字はそのまま */ } if (b.textContent !== t) b.textContent = t; }
+    });
+  }
+  function hud(s) {
+    if (!hudFns.length) return;
+    const box = $('hud');
+    box.hidden = false;
+    while (box.children.length < hudFns.length) box.appendChild(document.createElement('div'));
+    hudFns.forEach((f, i) => { let t = ''; try { t = String(f(s) ?? ''); } catch { t = ''; } if (box.children[i].textContent !== t) box.children[i].textContent = t; });
+  }
+  function status(s) {
+    if (!s) return;
+    hud(s);
+    acts(s);
+    const m = s.metrics || {}, p = s.player || {};
+    const parts = ['tick <b>' + s.tick + '</b>'];
+    if (m.score !== undefined) parts.push('score <b>' + Math.round(m.score) + '</b>');
+    if (p.hp !== undefined) parts.push('HP <b>' + Math.round(p.hp) + '</b>');
+    if (m.moneyEarned !== undefined) parts.push('稼ぎ <b>' + Math.round(m.moneyEarned) + '</b>');
+    if (m.rescues !== undefined) parts.push('救助 <b>' + m.rescues + '</b>');
+    if (mode === 'watch' && running) parts.push('実速 ×' + realRate.toFixed(1));
+    if (s.over) parts.push('<b>終了</b>');
+    else if (mode === 'watch' && s.tick >= CFG.maxTicks) parts.push('<b>' + CFG.maxTicks + 'tickで終了</b>');
+    $('status').innerHTML = parts.join('　');
+  }
+  function seed() { return Math.max(1, Number($('seed').value) || 1); }
+  function reset() {
+    if (preResetFn) { try { preResetFn($('strategy').value, CFG.hasBot ? __BOTLIB__ : null, mode); } catch {} }
+    state = aip().reset(seed());
+    // Bot の作り方はゲームで違う: 名前を渡す型（036など）と、PERSONAS／STRATEGIES の要素を渡す型（027〜037の戦闘・046 の採掘など）
+    // 046: PERSONAS に無い戦略（banker・prep など）は STRATEGIES の設定（BotConfig）から探す
+    // 050: STRATEGIES が名前→設定のオブジェクト（配列でない）のゲームもある。その時は名前の文字列で Bot を作る
+    const asList = (v) => (Array.isArray(v) ? v : []);
+    const pool = CFG.hasBot ? [...asList(__BOTLIB__.PERSONAS), ...asList(__BOTLIB__.STRATEGIES)] : [];
+    const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
+    // 055: botSeed=true のゲームは Bot の第2引数にシードを渡す（random の型がヘッドレスと同じ持ち込みを引く。054 final の残り#8）
+    if (CFG.hasBot && CFG.botShadow) {
+      const g = new __BOTLIB__.Game(seed());
+      const b = new __BOTLIB__.Bot(per ?? $('strategy').value, seed(), g);
+      bot = { decide: () => { const a = b.decide(g.peek()); g.step(a); return a; } };
+    } else bot = CFG.hasBot ? (CFG.botSeed ? new __BOTLIB__.Bot(per ?? $('strategy').value, seed()) : new __BOTLIB__.Bot(per ?? $('strategy').value)) : null;
+    status(state);
+  }
+  function setRunning(on) { running = on && !!bot; $('playpause').textContent = running ? '⏸ 一時停止' : '▶ 再生'; last = performance.now(); acc = 0; }
+  function frame(now) {
+    if (mode === 'watch' && running && state) {
+      acc += Math.min(250, now - last) / 100 * speed;
+      const t0 = performance.now();
+      // 049: 1フレームの step は 7ms まで（×16 でも描画の 60fps を保つ。追いつけない分は捨て、実際の速さを出す）
+      let n = 0;
+      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide(state)); acc -= 1; n++; }
+      realRate = realRate * 0.95 + (n / Math.max(1, now - last) * 100) * 0.05;
+      if (acc > 2 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
+      if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
+      status(state);
+    } else if (mode === 'play') {
+      status(aip().getState());
+    }
+    last = now;
+    requestAnimationFrame(frame);
+  }
+  function setMode(m) {
+    mode = m;
+    $('tabWatch').setAttribute('aria-pressed', String(m === 'watch'));
+    $('tabPlay').setAttribute('aria-pressed', String(m === 'play'));
+    $('watch').hidden = m !== 'watch';
+    $('play').hidden = m !== 'play';
+    document.body.classList.toggle('padspace', m === 'play' && CFG.stick);
+    if (m === 'watch') { aip().takeControl(); } else { setRunning(false); aip().release(); }
+  }
+  function holdButton(btn, k) {
+    const down = (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; btn.classList.add('down'); key('keydown', k); };
+    const up = (e) => { e.preventDefault(); if (!btn.classList.contains('down')) return; btn.classList.remove('down'); key('keyup', k); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  }
+  function tapButton(btn, k) {
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; key('keydown', k); setTimeout(() => key('keyup', k), 120); });
+  }
+  function toggleButton(btn, k) {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const on = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', String(on));
+      key(on ? 'keydown' : 'keyup', k);
+    });
+  }
+  // 仮想スティック: 中心から 14px 以上離れたら 8方向に量子化し、必要な矢印キーだけ押し続ける（離すと全部離す）
+  function setupStick() {
+    $('dpad').hidden = true;
+    $('dpad').parentElement.classList.add('float');
+    const el = $('stick'), knob = $('knob');
+    el.hidden = false;
+    const held = new Set();
+    const R = 40;
+    const set = (want) => {
+      for (const k of [...held]) if (!want.has(k)) { held.delete(k); key('keyup', k); }
+      for (const k of want) if (!held.has(k)) { held.add(k); key('keydown', k); }
+    };
+    const move = (e) => {
+      const r = el.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
+      knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      const want = new Set();
+      if (d >= 14) {
+        const oct = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+        const ux = Math.round(Math.cos(oct * Math.PI / 4)), uy = Math.round(Math.sin(oct * Math.PI / 4));
+        if (ux > 0) want.add('ArrowRight'); if (ux < 0) want.add('ArrowLeft');
+        if (uy > 0) want.add('ArrowDown'); if (uy < 0) want.add('ArrowUp');
+      }
+      set(want);
+    };
+    const end = (e) => { e.preventDefault(); el.classList.remove('on'); knob.style.transform = ''; set(new Set()); };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); move(e); });
+    el.addEventListener('pointermove', (e) => { if (el.classList.contains('on')) { e.preventDefault(); move(e); } });
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+  function build() {
+    for (const s of CFG.strategies) { const o = document.createElement('option'); o.value = o.textContent = s; $('strategy').appendChild(o); }
+    for (const v of [1, 4, 16]) {
+      const b = document.createElement('button'); b.textContent = '×' + v; b.setAttribute('aria-pressed', String(v === speed));
+      b.onclick = () => { speed = v; for (const x of $('speeds').children) x.setAttribute('aria-pressed', String(x === b)); };
+      $('speeds').appendChild(b);
+    }
+    for (const b of $('dpad').querySelectorAll('button')) holdButton(b, b.dataset.key);
+    if (CFG.wide) $('dpad').parentElement.classList.add('wide');
+    if (CFG.stick) setupStick();
+    for (const a of CFG.actions) {
+      const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
+      (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
+    }
+    for (const a of CFG.shop) { const b = document.createElement('button'); b.textContent = a.label; $('shop').appendChild(b); tapButton(b, a.key); }
+    $('help').textContent = CFG.help;
+    if (!CFG.hasBot) { $('tabWatch').disabled = true; }
+    $('playpause').onclick = () => setRunning(!running);
+    $('reset').onclick = () => { reset(); if (mode === 'watch') setRunning(false); };
+    $('strategy').onchange = () => { reset(); setRunning(false); };
+    $('tabWatch').onclick = () => setMode('watch');
+    $('tabPlay').onclick = () => { setMode('play'); reset(); };
+  }
+  function start() {
+    if (!window.__AIP__) return setTimeout(start, 30);
+    build();
+    setMode(CFG.hasBot ? 'watch' : 'play');
+    reset();
+    requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
+  }
+  start();
+})();
+</script>
