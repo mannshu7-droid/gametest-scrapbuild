@@ -4017,3 +4017,85 @@ export function drawCaveBug(
   ctx.stroke();
   ctx.restore();
 }
+
+// ───────────── 2026-12-24（066-flagship-lurelight）: 見下ろしの暗い森の部品 ─────────────
+
+/**
+ * 闇の手（暗い所に居続けると地面から伸びてくる影の手）。k=0〜1 で伸びる、grab=0〜1 で指を握る。
+ * 袋から一番高い物を奪って地面へ戻る。目は闇の中でも青白く光る
+ */
+export function drawLurkHand(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, k = 1, grab = 0, t = 0, flash = 0): void {
+  const u = s / 10;
+  ctx.save();
+  // 地面の穴（影のたまり）
+  ctx.fillStyle = 'rgba(10,6,20,0.85)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + u * 3.6, u * 4.2, u * 1.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const h = u * 7 * Math.max(0.15, k);
+  const sway = Math.sin(t * 3) * u * 0.8;
+  // 腕
+  ctx.strokeStyle = flash > 0 ? '#ddd' : '#1c1430';
+  ctx.lineWidth = u * 2.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + u * 3.4);
+  ctx.quadraticCurveTo(cx + sway * 2, cy + u * 3.4 - h * 0.5, cx + sway, cy + u * 3.4 - h);
+  ctx.stroke();
+  // 指（4本、握ると縮む）
+  const hx = cx + sway;
+  const hy = cy + u * 3.4 - h;
+  ctx.lineWidth = u * 0.9;
+  for (let i = 0; i < 4; i++) {
+    const a = -Math.PI / 2 + (i - 1.5) * (0.5 - grab * 0.3);
+    const L = u * (2.4 - grab * 1.2);
+    ctx.beginPath();
+    ctx.moveTo(hx, hy);
+    ctx.lineTo(hx + Math.cos(a) * L, hy + Math.sin(a) * L);
+    ctx.stroke();
+  }
+  // 目
+  ctx.fillStyle = '#9ad8ff';
+  ctx.shadowColor = '#9ad8ff';
+  ctx.shadowBlur = u * 2;
+  ctx.beginPath();
+  ctx.arc(hx - u * 0.8, hy + u * 1.6, u * 0.45, 0, Math.PI * 2);
+  ctx.arc(hx + u * 0.8, hy + u * 1.6, u * 0.45, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** 角笛（呼ぶ印）。k=0〜1 で吹いた直後に音の輪が広がる */
+export function drawHorn(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, k = 0, ready = true): void {
+  const u = s / 10;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = ready ? '#e8d2a0' : '#7a6e5a';
+  ctx.strokeStyle = '#5a4128';
+  ctx.lineWidth = u * 0.7;
+  ctx.beginPath();
+  ctx.moveTo(-u * 4, -u * 0.6);
+  ctx.quadraticCurveTo(-u * 1, -u * 3.2, u * 3.2, -u * 3.4);
+  ctx.lineTo(u * 4, u * 0.6);
+  ctx.quadraticCurveTo(0, -u * 0.2, -u * 4, u * 0.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // 帯
+  ctx.strokeStyle = '#8a5a2a';
+  ctx.lineWidth = u * 0.9;
+  ctx.beginPath();
+  ctx.moveTo(-u * 1.2, -u * 1.6);
+  ctx.lineTo(-u * 0.6, u * 0.2);
+  ctx.stroke();
+  if (k > 0) {
+    ctx.strokeStyle = `rgba(255,120,90,${1 - k})`;
+    ctx.lineWidth = u * 0.6;
+    for (let i = 1; i <= 3; i++) {
+      ctx.beginPath();
+      ctx.arc(u * 4, -u * 1.4, u * (1.5 + i * 1.6 + k * 3), -0.9, 0.9);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
