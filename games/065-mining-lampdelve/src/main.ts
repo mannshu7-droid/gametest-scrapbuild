@@ -20,6 +20,8 @@ const renderer = new Renderer(canvas);
 const input = new Input();
 let game = new Game(Number(params.get('seed') ?? 1), hazard);
 let aiControlled = false;
+/** 人が遊ぶ時は危険度のカードで止めて待つ（1〜5 で選び、Enter か動くキーで出発、v0.3.0） */
+let started = false;
 const hzSel = document.getElementById('hz') as HTMLSelectElement | null;
 if (hzSel) {
   hzSel.value = String(hazard);
@@ -28,6 +30,7 @@ if (hzSel) {
     game = new Game(game.seed, hazard);
     renderer.reset();
     hzSel.blur();
+    started = false;
   });
 }
 
@@ -49,9 +52,15 @@ window.addEventListener('keydown', (e) => {
   if (k === 'enter' && game.over && !aiControlled) {
     game = new Game(game.seed + 1, hazard);
     renderer.reset();
+    started = false;
+    return;
   }
-  // ラン前（最初の 3 秒、危険度のカードが出ている間）に 1〜5 で危険度を選び直せる
-  if (/^[1-5]$/.test(k) && game.peek().tick < 30 && !aiControlled) {
+  if (!started && !aiControlled && /^(enter| |arrow\w+|[wasd])$/.test(k)) {
+    started = true;
+    return;
+  }
+  // ラン前（危険度のカードで止まっている間）に 1〜5 で危険度を選び直せる
+  if (/^[1-5]$/.test(k) && (!started || game.peek().tick < 30) && !aiControlled) {
     hazard = Number(k);
     if (hzSel) hzSel.value = k;
     game = new Game(game.seed, hazard);
@@ -61,6 +70,7 @@ window.addEventListener('keydown', (e) => {
 
 // クリック: 隣のマス＝その向きへ歩く・掘る
 canvas.addEventListener('pointerdown', (e) => {
+  started = true;
   const r = canvas.getBoundingClientRect();
   const px = ((e.clientX - r.left) / r.width) * canvas.width;
   const py = ((e.clientY - r.top) / r.height) * canvas.height;
@@ -74,7 +84,7 @@ canvas.addEventListener('pointerdown', (e) => {
 
 startLoop({
   tickMs: TICK_MS,
-  paused: () => aiControlled || game.over,
+  paused: () => aiControlled || game.over || !started,
   step: () => {
     game.step(input.poll(game.peek()));
     afterStep();

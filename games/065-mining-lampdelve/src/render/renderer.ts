@@ -247,6 +247,13 @@ export class Renderer {
           this.banners.push('闇の虫に袋から奪われた — 作業する所を照らせ', '#9ad8ff', 'steal', now, at);
           this.shake.add(0.15);
           break;
+        case 'gnaw':
+          // 群れの虫が受け皿をかじる（v0.3.0）: 受け皿から金のかけらが飛び散る
+          this.parts.emit(x, y, { count: 8, colors: ['#ffd84a', '#c89a2a', '#ff6b5a'], speed: [40, 150], life: [0.3, 0.7], size: [2, 4], gravity: 260 });
+          this.floats.add(x, y - 14, `かじられた −¥${Math.round((e.v ?? 0) * 10) / 10}`, '#ff8a5a', 14, 1.0);
+          this.banners.push('群れが受け皿をかじっている！ 塞いで光の中で焼け・照明弾で止めろ', '#ff8a5a', 'gnaw', now, at);
+          this.shake.add(0.1);
+          break;
         case 'podWarn':
           this.banners.push(`帰りのポッドが 7:00 に着く（遠い所）。${tm(TUNE.endTick)} に出る`, '#9ad8ff', 'pod', now, at);
           break;
@@ -482,6 +489,22 @@ export class Renderer {
       ctx.arc(cx + 3, cy, 2, 0, Math.PI * 2);
       ctx.fill();
     }
+    // 群れの残り数を先頭の虫（自分に一番近い群れの虫）の上に出す（v0.3.0）
+    const sws = s.bugs.filter((b) => b.swarm && b.hp > 0);
+    if (sws.length) {
+      const lead = sws.reduce((a, b) => (Math.abs(b.x - p.x) + Math.abs(b.y - p.y) < Math.abs(a.x - p.x) + Math.abs(a.y - p.y) ? b : a));
+      const ip3 = this.interp.get(lead.id, lead.x, lead.y, now);
+      const lx = ip3.x * TS + TS / 2;
+      const ly = ip3.y * TS - 6;
+      const msg = `残り ${sws.length + s.swarm.left}`;
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      const w = ctx.measureText(msg).width + 8;
+      ctx.fillStyle = 'rgba(40,0,0,0.75)';
+      ctx.fillRect(lx - w / 2, ly - 11, w, 15);
+      ctx.fillStyle = '#ff8a7a';
+      ctx.fillText(msg, lx, ly);
+    }
     for (let i = 0; i < grid.length; i++) {
       if (grid[i] !== T.HOWL) continue;
       const pu = 0.5 + 0.5 * Math.sin(now / 260 + i);
@@ -562,7 +585,19 @@ export class Renderer {
     const a = s.swarm.phase === 'warn' ? 0.75 : 0.4;
     line(pc.path, `rgba(255,70,60,${a})`, 0, [6, 6]);
     if (pc.block >= 0 && pc.alt.length) {
-      line(pc.alt, `rgba(255,220,90,${a})`, 3, [3, 5]);
+      // 黄色は赤と分かれた所からだけ引く（同じ道を重ねて塗らない、v0.3.0）
+      const onRed = new Set(pc.path);
+      let k0 = 0;
+      while (k0 < pc.alt.length - 1 && pc.alt[k0] === pc.path[k0]) k0++;
+      const fork = pc.alt.slice(Math.max(0, k0 - 1));
+      line(fork, `rgba(255,220,90,${Math.min(1, a + 0.2)})`, 0, [3, 4]);
+      for (const i of fork) {
+        if (onRed.has(i)) continue;
+        ctx.fillStyle = `rgba(255,220,90,${a * 0.5})`;
+        ctx.beginPath();
+        ctx.arc((i % W) * TS + TS / 2, ((i / W) | 0) * TS + TS / 2, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
       const bx = (pc.block % W) * TS;
       const by = ((pc.block / W) | 0) * TS;
       ctx.save();
@@ -599,7 +634,7 @@ export class Renderer {
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 18px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('危険度を選ぶ（1〜5 キー、最初の 3 秒）— 倍率は高いほど上、倒れた時に残る分は下', this.W / 2, y0 - 10);
+    ctx.fillText(s.tick === 0 ? '危険度を選ぶ（1〜5 キー）→ Enter か動くキーで出発 — 倍率は高いほど上、倒れた時に残る分は下' : '危険度を選ぶ（1〜5 キーで選び直し）— 倍率は高いほど上、倒れた時に残る分は下', this.W / 2, y0 - 10);
     for (let h = 1; h <= 5; h++) {
       const x = x0 + (h - 1) * (cw + 4);
       const on = h === s.hazard;
@@ -686,7 +721,7 @@ export class Renderer {
       const f = howlForecast(s);
       line = `騒ぎ ${Math.floor(sw.noise)}/100　次の群れ ${sw.n} 体　｜　うなり鉱を今掘ると: ${f.now ? `群れ ${f.n} 体が ${f.sec} 秒で来る` : `騒ぎ +${TUNE.noiseHowl}（あと ${f.sec} 秒で群れ）`}`;
     } else if (sw.phase === 'warn') line = `群れの予告！ ${sw.n} 体が ${Math.ceil(sw.timer / 10)} 秒後に${['左の壁', '右の壁', '底'][sw.nest]}から${sw.called ? '（自分で呼んだ）' : ''}${sw.final ? '（最後の群れ）' : ''}`;
-    else line = `群れ！ 残り ${s.bugs.filter((b) => b.swarm).length + sw.left} 体　照らした所で叩くと 2 倍・光の中で焼ける`;
+    else line = `群れ！ 残り ${s.bugs.filter((b) => b.swarm).length + sw.left} 体　受け皿の隣の虫はかじる（−¥${(TUNE.gnaw * (HAZ.dmg[s.hazard - 1])).toFixed(1)}/回、かじられた ¥${Math.round(s.metrics.gnawed)}）・照らした所で叩くと 2 倍`;
     if (s.pod.state === 'coming') line += `　｜　ポッドまで ${Math.ceil((TUNE.podLandTick - s.tick) / 10)} 秒`;
     if (s.pod.state === 'landed') line += `　｜　ポッドが出るまで ${Math.ceil((TUNE.endTick - s.tick) / 10)} 秒`;
     ctx.fillText(line, bx + bw + 10, by + 11);
