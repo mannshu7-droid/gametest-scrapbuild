@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Lurelight (066)</title>
+    <style>
+      body { margin: 0; background: #0a0c0a; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #343; max-width: 100%; touch-action: none; }
+      .help { max-width: 960px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>ルアーライト（066-flagship-lurelight）</b>「呼べば来る、凌げば出る」: 見下ろしの暗い森の空き地で夜明け（8:00）まで稼ぐ。
+      <b>銀</b>（¥3）を掘って真ん中の<b>焚き火</b>へ運ぶと預けられる。<b>灯</b>（L、¥4）の輪と焚き火のまわりだけが明るく、光の中の虫は遅く・焼けて・叩くと 2 倍効く。
+      暗い所は掘るのが遅く、10 秒いると<b>闇の手</b>が袋から一番高い物を奪う。<b>硬い結晶</b>は手では掘れない——隣に<b>採り機</b>（G、¥12）を置くと、<b>照らされている間だけ</b>掘って焚き火へ送る。<br />
+      時間と作業で<b>気配</b>が溜まり、100 で群れが勝手に来る（どの巣穴か分からない）。<b>角笛</b>（H、気配 30 から）を吹くと、自分に一番近い巣穴から今の気配の分の群れが 12 秒で来て、凌いだ後の<b>琥珀が 1.5 倍</b>。
+      盤面の下のカードに「今呼ぶと n 体が m 秒で・琥珀 ¥k」。群れを全部倒すと、その巣穴のまわりに<b>琥珀</b>が出る——<b>静けさの 25 秒の間だけ</b>。<br />
+      ラン前に危険度 1〜4（点の倍率 ×1.25〜×2.0、群れの数・噛む強さ・気配が上がり、倒れた時に残る割合が 60〜15% に下がる）。<br />
+      WASD/矢印: 歩く・掘る・叩く ｜ L: 灯 ｜ G: 採り機 ｜ H: 角笛 ｜ 1〜4: 出発前に危険度 ｜ Enter: 出発・もう一度。?seed=N&hz=N
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
