@@ -176,7 +176,8 @@ export interface GameEvent {
     | 'left'
     | 'burn'
     | 'steal'
-    | 'amber';
+    | 'amber'
+    | 'gnaw';
   x: number;
   y: number;
   v?: number;
@@ -222,6 +223,8 @@ export interface Metrics {
   amberYen: number;
   /** 露出した巣の琥珀のマス */
   amberShown: number;
+  /** 群れの虫に受け皿をかじられた額（v0.3.0） */
+  gnawed: number;
 }
 
 export interface GameState {

@@ -8,7 +8,7 @@ import { T, type Action, type GameState } from '../src/core/types';
 import { mulberry32, type Rng } from '../src/core/rng';
 
 export const STRATEGIES = [
-  'hint', // おすすめ: 危険度 3（v0.2.0、v0.1.0 は 4）・作業する所を照らす・群れの予告で受け皿へ戻って塞ぐ・掘り機＋照明で結晶・うなり鉱は家の近くで呼ぶ
+  'hint', // おすすめ: 危険度 3（v0.2.0〜、v0.1.0 は 4）・鉱脈で照らす・群れの予告で受け皿へ戻って塞ぐ・掘り機＋照明で結晶・うなり鉱は危険度 3 以下なら見つけ次第、4 以上は掘らない（v0.3.0）
   'p01', // 野望型: 危険度 5・うなり鉱は見つけ次第・掘り機 3・虫が近づくまで帰らない
   'p02', // あき型: 危険度 2・うなり鉱は掘らない・予告ですぐ帰る・こまめに預ける
   'nolamp', // 照明を置かない
@@ -17,6 +17,7 @@ export const STRATEGIES = [
   'nodrill', // 掘り機を置かない
   'noprovoke', // うなり鉱を掘らない（あとは hint）
   'anyhowl', // うなり鉱を見つけ次第掘る（あとは hint）
+  'nearhowl', // うなり鉱は家の近くで静かな時だけ（v0.2.0 の hint の型）
   'noflare', // 照明弾を使わない
   'nohome', // 予告でも帰らない（その場で戦う）
   'random',
@@ -34,6 +35,8 @@ export interface BotOpts {
   /** うなり鉱: 0 掘らない・1 受け皿の近く（家までの重み howlNear 以内）で静かな時だけ・2 見つけ次第 */
   howl: number;
   howlNear: number;
+  /** うなり鉱を危険度で変える（v0.3.0）: 0 で使わない。n>0 なら危険度 n 以下は見つけ次第（2）・それより上は掘らない（0） */
+  howlHz: number;
   /** 予告で受け皿へ帰る: 1 すぐ・0 帰らない・2 虫が近づくまで掘り続ける */
   home: number;
   /** 袋がこれだけ溜まったら預けに行く */
@@ -67,6 +70,7 @@ const BASE: BotOpts = {
   flare: 1,
   howl: 1,
   howlNear: 40,
+  howlHz: 3,
   home: 1,
   depositAt: 10,
   darkLamp: 9999,
@@ -82,14 +86,16 @@ const BASE: BotOpts = {
 };
 const DEF: Record<Strat, Partial<BotOpts>> = {
   hint: {},
-  p01: { hz: 5, howl: 2, drillMax: 3, home: 2, depositAt: 12, darkLamp: 120, lampOre: 0, flareAt: 4 },
-  p02: { hz: 2, howl: 0, depositAt: 6, darkLamp: 30, lampOre: 0, lampGap: 3, drillMax: 1, flareAt: 2, podSlack: 150 },
+  p01: { hz: 5, howl: 2, howlHz: 0, drillMax: 3, home: 2, depositAt: 12, darkLamp: 120, lampOre: 0, flareAt: 4 },
+  p02: { hz: 2, howl: 0, howlHz: 0, depositAt: 6, darkLamp: 30, lampOre: 0, lampGap: 3, drillMax: 1, flareAt: 2, podSlack: 150 },
   nolamp: { lamp: 0 },
   nofill: { fill: 0 },
   halffill: { fill: 2 },
   nodrill: { drill: 0 },
-  noprovoke: { howl: 0 },
-  anyhowl: { howl: 2 },
+  noprovoke: { howl: 0, howlHz: 0 },
+  anyhowl: { howl: 2, howlHz: 0 },
+  /** v0.2.0 の hint の型（うなり鉱は家の近くで呼ぶ） */
+  nearhowl: { howl: 1, howlHz: 0 },
   noflare: { flare: 0 },
   nohome: { home: 0 },
   random: {},
@@ -97,13 +103,16 @@ const DEF: Record<Strat, Partial<BotOpts>> = {
 
 export function botOpts(st: Strat, over: Partial<BotOpts> = {}, preset: string | null = null): BotOpts {
   const o = { ...BASE, ...DEF[st] };
+  if (preset === 'v01' || preset === 'v02') o.howlHz = 0;
   if (preset === 'v01') {
     // v0.1.0 のボットの既定: 危険度 4・暗い所で 6 秒作業したら照明（鉱脈で照らすは無し）
     if (DEF[st].hz === undefined) o.hz = 4;
     o.darkLamp = DEF[st].darkLamp ?? 60;
     o.lampOre = 0;
   }
-  return { ...o, ...over };
+  const r = { ...o, ...over };
+  if (r.howlHz > 0) r.howl = r.hz <= r.howlHz ? 2 : 0;
+  return r;
 }
 
 /** プレイヤーが入る重み（tick）。Infinity は通れない */
@@ -493,6 +502,7 @@ export interface RunResult {
   stolen: number;
   amberYen: number;
   amberShown: number;
+  gnawed: number;
   /** 置いていかれた（乗れず、倒れてもいない） */
   leftBehind: boolean;
   /** 1 分ごとの受け皿の額 */
@@ -540,6 +550,7 @@ export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: P
     stolen: m.stolen,
     amberYen: m.amberYen,
     amberShown: m.amberShown,
+    gnawed: m.gnawed,
     leftBehind: !m.boarded && !m.died,
     curve,
   };
@@ -580,6 +591,7 @@ export function summarize(rs: RunResult[]): Record<string, number> {
     bitesDark: +avg((r) => r.bitesDark).toFixed(2),
     stolen: +avg((r) => r.stolen).toFixed(1),
     amberYen: +avg((r) => r.amberYen).toFixed(1),
+    gnawed: +avg((r) => r.gnawed).toFixed(1),
     leftBehind: +avg((r) => +r.leftBehind).toFixed(3),
   };
 }

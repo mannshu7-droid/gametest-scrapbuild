@@ -5,6 +5,7 @@
  * 土で塞いだ道は噛み破るのに時間がかかる。ラン前に選ぶ危険度（1〜5）が群れの数・強さと稼ぎの倍率を決める。
  * 7:00 に帰りのポッドが着き（6:30 に予告）、最後の群れが来る。7:40 までに乗れば受け皿の額×倍率、乗れないと危険度で 6.5〜0.5 割（v0.2.0）。
  * 群れが去ると巣穴のまわりに巣の琥珀が露出する（後半の稼ぎ）。闇の虫は噛むと袋から鉱石を奪って逃げる。
+ * 受け皿の隣に来た群れの虫は受け皿をかじる（v0.3.0）＝塞ぐ・照らす・照明弾は稼ぎを守る手段。
  * 乱数はシード付き PRNG のみ（決定論）。
  */
 import { mulberry32, randInt, type Rng } from './rng';
@@ -60,7 +61,7 @@ export const TUNE = {
   finalWarn: 100,
   flareR: 4.5,
   flareTicks: 100,
-  flareStun: 30,
+  flareStun: 50,
   flareMax: 3,
   flareRegen: 600,
   drillCost: 12,
@@ -108,9 +109,9 @@ export const TUNE = {
   /** 危険度が 1 上がるごとに残る割合が減る（v0.2.0、危険度 5 は 0.05） */
   leftSlope: 0.15,
   /** 群れが去ると巣穴のまわりに露出する巣の琥珀のマス（v0.2.0、0 で無し） */
-  amber: 5,
+  amber: 3,
   /** 巣の琥珀の値打ちと硬さ */
-  valAmber: 8,
+  valAmber: 6,
   hpAmber: 4,
   /** 何回目の群れから琥珀が 1 マスずつ増えるか（後の群れほど多い） */
   amberGrow: 1,
@@ -122,6 +123,14 @@ export const TUNE = {
   darkDig: 2,
   /** 照らされたマスで叩くと何倍 */
   litHit: 2,
+  /** 受け皿の隣（8 マス）に来た群れの虫は受け皿をかじる: 1 回 ¥gnaw×危険度の噛む強さ（v0.3.0、0 で無し） */
+  gnaw: 2,
+  /** 最後の群れの数の上限（v0.3.0、危険度 5 の崖を削る） */
+  finalCap: 10,
+  /** 群れの回数で数が伸びるのは何回目まで（v0.3.0） */
+  growCap: 2,
+  /** 群れの虫の噛む強さに足す（v0.3.0、危険度の表に足す。闇の虫は足さない） */
+  swarmBite: 0.5,
 };
 export type Tune = typeof TUNE;
 const DEFAULT_TUNE: Tune = { ...TUNE };
@@ -143,7 +152,8 @@ export function multOf(h: number): number {
 
 /** 前の版に戻す（?preset=…）。v01 = v0.1.0 */
 export const PRESETS: Record<string, Partial<Tune>> = {
-  v01: { darkMax: 220, darkDig: 0, noiseHazK: 0, leftK: 0.4, leftSlope: 0, amber: 0, lurkSteal: 0, endTick: 4800, podFar: 14, lampCost: 6 },
+  v02: { swarmBite: 0, gnaw: 0, finalCap: 99, growCap: 99, amber: 5, valAmber: 8, flareStun: 30 },
+  v01: { swarmBite: 0, gnaw: 0, finalCap: 99, growCap: 99, valAmber: 8, flareStun: 30, darkMax: 220, darkDig: 0, noiseHazK: 0, leftK: 0.4, leftSlope: 0, amber: 0, lurkSteal: 0, endTick: 4800, podFar: 14, lampCost: 6 },
 };
 export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, DEFAULT_TUNE);
@@ -192,7 +202,8 @@ export function bagValue(b: Bag): number {
 
 /** 群れの数（index 回目、final は最後の群れ） */
 export function swarmSize(index: number, h: number, final: boolean): number {
-  return Math.max(1, Math.round((TUNE.swBase + TUNE.swGrow * index) * HAZ.count[h - 1] * (final ? TUNE.finalMul : 1)));
+  const n = Math.max(1, Math.round((TUNE.swBase + TUNE.swGrow * Math.min(index, TUNE.growCap)) * HAZ.count[h - 1] * (final ? TUNE.finalMul : 1)));
+  return final ? Math.min(n, TUNE.finalCap) : n;
 }
 
 /** 虫が入るのにかかる tick（Infinity は通れない）。照らされた空洞は遠回りしたがる */
@@ -313,6 +324,7 @@ function emptyMetrics(h: number): Metrics {
     stolen: 0,
     amberYen: 0,
     amberShown: 0,
+    gnawed: 0,
   };
 }
 
@@ -961,12 +973,14 @@ export class Game {
         b.stun--;
         continue;
       }
+      const atDepot = b.swarm && TUNE.gnaw > 0 && Math.max(Math.abs(b.x - s.depot.x), Math.abs(b.y - s.depot.y)) <= 1;
       if (Math.abs(b.x - p.x) + Math.abs(b.y - p.y) <= 1) {
         if (b.x !== p.x) b.face = p.x > b.x ? 1 : -1;
         if (--b.acd <= 0) {
           b.acd = Math.round(TUNE.biteT * (lit[bi] ? TUNE.litBite : 1));
+          if (atDepot) this.gnaw(b);
           if (p.hurt <= 0) {
-            const d = HAZ.dmg[h - 1] * (b.kind === 'charger' ? 2 : 1);
+            const d = (HAZ.dmg[h - 1] + (b.swarm ? TUNE.swarmBite : 0)) * (b.kind === 'charger' ? 2 : 1);
             p.hp -= d;
             p.hurt = TUNE.hurtInv;
             s.metrics.dmgTaken += d;
@@ -975,6 +989,15 @@ export class Game {
             this.emit('bite', p.x, p.y, d);
             if (b.kind === 'lurk' && TUNE.lurkSteal > 0 && this.steal(b)) continue;
           }
+        }
+        continue;
+      }
+      // 受け皿の隣まで来た群れの虫は、自分が離れていても受け皿をかじる（v0.3.0）
+      if (atDepot && s.metrics.banked > 0) {
+        if (b.x !== s.depot.x) b.face = s.depot.x > b.x ? 1 : -1;
+        if (--b.acd <= 0) {
+          b.acd = Math.round(TUNE.biteT * (lit[bi] ? TUNE.litBite : 1));
+          this.gnaw(b);
         }
         continue;
       }
@@ -1026,6 +1049,16 @@ export class Game {
     for (const l of s.lamps) if (l.fuel <= 0) this.emit('lampOut', l.x, l.y);
     s.lamps = s.lamps.filter((l) => l.fuel > 0);
     if (s.lamps.length !== before) this.computeLit();
+  }
+
+  /** 群れの虫が受け皿をかじる（受け皿の額が減る） */
+  private gnaw(b: Bug): void {
+    const s = this.s;
+    const v = Math.min(s.metrics.banked, TUNE.gnaw * HAZ.dmg[s.hazard - 1] * (b.kind === 'charger' ? 2 : 1));
+    if (v <= 0) return;
+    s.metrics.banked -= v;
+    s.metrics.gnawed += v;
+    this.emit('gnaw', b.x, b.y, v);
   }
 
   /** 闇の虫が袋から一番高い鉱石を 1 個奪って闇へ逃げる。奪えたら true（虫は消える） */
