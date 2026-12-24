@@ -3,7 +3,8 @@
  * 横から見た暗い洞窟の断面を掘り進め、金鉱・うなり鉱を手で、硬い結晶を照らした掘り機で取り、降りたポッド（受け皿）へ運ぶ。
  * 掘るほど・時間が経つほど騒ぎが溜まり、100 で群れの予告（何体・何秒・どの巣穴から）。照明の光の中では虫が遅く焼ける。
  * 土で塞いだ道は噛み破るのに時間がかかる。ラン前に選ぶ危険度（1〜5）が群れの数・強さと稼ぎの倍率を決める。
- * 7:00 に帰りのポッドが着き（6:30 に場所の予告）、最後の群れが来る。8:00 までに乗れば受け皿の額×倍率、乗れないと 4 割。
+ * 7:00 に帰りのポッドが着き（6:30 に予告）、最後の群れが来る。7:40 までに乗れば受け皿の額×倍率、乗れないと危険度で 6.5〜0.5 割（v0.2.0）。
+ * 群れが去ると巣穴のまわりに巣の琥珀が露出する（後半の稼ぎ）。闇の虫は噛むと袋から鉱石を奪って逃げる。
  * 乱数はシード付き PRNG のみ（決定論）。
  */
 import { mulberry32, randInt, type Rng } from './rng';
@@ -25,7 +26,7 @@ export const TUNE = {
   /** 既定の危険度 */
   hazard: 3,
   /** 8:00 で終わり */
-  endTick: 4800,
+  endTick: 4600,
   /** 6:30 に帰りのポッドの場所を予告 */
   podWarnTick: 3900,
   /** 7:00 にポッドが着き、最後の群れの予告 */
@@ -48,13 +49,13 @@ export const TUNE = {
   /** 受け皿の隣で回復（/tick） */
   regen: 0.05,
   hurtInv: 5,
-  lampCost: 6,
+  lampCost: 4,
   lampR: 3.2,
   lampFuel: 60,
   depotR: 3.2,
   podR: 2.5,
   /** 帰りのポッドは自分からこれ以上離れた所に着く */
-  podFar: 14,
+  podFar: 18,
   /** 最後の群れの予告（tick） */
   finalWarn: 100,
   flareR: 4.5,
@@ -100,10 +101,25 @@ export const TUNE = {
   /** 照らされたマスの虫は噛むのが遅い（間隔 ×） */
   litBite: 1.6,
   /** 暗い所に居続けると闇から虫（tick、危険度で割る） */
-  darkMax: 220,
+  darkMax: 100,
   lurkHp: 2,
-  /** 乗れなかった・倒れた時に残る割合 */
-  leftK: 0.4,
+  /** 乗れなかった・倒れた時に残る割合（危険度 3 の値） */
+  leftK: 0.35,
+  /** 危険度が 1 上がるごとに残る割合が減る（v0.2.0、危険度 5 は 0.05） */
+  leftSlope: 0.15,
+  /** 群れが去ると巣穴のまわりに露出する巣の琥珀のマス（v0.2.0、0 で無し） */
+  amber: 5,
+  /** 巣の琥珀の値打ちと硬さ */
+  valAmber: 8,
+  hpAmber: 4,
+  /** 何回目の群れから琥珀が 1 マスずつ増えるか（後の群れほど多い） */
+  amberGrow: 1,
+  /** 闇の虫が噛むと袋から鉱石を 1 個奪って闇へ逃げる（v0.2.0、0 で無し） */
+  lurkSteal: 1,
+  /** 危険度が 1 上がるごとに騒ぎ（時間・掘る・掘り機）の溜まり方が増える割合（v0.2.0、0 で無し。うなり鉱は別） */
+  noiseHazK: 0.25,
+  /** 暗い所（自分の足元が照らされていない）で掘ると手元が見えず遅い（掘る待ち +tick、v0.2.0、0 で無し） */
+  darkDig: 2,
   /** 照らされたマスで叩くと何倍 */
   litHit: 2,
 };
@@ -125,10 +141,25 @@ export function multOf(h: number): number {
   return 1 + HAZ.bonus[h - 1];
 }
 
-/** 前の版に戻す（?preset=…）。v0.1.0 は無し */
+/** 前の版に戻す（?preset=…）。v01 = v0.1.0 */
+export const PRESETS: Record<string, Partial<Tune>> = {
+  v01: { darkMax: 220, darkDig: 0, noiseHazK: 0, leftK: 0.4, leftSlope: 0, amber: 0, lurkSteal: 0, endTick: 4800, podFar: 14, lampCost: 6 },
+};
 export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, DEFAULT_TUNE);
   if (!name) return;
+  const p = PRESETS[name];
+  if (p) Object.assign(TUNE, p);
+}
+
+/** 騒ぎの溜まり方の倍率（危険度で上がる） */
+export function noiseOf(h: number): number {
+  return Math.max(0.1, 1 + TUNE.noiseHazK * (h - 3));
+}
+
+/** 倒れた・置いていかれた時に受け皿から残る割合（危険度で下がる） */
+export function leftOf(h: number): number {
+  return Math.max(0, Math.min(1, TUNE.leftK - TUNE.leftSlope * (h - 3)));
 }
 
 export const idx = (x: number, y: number): number => y * TUNE.W + x;
@@ -145,16 +176,18 @@ export function hpOf(t: number): number {
       return TUNE.hpHowl;
     case T.FILL:
       return TUNE.hpFill;
+    case T.AMBER:
+      return TUNE.hpAmber;
     default:
       return Infinity;
   }
 }
 
 export function bagCount(b: Bag): number {
-  return b.gold + b.crys + b.howl;
+  return b.gold + b.crys + b.howl + (b.amber ?? 0);
 }
 export function bagValue(b: Bag): number {
-  return b.gold * TUNE.valGold + b.crys * TUNE.valCrys + b.howl * TUNE.valHowl;
+  return b.gold * TUNE.valGold + b.crys * TUNE.valCrys + b.howl * TUNE.valHowl + (b.amber ?? 0) * TUNE.valAmber;
 }
 
 /** 群れの数（index 回目、final は最後の群れ） */
@@ -173,6 +206,7 @@ export function bugEnter(t: number, lit: boolean): number {
       return TUNE.chewFill;
     case T.ROCK:
     case T.GOLD:
+    case T.AMBER:
       return TUNE.chewRock;
     default:
       return Infinity;
@@ -276,6 +310,9 @@ function emptyMetrics(h: number): Metrics {
     darkSec: 0,
     bitesLit: 0,
     bitesDark: 0,
+    stolen: 0,
+    amberYen: 0,
+    amberShown: 0,
   };
 }
 
@@ -311,7 +348,7 @@ export class Game {
         maxHp: TUNE.playerHp,
         cd: 0,
         face: 1,
-        bag: { gold: 0, crys: 0, howl: 0 },
+        bag: { gold: 0, crys: 0, howl: 0, amber: 0 },
         soil: 0,
         flares: TUNE.flareMax,
         flareCd: TUNE.flareRegen,
@@ -505,7 +542,7 @@ export class Game {
       this.emit('left', p.x, p.y);
     }
     const m = s.metrics;
-    m.score = m.banked * m.mult * (m.boarded ? 1 : s.over ? TUNE.leftK : 1);
+    m.score = m.banked * m.mult * (m.boarded ? 1 : s.over ? leftOf(s.hazard) : 1);
     this.ev = s.events;
   }
 
@@ -543,13 +580,13 @@ export class Game {
           if (s.pod.state === 'landed' && nx === s.pod.x && ny === s.pod.y) this.board();
           return;
         }
-        p.cd = TUNE.digCd;
+        p.cd = TUNE.digCd + (s.lit[idx(p.x, p.y)] ? 0 : TUNE.darkDig);
         const hp = hpOf(t);
         if (!Number.isFinite(hp)) {
           this.emit('hit', nx, ny, -1, t === T.CRYS ? 'hard' : 'bed');
           return;
         }
-        const ore = t === T.GOLD || t === T.HOWL;
+        const ore = t === T.GOLD || t === T.HOWL || t === T.AMBER;
         if (ore && bagCount(p.bag) >= TUNE.bagCap && s.dmg[i] + 1 >= hp) {
           this.emit('bagFull', nx, ny);
           return;
@@ -571,6 +608,12 @@ export class Game {
           m.handYen += TUNE.valGold;
           this.addNoise(TUNE.noiseGold);
           this.emit('ore', nx, ny, TUNE.valGold, 'gold');
+        } else if (t === T.AMBER) {
+          p.bag.amber++;
+          m.handYen += TUNE.valAmber;
+          m.amberYen += TUNE.valAmber;
+          this.addNoise(TUNE.noiseGold);
+          this.emit('ore', nx, ny, TUNE.valAmber, 'amber');
         } else if (t === T.HOWL) {
           p.bag.howl++;
           m.handYen += TUNE.valHowl;
@@ -579,7 +622,7 @@ export class Game {
           this.emit('howl', nx, ny);
           const sw = s.swarm;
           if (sw.phase === 'quiet') {
-            this.addNoise(TUNE.noiseHowl);
+            this.addNoise(TUNE.noiseHowl, true);
             if (sw.phase !== 'quiet') sw.called = true;
           } else if (sw.phase === 'warn') sw.n += TUNE.howlAdd;
           else sw.left += TUNE.howlAdd;
@@ -656,10 +699,10 @@ export class Game {
     return null;
   }
 
-  private addNoise(v: number): void {
+  private addNoise(v: number, raw = false): void {
     const sw = this.s.swarm;
     if (sw.phase !== 'quiet') return;
-    sw.noise += v;
+    sw.noise += raw ? v : v * noiseOf(this.s.hazard);
     if (sw.noise >= TUNE.noiseMax) this.startWarn(false, TUNE.warnTicks);
   }
 
@@ -719,7 +762,7 @@ export class Game {
       d.on = true;
       d.prog++;
       if (s.swarm.phase === 'quiet') {
-        s.swarm.noise += TUNE.drillNoise;
+        s.swarm.noise += TUNE.drillNoise * noiseOf(s.hazard);
         if (s.swarm.noise >= TUNE.noiseMax) this.startWarn(false, TUNE.warnTicks);
       }
       if (d.prog >= TUNE.drillTicks) {
@@ -782,7 +825,7 @@ export class Game {
     const p = s.player;
     const v = bagValue(p.bag);
     s.metrics.banked += v;
-    p.bag = { gold: 0, crys: 0, howl: 0 };
+    p.bag = { gold: 0, crys: 0, howl: 0, amber: 0 };
     s.metrics.boarded = true;
     s.over = true;
     this.emit('board', p.x, p.y, s.metrics.banked);
@@ -795,7 +838,7 @@ export class Game {
     const v = bagValue(p.bag);
     if (v <= 0) return;
     s.metrics.banked += v;
-    p.bag = { gold: 0, crys: 0, howl: 0 };
+    p.bag = { gold: 0, crys: 0, howl: 0, amber: 0 };
     this.emit('bank', s.depot.x, s.depot.y, v);
   }
 
@@ -804,7 +847,7 @@ export class Game {
     const sw = s.swarm;
     switch (sw.phase) {
       case 'quiet':
-        sw.noise += TUNE.noiseTime;
+        sw.noise += TUNE.noiseTime * noiseOf(s.hazard);
         if (sw.noise >= TUNE.noiseMax) this.startWarn(false, TUNE.warnTicks);
         break;
       case 'warn':
@@ -843,6 +886,7 @@ export class Game {
         if (!alive || sw.timer <= 0) {
           s.bugs = s.bugs.filter((b) => !b.swarm);
           this.emit('swarmEnd', s.player.x, s.player.y, sw.index);
+          if (!sw.final) this.exposeAmber(sw.nest, sw.index);
           sw.phase = 'quiet';
           sw.noise = 0;
           sw.index++;
@@ -856,6 +900,34 @@ export class Game {
         break;
       }
     }
+  }
+
+  /** 群れが去った巣穴のまわり（虫が噛み進んだ跡）に巣の琥珀が露出する。後の群れほど多い */
+  private exposeAmber(nest: number, index: number): void {
+    const s = this.s;
+    if (TUNE.amber <= 0) return;
+    const n = s.nests[nest];
+    const g = s.grid;
+    const want = TUNE.amber + Math.floor(index * TUNE.amberGrow);
+    const ix = n.x === 1 ? 1 : n.x === s.W - 2 ? -1 : 0;
+    const iy = n.y === s.H - 2 ? -1 : 0;
+    let x = n.x + ix * 2;
+    let y = n.y + iy * 2;
+    let put = 0;
+    for (let k = 0; k < want * 6 && put < want; k++) {
+      const i = idx(x, y);
+      const t = g[i];
+      if ((t === T.DIRT || t === T.ROCK || t === T.AIR) && !(x === s.player.x && y === s.player.y) && !this.bugAt(x, y)) {
+        g[i] = T.AMBER;
+        s.dmg[i] = 0;
+        put++;
+        this.emit('amber', x, y);
+      }
+      const d = randInt(this.rng, 4);
+      x = Math.max(2, Math.min(s.W - 3, x + [0, 1, 0, -1][d] + (k % 3 === 0 ? ix : 0)));
+      y = Math.max(5, Math.min(s.H - 2, y + [-1, 0, 1, 0][d] + (k % 3 === 0 ? iy : 0)));
+    }
+    s.metrics.amberShown += put;
   }
 
   private spawnBug(kind: BugKind, x: number, y: number, swarm: boolean): void {
@@ -901,6 +973,7 @@ export class Game {
             if (lit[idx(p.x, p.y)]) s.metrics.bitesLit++;
             else s.metrics.bitesDark++;
             this.emit('bite', p.x, p.y, d);
+            if (b.kind === 'lurk' && TUNE.lurkSteal > 0 && this.steal(b)) continue;
           }
         }
         continue;
@@ -955,6 +1028,28 @@ export class Game {
     if (s.lamps.length !== before) this.computeLit();
   }
 
+  /** 闇の虫が袋から一番高い鉱石を 1 個奪って闇へ逃げる。奪えたら true（虫は消える） */
+  private steal(b: Bug): boolean {
+    const s = this.s;
+    const bag = s.player.bag;
+    const order: [keyof typeof bag, number][] = [
+      ['howl', TUNE.valHowl],
+      ['amber', TUNE.valAmber],
+      ['crys', TUNE.valCrys],
+      ['gold', TUNE.valGold],
+    ];
+    for (const [k, v] of order) {
+      if (bag[k] > 0) {
+        bag[k]--;
+        s.metrics.stolen += v;
+        b.hp = 0;
+        this.emit('steal', b.x, b.y, v, k);
+        return true;
+      }
+    }
+    return false;
+  }
+
   private updateDark(): void {
     const s = this.s;
     const p = s.player;
@@ -996,7 +1091,7 @@ export function howlForecast(s: GameState): { n: number; sec: number; now: boole
   if (sw.phase === 'quiet') {
     const now = sw.noise + TUNE.noiseHowl >= TUNE.noiseMax;
     const n = swarmSize(sw.index, s.hazard, false);
-    const sec = now ? TUNE.warnTicks / 10 : Math.round((TUNE.noiseMax - sw.noise - TUNE.noiseHowl) / (TUNE.noiseTime * 10) + TUNE.warnTicks / 10);
+    const sec = now ? TUNE.warnTicks / 10 : Math.round((TUNE.noiseMax - sw.noise - TUNE.noiseHowl) / (TUNE.noiseTime * noiseOf(s.hazard) * 10) + TUNE.warnTicks / 10);
     return { n, sec, now };
   }
   return { n: TUNE.howlAdd, sec: sw.phase === 'warn' ? Math.ceil(sw.timer / 10) : 0, now: true };

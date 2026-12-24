@@ -5,10 +5,9 @@
  * 出来事（state.events）を拾って、破片・きらめき・数字・揺れ・帯にする。
  */
 import { T, type GameState, type GameEvent } from '../core/types';
-import { TUNE, HAZ_NAME, bagCount, bagValue, howlForecast, idx, multOf } from '../core/game';
+import { TUNE, HAZ, HAZ_NAME, bagCount, bagValue, howlForecast, idx, multOf, leftOf, noiseOf, swarmSize, dijkstra, bugEnter, DIRS } from '../core/game';
 import {
   drawPlayer,
-  drawBug,
   drawDrill,
   drawDropship,
   drawLegend,
@@ -25,11 +24,14 @@ import {
   tileNestHole,
   drawFlareStick,
   drawGuideArrow,
+  tileAmber,
+  drawCaveBug,
   type LegendItem,
 } from './sprites';
 import { Interp, Particles, Floaters, Shake, Flash, Light, BannerQueue, clamp01, easeOutBack } from './juice';
 
 export const TS = 32;
+const tm = (k: number) => `${Math.floor(k / 600)}:${String(Math.floor(k / 10) % 60).padStart(2, '0')}`;
 const HUD = 76;
 const LEG = 62;
 
@@ -64,6 +66,46 @@ export class Renderer {
     this.floats.clear();
     this.lastTick = -1;
   }
+
+  /** 虫がどこに脚を付けるか: 下が詰まっていれば床、上なら天井、横なら壁 */
+  private clingOf(s: GameState, x: number, y: number): 'floor' | 'ceil' | 'left' | 'right' {
+    const solid = (xx: number, yy: number) => xx < 0 || yy < 0 || xx >= s.W || yy >= s.H || s.grid[yy * s.W + xx] !== T.AIR;
+    if (solid(x, y + 1)) return 'floor';
+    if (solid(x - 1, y)) return 'left';
+    if (solid(x + 1, y)) return 'right';
+    if (solid(x, y - 1)) return 'ceil';
+    return 'floor';
+  }
+
+  /** 巣穴から自分までの虫の道（虫と同じ重みで最短）。block を塞いだとしたら、も引ける */
+  bugPath(s: GameState, nest: number, block = -1): number[] {
+    const n = s.nests[nest];
+    const dist = dijkstra(s.W, s.H, idx(s.player.x, s.player.y), (i) => (i === block ? bugEnter(T.FILL, !!s.lit[i]) : bugEnter(s.grid[i], !!s.lit[i])));
+    const path: number[] = [];
+    let c = idx(n.x, n.y);
+    const goal = idx(s.player.x, s.player.y);
+    for (let k = 0; k < 400 && c !== goal; k++) {
+      path.push(c);
+      const cx = c % s.W;
+      const cy = (c / s.W) | 0;
+      let best = -1;
+      let bd = Infinity;
+      for (const [dx, dy] of DIRS) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= s.W || ny >= s.H) continue;
+        const ni = ny * s.W + nx;
+        const v = dist[ni] + (ni === block ? bugEnter(T.FILL, !!s.lit[ni]) : bugEnter(s.grid[ni], !!s.lit[ni]));
+        if (v < bd) ((bd = v), (best = ni));
+      }
+      if (best < 0 || !Number.isFinite(bd)) break;
+      c = best;
+    }
+    path.push(goal);
+    return path;
+  }
+
+  private pathCache = { key: '', path: [] as number[], alt: [] as number[], block: -1 };
 
   /** 画面の座標 → マス */
   toWorld(px: number, py: number): { x: number; y: number } {
@@ -106,9 +148,9 @@ export class Renderer {
           break;
         }
         case 'ore': {
-          const col = e.s === 'howl' ? '#ff5fb0' : '#ffd34a';
+          const col = e.s === 'howl' ? '#ff5fb0' : e.s === 'amber' ? '#ffb040' : '#ffd34a';
           this.parts.emit(x, y, { count: e.s === 'howl' ? 24 : 14, colors: [col, '#fff'], speed: [50, 180], life: [0.4, 0.9], size: [2, 4], shape: 'spark', drag: 2 });
-          this.floats.add(x, y - 10, `${e.s === 'howl' ? 'うなり鉱' : '金'} +¥${e.v}`, col, e.s === 'howl' ? 18 : 14, 1.1);
+          this.floats.add(x, y - 10, `${e.s === 'howl' ? 'うなり鉱' : e.s === 'amber' ? '琥珀' : '金'} +¥${e.v}`, col, e.s === 'howl' ? 18 : e.s === 'amber' ? 16 : 14, 1.1);
           break;
         }
         case 'howl':
@@ -193,10 +235,20 @@ export class Renderer {
           this.shake.add(0.4);
           break;
         case 'swarmEnd':
-          this.banners.push('群れが去った — 静かなうちに掘る', '#9ff0b0', 'swarmEnd', now, at);
+          this.banners.push(`群れが去った — ${nestName(s.swarm.nest)}の巣穴に琥珀が出た`, '#ffc060', 'swarmEnd', now, at);
+          break;
+        case 'amber':
+          this.parts.emit(x, y, { count: 10, colors: ['#ffd070', '#ff9a30', '#fff3c0'], speed: [30, 120], life: [0.5, 1.1], size: [2, 4], shape: 'spark', drag: 2 });
+          this.flash.hit(`t${e.x},${e.y}`, now, 400);
+          break;
+        case 'steal':
+          this.parts.emit(x, y, { count: 12, colors: ['#334', '#9ad8ff'], speed: [40, 140], life: [0.3, 0.7], size: [2, 4], gravity: 200 });
+          this.floats.add(x, y - 16, `奪われた −¥${e.v}`, '#9ad8ff', 15, 1.2);
+          this.banners.push('闇の虫に袋から奪われた — 作業する所を照らせ', '#9ad8ff', 'steal', now, at);
+          this.shake.add(0.15);
           break;
         case 'podWarn':
-          this.banners.push('帰りのポッドが 7:00 に着く（印の所）。8:00 に出る', '#9ad8ff', 'pod', now, at);
+          this.banners.push(`帰りのポッドが 7:00 に着く（遠い所）。${tm(TUNE.endTick)} に出る`, '#9ad8ff', 'pod', now, at);
           break;
         case 'podLand':
           this.parts.emit(x, y, { count: 30, colors: ['#ccc', '#888', '#fff'], speed: [60, 240], life: [0.5, 1.2], size: [3, 7], gravity: 400 });
@@ -207,11 +259,11 @@ export class Renderer {
           this.banners.push(`乗った！ ¥${Math.round(e.v ?? 0)} × ${multOf(s.hazard).toFixed(2)} = ${Math.round(s.metrics.score)} 点`, '#ffe27a', 'end', now, at);
           break;
         case 'down':
-          this.banners.push(`倒れた… 受け皿の 4 割だけ（${Math.round(s.metrics.score)} 点）`, '#ff4a4a', 'end', now, at);
+          this.banners.push(`倒れた… 受け皿の ${Math.round(leftOf(s.hazard) * 100)}% だけ（${Math.round(s.metrics.score)} 点）`, '#ff4a4a', 'end', now, at);
           this.shake.add(0.6);
           break;
         case 'left':
-          this.banners.push(`置いていかれた… 受け皿の 4 割だけ（${Math.round(s.metrics.score)} 点）`, '#ff4a4a', 'end', now, at);
+          this.banners.push(`置いていかれた… 受け皿の ${Math.round(leftOf(s.hazard) * 100)}% だけ（${Math.round(s.metrics.score)} 点）`, '#ff4a4a', 'end', now, at);
           break;
       }
     }
@@ -235,6 +287,7 @@ export class Renderer {
     this.drawHud(s, now);
     this.drawLegendBar();
     this.drawBanner(now, s);
+    this.drawHazardCard(s);
     // 被弾で画面の縁が赤く
     const hk = 1 - clamp01((now - this.hurtT) / 400);
     if (hk > 0) {
@@ -279,6 +332,9 @@ export class Renderer {
           case T.FILL:
             tileFill(ctx, px, py, TS, x, y, 0);
             break;
+          case T.AMBER:
+            tileAmber(ctx, px, py, TS, x, y, now);
+            break;
           case T.BED:
             tileRock(ctx, px, py, TS, x, y, '#24232b');
             break;
@@ -291,7 +347,7 @@ export class Renderer {
         }
         const d = s.dmg[y * W + x];
         if (d > 0 && t !== T.AIR) {
-          const hp = t === T.DIRT ? TUNE.hpDirt : t === T.ROCK ? TUNE.hpRock : t === T.GOLD ? TUNE.hpGold : t === T.HOWL ? TUNE.hpHowl : 1;
+          const hp = t === T.DIRT ? TUNE.hpDirt : t === T.ROCK ? TUNE.hpRock : t === T.GOLD ? TUNE.hpGold : t === T.HOWL ? TUNE.hpHowl : t === T.AMBER ? TUNE.hpAmber : 1;
           drawCracks(ctx, px, py, TS, clamp01(d / hp), x, y);
         }
         const f = this.flash.level(`t${x},${y}`, now, 110);
@@ -350,10 +406,18 @@ export class Renderer {
       const ip = this.interp.get(b.id, b.x, b.y, now);
       const cx = ip.x * TS + TS / 2;
       const cy = ip.y * TS + TS / 2;
-      const kind = b.kind === 'lurk' ? 'leaper' : b.kind;
-      const size = b.kind === 'charger' ? TS * 1.15 : TS * 0.85;
-      drawShadow(ctx, cx, cy + TS * 0.38, size * 0.6);
-      drawBug(ctx, cx, cy, size, kind, b.face, { bob: (now / 300 + b.id * 0.3) % 1, flash: b.stun > 0 ? 0.5 : 0, swarm: b.swarm, t: now / 1000 });
+      const size = b.kind === 'charger' ? TS * 1.1 : TS * 0.82;
+      const cling = this.clingOf(s, Math.round(ip.x), Math.round(ip.y));
+      if (cling === 'floor') drawShadow(ctx, cx, cy + TS * 0.44, size * 0.55);
+      const adjP = Math.abs(b.x - s.player.x) + Math.abs(b.y - s.player.y) <= 1;
+      drawCaveBug(ctx, cx, cy + (cling === 'floor' ? TS * 0.08 : 0), size, b.kind, b.face, {
+        walk: ip.moving ? ip.walk : 0,
+        flash: b.stun > 0 ? 0.5 : 0,
+        swarm: b.swarm,
+        t: now / 1000,
+        cling,
+        bite: adjP ? 0.5 + 0.5 * Math.sin(now / 70) : 0,
+      });
       if (b.hp < b.maxHp) {
         ctx.fillStyle = 'rgba(0,0,0,0.6)';
         ctx.fillRect(cx - 10, cy - size * 0.6, 20, 3);
@@ -405,6 +469,8 @@ export class Renderer {
       }
     ctx.stroke();
     ctx.restore();
+    // 予告と群れの間: 巣穴から自分までの虫の道（赤い点線）と、隣を塞いだらどう曲がるか（黄色の点線）
+    if (s.swarm.phase !== 'quiet') this.drawBugPath(s, now);
     // 闇の中でも光る虫の目・うなり鉱・巣穴の予告
     for (const b of s.bugs) {
       const ip2 = this.interp.get(b.id, b.x, b.y, now);
@@ -461,6 +527,110 @@ export class Renderer {
     this.floats.draw(ctx, 0, 0);
   }
 
+  private drawBugPath(s: GameState, now: number): void {
+    const ctx = this.ctx;
+    const W = s.W;
+    const key = `${s.tick}`;
+    const pc = this.pathCache;
+    if (pc.key !== key) {
+      pc.key = key;
+      pc.path = this.bugPath(s, s.swarm.nest);
+      // 自分の隣で、虫の道が通る空洞（＝塞げるマス）
+      const pi = pc.path.length >= 2 ? pc.path[pc.path.length - 2] : -1;
+      const ok = pi >= 0 && s.grid[pi] === T.AIR && !(pi % W === s.depot.x && ((pi / W) | 0) === s.depot.y) && s.player.soil > 0;
+      pc.block = ok ? pi : -1;
+      pc.alt = ok ? this.bugPath(s, s.swarm.nest, pi) : [];
+    }
+    const litN = (path: number[]) => path.filter((i) => s.lit[i]).length;
+    const line = (path: number[], col: string, off: number, dash: number[]) => {
+      if (path.length < 2) return;
+      ctx.save();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash(dash);
+      ctx.lineDashOffset = -now / 40;
+      ctx.beginPath();
+      path.forEach((i, k) => {
+        const x = (i % W) * TS + TS / 2 + off;
+        const y = ((i / W) | 0) * TS + TS / 2 + off;
+        if (k === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.restore();
+    };
+    const a = s.swarm.phase === 'warn' ? 0.75 : 0.4;
+    line(pc.path, `rgba(255,70,60,${a})`, 0, [6, 6]);
+    if (pc.block >= 0 && pc.alt.length) {
+      line(pc.alt, `rgba(255,220,90,${a})`, 3, [3, 5]);
+      const bx = (pc.block % W) * TS;
+      const by = ((pc.block / W) | 0) * TS;
+      ctx.save();
+      ctx.strokeStyle = `rgba(255,220,90,${0.6 + 0.3 * Math.sin(now / 150)})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(bx + 2, by + 2, TS - 4, TS - 4);
+      ctx.restore();
+      const l0 = litN(pc.path);
+      const l1 = litN(pc.alt);
+      const msg = `F で塞ぐと: 道 ${pc.path.length - 1}→${pc.alt.length - 1} マス・光の中 ${l0}→${l1}`;
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      const tx = Math.min(W * TS - 150, Math.max(150, bx + TS / 2));
+      const ty = by > 30 ? by - 6 : by + TS + 14;
+      const w = ctx.measureText(msg).width + 10;
+      ctx.fillStyle = 'rgba(0,0,0,0.65)';
+      ctx.fillRect(tx - w / 2, ty - 12, w, 16);
+      ctx.fillStyle = l1 > l0 ? '#ffe27a' : '#ccc';
+      ctx.fillText(msg, tx, ty);
+    }
+  }
+
+  /** ラン前の危険度のカード（最初の数秒、または選び直せる間） */
+  private drawHazardCard(s: GameState): void {
+    if (s.tick > 30) return;
+    const ctx = this.ctx;
+    const cw = 172;
+    const x0 = (this.W - cw * 5 - 16) / 2;
+    const y0 = HUD + 40;
+    ctx.save();
+    ctx.fillStyle = 'rgba(8,6,12,0.82)';
+    ctx.fillRect(x0 - 12, y0 - 34, cw * 5 + 40, 236);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 18px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('危険度を選ぶ（1〜5 キー、最初の 3 秒）— 倍率は高いほど上、倒れた時に残る分は下', this.W / 2, y0 - 10);
+    for (let h = 1; h <= 5; h++) {
+      const x = x0 + (h - 1) * (cw + 4);
+      const on = h === s.hazard;
+      ctx.fillStyle = on ? 'rgba(255,226,122,0.18)' : 'rgba(255,255,255,0.05)';
+      ctx.fillRect(x, y0, cw, 190);
+      ctx.strokeStyle = on ? '#ffe27a' : '#555';
+      ctx.lineWidth = on ? 3 : 1;
+      ctx.strokeRect(x, y0, cw, 190);
+      ctx.fillStyle = ['#9f9', '#cf9', '#fd6', '#f96', '#f55'][h - 1];
+      ctx.font = 'bold 20px sans-serif';
+      ctx.fillText(`${h} ${HAZ_NAME[h]}`, x + cw / 2, y0 + 28);
+      ctx.fillStyle = '#ffe27a';
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillText(`×${multOf(h).toFixed(2)}`, x + cw / 2, y0 + 62);
+      ctx.font = '13px sans-serif';
+      ctx.fillStyle = '#ddd';
+      const rows = [
+        `最初の群れ ${swarmSize(0, h, false)} 体`,
+        `噛む強さ ${HAZ.dmg[h - 1]}`,
+        `騒ぎの溜まり ×${noiseOf(h).toFixed(1)}`,
+        `闇の虫 ×${HAZ.ambush[h - 1]}`,
+      ];
+      rows.forEach((r, k) => ctx.fillText(r, x + cw / 2, y0 + 90 + k * 19));
+      const lk = leftOf(h);
+      ctx.fillStyle = lk < 0.2 ? '#ff7a6a' : '#bbb';
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText(`倒れたら受け皿の ${Math.round(lk * 100)}%`, x + cw / 2, y0 + 176);
+    }
+    ctx.restore();
+  }
+
   private drawHud(s: GameState, now: number): void {
     const ctx = this.ctx;
     const m = s.metrics;
@@ -469,10 +639,9 @@ export class Renderer {
     ctx.fillRect(0, 0, this.W, HUD);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    const t = (k: number) => `${Math.floor(k / 600)}:${String(Math.floor(k / 10) % 60).padStart(2, '0')}`;
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 18px sans-serif';
-    ctx.fillText(`${t(s.tick)} / 8:00`, 10, 24);
+    ctx.fillText(`${tm(s.tick)} / ${tm(TUNE.endTick)}`, 10, 24);
     ctx.fillStyle = ['#9f9', '#cf9', '#fd6', '#f96', '#f55'][s.hazard - 1];
     ctx.fillText(`危険度 ${s.hazard}（${HAZ_NAME[s.hazard]}）×${m.mult.toFixed(2)}`, 120, 24);
     ctx.fillStyle = '#ffe27a';
@@ -489,7 +658,7 @@ export class Renderer {
     ctx.font = '14px sans-serif';
     ctx.fillStyle = '#ddd';
     ctx.fillText(
-      `袋 ${bagCount(p.bag)}/${TUNE.bagCap}（¥${bagValue(p.bag)}: 金 ${p.bag.gold}・結晶 ${p.bag.crys}・うなり ${p.bag.howl}）　土 ${p.soil}/${TUNE.soilCap}　照明弾 ${p.flares}/${TUNE.flareMax}　照明 ${s.lamps.length}　掘り機 ${s.drills.length}/${TUNE.drillMax}`,
+      `袋 ${bagCount(p.bag)}/${TUNE.bagCap}（¥${bagValue(p.bag)}: 金 ${p.bag.gold}・結晶 ${p.bag.crys}・うなり ${p.bag.howl}・琥珀 ${p.bag.amber}）　土 ${p.soil}/${TUNE.soilCap}　照明弾 ${p.flares}/${TUNE.flareMax}　照明 ${s.lamps.length}　掘り機 ${s.drills.length}/${TUNE.drillMax}`,
       10,
       46,
     );
@@ -528,13 +697,13 @@ export class Renderer {
       ctx.font = 'bold 26px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(
-        m.boarded ? `帰還！ ¥${Math.round(m.banked)} × ${m.mult.toFixed(2)} = ${Math.round(m.score)} 点` : `${s.died ? '倒れた' : '置いていかれた'}… ${Math.round(m.score)} 点（受け皿の 4 割）`,
+        m.boarded ? `帰還！ ¥${Math.round(m.banked)} × ${m.mult.toFixed(2)} = ${Math.round(m.score)} 点` : `${s.died ? '倒れた' : '置いていかれた'}… ${Math.round(m.score)} 点（受け皿の ${Math.round(leftOf(s.hazard) * 100)}%）`,
         this.W / 2,
         HUD + TUNE.H * TS * 0.38 + 34,
       );
       ctx.font = '14px sans-serif';
       ctx.fillStyle = '#ddd';
-      ctx.fillText(`手で掘った ¥${m.handYen}・掘り機の結晶 ¥${m.drillYen}・撃退 ${m.bugsKilled}（光で焼けた ${m.burned}）・群れ ${m.swarms} 回　Enter でもう一度`, this.W / 2, HUD + TUNE.H * TS * 0.38 + 58);
+      ctx.fillText(`手で掘った ¥${m.handYen}（琥珀 ¥${m.amberYen}）・掘り機の結晶 ¥${m.drillYen}・奪われた ¥${m.stolen}・撃退 ${m.bugsKilled}（光で焼けた ${m.burned}）・群れ ${m.swarms} 回　Enter でもう一度`, this.W / 2, HUD + TUNE.H * TS * 0.38 + 58);
       ctx.textAlign = 'left';
     }
     void now;
@@ -547,12 +716,14 @@ export class Renderer {
     ctx.fillRect(0, y - 6, this.W, LEG);
     const items: LegendItem[] = [
       { label: '自分', draw: (c, x, yy, s) => drawPlayer(c, x + s / 2, yy + s / 2, s, { tool: 'pick', lamp: true, body: '#e07b39' }) },
-      { label: '虫', draw: (c, x, yy, s) => drawBug(c, x + s / 2, yy + s / 2, s, 'mite', 1, { swarm: true }) },
+      { label: '虫', draw: (c, x, yy, s) => drawCaveBug(c, x + s / 2, yy + s / 2, s, 'mite', 1, { swarm: true }) },
+      { label: '闇の虫（奪う）', draw: (c, x, yy, s) => drawCaveBug(c, x + s / 2, yy + s / 2, s, 'lurk', 1, {}) },
       { label: '土', draw: (c, x, yy, s) => tileDirt(c, x, yy, s, 1, 1) },
       { label: '岩', draw: (c, x, yy, s) => tileRock(c, x, yy, s, 1, 1) },
       { label: '金鉱¥3', draw: (c, x, yy, s) => tileOre(c, x, yy, s, 1, 1, '#ffd34a') },
       { label: 'うなり鉱¥12（呼ぶ）', draw: (c, x, yy, s) => tileHowl(c, x, yy, s, 1, 1, 0) },
       { label: '硬い結晶¥6（掘り機）', draw: (c, x, yy, s) => (tileRock(c, x, yy, s, 1, 1, '#3d4656'), drawCrystal(c, x, yy, s, 0, 0)) },
+      { label: '巣の琥珀¥8', draw: (c, x, yy, s) => tileAmber(c, x, yy, s, 1, 1, 0) },
       { label: '塞いだ土', draw: (c, x, yy, s) => tileFill(c, x, yy, s, 1, 1) },
       { label: '照明', draw: (c, x, yy, s) => drawCaveLamp(c, x, yy, s, 1, 0) },
       { label: '掘り機', draw: (c, x, yy, s) => drawDrill(c, x, yy, s, 0, 0, true, 0) },

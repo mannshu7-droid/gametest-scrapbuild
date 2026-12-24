@@ -50,8 +50,8 @@ window.addEventListener('keydown', (e) => {
     game = new Game(game.seed + 1, hazard);
     renderer.reset();
   }
-  // ラン前（最初の 1 秒）に 1〜5 で危険度を選び直せる
-  if (/^[1-5]$/.test(k) && game.peek().tick < 10 && !aiControlled) {
+  // ラン前（最初の 3 秒、危険度のカードが出ている間）に 1〜5 で危険度を選び直せる
+  if (/^[1-5]$/.test(k) && game.peek().tick < 30 && !aiControlled) {
     hazard = Number(k);
     if (hzSel) hzSel.value = k;
     game = new Game(game.seed, hazard);

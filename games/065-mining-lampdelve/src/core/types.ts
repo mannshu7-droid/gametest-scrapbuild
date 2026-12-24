@@ -20,6 +20,8 @@ export const T = {
   BED: 7,
   /** 巣穴: 群れが出てくる口 */
   NEST: 8,
+  /** 巣の琥珀: 群れが去った巣穴のまわりに露出する（手で掘れる、¥8） */
+  AMBER: 9,
 } as const;
 export type Tile = (typeof T)[keyof typeof T];
 
@@ -33,14 +35,16 @@ export const TILE_NAME: Record<number, string> = {
   6: '詰めた土',
   7: '岩盤',
   8: '巣穴',
+  9: '巣の琥珀',
 };
 
-export type OreKind = 'gold' | 'crys' | 'howl';
+export type OreKind = 'gold' | 'crys' | 'howl' | 'amber';
 
 export interface Bag {
   gold: number;
   crys: number;
   howl: number;
+  amber: number;
 }
 
 export interface Player {
@@ -170,7 +174,9 @@ export interface GameEvent {
     | 'board'
     | 'down'
     | 'left'
-    | 'burn';
+    | 'burn'
+    | 'steal'
+    | 'amber';
   x: number;
   y: number;
   v?: number;
@@ -210,6 +216,12 @@ export interface Metrics {
   /** 照らされた所で受けた噛みつき／暗い所で受けた噛みつき */
   bitesLit: number;
   bitesDark: number;
+  /** 闇の虫に袋から奪われた額 */
+  stolen: number;
+  /** 掘った巣の琥珀の額 */
+  amberYen: number;
+  /** 露出した巣の琥珀のマス */
+  amberShown: number;
 }
 
 export interface GameState {
@@ -256,7 +268,7 @@ export interface ActionSpecEntry {
 
 export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'wait', params: '', desc: '何もしない（1 tick）' },
-  { type: 'move', params: 'dx,dy（上下左右の1マス）', desc: '空洞なら歩く。土・岩・金鉱・うなり鉱・詰めた土なら掘る（1回で傷み+1）。虫がいれば叩く（照らされた所なら2倍）' },
+  { type: 'move', params: 'dx,dy（上下左右の1マス）', desc: '空洞なら歩く。土・岩・金鉱・うなり鉱・巣の琥珀・詰めた土なら掘る（1回で傷み+1）。虫がいれば叩く（照らされた所なら2倍）' },
   { type: 'lamp', params: '', desc: '足元に照明を置く（金鉱 2 個）。半径の中は虫が遅く、焼ける。虫が焼けるほど燃料が減る' },
   { type: 'fill', params: 'dx,dy', desc: '隣の空洞を土で塞ぐ（掘った土 1）。虫は噛み破るのに時間がかかる' },
   { type: 'flare', params: '', desc: '照明弾（3 本、60 秒で 1 本戻る）。半径 4.5 を 10 秒照らし、中の虫を 3 秒止める' },
