@@ -58,6 +58,9 @@ const config = {
   // 061: true なら Bot が Game の影を読む型（new Bot(persona, seed, game)）。ページの中で __BOTLIB__.Game(seed) の影を作り、
   // ボットが選んだ行動を影にも流す（決定論なので __AIP__ の盤と同じに進む）
   botShadow: cfg.botShadow === true,
+  // 065: リセットの前に評価する式（st＝選んだ戦略の名前、B＝__BOTLIB__、mode＝'watch'|'play'）。
+  // ボットの型ごとにラン前の設定（危険度など）が違うゲームで、ページの盤をヘッドレスの runOne と同じ設定で始めるため
+  preReset: typeof cfg.preReset === 'string' ? cfg.preReset : '',
 };
 // </script> がコードの中に出ると壊れるので逃がす
 const safe = (s) => s.replace(/<\/script/gi, '<\\/script');
@@ -177,6 +180,7 @@ ${safe(botCode)}
   let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null, realRate = 0;
 
   function aip() { return window.__AIP__; }
+  const preResetFn = CFG.preReset ? (() => { try { return new Function('st', 'B', 'mode', 'return (' + CFG.preReset + ');'); } catch { return null; } })() : null;
   const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
   const actFns = CFG.actions.map((a) => {
     const mk = (e) => { if (!e) return null; try { return new Function('s', 'return (' + e + ');'); } catch { return null; } };
@@ -216,6 +220,7 @@ ${safe(botCode)}
   }
   function seed() { return Math.max(1, Number($('seed').value) || 1); }
   function reset() {
+    if (preResetFn) { try { preResetFn($('strategy').value, CFG.hasBot ? __BOTLIB__ : null, mode); } catch {} }
     state = aip().reset(seed());
     // Bot の作り方はゲームで違う: 名前を渡す型（036など）と、PERSONAS／STRATEGIES の要素を渡す型（027〜037の戦闘・046 の採掘など）
     // 046: PERSONAS に無い戦略（banker・prep など）は STRATEGIES の設定（BotConfig）から探す

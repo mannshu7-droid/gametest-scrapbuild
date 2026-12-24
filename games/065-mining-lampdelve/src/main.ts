@@ -47,6 +47,14 @@ window.__AIP__ = createAIP({
   hazard: () => hazard,
 });
 
+/** 外から次のリセットの危険度を決める（スマホ確認ページの観戦で、ボットの型の危険度に合わせる。規則は変えない） */
+(window as unknown as { __setHazard__: (h: number) => void }).__setHazard__ = (h: number) => {
+  if (h >= 1 && h <= 5) {
+    hazard = h;
+    if (hzSel) hzSel.value = String(h);
+  }
+};
+
 window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'enter' && game.over && !aiControlled) {
