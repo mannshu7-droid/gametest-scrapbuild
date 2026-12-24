@@ -3,12 +3,12 @@
  * `npm run simulate -- --seeds 81-240 --strategies hint,p01 [--hz 3] [--tune k=v,...] [--bot k=v,...]`（結果は標準出力の JSON）
  * ブラウザでも同じ Bot を使う（esbuild で __BOTLIB__ にまとめる）。CLI 部分は process がある時だけ動く。
  */
-import { Game, TUNE, applyPreset, bagCount, bagValue, idx, DIRS, dijkstra, bugEnter, type Tune } from '../src/core/game';
+import { Game, TUNE, applyPreset, leftOf, bagCount, bagValue, idx, DIRS, dijkstra, bugEnter, type Tune } from '../src/core/game';
 import { T, type Action, type GameState } from '../src/core/types';
 import { mulberry32, type Rng } from '../src/core/rng';
 
 export const STRATEGIES = [
-  'hint', // おすすめ: 危険度 4・作業する所を照らす・群れの予告で受け皿へ戻って塞ぐ・掘り機＋照明で結晶・うなり鉱は家の近くで呼ぶ
+  'hint', // おすすめ: 危険度 3（v0.2.0、v0.1.0 は 4）・作業する所を照らす・群れの予告で受け皿へ戻って塞ぐ・掘り機＋照明で結晶・うなり鉱は家の近くで呼ぶ
   'p01', // 野望型: 危険度 5・うなり鉱は見つけ次第・掘り機 3・虫が近づくまで帰らない
   'p02', // あき型: 危険度 2・うなり鉱は掘らない・予告ですぐ帰る・こまめに預ける
   'nolamp', // 照明を置かない
@@ -40,6 +40,8 @@ export interface BotOpts {
   depositAt: number;
   /** 暗い所でこの tick 作業したら照明を置く */
   darkLamp: number;
+  /** 鉱脈で照らす（v0.2.0）: 暗い所で、半径 3 の中に掘れる鉱石がこれだけあれば照明を置く（0 で使わない） */
+  lampOre: number;
   /** 照明を置く時、近くにこれより近い照明があれば置かない */
   lampGap: number;
   /** 掘り機の数 */
@@ -58,7 +60,7 @@ export interface BotOpts {
 }
 
 const BASE: BotOpts = {
-  hz: 4,
+  hz: 3,
   lamp: 1,
   fill: 1,
   drill: 1,
@@ -67,7 +69,8 @@ const BASE: BotOpts = {
   howlNear: 40,
   home: 1,
   depositAt: 10,
-  darkLamp: 60,
+  darkLamp: 9999,
+  lampOre: 7,
   lampGap: 4,
   drillMax: 2,
   collectAt: 5,
@@ -79,8 +82,8 @@ const BASE: BotOpts = {
 };
 const DEF: Record<Strat, Partial<BotOpts>> = {
   hint: {},
-  p01: { hz: 5, howl: 2, drillMax: 3, home: 2, depositAt: 12, darkLamp: 120, flareAt: 4 },
-  p02: { hz: 2, howl: 0, depositAt: 6, darkLamp: 30, lampGap: 3, drillMax: 1, flareAt: 2, podSlack: 150 },
+  p01: { hz: 5, howl: 2, drillMax: 3, home: 2, depositAt: 12, darkLamp: 120, lampOre: 0, flareAt: 4 },
+  p02: { hz: 2, howl: 0, depositAt: 6, darkLamp: 30, lampOre: 0, lampGap: 3, drillMax: 1, flareAt: 2, podSlack: 150 },
   nolamp: { lamp: 0 },
   nofill: { fill: 0 },
   halffill: { fill: 2 },
@@ -92,8 +95,15 @@ const DEF: Record<Strat, Partial<BotOpts>> = {
   random: {},
 };
 
-export function botOpts(st: Strat, over: Partial<BotOpts> = {}): BotOpts {
-  return { ...BASE, ...DEF[st], ...over };
+export function botOpts(st: Strat, over: Partial<BotOpts> = {}, preset: string | null = null): BotOpts {
+  const o = { ...BASE, ...DEF[st] };
+  if (preset === 'v01') {
+    // v0.1.0 のボットの既定: 危険度 4・暗い所で 6 秒作業したら照明（鉱脈で照らすは無し）
+    if (DEF[st].hz === undefined) o.hz = 4;
+    o.darkLamp = DEF[st].darkLamp ?? 60;
+    o.lampOre = 0;
+  }
+  return { ...o, ...over };
 }
 
 /** プレイヤーが入る重み（tick）。Infinity は通れない */
@@ -116,6 +126,9 @@ function pCost(s: GameState, i: number, o: BotOpts): number {
     case T.GOLD:
       c = TUNE.digCd * TUNE.hpGold + TUNE.moveCd;
       break;
+    case T.AMBER:
+      c = TUNE.digCd * TUNE.hpAmber + TUNE.moveCd;
+      break;
     case T.HOWL:
       c = o.howl ? TUNE.digCd * TUNE.hpHowl + TUNE.moveCd : 60;
       break;
@@ -123,6 +136,8 @@ function pCost(s: GameState, i: number, o: BotOpts): number {
       return Infinity;
   }
   if (!s.lit[i]) c += o.darkPen;
+  // 暗い所で掘ると遅い（v0.2.0）: 掘るマスの数だけ待ちが延びる
+  if (t !== T.AIR && !s.lit[i]) c += TUNE.darkDig * (t === T.DIRT ? TUNE.hpDirt : t === T.ROCK ? TUNE.hpRock : t === T.FILL ? TUNE.hpFill : 4);
   return c;
 }
 
@@ -195,8 +210,8 @@ export class Bot {
   rng: Rng;
   /** 今向かっている所（説明用） */
   goal = '';
-  constructor(public st: Strat, seed = 1, over: Partial<BotOpts> = {}) {
-    this.o = botOpts(st, over);
+  constructor(public st: Strat, seed = 1, over: Partial<BotOpts> = {}, preset: string | null = null) {
+    this.o = botOpts(st, over, preset);
     this.rng = mulberry32(seed * 31 + 7);
   }
 
@@ -281,8 +296,20 @@ export class Bot {
       return this.stepTo(s, prev, depotI);
     }
 
-    // 5) 照明: 暗い所で作業が長い
-    if (o.lamp && !lit[here] && p.dark >= o.darkLamp && afford(TUNE.lampCost) && !s.lamps.some((l) => Math.hypot(l.x - p.x, l.y - p.y) < o.lampGap)) return { type: 'lamp' };
+    // 5) 照明: 暗い所で作業が長い／鉱脈の前
+    if (o.lamp && !lit[here] && afford(TUNE.lampCost) && !s.lamps.some((l) => Math.hypot(l.x - p.x, l.y - p.y) < o.lampGap)) {
+      if (p.dark >= o.darkLamp) return { type: 'lamp' };
+      if (o.lampOre > 0) {
+        let c = 0;
+        for (let y = Math.max(1, p.y - 3); y <= Math.min(s.H - 2, p.y + 3); y++)
+          for (let x = Math.max(1, p.x - 3); x <= Math.min(W - 2, p.x + 3); x++) {
+            if ((x - p.x) ** 2 + (y - p.y) ** 2 > TUNE.lampR * TUNE.lampR) continue;
+            const t = s.grid[idx(x, y)];
+            if (t === T.GOLD || t === T.AMBER || (t === T.HOWL && o.howl)) c++;
+          }
+        if (c >= o.lampOre) return { type: 'lamp' };
+      }
+    }
 
     // 6) 掘り機
     if (o.drill) {
@@ -340,6 +367,7 @@ export class Bot {
       if (!Number.isFinite(dist[i])) continue;
       let val = 0;
       if (t === T.GOLD) val = TUNE.valGold;
+      else if (t === T.AMBER) val = TUNE.valAmber;
       else if (t === T.HOWL) {
         if (o.howl === 0) continue;
         if (o.howl === 1) {
@@ -462,14 +490,19 @@ export interface RunResult {
   bitesDark: number;
   /** 倒れた tick（-1 は倒れていない） */
   deathTick: number;
+  stolen: number;
+  amberYen: number;
+  amberShown: number;
+  /** 置いていかれた（乗れず、倒れてもいない） */
+  leftBehind: boolean;
   /** 1 分ごとの受け皿の額 */
   curve: number[];
 }
 
-export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: Partial<BotOpts> = {}): RunResult {
-  applyPreset(null);
+export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: Partial<BotOpts> = {}, preset: string | null = null): RunResult {
+  applyPreset(preset);
   Object.assign(TUNE, tune);
-  const b = new Bot(st, seed, bot);
+  const b = new Bot(st, seed, bot, preset);
   const g = new Game(seed, b.o.hz);
   const curve: number[] = [];
   while (!g.over) {
@@ -504,6 +537,10 @@ export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: P
     bitesLit: m.bitesLit,
     bitesDark: m.bitesDark,
     deathTick: m.died ? s.tick : -1,
+    stolen: m.stolen,
+    amberYen: m.amberYen,
+    amberShown: m.amberShown,
+    leftBehind: !m.boarded && !m.died,
     curve,
   };
 }
@@ -541,6 +578,9 @@ export function summarize(rs: RunResult[]): Record<string, number> {
     darkSec: +avg((r) => r.darkSec).toFixed(1),
     bitesLit: +avg((r) => r.bitesLit).toFixed(2),
     bitesDark: +avg((r) => r.bitesDark).toFixed(2),
+    stolen: +avg((r) => r.stolen).toFixed(1),
+    amberYen: +avg((r) => r.amberYen).toFixed(1),
+    leftBehind: +avg((r) => +r.leftBehind).toFixed(3),
   };
 }
 
@@ -563,15 +603,16 @@ function main(argv: string[]) {
   const tune = parseKV(arg('tune')) as Partial<Tune>;
   const bot = parseKV(arg('bot')) as Partial<BotOpts>;
   if (arg('hz')) bot.hz = Number(arg('hz'));
+  const preset = arg('preset') ?? null;
   const out: Record<string, Record<string, number>> = {};
   for (const st of strats) {
     const rs: RunResult[] = [];
-    for (let s = a; s <= (b ?? a); s++) rs.push(runOne(s, st, tune, bot));
+    for (let s = a; s <= (b ?? a); s++) rs.push(runOne(s, st, tune, bot, preset));
     out[st] = summarize(rs);
   }
-  console.log(JSON.stringify({ seeds: `${a}-${b ?? a}`, tune, bot, results: out }, null, 1));
+  console.log(JSON.stringify({ seeds: `${a}-${b ?? a}`, preset, tune, bot, results: out }, null, 1));
 }
 
 if (typeof process !== 'undefined' && process?.argv && /simulate/.test(process.argv[1] ?? '')) main(process.argv.slice(2));
 
-export { bagValue };
+export { bagValue, leftOf };

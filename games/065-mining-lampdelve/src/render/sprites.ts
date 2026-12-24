@@ -3873,3 +3873,147 @@ export function drawFlareStick(ctx: CanvasRenderingContext2D, cx: number, foot: 
   ctx.fill();
   ctx.restore();
 }
+
+/** 巣の琥珀（065 v0.2.0）: 群れが去った巣穴のまわりに露出する、蜜色の塊。中に小さな影（虫の卵）が透ける */
+export function tileAmber(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, t = 0): void {
+  ctx.fillStyle = '#4a3220';
+  ctx.fillRect(x, y, s, s);
+  const k = hash01(tx, ty, 3);
+  const glow = 0.5 + 0.5 * Math.sin(t / 380 + tx * 1.7 + ty);
+  for (let i = 0; i < 3; i++) {
+    const cx = x + s * (0.28 + 0.44 * hash01(tx, ty, 10 + i));
+    const cy = y + s * (0.28 + 0.44 * hash01(tx, ty, 20 + i));
+    const r = s * (0.16 + 0.1 * hash01(tx, ty, 30 + i));
+    const g = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r);
+    g.addColorStop(0, '#fff1b8');
+    g.addColorStop(0.45, `rgba(255,${170 + 40 * glow},40,1)`);
+    g.addColorStop(1, '#a8560e');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, r, r * (0.75 + 0.3 * k), k * 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(60,25,5,0.55)';
+    ctx.beginPath();
+    ctx.ellipse(cx + r * 0.15, cy + r * 0.1, r * 0.28, r * 0.18, 0.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = `rgba(255,200,90,${0.25 + 0.35 * glow})`;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x + 1.5, y + 1.5, s - 3, s - 3);
+}
+
+/**
+ * 横から見た洞窟の虫（065 v0.2.0）: 床か壁か天井に脚を付けて這う。cling = 'floor' | 'ceil' | 'left' | 'right'。
+ * kind: mite（小さな甲虫）・charger（角の大きな甲虫）・lurk（闇の虫＝細長く、尾の先が光る）
+ */
+export function drawCaveBug(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size: number,
+  kind: 'mite' | 'charger' | 'lurk',
+  face = 1,
+  anim: { walk?: number; flash?: number; swarm?: boolean; t?: number; cling?: 'floor' | 'ceil' | 'left' | 'right'; bite?: number } = {},
+): void {
+  const u = size / 10;
+  const ph = (anim.walk ?? 0) * Math.PI * 2;
+  const cling = anim.cling ?? 'floor';
+  ctx.save();
+  ctx.translate(cx, cy);
+  // 足場の向きへ回す（床が下）
+  const rot = cling === 'ceil' ? Math.PI : cling === 'left' ? Math.PI / 2 : cling === 'right' ? -Math.PI / 2 : 0;
+  ctx.rotate(rot);
+  ctx.translate(0, u * 1.6);
+  ctx.scale(cling === 'ceil' ? -face : face, 1);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const base = kind === 'mite' ? '#8a6a34' : kind === 'charger' ? '#6a2f2a' : '#2e3550';
+  const body = anim.flash ? whiten(base, anim.flash) : base;
+  const dark = shade(base, -0.6);
+  const lift = Math.abs(Math.sin(ph)) * u * 0.5;
+  if (anim.swarm) {
+    const pl = 0.5 + 0.5 * Math.sin((anim.t ?? 0) * 7);
+    ctx.fillStyle = `rgba(255,60,90,${0.18 + 0.2 * pl})`;
+    ctx.beginPath();
+    ctx.ellipse(0, u * 1.2, u * 4.6, u * 1.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 脚（6 本、地面に向かって曲がる。歩くと交互に上がる）
+  ctx.strokeStyle = dark;
+  ctx.lineWidth = Math.max(1, u * (kind === 'charger' ? 0.75 : 0.55));
+  const legs = kind === 'lurk' ? 4 : 3;
+  for (let i = 0; i < legs; i++) {
+    const x0 = (i - (legs - 1) / 2) * u * (kind === 'lurk' ? 1.6 : 1.5);
+    const up = Math.max(0, Math.sin(ph + i * 2.1)) * u * 0.9;
+    ctx.beginPath();
+    ctx.moveTo(x0, -u * 1.0 - lift);
+    ctx.lineTo(x0 + u * 0.9, -u * 1.9 - up - lift);
+    ctx.lineTo(x0 + u * 1.5 + Math.sin(ph + i) * u * 0.4, u * 1.2 - up * 0.6);
+    ctx.stroke();
+  }
+  ctx.fillStyle = body;
+  ctx.strokeStyle = dark;
+  ctx.lineWidth = Math.max(1, u * 0.45);
+  if (kind === 'lurk') {
+    // 細長い体と光る尾
+    ctx.beginPath();
+    ctx.ellipse(-u * 0.6, -u * 1.4 - lift, u * 3.6, u * 1.2, 0.05, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    const gl = 0.5 + 0.5 * Math.sin((anim.t ?? 0) * 5);
+    ctx.fillStyle = `rgba(150,220,255,${0.5 + 0.5 * gl})`;
+    ctx.beginPath();
+    ctx.arc(-u * 4.2, -u * 1.8 - lift, u * 0.7, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // 甲羅（ドーム）
+    const w = kind === 'charger' ? 4.0 : 3.0;
+    const h = kind === 'charger' ? 3.0 : 2.3;
+    ctx.beginPath();
+    ctx.ellipse(-u * 0.5, -u * 1.0 - lift, u * w, u * h, 0, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = shade(base, 0.35);
+    ctx.lineWidth = Math.max(1, u * 0.35);
+    ctx.beginPath();
+    ctx.moveTo(-u * 0.5, -u * (1.0 + h) - lift);
+    ctx.lineTo(-u * 0.5, -u * 1.0 - lift);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.beginPath();
+    ctx.ellipse(-u * 1.6, -u * (1.0 + h * 0.65) - lift, u * 0.9, u * 0.45, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 頭と顎（噛む時に開く）
+  const hx = kind === 'lurk' ? u * 3.2 : kind === 'charger' ? u * 3.8 : u * 2.8;
+  const bite = anim.bite ?? 0;
+  ctx.fillStyle = shade(base, -0.25);
+  ctx.beginPath();
+  ctx.arc(hx, -u * 1.3 - lift, u * (kind === 'charger' ? 1.5 : 1.1), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#e8d8b0';
+  ctx.lineWidth = Math.max(1, u * 0.45);
+  ctx.beginPath();
+  ctx.moveTo(hx + u * 0.8, -u * 1.7 - lift);
+  ctx.lineTo(hx + u * 2.0, -u * (1.9 + bite * 0.9) - lift);
+  ctx.moveTo(hx + u * 0.8, -u * 0.9 - lift);
+  ctx.lineTo(hx + u * 2.0, -u * (0.7 - bite * 0.9) - lift);
+  ctx.stroke();
+  if (kind === 'charger') {
+    ctx.strokeStyle = '#d8c8a0';
+    ctx.lineWidth = Math.max(1.5, u * 0.7);
+    ctx.beginPath();
+    ctx.moveTo(hx, -u * 2.4 - lift);
+    ctx.quadraticCurveTo(hx + u * 1.6, -u * 4.4 - lift, hx + u * 2.6, -u * 3.6 - lift);
+    ctx.stroke();
+  }
+  // 触角
+  ctx.strokeStyle = dark;
+  ctx.lineWidth = Math.max(1, u * 0.3);
+  ctx.beginPath();
+  ctx.moveTo(hx, -u * 2.2 - lift);
+  ctx.quadraticCurveTo(hx + u * 1.2, -u * (3.6 + Math.sin(ph) * 0.4) - lift, hx + u * 2.4, -u * 3.3 - lift);
+  ctx.stroke();
+  ctx.restore();
+}
