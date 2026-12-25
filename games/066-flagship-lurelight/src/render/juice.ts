@@ -623,6 +623,11 @@ export class BannerQueue {
     if (!this.cur) return null;
     return { b: this.cur, k: (now - this.cur.t0) / d };
   }
+  /** key の帯を捨てる（表示中・待ちとも）。例: 前触れの帯は本番の予告が来たら古い知らせなので捨てる（066 v0.3.0） */
+  drop(key: string): void {
+    if (this.cur && this.cur.key === key) this.cur = null;
+    this.wait = this.wait.filter((b) => b.key !== key);
+  }
   clear(): void {
     this.cur = null;
     this.wait = [];

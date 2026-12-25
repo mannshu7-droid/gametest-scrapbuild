@@ -3,7 +3,7 @@
  * `npm run simulate -- --seeds 1-40 --strategies hint,p01,p02 [--tune k=v,...] [--bot k=v,...]`（結果は標準出力の JSON）
  * ブラウザでも同じ Bot を使う（esbuild で __BOTLIB__ にまとめる）。CLI 部分は process がある時だけ動く。
  */
-import { Game, TUNE, applyPreset, bagValue, bfs, hornForecast, DIRS, type Tune } from '../src/core/game';
+import { Game, TUNE, applyPreset, bagValue, bfs, hornForecast, strayNear, DIRS, type Tune } from '../src/core/game';
 import { T, type Action, type GameState } from '../src/core/types';
 import { mulberry32, type Rng } from '../src/core/rng';
 
@@ -45,6 +45,8 @@ export interface BotOpts {
   depositAt: number;
   /** 気配がこれ以上で袋に何か入っていれば預けに戻る */
   safeNoise: number;
+  /** カードの「はぐれ虫 n 匹が近くに」がこれ以上なら袋を預けに戻る（0 で読まない） */
+  strayBack: number;
 }
 
 /** 版ごとのボットの既定（v0.2.0 で危険度を型の山に合わせた）。runOne の preset で前の版に戻る */
@@ -70,6 +72,7 @@ export function botOpts(st: Strat, over: Partial<BotOpts> = {}): BotOpts {
     retreatHp: 0.4,
     depositAt: 8,
     safeNoise: 88,
+    strayBack: 0,
   };
   const o: Partial<BotOpts> = {};
   if (st === 'p01') Object.assign(o, { hz: 2, callAt: 30, callHp: 0.5, harvMax: 3, depositAt: 10, retreatHp: 0.3, defend: 0, safeNoise: 999 });
@@ -202,6 +205,7 @@ export class Bot {
     if (p.bag.length >= o.depositAt || p.bag.length >= TUNE.bagCap || (p.bag.length && (autoSoon || wantHorn2 || (p.dark >= 70 && !o.lamp)))) {
       return this.nav(s, this.fireGoals(s)) ?? { type: 'wait' };
     }
+    if (o.strayBack && w.phase === 'calm' && !s.lit[pi] && strayNear(s) >= o.strayBack) return this.nav(s, this.fireGoals(s)) ?? { type: 'wait' };
     if (wantHorn2) return this.nav(s, this.fireGoals(s)) ?? { type: 'wait' };
     // 採り機
     const hv = this.harvPlan(s);

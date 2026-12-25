@@ -5,7 +5,7 @@
  * 出来事（state.events）を拾って、破片・きらめき・数字・揺れ・帯にする。描画は requestAnimationFrame（main.ts の startLoop）、ロジックは 10tps。
  */
 import { T, type GameState, type GameEvent } from '../core/types';
-import { TUNE, HAZ, HAZ_NAME, bagValue, multOf, leftOf, hornForecast, amberCount, amberValue } from '../core/game';
+import { TUNE, HAZ, HAZ_NAME, bagValue, multOf, leftOf, hornForecast, amberCount, amberValue, strayNear } from '../core/game';
 import {
   drawPlayer,
   drawShadow,
@@ -181,7 +181,11 @@ export class Renderer {
           this.shake.add(0.35);
           this.parts.emit(x, y, { count: 3, colors: ['rgba(255,120,90,0.8)'], speed: [0, 0], life: [0.8, 1.2], size: [30, 70], shape: 'ring' });
           break;
+        case 'strayBack':
+          this.floats.addMerge(x, y - 26, `はぐれ虫 ${e.v} 匹が巣へ帰る`, '#ffd070', 13, 1.1, 80);
+          break;
         case 'warn':
+          this.banners.drop('stray');
           this.banners.push(
             e.s === 'called'
               ? `角笛で呼んだ！ ${e.v} 体が ${Math.ceil(s.swarm.timer / 10)} 秒後に${denName(s.swarm.den)}の巣穴から（琥珀 ×${TUNE.amberCalledK}）`
@@ -338,6 +342,18 @@ export class Renderer {
       const size = m.kind === 'brute' ? TS * 1.15 : m.stray ? TS * 0.7 : TS * 0.85;
       drawShadow(ctx, cx, cy + TS * 0.42, size * 0.5);
       const adj = Math.abs(m.x - s.player.x) + Math.abs(m.y - s.player.y) <= 1;
+      if (m.stray && m.flee > 0) {
+        // 予告が出て巣へ帰るはぐれ虫: 薄く、頭の上に「↩」
+        ctx.save();
+        ctx.globalAlpha = 0.45;
+        drawEnemy(ctx, cx, cy - TS * 0.1, size, 'runner', '#a07a3a', m.face, { bob: ip.moving ? ip.walk : 0 });
+        ctx.fillStyle = '#ffd070';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('↩', cx, cy - size * 0.75);
+        ctx.restore();
+        continue;
+      }
       if (m.stray) {
         // 前触れのはぐれ虫: 小さく黄土色、頭の上に「!」がゆれる（群れの先触れ＝気配が高い印）
         ctx.save();
@@ -353,8 +369,8 @@ export class Renderer {
         flash: fl,
         lunge: adj ? 0.5 + 0.5 * Math.sin(now / 80) : 0,
       });
-      if (s.lit[m.y * W + m.x] > 0) {
-        // 光の中で焼けている
+      if (s.lit[m.y * W + m.x] > 0 && Math.random() < 0.35) {
+        // 光の中で焼けている（粒子は 3 フレームに 1 回ほど＝fps のため）
         this.parts.emit(cx, cy - 6, { count: 1, colors: ['#ffb040', '#ff6020'], speed: [5, 25], life: [0.3, 0.5], size: [2, 3], gravity: -80 });
       }
       if (m.hp < m.maxHp) this.bar(cx, cy - size * 0.62, m.hp / m.maxHp, '#f6a');
@@ -548,7 +564,8 @@ export class Renderer {
       if (f.ok) {
         const pl = s.lit[s.player.y * s.W + s.player.x];
         const place = pl === 2 ? '焚き火 ✓' : pl === 1 ? '灯の輪' : '暗い ✗';
-        const strayTxt = w.noise >= TUNE.strayAt ? 'はぐれ虫が出ている' : `気配 ${TUNE.strayAt} からはぐれ虫`;
+        const sAll = s.mons.filter((m) => m.stray && m.hp > 0 && m.flee <= 0).length;
+        const strayTxt = w.noise >= TUNE.strayAt ? `はぐれ虫 ${strayNear(s)} 匹が近くに（全部で ${sAll}・予告で巣へ帰る）` : `気配 ${TUNE.strayAt} からはぐれ虫`;
         msg = `H 今呼ぶと ${f.n} 体が ${f.secs} 秒で${denName(f.den)}の巣穴から・琥珀 ${amberCount(f.n)}個×¥${f.val}＝¥${f.yen}［ここ: ${place}］／待つほど琥珀が高い・${strayTxt}・満ちると ${f.autoN} 体（巣穴不明・¥${f.autoVal}/個）`;
         col = '#ffcf9a';
       } else msg = `角笛は気配 ${TUNE.hornMin} から（あと ${Math.ceil(TUNE.hornMin - w.noise)}）／待つほど琥珀は高く、気配 ${TUNE.strayAt} からはぐれ虫・100 で ${f.autoN} 体が勝手に来る`;
