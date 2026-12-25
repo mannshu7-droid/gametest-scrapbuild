@@ -89,14 +89,32 @@ export const TUNE = {
   lurkHp: 2,
   lurkMove: 2,
   lurkFlee: 40,
+  // ── v0.2.0: 待つ理由と呼ぶ時の山 ──
+  /** 琥珀の値段の倍率＝amberLo +（amberHi − amberLo）× 呼んだ時の気配/100（勝手に来た群れは amberAuto）。0 なら v0.1.0 の式 */
+  amberByNoise: 1,
+  amberLo: 0.4,
+  amberHi: 1.6,
+  amberAuto: 1.2,
+  /** 前触れ: 気配がこれ以上の間、巣穴からはぐれ虫が出てくる（999 で出ない） */
+  strayAt: 50,
+  /** はぐれ虫の間隔（気配 strayAt で strayEvery、100 で strayEvery × strayFast） */
+  strayEvery: 50,
+  strayFast: 0.3,
+  /** 同時に居られるはぐれ虫の上限 */
+  strayCap: 6,
+  /** 1: はぐれ虫は自分でなく灯・採り機をかじりに行く（試したが倒れる率が上がるだけだったので 0） */
+  strayChew: 0,
 };
 export type Tune = typeof TUNE;
 const DEFAULT_TUNE: Tune = { ...TUNE };
 
-/** 版の再現（今は v0.1.0 だけ） */
+/** 版の再現: 'v01' で v0.1.0 の規則（琥珀は呼べば ×1.5・前触れなし） */
+export const PRESETS: Record<string, Partial<Tune>> = {
+  v01: { amberByNoise: 0, strayAt: 999, strayChew: 0 },
+};
 export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, DEFAULT_TUNE);
-  void name;
+  if (name && PRESETS[name]) Object.assign(TUNE, PRESETS[name]);
 }
 
 /** 危険度（1〜4）ごとの係数 */
@@ -135,6 +153,18 @@ export function calledSize(s: GameState): number {
 export function amberCount(n: number): number {
   return Math.min(TUNE.amberMax, Math.ceil(n * TUNE.amberPerMon));
 }
+/** 琥珀 1 個の値段（呼んだ時の気配 heat、勝手に来た群れは called=false） */
+export function amberValue(called: boolean, heat: number): number {
+  if (!TUNE.amberByNoise) return Math.round(TUNE.valAmber * (called ? TUNE.amberCalledK : 1));
+  const k = called ? TUNE.amberLo + (TUNE.amberHi - TUNE.amberLo) * Math.min(1, heat / 100) : TUNE.amberAuto;
+  return Math.max(1, Math.round(TUNE.valAmber * k));
+}
+/** はぐれ虫の間隔（tick）。出ない時は 0 */
+export function strayInterval(noise: number): number {
+  if (noise < TUNE.strayAt) return 0;
+  const k = Math.min(1, (noise - TUNE.strayAt) / Math.max(1, 100 - TUNE.strayAt));
+  return Math.max(10, Math.round(TUNE.strayEvery * (1 - (1 - TUNE.strayFast) * k)));
+}
 /** 自分に一番近い巣穴 */
 export function nearestDen(s: GameState): number {
   let best = 0;
@@ -146,11 +176,13 @@ export function nearestDen(s: GameState): number {
   return best;
 }
 /** 角笛の見積もり（HUD の一文「今呼ぶと n 体が m 秒で・琥珀 ¥k」） */
-export function hornForecast(s: GameState): { ok: boolean; n: number; secs: number; den: number; yen: number; autoN: number } {
+export function hornForecast(s: GameState): { ok: boolean; n: number; secs: number; den: number; yen: number; val: number; autoN: number; autoYen: number; autoVal: number } {
   const ok = s.swarm.phase === 'calm' && s.swarm.noise >= TUNE.hornMin && !s.over;
   const n = calledSize(s);
-  const yen = Math.round(amberCount(n) * TUNE.valAmber * TUNE.amberCalledK);
-  return { ok, n, secs: TUNE.hornWarn / 10, den: nearestDen(s), yen, autoN: fullSize(s) };
+  const val = amberValue(true, s.swarm.noise);
+  const autoN = fullSize(s);
+  const autoVal = amberValue(false, 100);
+  return { ok, n, secs: TUNE.hornWarn / 10, den: nearestDen(s), yen: amberCount(n) * val, val, autoN, autoYen: amberCount(autoN) * autoVal, autoVal };
 }
 
 /** 怪物が通れるマス（草地と巣穴、灯・採り機は通れない） */
@@ -212,6 +244,8 @@ function newMetrics(h: number): Metrics {
     byMin: [],
     calledN: 0,
     autoN: 0,
+    strays: 0,
+    callHeat: 0,
   };
 }
 
@@ -345,7 +379,7 @@ export class Game {
       harvs: [],
       mons: [],
       dens,
-      swarm: { phase: 'calm', timer: 0, n: 0, den: 0, called: false, idx: 0, left: 0, noise: 0, amberVal: TUNE.valAmber },
+      swarm: { phase: 'calm', timer: 0, n: 0, den: 0, called: false, idx: 0, left: 0, noise: 0, amberVal: TUNE.valAmber, heat: 0, strayT: 0 },
       stash: 0,
       over: false,
       nextId: 1,
@@ -551,8 +585,10 @@ export class Game {
     w.n = f.n;
     w.den = f.den;
     w.called = true;
+    w.heat = w.noise;
     w.noise = 0;
     s.metrics.called++;
+    s.metrics.callHeat += w.heat;
     this.emit('horn', s.player.x, s.player.y, f.n);
     this.emit('warn', s.dens[w.den].x, s.dens[w.den].y, f.n, 'called');
   }
@@ -563,12 +599,14 @@ export class Game {
     const hz = hzi(s.hazard);
     if (w.phase === 'calm') {
       w.noise += TUNE.noiseBase * HAZ.noise[hz];
+      this.strayTick();
       if (w.noise >= 100) {
         w.phase = 'warn';
         w.timer = TUNE.warnTicks;
         w.n = fullSize(s);
         w.den = randInt(this.rng, s.dens.length);
         w.called = false;
+        w.heat = 100;
         w.noise = 0;
         this.emit('warn', s.dens[w.den].x, s.dens[w.den].y, w.n, 'auto');
       }
@@ -601,7 +639,7 @@ export class Game {
         // 凌いだ: 静けさ＋巣穴のまわりに琥珀
         w.phase = 'hush';
         w.timer = TUNE.hushTicks;
-        w.amberVal = Math.round(TUNE.valAmber * (w.called ? TUNE.amberCalledK : 1));
+        w.amberVal = amberValue(w.called, w.heat);
         const cand: number[] = [];
         for (let y = 0; y < s.H; y++)
           for (let x = 0; x < s.W; x++) {
@@ -642,6 +680,25 @@ export class Game {
       w.phase = 'calm';
       this.emit('hushEnd', s.dens[w.den].x, s.dens[w.den].y, n);
     }
+  }
+
+  /** 前触れ: 気配が高い間、巣穴からはぐれ虫が 1 匹ずつ出てくる（群れではない＝凌いでも琥珀は出ない） */
+  private strayTick(): void {
+    const s = this.s;
+    const w = s.swarm;
+    const iv = strayInterval(w.noise);
+    if (!iv) return;
+    w.strayT = (w.strayT ?? 0) + 1;
+    if (w.strayT < iv) return;
+    w.strayT = 0;
+    const alive = s.mons.filter((m) => m.stray && m.hp > 0).length;
+    if (alive >= TUNE.strayCap) return;
+    const d = s.dens[randInt(this.rng, s.dens.length)];
+    if (this.occupiedByMon(d.x, d.y)) return;
+    const hp = Math.round(TUNE.miteHp * HAZ.hp[hzi(s.hazard)]);
+    s.mons.push({ id: s.nextId++, kind: 'mite', x: d.x, y: d.y, hp, maxHp: hp, cd: 2, acd: 0, burn: 0, swarm: false, stray: true, face: 1, flee: 0 });
+    s.metrics.strays++;
+    this.emit('stray', d.x, d.y, alive === 0 ? 1 : 0);
   }
 
   private killMon(m: Mon, burned: boolean): void {
@@ -700,7 +757,8 @@ export class Game {
       // 狙う相手
       const adjP = Math.abs(m.x - p.x) + Math.abs(m.y - p.y) === 1;
       const dP = distP[mi];
-      let useP = m.kind === 'lurk' || !distS || (dP >= 0 && dP <= TUNE.chaseR);
+      // はぐれ虫は灯・採り機をかじりに行く（隣に自分がいる時だけ噛む）
+      let useP = m.kind === 'lurk' || !distS || (m.stray && TUNE.strayChew ? adjP : dP >= 0 && dP <= TUNE.chaseR);
       if (!useP && distS && distS[mi] < 0) useP = true;
       if (useP) {
         if (adjP) {

@@ -96,6 +96,8 @@ export interface Mon {
   /** 光で焼ける溜まり */
   burn: number;
   swarm: boolean;
+  /** 前触れのはぐれ虫（気配が高い間に巣穴から 1 匹ずつ） */
+  stray?: boolean;
   face: number;
   /** 逃げる残り（闇の手が奪った後・群れの引き上げ） */
   flee: number;
@@ -120,6 +122,10 @@ export interface Swarm {
   noise: number;
   /** 今の静けさの琥珀 1 個の値段 */
   amberVal: number;
+  /** 群れを呼んだ（来た）時の気配（琥珀の値段が比例する） */
+  heat: number;
+  /** はぐれ虫の間隔の計り */
+  strayT: number;
 }
 
 export interface Metrics {
@@ -150,6 +156,10 @@ export interface Metrics {
   /** 角笛で呼んだ群れ・勝手に来た群れの数の合計 */
   calledN: number;
   autoN: number;
+  /** 前触れのはぐれ虫が出た数 */
+  strays: number;
+  /** 角笛を吹いた時の気配の合計（平均＝callHeat/called） */
+  callHeat: number;
 }
 
 export interface GameEvent {
