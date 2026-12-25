@@ -30,6 +30,7 @@ window.__AIP__ = createAIP({
   setGame: (g) => {
     game = g;
     renderer.reset();
+    started = false; // 「最初から」の後もラン前の危険度のカードで待つ（スマホ確認ページの自分で操作）
   },
   afterStep,
   setAiControlled: (on) => (aiControlled = on),
