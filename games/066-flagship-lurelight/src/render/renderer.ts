@@ -5,7 +5,7 @@
  * 出来事（state.events）を拾って、破片・きらめき・数字・揺れ・帯にする。描画は requestAnimationFrame（main.ts の startLoop）、ロジックは 10tps。
  */
 import { T, type GameState, type GameEvent } from '../core/types';
-import { TUNE, HAZ, HAZ_NAME, bagValue, multOf, leftOf, hornForecast, amberCount } from '../core/game';
+import { TUNE, HAZ, HAZ_NAME, bagValue, multOf, leftOf, hornForecast, amberCount, amberValue } from '../core/game';
 import {
   drawPlayer,
   drawShadow,
@@ -159,6 +159,11 @@ export class Renderer {
         case 'chew':
           this.parts.emit(x, y, { count: 5, colors: ['#ffcf70', '#555'], speed: [30, 90], life: [0.3, 0.5], size: [2, 3] });
           this.flash.hit(`s${e.x},${e.y}`, now, 120);
+          break;
+        case 'stray':
+          this.parts.emit(x, y, { count: 8, colors: ['#a07a3a', '#5a4020', '#ffd070'], speed: [20, 70], life: [0.4, 0.8], size: [2, 4], shape: 'smoke', gravity: -10 });
+          this.floats.addMerge(x, y - 14, 'はぐれ虫', '#ffd070', 13, 0.9, 80);
+          if (e.v === 1) this.banners.push('気配が高い — 巣穴からはぐれ虫が出始めた（呼ぶなら今）', '#ffd070', 'stray', now, at);
           break;
         case 'lurk':
           this.parts.emit(x, y, { count: 12, colors: ['#1c1430', '#3a2a5a'], speed: [20, 80], life: [0.5, 0.9], size: [4, 7], shape: 'smoke', gravity: -20 });
@@ -330,10 +335,20 @@ export class Renderer {
         drawLurkHand(ctx, cx, cy, TS, m.flee > 0 ? clamp01(m.flee / TUNE.lurkFlee) : 1, m.flee > 0 ? 1 : 0, now / 1000, fl);
         continue;
       }
-      const size = m.kind === 'brute' ? TS * 1.15 : TS * 0.85;
+      const size = m.kind === 'brute' ? TS * 1.15 : m.stray ? TS * 0.7 : TS * 0.85;
       drawShadow(ctx, cx, cy + TS * 0.42, size * 0.5);
       const adj = Math.abs(m.x - s.player.x) + Math.abs(m.y - s.player.y) <= 1;
-      drawEnemy(ctx, cx, cy - TS * 0.1, size, m.kind === 'brute' ? 'brute' : 'runner', m.kind === 'brute' ? '#7a3a5a' : '#a04a7a', m.face, {
+      if (m.stray) {
+        // 前触れのはぐれ虫: 小さく黄土色、頭の上に「!」がゆれる（群れの先触れ＝気配が高い印）
+        ctx.save();
+        ctx.globalAlpha = 0.5 + 0.5 * Math.abs(Math.sin(now / 260 + m.id));
+        ctx.fillStyle = '#ffd070';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('!', cx, cy - size * 0.75);
+        ctx.restore();
+      }
+      drawEnemy(ctx, cx, cy - TS * 0.1, size, m.kind === 'brute' ? 'brute' : 'runner', m.kind === 'brute' ? '#7a3a5a' : m.stray ? '#a07a3a' : '#a04a7a', m.face, {
         bob: ip.moving ? ip.walk : (now / 900) % 1,
         flash: fl,
         lunge: adj ? 0.5 + 0.5 * Math.sin(now / 80) : 0,
@@ -508,6 +523,17 @@ export class Renderer {
     ctx.moveTo(gx + (gw * TUNE.hornMin) / 100, y0 + 8);
     ctx.lineTo(gx + (gw * TUNE.hornMin) / 100, y0 + 30);
     ctx.stroke();
+    if (TUNE.strayAt < 100) {
+      // ここからはぐれ虫（前触れ）
+      const sx = gx + (gw * TUNE.strayAt) / 100;
+      ctx.strokeStyle = '#ff7a5a';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(sx, y0 + 8);
+      ctx.lineTo(sx, y0 + 30);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     ctx.fillStyle = '#ddd';
     ctx.font = '12px sans-serif';
     ctx.textAlign = 'left';
@@ -520,14 +546,17 @@ export class Renderer {
     let col = '#ddd';
     if (w.phase === 'calm') {
       if (f.ok) {
-        msg = `H 今呼ぶと ${f.n} 体が ${f.secs} 秒で${denName(f.den)}の巣穴から・琥珀 ¥${f.yen}　／　待つと 気配 100 で ${f.autoN} 体（巣穴はどこか分からない・琥珀 ¥${amberCount(f.autoN) * TUNE.valAmber}）`;
+        const pl = s.lit[s.player.y * s.W + s.player.x];
+        const place = pl === 2 ? '焚き火 ✓' : pl === 1 ? '灯の輪' : '暗い ✗';
+        const strayTxt = w.noise >= TUNE.strayAt ? 'はぐれ虫が出ている' : `気配 ${TUNE.strayAt} からはぐれ虫`;
+        msg = `H 今呼ぶと ${f.n} 体が ${f.secs} 秒で${denName(f.den)}の巣穴から・琥珀 ${amberCount(f.n)}個×¥${f.val}＝¥${f.yen}［ここ: ${place}］／待つほど琥珀が高い・${strayTxt}・満ちると ${f.autoN} 体（巣穴不明・¥${f.autoVal}/個）`;
         col = '#ffcf9a';
-      } else msg = `角笛は気配 ${TUNE.hornMin} から（あと ${Math.ceil(TUNE.hornMin - w.noise)}）　待つと 気配 100 で ${f.autoN} 体が勝手に来る`;
+      } else msg = `角笛は気配 ${TUNE.hornMin} から（あと ${Math.ceil(TUNE.hornMin - w.noise)}）／待つほど琥珀は高く、気配 ${TUNE.strayAt} からはぐれ虫・100 で ${f.autoN} 体が勝手に来る`;
     } else if (w.phase === 'warn') {
       msg = `${w.called ? '呼んだ群れ' : '勝手に来る群れ'} ${w.n} 体が ${Math.ceil(w.timer / 10)} 秒後に${denName(w.den)}の巣穴から — 灯の輪か焚き火で迎えろ`;
       col = '#ff8a7a';
     } else if (w.phase === 'fight') {
-      msg = `群れと戦い中 残り ${s.mons.filter((m) => m.swarm && m.flee <= 0).length + w.left} 体 — 凌げば${denName(w.den)}の巣穴に琥珀 ${amberCount(w.n)} 個（¥${Math.round(TUNE.valAmber * (w.called ? TUNE.amberCalledK : 1))}）`;
+      msg = `群れと戦い中 残り ${s.mons.filter((m) => m.swarm && m.flee <= 0).length + w.left} 体 — 凌げば${denName(w.den)}の巣穴に琥珀 ${amberCount(w.n)} 個（¥${amberValue(w.called, w.heat)}）`;
       col = '#ff6b5a';
     } else {
       const n = s.grid.filter((t) => t === T.AMBER).length;
@@ -563,15 +592,16 @@ export class Renderer {
       { label: '自分', draw: (c, x, y, sz) => drawPlayer(c, x + sz / 2, y + sz / 2, sz, { tool: 'pick', lamp: true, body: '#3a7bd5' }) },
       { label: '群れの虫', draw: (c, x, y, sz) => drawEnemy(c, x + sz / 2, y + sz / 2, sz * 0.9, 'runner', '#a04a7a', 1) },
       { label: '大きい虫', draw: (c, x, y, sz) => drawEnemy(c, x + sz / 2, y + sz / 2, sz, 'brute', '#7a3a5a', 1) },
+      { label: `はぐれ虫（気配 ${TUNE.strayAt}〜）`, draw: (c, x, y, sz) => drawEnemy(c, x + sz / 2, y + sz / 2, sz * 0.75, 'runner', '#a07a3a', 1) },
       { label: '闇の手（袋を奪う）', draw: (c, x, y, sz) => drawLurkHand(c, x + sz / 2, y + sz / 2, sz) },
       { label: '木', draw: (c, x, y, sz) => (tileGrass(c, x, y, sz, 0, 0), drawTree(c, x, y, sz, 0, 0)) },
       { label: '岩', draw: (c, x, y, sz) => (tileGrass(c, x, y, sz, 0, 0), drawSmallRock(c, x, y, sz, 0, 0)) },
       { label: `銀 ¥${TUNE.valOre}`, draw: (c, x, y, sz) => tileOre(c, x, y, sz, 0, 0, '#e6eef8') },
       { label: `硬い結晶 ¥${TUNE.valCrys}（採り機だけ）`, draw: (c, x, y, sz) => (tileGrass(c, x, y, sz, 0, 0), drawCrystal(c, x, y, sz)) },
-      { label: `琥珀 ¥${TUNE.valAmber}〜${Math.round(TUNE.valAmber * TUNE.amberCalledK)}`, draw: (c, x, y, sz) => tileAmber(c, x, y, sz, 0, 0) },
+      { label: `琥珀 ¥${amberValue(true, TUNE.hornMin)}〜${amberValue(true, 100)}（呼んだ時の気配に比例）`, draw: (c, x, y, sz) => tileAmber(c, x, y, sz, 0, 0) },
       { label: '巣穴', draw: (c, x, y, sz) => tileNestHole(c, x, y, sz) },
       { label: '焚き火（預ける）', draw: (c, x, y, sz) => drawCampfire(c, x + sz / 2, y + sz / 2, sz, 0, 0.8) },
-      { label: `灯 ¥${TUNE.lampCost}`, draw: (c, x, y, sz) => drawCaveLamp(c, x, y, sz, 1) },
+      { label: `灯 ¥${TUNE.lampCost}（虫が遅く焼ける・闇の手を防ぐ・叩く2倍）`, draw: (c, x, y, sz) => drawCaveLamp(c, x, y, sz, 1) },
       { label: `採り機 ¥${TUNE.harvCost}`, draw: (c, x, y, sz) => drawDrill(c, x, y, sz, 0, 0, true) },
     ];
     drawLegend(ctx, 10, y0 + 6, 20, items, this.W - 20);

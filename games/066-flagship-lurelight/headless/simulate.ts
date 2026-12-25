@@ -8,9 +8,9 @@ import { T, type Action, type GameState } from '../src/core/types';
 import { mulberry32, type Rng } from '../src/core/rng';
 
 export const STRATEGIES = [
-  'hint', // おすすめ: 危険度 2・角笛は気配 50 で光の中から・群れは焚き火で迎える・静けさに琥珀・採り機 2
-  'p01', // 野望型: 危険度 4・角笛は呼べ次第・採り機 3・群れの間も掘り続ける・袋いっぱいまで
-  'p02', // あき型: 危険度 1・角笛は焚き火のそばで気配 60・採り機 1・こまめに預ける・HP 6 割で戻る
+  'hint', // おすすめ: 危険度 3（v0.1.0 は 2）・角笛は気配 65（v0.1.0 は 50） で光の中から・群れは焚き火で迎える・静けさに琥珀・採り機 2
+  'p01', // 野望型: 危険度 2（v0.1.0 は 4）・角笛は呼べ次第・採り機 3・群れの間も掘り続ける・袋いっぱいまで
+  'p02', // あき型: 危険度 3（v0.1.0 は 1）・角笛は焚き火のそばで気配 60・採り機 1・こまめに預ける・HP 6 割で戻る
   'nolamp', // 灯を置かない
   'noharv', // 採り機を置かない
   'nocall', // 角笛を吹かない（群れは勝手に来るのを待つ）
@@ -47,9 +47,15 @@ export interface BotOpts {
   safeNoise: number;
 }
 
+/** 版ごとのボットの既定（v0.2.0 で危険度を型の山に合わせた）。runOne の preset で前の版に戻る */
+export const BOT_PRESET: Record<string, Partial<Record<Strat, Partial<BotOpts>>>> = {
+  v01: { hint: { hz: 2, callAt: 50 }, p01: { hz: 4 }, p02: { hz: 1 }, nolamp: { hz: 2 }, noharv: { hz: 2 }, nocall: { hz: 2 }, callnow: { hz: 2 }, noamber: { hz: 2 }, nodefend: { hz: 2 }, random: { hz: 2 } },
+};
+let botPreset: string | null = null;
+
 export function botOpts(st: Strat, over: Partial<BotOpts> = {}): BotOpts {
   const base: BotOpts = {
-    hz: 2,
+    hz: 3,
     lamp: 1,
     lampOre: 3,
     lampGap: 3,
@@ -57,7 +63,7 @@ export function botOpts(st: Strat, over: Partial<BotOpts> = {}): BotOpts {
     harvMax: 2,
     reserve: 0,
     horn: 1,
-    callAt: 50,
+    callAt: 65,
     callHp: 0.7,
     amber: 1,
     defend: 1,
@@ -66,15 +72,16 @@ export function botOpts(st: Strat, over: Partial<BotOpts> = {}): BotOpts {
     safeNoise: 88,
   };
   const o: Partial<BotOpts> = {};
-  if (st === 'p01') Object.assign(o, { hz: 4, callAt: 30, callHp: 0.5, harvMax: 3, depositAt: 10, retreatHp: 0.3, defend: 0, safeNoise: 999 });
-  if (st === 'p02') Object.assign(o, { hz: 1, horn: 2, callAt: 60, harvMax: 1, depositAt: 5, retreatHp: 0.6, lampOre: 2, reserve: 4 });
+  if (st === 'p01') Object.assign(o, { hz: 2, callAt: 30, callHp: 0.5, harvMax: 3, depositAt: 10, retreatHp: 0.3, defend: 0, safeNoise: 999 });
+  if (st === 'p02') Object.assign(o, { hz: 3, horn: 2, callAt: 60, harvMax: 1, depositAt: 5, retreatHp: 0.6, lampOre: 2, reserve: 4 });
   if (st === 'nolamp') o.lamp = 0;
   if (st === 'noharv') o.harvMax = 0;
   if (st === 'nocall') o.horn = 0;
   if (st === 'callnow') o.callAt = TUNE.hornMin;
   if (st === 'noamber') o.amber = 0;
   if (st === 'nodefend') o.defend = 0;
-  return { ...base, ...o, ...over };
+  const pre = botPreset ? (BOT_PRESET[botPreset]?.[st] ?? {}) : {};
+  return { ...base, ...o, ...pre, ...over };
 }
 
 const passP = (s: GameState) => (i: number) => s.grid[i] === T.GRASS || s.grid[i] === T.DEN;
@@ -340,11 +347,14 @@ export interface RunResult {
   harvsLost: number;
   hpLost: number;
   firstSwarm: number;
+  strays: number;
+  callHeat: number;
   byMin: number[];
 }
 
 export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: Partial<BotOpts> = {}, preset: string | null = null): RunResult {
   applyPreset(preset);
+  botPreset = preset;
   Object.assign(TUNE, tune);
   const b = new Bot(st, seed, bot);
   const g = new Game(seed, b.o.hz);
@@ -376,6 +386,8 @@ export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: P
     harvsLost: m.harvsLost,
     hpLost: Math.round(m.hpLost * 10) / 10,
     firstSwarm: m.firstSwarm,
+    strays: m.strays,
+    callHeat: m.called ? Math.round(m.callHeat / m.called) : 0,
     byMin: m.byMin,
   };
 }
@@ -407,6 +419,8 @@ export function summarize(rs: RunResult[]): Record<string, number> {
     harvsLost: avg((r) => r.harvsLost),
     hpLost: avg((r) => r.hpLost),
     firstSwarm: avg((r) => (r.firstSwarm < 0 ? 9999 : r.firstSwarm)),
+    strays: avg((r) => r.strays),
+    callHeat: avg((r) => r.callHeat),
     within5min: avg((r) => (r.firstSwarm >= 0 && r.firstSwarm <= 3000 ? 1 : 0)),
   };
 }
