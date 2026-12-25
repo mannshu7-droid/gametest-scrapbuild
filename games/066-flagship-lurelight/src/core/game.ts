@@ -104,13 +104,25 @@ export const TUNE = {
   strayCap: 6,
   /** 1: はぐれ虫は自分でなく灯・採り機をかじりに行く（試したが倒れる率が上がるだけだったので 0） */
   strayChew: 0,
+  // ── v0.3.0 ──
+  /** はぐれ虫の光の扱い: 0 どこでも噛む（v0.2.0）・1 焚き火の輪に入らず、輪の中の自分は噛まない・2 灯の輪でも同じ */
+  strayRing: 0,
+  /** 1: 群れの予告が出たら、はぐれ虫は巣穴へ帰る（前触れ→予告で入れ替わる） */
+  strayRecall: 1,
+  /** 危険度 4（とても危ない）の係数: 倍率・群れの大きさ・噛む強さ・HP・気配 */
+  hz4Mult: 2.25,
+  hz4Size: 1.45,
+  hz4Bite: 1.4,
+  hz4Hp: 1.35,
+  hz4Noise: 1.4,
 };
 export type Tune = typeof TUNE;
 const DEFAULT_TUNE: Tune = { ...TUNE };
 
 /** 版の再現: 'v01' で v0.1.0 の規則（琥珀は呼べば ×1.5・前触れなし） */
 export const PRESETS: Record<string, Partial<Tune>> = {
-  v01: { amberByNoise: 0, strayAt: 999, strayChew: 0 },
+  v01: { amberByNoise: 0, strayAt: 999, strayChew: 0, strayRecall: 0, hz4Mult: 2.0, hz4Size: 1.6, hz4Bite: 1.6, hz4Hp: 1.4 },
+  v02: { strayRecall: 0, hz4Mult: 2.0, hz4Size: 1.6, hz4Bite: 1.6, hz4Hp: 1.4 },
 };
 export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, DEFAULT_TUNE);
@@ -119,13 +131,21 @@ export function applyPreset(name: string | null | undefined): void {
 
 /** 危険度（1〜4）ごとの係数 */
 export const HAZ = {
-  mult: [1.25, 1.5, 1.75, 2.0],
-  size: [0.7, 1.0, 1.3, 1.6],
-  bite: [0.7, 1.0, 1.3, 1.6],
-  hp: [0.8, 1.0, 1.2, 1.4],
+  mult: [1.25, 1.5, 1.75, 2.25],
+  size: [0.7, 1.0, 1.3, 1.45],
+  bite: [0.7, 1.0, 1.3, 1.4],
+  hp: [0.8, 1.0, 1.2, 1.35],
   noise: [0.75, 1.0, 1.2, 1.4],
   left: [0.6, 0.45, 0.3, 0.15],
 };
+/** TUNE の危険度 4 の係数を HAZ に写す（Game を作るたびに呼ぶ） */
+export function syncHaz(): void {
+  HAZ.mult[3] = TUNE.hz4Mult;
+  HAZ.size[3] = TUNE.hz4Size;
+  HAZ.bite[3] = TUNE.hz4Bite;
+  HAZ.hp[3] = TUNE.hz4Hp;
+  HAZ.noise[3] = TUNE.hz4Noise;
+}
 export const HAZ_NAME = ['', '低い', 'ほどほど', '危ない', 'とても危ない'];
 const hzi = (h: number) => Math.max(0, Math.min(3, h - 1));
 export const multOf = (h: number) => HAZ.mult[hzi(h)];
@@ -160,6 +180,12 @@ export function amberValue(called: boolean, heat: number): number {
   return Math.max(1, Math.round(TUNE.valAmber * k));
 }
 /** はぐれ虫の間隔（tick）。出ない時は 0 */
+/** 自分から r マス（歩きの距離でなく直線）以内のはぐれ虫の数（カードとボットが読む） */
+export function strayNear(s: GameState, r = 6): number {
+  const p = s.player;
+  return s.mons.filter((m) => m.stray && m.hp > 0 && m.flee <= 0 && Math.hypot(m.x - p.x, m.y - p.y) <= r).length;
+}
+
 export function strayInterval(noise: number): number {
   if (noise < TUNE.strayAt) return 0;
   const k = Math.min(1, (noise - TUNE.strayAt) / Math.max(1, 100 - TUNE.strayAt));
@@ -259,6 +285,7 @@ export class Game {
     public seed: number,
     hazard: number = TUNE.hazard,
   ) {
+    syncHaz();
     this.rng = mulberry32(seed * 7919 + 13);
     const h = Math.max(1, Math.min(4, Math.round(hazard)));
     this.s = this.generate(seed, h);
@@ -591,6 +618,15 @@ export class Game {
     s.metrics.callHeat += w.heat;
     this.emit('horn', s.player.x, s.player.y, f.n);
     this.emit('warn', s.dens[w.den].x, s.dens[w.den].y, f.n, 'called');
+    this.recallStrays();
+  }
+
+  /** 予告が出た: はぐれ虫は巣穴へ帰る */
+  private recallStrays(): void {
+    if (!TUNE.strayRecall) return;
+    let n = 0;
+    for (const m of this.s.mons) if (m.stray && m.hp > 0 && m.flee <= 0) ((m.flee = TUNE.lurkFlee * 2), n++);
+    if (n) this.emit('strayBack', this.s.player.x, this.s.player.y, n);
   }
 
   private swarmTick(): void {
@@ -609,6 +645,7 @@ export class Game {
         w.heat = 100;
         w.noise = 0;
         this.emit('warn', s.dens[w.den].x, s.dens[w.den].y, w.n, 'auto');
+        this.recallStrays();
       }
       return;
     }
@@ -760,6 +797,11 @@ export class Game {
       // はぐれ虫は灯・採り機をかじりに行く（隣に自分がいる時だけ噛む）
       let useP = m.kind === 'lurk' || !distS || (m.stray && TUNE.strayChew ? adjP : dP >= 0 && dP <= TUNE.chaseR);
       if (!useP && distS && distS[mi] < 0) useP = true;
+      if (m.stray && TUNE.strayRing && s.lit[pi] >= (TUNE.strayRing === 1 ? 2 : 1)) {
+        // 自分が輪の中: はぐれ虫は輪の外で待つ（近ければ一歩下がる）
+        if (m.cd <= 0 && s.lit[mi] >= (TUNE.strayRing === 1 ? 2 : 1)) this.stepMon(m, distP, occ, +1);
+        continue;
+      }
       if (useP) {
         if (adjP) {
           if (m.acd <= 0) this.bite(m);
@@ -823,6 +865,7 @@ export class Game {
       if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
       const ni = ny * W + nx;
       if (dist[ni] < 0 || occ[ni] || (nx === s.player.x && ny === s.player.y)) continue;
+      if (m.stray && TUNE.strayRing && dir < 0 && s.lit[ni] >= (TUNE.strayRing === 1 ? 2 : 1) && s.lit[ni] > s.lit[mi]) continue;
       const v = dist[ni];
       if (dir < 0 ? v < bv : v > bv) ((bv = v), (best = ni));
     }
