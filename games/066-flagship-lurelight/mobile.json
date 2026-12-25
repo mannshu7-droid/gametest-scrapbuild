@@ -1,0 +1,25 @@
+{
+  "strategies": ["hint", "p01", "p02", "callnow", "nocall", "noharv", "noamber", "nolamp", "nodefend", "random"],
+  "maxTicks": 4900,
+  "botSeed": true,
+  "wide": true,
+  "preReset": "window.__setHazard__ && window.__setHazard__(mode === 'watch' && B ? B.botOpts(st).hz : 3)",
+  "actions": [
+    { "label": "危険度1", "key": "1", "show": "s.tick < 1", "text": "'1 低い ×1.25' + (s.hazard === 1 ? ' ✓' : '')" },
+    { "label": "危険度2", "key": "2", "show": "s.tick < 1", "text": "'2 ほどほど ×1.5' + (s.hazard === 2 ? ' ✓' : '')" },
+    { "label": "危険度3", "key": "3", "show": "s.tick < 1", "text": "'3 危ない ×1.75' + (s.hazard === 3 ? ' ✓' : '')" },
+    { "label": "危険度4", "key": "4", "show": "s.tick < 1", "text": "'4 とても危ない ×2.25' + (s.hazard === 4 ? ' ✓' : '')" },
+    { "label": "角笛", "key": "h", "when": "s.swarm.phase === 'calm' && s.swarm.noise >= 30", "text": "'H 角笛（気配 ' + Math.floor(s.swarm.noise) + '・琥珀 1 個 ¥' + Math.max(1, Math.round(6 * (0.4 + 1.2 * Math.min(1, s.swarm.noise / 100)))) + '）'" },
+    { "label": "灯", "key": "l", "when": "s.stash >= 4", "text": "'L 灯 ¥4（灯 ' + s.lamps.length + '）'" },
+    { "label": "採り機", "key": "g", "when": "s.stash >= 12", "text": "'G 採り機 ¥12（' + s.harvs.length + ' 台）'" }
+  ],
+  "shop": [],
+  "help": "見下ろしの暗い森の空き地（30×20）。真ん中の焚き火（半径 4.5 が明るい・預ける・回復）から出て、銀 ¥3 を手で掘り、袋（10 個）を焚き火へ預ける。灯 ¥4（L）の輪の中は虫が遅く焼け、噛むのが遅く、叩く力 2 倍。暗い所は掘るのが遅く、10 秒いると闇の手が袋の一番高い物を奪う。硬い結晶 ¥6 は照らされた採り機（G、¥12、結晶の隣に置く）だけが掘る。掘ると気配が溜まり、100 で群れが勝手に来る（予告 20 秒）。気配 30 から角笛（H）で自分に一番近い巣穴から群れを呼べる（予告 12 秒、数は気配に比例）。凌ぐとその巣穴のまわりに琥珀が 25 秒だけ出る＝1 個の値段は呼んだ時の気配に比例（気配 30 で ¥4・90 で ¥9）。気配 50 からは巣穴から小さなはぐれ虫（「!」）が出始め、予告が出ると巣へ帰る。ラン前に危険度 1〜4（点の倍率 ×1.25〜×2.25、群れが大きく強くなる）。8:00 の夜明けに（焚き火＋袋）×倍率が点、倒れると焚き火の分だけ。十字で歩く・掘る・叩く（向いた先へ押す）。自分で操作ではラン前に 1〜4 のボタンで危険度を選び、十字を押すと出発。観戦: hint はおすすめ（危険度 3・気配 65 で焚き火か灯の輪で吹く・予告で焚き火へ戻る）、p01 は危険度 2 の野望型（呼べ次第・採り機 3・群れの間も掘る）、p02 は危険度 3 の慎重型（焚き火のそばで気配 60・こまめに預ける）、callnow・nocall・noharv・noamber・nolamp・nodefend は一つだけ変えた型、random は対照。観戦の危険度は型の危険度に合わせる。",
+  "hud": [
+    "(() => { const m = s.metrics; const t = (k) => Math.floor(k / 600) + ':' + String(Math.floor(k / 10) % 60).padStart(2, '0'); const bv = s.player.bag.reduce((a, b) => a + b, 0); const mult = [1.25, 1.5, 1.75, 2.25][s.hazard - 1]; if (s.over) return (m.died ? '倒れた… ' : '夜明け！ ') + '点 ' + m.score.toFixed(1) + '（危険度 ' + s.hazard + ' ×' + mult + '）'; return t(s.tick) + ' / 8:00　危険度 ' + s.hazard + ' ×' + mult + '　焚き火 ¥' + Math.round(s.stash) + '　袋 ¥' + bv + '（' + s.player.bag.length + '/10）　HP ' + Math.ceil(s.player.hp) + '/' + s.player.maxHp; })()",
+    "(() => { const w = s.swarm; const d = s.dens[w.den]; const where = d ? (d.y < 4 ? '上' : d.y > 15 ? '下' : d.x < 10 ? '左' : '右') + 'の巣穴' : ''; if (w.phase === 'calm') return '気配 ' + Math.floor(w.noise) + '/100　' + (w.noise >= 30 ? '角笛で呼べる（琥珀 1 個 ¥' + Math.max(1, Math.round(6 * (0.4 + 1.2 * Math.min(1, w.noise / 100)))) + '）' : '角笛は気配 30 から') + (w.noise >= 50 ? '　はぐれ虫が出ている' : ''); if (w.phase === 'warn') return (w.called ? '角笛で呼んだ！ ' : '群れが勝手に来る！ ') + Math.ceil(w.timer / 10) + ' 秒で ' + w.n + ' 体（' + where + '）'; if (w.phase === 'fight') return '群れと戦い中　残り ' + (w.left + s.mons.filter((m) => m.swarm && m.hp > 0).length) + ' 体（' + where + '）'; return '静けさ あと ' + Math.ceil(w.timer / 10) + ' 秒　' + where + 'に琥珀 1 個 ¥' + w.amberVal; })()",
+    "(() => { const p = s.player; const near = s.mons.filter((m) => m.stray && m.hp > 0 && Math.hypot(m.x - p.x, m.y - p.y) <= 6).length; const lit = s.lit[p.y * s.W + p.x]; return '［ここ: ' + (lit === 2 ? '焚き火 ✓' : lit === 1 ? '灯の輪' : '暗い ✗') + '］　灯 ' + s.lamps.length + '　採り機 ' + s.harvs.length + '（動いている ' + s.harvs.filter((h) => h.on).length + '）' + (near ? '　はぐれ虫 ' + near + ' 匹が近くに' : '') + (p.dark > 50 ? '　暗い！闇の手が来る' : ''); })()",
+    "(() => { const m = s.metrics; return '群れ ' + m.swarms + ' 回（呼んだ ' + m.called + '）　琥珀 ¥' + Math.round(m.amberYen) + '　結晶 ¥' + Math.round(m.crysYen) + '　奪われた ¥' + Math.round(m.stolen) + '　焼けた虫 ' + m.burned; })()"
+  ],
+  "search": "見下ろしの暗い森の空き地で、焚き火と灯の光の輪の中だけが安全な本命への統合のプロトタイプ。掘るほど気配が溜まり、角笛で自分から群れを呼ぶと、凌いだ後に巣穴のまわりに琥珀が出る（1 個の値段は呼んだ時の気配に比例、待ちすぎると前触れのはぐれ虫）。照らされた採り機だけが硬い結晶を掘る。ラン前に危険度 1〜4。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の主人公・虫の群れ・はぐれ虫・闇の手・草と岩と銀と結晶のタイル・焚き火と灯の輪と、大きな字の HUD。"
+}
