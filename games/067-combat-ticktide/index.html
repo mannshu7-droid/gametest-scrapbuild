@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ticktide (067)</title>
+    <style>
+      body { margin: 0; background: #111; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #444; max-width: 100%; touch-action: none; }
+      .help { max-width: 1024px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>ティックタイド（067-combat-ticktide）</b>: 止まらない時計で難易度が上がり続ける島。敵を撃って稼いだお金で箱を開けると、同じ物が<b>重なって</b>強くなる（火薬の実＝倒すと爆ぜる・雷の鈴・二股の弓…）。
+      島のどこかの<b>転送の環</b>を起動すると、ぬしが来て敵の予算が 2 倍になる——輪の中で 50 秒溜め切り、ぬしを倒すと次の島。<b>いつ起動するかは自分で決める</b>：待つほど箱は開くが、時計が上がって敵も箱の値段も上がる（同じ島で箱を開けるほど高くなる）。お金は島に置いていく。4 つの島を抜ければ勝ち。<br />
+      WASD: 歩く ｜ 矢印キー・マウスの左ボタン: その向きへ撃つ（押している間） ｜ Space・Shift・右クリック: 転がる（0.4 秒無敵） ｜ E: 箱を開ける・環を起動 ｜ R: もう一度。?seed=N、?tune=noItems=1（拾い物を効かせない）,frozen=1（時計を止める）
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

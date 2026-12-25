@@ -4099,3 +4099,289 @@ export function drawHorn(ctx: CanvasRenderingContext2D, cx: number, cy: number, 
   }
   ctx.restore();
 }
+
+// ───────────── 2026-12-25（067-combat-ticktide）: 島の砂浜・転送の環・重なる拾い物・唾 ─────────────
+
+/** 砂浜: 明るい砂色に小さな粒と波打ち際の線（海と草地の間） */
+export function tileSand(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number): void {
+  ctx.fillStyle = shade('#d2b978', (hash01(tx, ty) - 0.5) * 0.1);
+  ctx.fillRect(x, y, s, s);
+  ctx.fillStyle = 'rgba(120,90,40,0.35)';
+  for (let i = 0; i < 5; i++) {
+    const px = x + hash01(tx, ty, i + 3) * s;
+    const py = y + hash01(tx, ty, i + 9) * s;
+    ctx.fillRect(px, py, 2, 2);
+  }
+  ctx.fillStyle = 'rgba(255,255,240,0.25)';
+  ctx.fillRect(x + s * 0.1, y + s * (0.3 + hash01(tx, ty, 21) * 0.4), s * 0.5, 1.5);
+}
+
+/**
+ * 転送の環: 石の台座と 6 本の立石。charge（0〜1）で立石の先が順に灯り、真ん中の光が大きくなる。
+ * state: 0 待ち（ゆっくり脈打つ）・1 溜めている・2 溜め切った（金色に光る）
+ */
+export function drawTeleporter(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, charge: number, state: 0 | 1 | 2, t = 0): void {
+  ctx.save();
+  const R = s * 0.95;
+  const pulse = 0.5 + 0.5 * Math.sin(t / (state === 1 ? 140 : 420));
+  ctx.fillStyle = '#5b5f6b';
+  ctx.strokeStyle = '#2a2c33';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, R, R * 0.62, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#7c8191';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 2, R * 0.78, R * 0.46, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const col = state === 2 ? '255,220,110' : '140,220,255';
+  const g = ctx.createRadialGradient(cx, cy - 2, 2, cx, cy - 2, R * (0.4 + 0.5 * charge));
+  g.addColorStop(0, `rgba(${col},${0.55 + 0.35 * pulse})`);
+  g.addColorStop(1, `rgba(${col},0)`);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 2, R * 0.78, R * 0.46, 0, 0, Math.PI * 2);
+  ctx.fill();
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
+    const px = cx + Math.cos(a) * R * 0.9;
+    const py = cy + Math.sin(a) * R * 0.56;
+    const h = s * 0.55;
+    ctx.fillStyle = '#4a4d57';
+    ctx.strokeStyle = '#1f2026';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(px - s * 0.09, py);
+    ctx.lineTo(px - s * 0.06, py - h);
+    ctx.lineTo(px + s * 0.06, py - h - s * 0.05);
+    ctx.lineTo(px + s * 0.09, py);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    const lit = state === 2 || charge * 6 > i + 0.01 || (state === 0 && pulse > 0.85 && i === Math.floor(t / 300) % 6);
+    const lc = lit ? (state === 2 ? '#ffe27a' : '#9fe8ff') : '#2c2f38';
+    ctx.fillStyle = lc;
+    if (lit) {
+      ctx.shadowColor = lc;
+      ctx.shadowBlur = 10;
+    }
+    ctx.beginPath();
+    ctx.arc(px, py - h - s * 0.02, s * 0.06, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+  ctx.fillStyle = state === 2 ? '#ffe27a' : state === 1 ? '#bff2ff' : '#8fb8c8';
+  ctx.strokeStyle = '#24323a';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - s * 0.55 - pulse * 3);
+  ctx.lineTo(cx + s * 0.14, cy - s * 0.25);
+  ctx.lineTo(cx, cy - s * 0.05);
+  ctx.lineTo(cx - s * 0.14, cy - s * 0.25);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * 重なる拾い物のアイコン（一辺 s、左上 x,y）。id: powder 火薬の実・whet 研ぎ石・feather 速射の羽・bell 雷の鈴・fang 吸血の牙・
+ * shell 鉄の殻・pierce 貫きの矢じり・boots 風の靴・fork 二股の弓・sand 時の砂。fork・sand（大箱の物）は紫の縁。n>1 で右下に ×n
+ */
+export function drawItemIcon(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, id: string, n = 0): void {
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  const u = s / 10;
+  const rare = id === 'fork' || id === 'sand';
+  ctx.save();
+  ctx.fillStyle = rare ? '#2e1f3f' : '#1f2a33';
+  ctx.strokeStyle = rare ? '#b87cff' : '#6f8796';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(x + 0.5, y + 0.5, s - 1, s - 1, u * 1.6);
+  ctx.fill();
+  ctx.stroke();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#111';
+  ctx.lineWidth = Math.max(1, u * 0.6);
+  const poly = (pts: number[], fill: string) => {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(cx + pts[0] * u, cy + pts[1] * u);
+    for (let i = 2; i < pts.length; i += 2) ctx.lineTo(cx + pts[i] * u, cy + pts[i + 1] * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  };
+  switch (id) {
+    case 'powder':
+      ctx.fillStyle = '#e0612c';
+      ctx.beginPath();
+      ctx.arc(cx, cy + u * 0.8, u * 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#6b4b23';
+      ctx.beginPath();
+      ctx.moveTo(cx + u * 1.5, cy - u * 1.8);
+      ctx.quadraticCurveTo(cx + u * 2.5, cy - u * 3.5, cx + u * 3.6, cy - u * 3.2);
+      ctx.stroke();
+      ctx.fillStyle = '#ffd24a';
+      ctx.beginPath();
+      ctx.arc(cx + u * 3.6, cy - u * 3.2, u * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.beginPath();
+      ctx.arc(cx - u, cy - u * 0.4, u * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'whet':
+      poly([-4, 1.5, -2.5, -1.5, 4, -1.5, 2.5, 1.5], '#9aa4ad');
+      ctx.strokeStyle = '#eef3f7';
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 1.5, cy - u * 3.5);
+      ctx.lineTo(cx + u * 2.5, cy - u * 3.5);
+      ctx.stroke();
+      break;
+    case 'feather':
+      ctx.fillStyle = '#7fd3ff';
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 3.5, cy + u * 3.5);
+      ctx.quadraticCurveTo(cx - u * 2, cy - u * 3, cx + u * 3.5, cy - u * 3.8);
+      ctx.quadraticCurveTo(cx + u * 1.5, cy + u * 1.5, cx - u * 3.5, cy + u * 3.5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#1d5d80';
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 3.5, cy + u * 3.5);
+      ctx.lineTo(cx + u * 2.2, cy - u * 2.2);
+      ctx.stroke();
+      break;
+    case 'bell':
+      ctx.fillStyle = '#f2d24a';
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 3, cy + u * 2);
+      ctx.quadraticCurveTo(cx - u * 3, cy - u * 3.5, cx, cy - u * 3.5);
+      ctx.quadraticCurveTo(cx + u * 3, cy - u * 3.5, cx + u * 3, cy + u * 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#3aa0ff';
+      ctx.lineWidth = Math.max(1, u * 0.7);
+      ctx.beginPath();
+      ctx.moveTo(cx + u * 1, cy - u * 2.5);
+      ctx.lineTo(cx - u * 0.6, cy - u * 0.4);
+      ctx.lineTo(cx + u * 0.8, cy - u * 0.2);
+      ctx.lineTo(cx - u * 0.8, cy + u * 3.6);
+      ctx.stroke();
+      break;
+    case 'fang':
+      ctx.fillStyle = '#f4efe2';
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 2.6, cy - u * 3);
+      ctx.lineTo(cx + u * 2.6, cy - u * 3);
+      ctx.quadraticCurveTo(cx + u * 1, cy + u * 1, cx, cy + u * 4);
+      ctx.quadraticCurveTo(cx - u * 1, cy + u * 1, cx - u * 2.6, cy - u * 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#d0263a';
+      ctx.beginPath();
+      ctx.arc(cx + u * 0.2, cy + u * 3.6, u * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'shell':
+      poly([0, -4, 3.4, -2.4, 2.8, 2, 0, 4, -2.8, 2, -3.4, -2.4], '#8c98a6');
+      ctx.fillStyle = '#d04a4a';
+      ctx.fillRect(cx - u * 0.5, cy - u * 2, u, u * 4);
+      ctx.fillRect(cx - u * 2, cy - u * 0.5, u * 4, u);
+      break;
+    case 'pierce':
+      ctx.strokeStyle = '#d7dde3';
+      ctx.lineWidth = Math.max(1, u * 0.8);
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 4, cy + u * 4);
+      ctx.lineTo(cx + u * 2, cy - u * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#111';
+      ctx.lineWidth = Math.max(1, u * 0.5);
+      poly([4, -4, 0.6, -2.8, 2.8, -0.6], '#c7ccd1');
+      ctx.strokeStyle = '#ff8a5a';
+      ctx.beginPath();
+      ctx.arc(cx - u * 0.6, cy + u * 0.6, u * 1.6, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    case 'boots':
+      poly([-2, -4, 0.8, -4, 0.8, 1, 3.8, 2, 3.8, 3.6, -2, 3.6], '#7a5235');
+      ctx.strokeStyle = '#bff2d0';
+      ctx.lineWidth = Math.max(1, u * 0.6);
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(cx - u * 4.2, cy - u * 2 + i * u * 2);
+        ctx.lineTo(cx - u * 2.6, cy - u * 2 + i * u * 2);
+        ctx.stroke();
+      }
+      break;
+    case 'fork':
+      ctx.strokeStyle = '#a27142';
+      ctx.lineWidth = Math.max(1, u * 0.9);
+      ctx.beginPath();
+      ctx.arc(cx - u * 2.5, cy, u * 4, -Math.PI / 2.6, Math.PI / 2.6);
+      ctx.stroke();
+      ctx.strokeStyle = '#e8e2cc';
+      ctx.lineWidth = Math.max(1, u * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 1, cy);
+      ctx.lineTo(cx + u * 4, cy - u * 2.5);
+      ctx.moveTo(cx - u * 1, cy);
+      ctx.lineTo(cx + u * 4, cy + u * 2.5);
+      ctx.stroke();
+      break;
+    case 'sand':
+      poly([-3, -4, 3, -4, 0, 0, 3, 4, -3, 4, 0, 0], 'rgba(200,230,255,0.35)');
+      ctx.fillStyle = '#e8c56a';
+      ctx.beginPath();
+      ctx.moveTo(cx - u * 2, cy + u * 3.6);
+      ctx.lineTo(cx + u * 2, cy + u * 3.6);
+      ctx.lineTo(cx, cy + u * 1.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillRect(cx - u * 0.3, cy - u * 0.5, u * 0.6, u * 1.6);
+      break;
+  }
+  if (n > 1) {
+    ctx.font = `bold ${Math.round(s * 0.36)}px sans-serif`;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#000';
+    ctx.strokeText(`×${n}`, x + s - 1, y + s + 1);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(`×${n}`, x + s - 1, y + s + 1);
+  }
+  ctx.restore();
+}
+
+/** 唾: 緑の泡の玉と尾（唾吐きの弾） */
+export function drawSpit(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, dx: number, dy: number, t = 0): void {
+  ctx.save();
+  const l = Math.hypot(dx, dy) || 1;
+  ctx.strokeStyle = 'rgba(140,220,80,0.45)';
+  ctx.lineWidth = r * 1.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx - (dx / l) * r * 3, cy - (dy / l) * r * 3);
+  ctx.stroke();
+  ctx.fillStyle = '#8ee04e';
+  ctx.strokeStyle = '#2d5a14';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * (1 + 0.1 * Math.sin(t / 60)), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.3, cy - r * 0.3, r * 0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
