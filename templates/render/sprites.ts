@@ -195,7 +195,7 @@ export interface PlayerLook {
   /** 服の色 */
   body?: string;
   /** 持ち物: 'pick'（つるはし）| 'sword'（剣） */
-  tool?: 'pick' | 'sword' | 'gun';
+  tool?: 'pick' | 'sword' | 'gun' | 'none';
   /** ヘルメットのランプ */
   lamp?: boolean;
   /** 目立たせる外周の光（ダッシュ可能など） */
@@ -246,13 +246,17 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, cx: number, cy: number
   ctx.translate(cx + f * u * 1.6, cy + u * 0.2);
   ctx.rotate(f * swingA);
   ctx.translate(-(cx + f * u * 1.6), -(cy + u * 0.2));
-  ctx.strokeStyle = '#8a5a2b';
-  ctx.lineWidth = Math.max(1.5, u * 0.8);
-  ctx.beginPath();
-  ctx.moveTo(cx + f * u * 2, cy + u * 1.5);
-  ctx.lineTo(cx + f * u * 4.2, cy - u * 2.5);
-  ctx.stroke();
-  if ((look.tool ?? 'pick') === 'pick') {
+  if (look.tool !== 'none') {
+    ctx.strokeStyle = '#8a5a2b';
+    ctx.lineWidth = Math.max(1.5, u * 0.8);
+    ctx.beginPath();
+    ctx.moveTo(cx + f * u * 2, cy + u * 1.5);
+    ctx.lineTo(cx + f * u * 4.2, cy - u * 2.5);
+    ctx.stroke();
+  }
+  if (look.tool === 'none') {
+    // 2026-12-26（068）: 手ぶら（住民。振りは腕の弾みだけ）
+  } else if ((look.tool ?? 'pick') === 'pick') {
     ctx.strokeStyle = whiten('#d8dde3', fl);
     ctx.lineWidth = Math.max(1.5, u * 0.9);
     ctx.beginPath();
@@ -4384,4 +4388,400 @@ export function drawSpit(ctx: CanvasRenderingContext2D, cx: number, cy: number, 
   ctx.arc(cx - r * 0.3, cy - r * 0.3, r * 0.3, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
+}
+
+// ───────────── 2026-12-26（068-building-fumewarren）: 地中の居住区の設備・管・気体 ─────────────
+// どれも (x, y) がマスの左上、s が 1 マス。設備は床に立ち、マスの少し上へはみ出して描く（1.3 マスの高さ）
+
+/** 設備の台座（金属の床板とボルト） */
+function plinth(ctx: CanvasRenderingContext2D, x: number, y: number, s: number): void {
+  ctx.fillStyle = '#3d4450';
+  ctx.fillRect(x + s * 0.06, y + s * 0.86, s * 0.88, s * 0.14);
+  ctx.fillStyle = '#7d8796';
+  ctx.fillRect(x + s * 0.06, y + s * 0.86, s * 0.88, s * 0.03);
+  ctx.fillStyle = '#20242b';
+  ctx.fillRect(x + s * 0.14, y + s * 0.92, 2, 2);
+  ctx.fillRect(x + s * 0.82, y + s * 0.92, 2, 2);
+}
+
+/** 酸素機: 水を分ける透明な筒（中で泡が昇る）と上の青い灯。on で泡と灯が動く */
+export function drawO2Machine(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, on: boolean, t = 0): void {
+  plinth(ctx, x, y, s);
+  const tx = x + s * 0.22;
+  const tw = s * 0.56;
+  const ty = y - s * 0.28;
+  const th = s * 1.14;
+  ctx.fillStyle = '#2a3440';
+  ctx.fillRect(tx - 3, ty - 3, tw + 6, th + 6);
+  const g = ctx.createLinearGradient(tx, 0, tx + tw, 0);
+  g.addColorStop(0, on ? '#2e6fa8' : '#2b3e52');
+  g.addColorStop(0.5, on ? '#6cc4ff' : '#45607a');
+  g.addColorStop(1, on ? '#2e6fa8' : '#2b3e52');
+  ctx.fillStyle = g;
+  ctx.fillRect(tx, ty, tw, th);
+  // 水面
+  ctx.fillStyle = 'rgba(160,220,255,0.55)';
+  ctx.fillRect(tx, ty + th * 0.28, tw, 2);
+  if (on) {
+    ctx.fillStyle = 'rgba(230,250,255,0.9)';
+    for (let k = 0; k < 5; k++) {
+      const ph = (t / 900 + k * 0.21) % 1;
+      const bx = tx + tw * (0.2 + 0.6 * ((k * 0.37) % 1)) + Math.sin(t / 200 + k) * 2;
+      const by = ty + th - ph * th * 0.7;
+      ctx.beginPath();
+      ctx.arc(bx, by, 1.5 + (k % 2), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // 帯と灯
+  ctx.fillStyle = '#9aa6b5';
+  ctx.fillRect(tx - 3, ty + th * 0.62, tw + 6, 3);
+  ctx.fillStyle = on ? `rgba(120,220,255,${0.75 + 0.25 * Math.sin(t / 250)})` : '#3a4654';
+  ctx.beginPath();
+  ctx.arc(x + s * 0.5, ty - 4, s * 0.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e8f6ff';
+  ctx.font = `bold ${Math.round(s * 0.26)}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText('O₂', x + s * 0.5, ty + th * 0.5);
+  ctx.textAlign = 'start';
+}
+
+/** 踏み車: 木の大きな輪（人が中を歩いて回す）と横の発電の箱。spin は回った角度 */
+export function drawTreadwheel(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, spin: number, manned: boolean, t = 0): void {
+  plinth(ctx, x, y, s);
+  const cx = x + s * 0.5;
+  const cy = y + s * 0.36;
+  const r = s * 0.5;
+  ctx.strokeStyle = '#7a4f28';
+  ctx.lineWidth = Math.max(3, s * 0.1);
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = '#b07a42';
+  ctx.lineWidth = Math.max(1.5, s * 0.04);
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - s * 0.07, 0, Math.PI * 2);
+  ctx.stroke();
+  // 輻
+  ctx.strokeStyle = '#8a5a2b';
+  ctx.lineWidth = 2;
+  for (let k = 0; k < 6; k++) {
+    const a = spin + (k * Math.PI) / 3;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * (r - 3), cy + Math.sin(a) * (r - 3));
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#5a3a1e';
+  ctx.beginPath();
+  ctx.arc(cx, cy, s * 0.07, 0, Math.PI * 2);
+  ctx.fill();
+  // 支え
+  ctx.strokeStyle = '#4a3220';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(x + s * 0.18, y + s * 0.88);
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(x + s * 0.82, y + s * 0.88);
+  ctx.stroke();
+  // 発電の箱と稲妻
+  ctx.fillStyle = '#39424e';
+  ctx.fillRect(x + s * 0.78, y + s * 0.5, s * 0.22, s * 0.36);
+  ctx.fillStyle = manned ? `rgba(255,220,80,${0.7 + 0.3 * Math.sin(t / 90)})` : '#5b5f45';
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.9, y + s * 0.54);
+  ctx.lineTo(x + s * 0.83, y + s * 0.7);
+  ctx.lineTo(x + s * 0.9, y + s * 0.69);
+  ctx.lineTo(x + s * 0.86, y + s * 0.83);
+  ctx.lineTo(x + s * 0.96, y + s * 0.64);
+  ctx.lineTo(x + s * 0.9, y + s * 0.65);
+  ctx.closePath();
+  ctx.fill();
+}
+
+/** 菜園: 土の箱に葉（grow で育つ、tend が切れると萎れる、hot で黄ばむ）。実ると赤い実 */
+export function drawPlanter(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, grow: number, tend: number, hot: boolean, t = 0): void {
+  ctx.fillStyle = '#6b4a2b';
+  ctx.fillRect(x + s * 0.08, y + s * 0.62, s * 0.84, s * 0.38);
+  ctx.fillStyle = '#8c6236';
+  ctx.fillRect(x + s * 0.08, y + s * 0.62, s * 0.84, s * 0.06);
+  ctx.fillStyle = '#3b2a1a';
+  ctx.fillRect(x + s * 0.12, y + s * 0.68, s * 0.76, s * 0.08);
+  const droop = tend <= 0 ? 0.6 : tend < 0.3 ? 0.3 : 0;
+  const leaf = hot ? '#b8b24a' : tend <= 0 ? '#6f8a4a' : '#4caf50';
+  const dark = hot ? '#8a8436' : '#2e7d32';
+  for (let k = 0; k < 3; k++) {
+    const bx = x + s * (0.25 + k * 0.25);
+    const h = s * (0.25 + 0.45 * Math.min(1, grow + 0.15)) * (1 - droop * 0.4);
+    const sway = Math.sin(t / 700 + k * 1.7) * 1.5;
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(bx, y + s * 0.68);
+    ctx.quadraticCurveTo(bx + sway, y + s * 0.68 - h * 0.6, bx + sway * 2 + droop * 5, y + s * 0.68 - h);
+    ctx.stroke();
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = side < 0 ? leaf : dark;
+      ctx.beginPath();
+      ctx.ellipse(bx + side * s * 0.08 + sway, y + s * 0.68 - h * (0.55 + 0.1 * side) + droop * 4, s * 0.09, s * 0.045, side * (0.6 + droop), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (grow > 0.75 && !hot) {
+      ctx.fillStyle = '#e53935';
+      ctx.beginPath();
+      ctx.arc(bx + sway * 2, y + s * 0.68 - h - 1, s * 0.055, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/** 冷却器: 水の箱に霜のついた羽根（on で回り、白い冷気） */
+export function drawCooler(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, on: boolean, t = 0): void {
+  plinth(ctx, x, y, s);
+  ctx.fillStyle = '#2f5d73';
+  ctx.fillRect(x + s * 0.14, y + s * 0.12, s * 0.72, s * 0.74);
+  ctx.fillStyle = '#9fd8ef';
+  ctx.fillRect(x + s * 0.14, y + s * 0.12, s * 0.72, s * 0.05);
+  const cx = x + s * 0.5;
+  const cy = y + s * 0.47;
+  ctx.fillStyle = '#16323f';
+  ctx.beginPath();
+  ctx.arc(cx, cy, s * 0.27, 0, Math.PI * 2);
+  ctx.fill();
+  const a0 = on ? t / 120 : 0.3;
+  ctx.fillStyle = on ? '#dff6ff' : '#7aa3b5';
+  for (let k = 0; k < 4; k++) {
+    const a = a0 + (k * Math.PI) / 2;
+    ctx.beginPath();
+    ctx.ellipse(cx + Math.cos(a) * s * 0.12, cy + Math.sin(a) * s * 0.12, s * 0.12, s * 0.05, a, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 霜
+  ctx.strokeStyle = 'rgba(230,250,255,0.85)';
+  ctx.lineWidth = 1;
+  for (const [fx, fy] of [
+    [0.2, 0.2],
+    [0.8, 0.22],
+    [0.22, 0.78],
+    [0.78, 0.76],
+  ]) {
+    const px = x + s * fx;
+    const py = y + s * fy;
+    ctx.beginPath();
+    ctx.moveTo(px - 3, py);
+    ctx.lineTo(px + 3, py);
+    ctx.moveTo(px, py - 3);
+    ctx.lineTo(px, py + 3);
+    ctx.stroke();
+  }
+}
+
+/** 浄水器: 砂の層の見える濾過の筒（上が茶色い汚水・下が澄んだ水）と、熱を出す赤い放熱板 */
+export function drawPurifier(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, on: boolean, heat: number, t = 0): void {
+  plinth(ctx, x, y, s);
+  const tx = x + s * 0.12;
+  const tw = s * 0.5;
+  const ty = y - s * 0.12;
+  const th = s * 0.98;
+  ctx.fillStyle = '#2a3038';
+  ctx.fillRect(tx - 2, ty - 2, tw + 4, th + 4);
+  ctx.fillStyle = '#7a6a3a';
+  ctx.fillRect(tx, ty, tw, th * 0.35);
+  ctx.fillStyle = '#d8c58a';
+  ctx.fillRect(tx, ty + th * 0.35, tw, th * 0.2);
+  ctx.fillStyle = on ? '#4aa8ff' : '#36597a';
+  ctx.fillRect(tx, ty + th * 0.55, tw, th * 0.45);
+  if (on) {
+    ctx.fillStyle = 'rgba(200,235,255,0.9)';
+    const ph = (t / 600) % 1;
+    ctx.fillRect(tx + tw * 0.45, ty + th * (0.35 + ph * 0.6), 2, 4);
+  }
+  // 放熱板（熱いほど赤く光る）
+  const k = Math.max(0, Math.min(1, heat));
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = `rgb(${110 + 145 * k},${70 + 30 * k},${60})`;
+    ctx.fillRect(x + s * 0.68, ty + th * (0.12 + i * 0.2), s * 0.24, th * 0.11);
+  }
+}
+
+/** 吸い取り機: 床に据えた吸気口と CO2 を溜める緑の玉 */
+export function drawScrubber(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, on: boolean, t = 0): void {
+  plinth(ctx, x, y, s);
+  ctx.fillStyle = '#44505a';
+  ctx.fillRect(x + s * 0.1, y + s * 0.42, s * 0.8, s * 0.44);
+  // 吸気口の格子
+  ctx.fillStyle = '#1d2329';
+  for (let i = 0; i < 4; i++) ctx.fillRect(x + s * (0.16 + i * 0.18), y + s * 0.52, s * 0.1, s * 0.26);
+  // 玉
+  const g = ctx.createRadialGradient(x + s * 0.45, y + s * 0.18, 2, x + s * 0.5, y + s * 0.25, s * 0.26);
+  g.addColorStop(0, on ? '#d9f59a' : '#8a9a6a');
+  g.addColorStop(1, on ? '#5f8a2a' : '#46553a');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x + s * 0.5, y + s * 0.24, s * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#2a3320';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  if (on) {
+    // 吸い込む渦
+    ctx.strokeStyle = 'rgba(190,230,120,0.6)';
+    const a = t / 300;
+    ctx.beginPath();
+    ctx.arc(x + s * 0.5, y + s * 0.64, s * 0.3, a, a + 1.6);
+    ctx.stroke();
+  }
+}
+
+/** 湧き水: 岩の割れ目から水が落ちて溜まる池（level で深さの印と湯気） */
+export function drawSpring(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, level: number, t = 0): void {
+  ctx.fillStyle = '#25313d';
+  ctx.beginPath();
+  ctx.ellipse(x + s * 0.5, y + s * 0.82, s * 0.48, s * 0.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const g = ctx.createLinearGradient(0, y + s * 0.65, 0, y + s);
+  g.addColorStop(0, '#5ab8ff');
+  g.addColorStop(1, '#1f5f9a');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(x + s * 0.5, y + s * 0.82, s * 0.42, s * 0.15, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 波紋
+  ctx.strokeStyle = 'rgba(220,245,255,0.7)';
+  ctx.lineWidth = 1;
+  const ph = (t / 900) % 1;
+  ctx.beginPath();
+  ctx.ellipse(x + s * 0.5, y + s * 0.82, s * 0.1 + ph * s * 0.3, (s * 0.1 + ph * s * 0.3) * 0.35, 0, 0, Math.PI * 2);
+  ctx.globalAlpha = 1 - ph;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  // 落ちる水
+  ctx.fillStyle = 'rgba(150,215,255,0.85)';
+  ctx.fillRect(x + s * 0.47, y + s * 0.05, 3, s * 0.72);
+  // 深さの印（掘り下げた段）
+  for (let i = 0; i < level; i++) {
+    ctx.fillStyle = '#ffb347';
+    ctx.fillRect(x + s * 0.08 + i * 6, y + s * 0.08, 4, 4);
+  }
+  if (level > 0) {
+    ctx.fillStyle = `rgba(255,255,255,${0.15 + 0.05 * level})`;
+    for (let k = 0; k < level; k++) {
+      const ph2 = (t / 1400 + k * 0.33) % 1;
+      ctx.beginPath();
+      ctx.arc(x + s * (0.35 + 0.15 * k), y + s * 0.7 - ph2 * s * 0.6, 3 + ph2 * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/**
+ * 管の 1 マス: 上下左右のつながり（links）へ太い管を伸ばし、中を水の粒が流れる（flow が進む）。
+ * wet=true で青（湧き水とつながって水がある）、false で灰（つながっていない）。dirty で茶色の筋（汚水も流れる）
+ */
+export function drawPipeCell(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, links: [boolean, boolean, boolean, boolean], wet: boolean, dirty: boolean, flow = 0): void {
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  const w = Math.max(4, s * 0.18);
+  const dirs: [number, number][] = [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+    [-1, 0],
+  ];
+  const any = links.some(Boolean);
+  ctx.lineCap = 'butt';
+  for (const pass of [0, 1]) {
+    ctx.strokeStyle = pass === 0 ? '#1a1f26' : wet ? '#3d8fd6' : '#6e7884';
+    ctx.lineWidth = pass === 0 ? w + 3 : w;
+    ctx.beginPath();
+    for (let k = 0; k < 4; k++) {
+      if (!links[k]) continue;
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + dirs[k][0] * s * 0.5, cy + dirs[k][1] * s * 0.5);
+    }
+    if (!any) {
+      ctx.moveTo(cx - s * 0.2, cy);
+      ctx.lineTo(cx + s * 0.2, cy);
+    }
+    ctx.stroke();
+  }
+  // 継ぎ手
+  ctx.fillStyle = wet ? '#77b9ee' : '#8d96a0';
+  ctx.fillRect(cx - w * 0.6, cy - w * 0.6, w * 1.2, w * 1.2);
+  if (dirty && wet) {
+    ctx.fillStyle = 'rgba(150,110,50,0.8)';
+    ctx.fillRect(cx - w * 0.25, cy - w * 0.25, w * 0.5, w * 0.5);
+  }
+  if (wet) {
+    ctx.fillStyle = 'rgba(230,248,255,0.9)';
+    for (let k = 0; k < 4; k++) {
+      if (!links[k]) continue;
+      const ph = (flow + k * 0.25) % 1;
+      ctx.fillRect(cx + dirs[k][0] * s * 0.5 * ph - 1.5, cy + dirs[k][1] * s * 0.5 * ph - 1.5, 3, 3);
+    }
+  }
+  ctx.lineCap = 'round';
+}
+
+/** 建設中の足場（k は 0〜1 の進み）と完成の輪郭（点線） */
+export function drawScaffold(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, k: number): void {
+  ctx.save();
+  ctx.setLineDash([4, 3]);
+  ctx.strokeStyle = 'rgba(255,220,140,0.8)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x + s * 0.1, y - s * 0.2, s * 0.8, s * 1.15);
+  ctx.setLineDash([]);
+  ctx.strokeStyle = '#c8913f';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.15, y + s);
+  ctx.lineTo(x + s * 0.15, y);
+  ctx.moveTo(x + s * 0.85, y + s);
+  ctx.lineTo(x + s * 0.85, y);
+  ctx.moveTo(x + s * 0.15, y + s * 0.5);
+  ctx.lineTo(x + s * 0.85, y + s * 0.5);
+  ctx.moveTo(x + s * 0.15, y + s);
+  ctx.lineTo(x + s * 0.85, y + s * 0.5);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(x + s * 0.1, y + s * 0.02, s * 0.8, 5);
+  ctx.fillStyle = '#ffd166';
+  ctx.fillRect(x + s * 0.1, y + s * 0.02, s * 0.8 * Math.max(0, Math.min(1, k)), 5);
+  ctx.restore();
+}
+
+/** 詰まりの札: 丸の中に 1 文字（水・電・熱・圧・汚・人・管）。点滅は呼ぶ側で alpha を変える */
+export function drawStatusBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, text: string, color: string): void {
+  ctx.fillStyle = color;
+  ctx.strokeStyle = '#111';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.font = `bold ${Math.round(r * 1.25)}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, cx, cy + 1);
+  ctx.textAlign = 'start';
+  ctx.textBaseline = 'alphabetic';
+}
+
+/** 地上への出入り口（天井の丸い蓋と梯子の先） */
+export function drawHatch(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, open = 0): void {
+  ctx.fillStyle = '#4b535e';
+  ctx.fillRect(x + s * 0.1, y, s * 0.8, s * 0.2);
+  ctx.fillStyle = '#9aa4b0';
+  ctx.fillRect(x + s * 0.1, y, s * 0.8, s * 0.05);
+  ctx.fillStyle = `rgba(255,240,190,${0.25 + 0.5 * open})`;
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.2, y + s * 0.2);
+  ctx.lineTo(x + s * 0.8, y + s * 0.2);
+  ctx.lineTo(x + s * 0.95, y + s * 0.9);
+  ctx.lineTo(x + s * 0.05, y + s * 0.9);
+  ctx.closePath();
+  ctx.fill();
 }
