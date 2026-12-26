@@ -1,0 +1,21 @@
+{
+  "strategies": ["hint", "p01", "p02", "early", "clock", "farm", "nodash", "rush", "random"],
+  "maxTicks": 18500,
+  "botSeed": true,
+  "stick": true,
+  "boardTouch": true,
+  "padKeys": { "up": "w", "left": "a", "down": "s", "right": "d" },
+  "actions": [
+    { "label": "転がる", "key": " ", "text": "'転がる' + (s.player.dashCd > 0 ? '（' + (s.player.dashCd / 10).toFixed(1) + ' 秒）' : ' ✓')", "when": "s.player.dashCd <= 0" },
+    { "label": "開ける／起動", "key": "e", "text": "(() => { const p = s.player; const c = s.chests.filter((c) => !c.opened).map((c) => [c, Math.hypot(c.x - p.x, c.y - p.y)]).sort((a, b) => a[1] - b[1])[0]; const tele = Math.hypot(s.tele.x - p.x, s.tele.y - p.y); if (s.tele.state === 'idle' && tele < 2) return 'E 環を起動（溜めの敵 ×' + s.est.mulNow.toFixed(2) + (s.est.carryNow ? '・¥' + s.est.carryNow + ' 持ち越し' : '') + '）'; if (c && c[1] < 2) return 'E 箱を開ける ¥' + (c[0].big ? s.est.bigPrice : s.est.chestPrice) + '（所持 ¥' + Math.floor(p.gold) + '）'; return 'E 開ける／起動（近くに無い）'; })()" }
+  ],
+  "shop": [],
+  "help": "見下ろしの島（36×24、海に囲まれる）。止まらない時計で難易度の係数が 1 分 +0.5 ずつ上がり（島ごとに ×1.15、8 段）、敵（小虫の群れ・唾吐き・甲虫）が増えて強くなる。倒すとお金、箱（小 ¥22×係数^1.25、その島で開けるほど +25%）を開けると拾い物 10 種のどれか。同じ物は重なる（×n）。島のどこかの転送の環を起動するとぬしが出て、輪の中で溜め（50 秒前後）を終えてぬしを倒すと次の島。お金は置いていくが、その島で段が上がる前に起動していたら残りを持ち越す。4 島で勝ち。操作: 左のスティックで歩く、盤面に指を置いた向きへ撃ち続ける（離すと止まる）、「転がる」で 0.4 秒無敵、「E」で近くの箱を開ける／環を起動。観戦: hint はおすすめ（1 島で箱 12 個を開けたら起動）、p01 は野望型（全部の箱 16 を開けてから）、p02 は慎重型（箱 8・早めに転がる・離れて撃つ）、early は箱 6、clock は係数 +1.5 で起動、farm は全部開けた後も 60 秒稼ぐ、nodash は転がらない、rush はすぐ起動、random は対照。",
+  "hud": [
+    "(() => { const p = s.player; const t = Math.floor(s.tick / 600) + ':' + String(Math.floor(s.tick / 10) % 60).padStart(2, '0'); if (s.over) return (s.won ? '4 島を抜けた！ ' : '倒れた… 島 ' + (s.stage + 1) + ' で ') + '点 ' + Math.round(s.metrics.score) + '（' + t + '）'; return '島 ' + (s.stage + 1) + '/' + s.stages + '　' + t + '　係数 ×' + s.coef.toFixed(2) + '（' + s.tierName + '）　HP ' + Math.ceil(p.hp) + '/' + Math.round(p.maxHp) + '　¥' + Math.floor(p.gold); })()",
+    "(() => { const t = s.tele; const e = s.est; if (t.state === 'charging') return '溜め ' + Math.floor(t.charge * 100) + '%（' + Math.round(t.sec) + ' 秒・敵 ×' + t.mul.toFixed(2) + '）　ぬし ' + (t.bossDead ? '倒した ✓（残りは ×2 の速さ）' : 'まだ'); if (t.state === 'done') return '次の島へ'; return '今起動すると 溜めの敵 ×' + e.mulNow.toFixed(2) + '・' + Math.round(e.chargeNow) + ' 秒' + (e.carryNow ? '・¥' + e.carryNow + ' 持ち越し' : '') + '　次の段まで ' + Math.ceil(e.nextTierSec) + ' 秒（×' + e.mulNext.toFixed(2) + '）'; })()",
+    "(() => { const opened = s.chests.filter((c) => c.opened).length; const it = s.player.items; const names = { powder: '火薬', whet: '研ぎ', feather: '羽', bell: '鈴', fang: '牙', shell: '殻', pierce: '貫き', boots: '靴', fork: '二股', sand: '砂' }; const have = Object.keys(names).filter((k) => it[k] > 0).map((k) => names[k] + '×' + it[k]).join(' '); return '箱 ' + opened + '/' + s.chests.length + '（次 ¥' + s.est.chestPrice + '）　' + (have || '拾い物なし'); })()",
+    "(() => { const m = s.metrics; return '敵 ' + s.enemies.length + ' 体　倒した ' + m.kills + '（爆ぜ ' + m.killsBy.blast + '・雷 ' + m.killsBy.bolt + '・輪 ' + m.killsBy.ring + '）　1 瞬で最多 ' + m.bestTickKills + ' 体'; })()"
+  ],
+  "search": "見下ろしの島で 360° に撃つ戦闘のプロトタイプ。止まらない時計で難易度の係数が上がり続け、敵の群れが増える。お金で箱を開けて拾い物を重ね（火薬の実で倒すと爆ぜる・雷の鈴で倒すと雷が跳ぶ）、転送の環を起動する時を自分で選ぶ（段が上がる前ならお金を持ち越す）。4 島のラン。検証ボットの観戦（×1〜×16）か、仮想スティックで歩き盤面に指を置いて撃つタッチ操作で遊べる。人の形の主人公・小虫・唾吐き・甲虫・ぬし・箱・転送の環・草地と砂浜と海のタイルと、大きな字の HUD。"
+}

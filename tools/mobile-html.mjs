@@ -50,6 +50,11 @@ const config = {
   hud: cfg.hud ?? [],
   // 052: true なら十字の代わりに仮想スティック（指を置いてドラッグ、8方向に量子化して矢印キーの組を押す）
   stick: cfg.stick === true,
+  // 067: 十字・スティックが押すキー（既定は矢印）。矢印で撃つゲーム（双子スティック）では {"up":"w","left":"a","down":"s","right":"d"} で歩きを WASD にし、
+  // 撃つのは盤面に指を置いた向き（ゲーム本体の pointer 入力）にする
+  // 067: true なら盤面に指を置いて撃つゲーム（ゲーム本体の pointer 入力）。盤面の上のタッチでページがスクロールしないようにする
+  boardTouch: cfg.boardTouch === true,
+  padKeys: { up: 'ArrowUp', left: 'ArrowLeft', down: 'ArrowDown', right: 'ArrowRight', ...(cfg.padKeys ?? {}) },
   // 060: true ならパッドを縦に積み（十字の下に全幅のボタン）、ボタンを3列の格子に並べる。置く物が多い建築のゲームで、ボタンが1列に縦に伸びないように
   wide: cfg.wide === true,
   hasBot: botCode.length > 0,
@@ -305,8 +310,8 @@ ${safe(botCode)}
       if (d >= 14) {
         const oct = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
         const ux = Math.round(Math.cos(oct * Math.PI / 4)), uy = Math.round(Math.sin(oct * Math.PI / 4));
-        if (ux > 0) want.add('ArrowRight'); if (ux < 0) want.add('ArrowLeft');
-        if (uy > 0) want.add('ArrowDown'); if (uy < 0) want.add('ArrowUp');
+        if (ux > 0) want.add(CFG.padKeys.right); if (ux < 0) want.add(CFG.padKeys.left);
+        if (uy > 0) want.add(CFG.padKeys.down); if (uy < 0) want.add(CFG.padKeys.up);
       }
       set(want);
     };
@@ -323,9 +328,11 @@ ${safe(botCode)}
       b.onclick = () => { speed = v; for (const x of $('speeds').children) x.setAttribute('aria-pressed', String(x === b)); };
       $('speeds').appendChild(b);
     }
-    for (const b of $('dpad').querySelectorAll('button')) holdButton(b, b.dataset.key);
+    const PK = { ArrowUp: CFG.padKeys.up, ArrowLeft: CFG.padKeys.left, ArrowDown: CFG.padKeys.down, ArrowRight: CFG.padKeys.right };
+    for (const b of $('dpad').querySelectorAll('button')) holdButton(b, PK[b.dataset.key] ?? b.dataset.key);
     if (CFG.wide) $('dpad').parentElement.classList.add('wide');
     if (CFG.stick) setupStick();
+    if (CFG.boardTouch) { $('game').style.touchAction = 'none'; $('game').addEventListener('contextmenu', (e) => e.preventDefault()); }
     for (const a of CFG.actions) {
       const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
       (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
