@@ -38,9 +38,12 @@ export interface BotOpts {
   miss: number;
   /** 行き先の重み */
   wGoal: number;
+  /** 時計を読む: 次の段まで tierBeat 秒以内で、箱を want−tierSlack 個以上開けていたら起動（0 で見ない） */
+  tierBeat: number;
+  tierSlack: number;
 }
 
-const BASE: BotOpts = { want: 12, goRise: 99, maxWait: 9999, farm: 0, kiteR: 2.6, dashAt: 2.5, miss: 0.08, wGoal: 1 };
+const BASE: BotOpts = { want: 12, goRise: 99, maxWait: 9999, farm: 0, kiteR: 2.6, dashAt: 2.5, miss: 0.08, wGoal: 1, tierBeat: 0, tierSlack: 4 };
 const DEF: Record<Strat, Partial<BotOpts>> = {
   hint: {},
   p01: { want: 99, dashAt: 4, kiteR: 2.2 },
@@ -198,7 +201,18 @@ export class Bot {
       if (t.charge >= 1 && boss) goal = { x: boss.x, y: boss.y };
     } else if (t.state === 'idle') {
       const farmed = this.allOpenAt >= 0 && (s.tick - this.allOpenAt) / 10 >= o.farm;
-      const go = opened >= o.want || s.coef - s.stageCoef >= o.goRise || waitSec >= o.maxWait || (!unopened.length && farmed);
+      // 歩いて環に着くまでの秒（ざっと）を足して、段が上がる前に間に合うか
+      const walk = dhypot(t.x - p.x, t.y - p.y) / 3.5;
+      // 時計を読む: 段が上がる直前に、次の段の間に開けられる箱を見積もり、それで窓（want+tierSlack）を越えるなら今行く
+      let beat = false;
+      if (o.tierBeat > 0 && (s.est.tierCharge > 0 || s.est.mulNext > s.est.mulNow) && s.est.nextTierSec >= 0 && s.est.nextTierSec <= o.tierBeat + walk && opened >= o.want - o.tierSlack) {
+        const perTier = 60 / Math.max(1e-6, TUNE.perMin * Math.pow(TUNE.stageMul, s.stage) * Math.pow(0.85, p.items.sand));
+        const spb = waitSec / Math.max(1, opened);
+        beat = opened + perTier / spb > o.want + o.tierSlack;
+      }
+      // 窓: want±tierSlack の中で、段が上がる直前で止める（段まで遠いなら want を越えて開ける）
+      const target = o.tierBeat > 0 ? o.want + o.tierSlack : o.want;
+      const go = opened >= target || beat || s.coef - s.stageCoef >= o.goRise || waitSec >= o.maxWait || (!unopened.length && farmed);
       if (go) {
         goal = t;
         if (dhypot(t.x - p.x, t.y - p.y) < 1.6) use = true;
@@ -304,7 +318,7 @@ export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: P
   let guard = 0;
   while (!g.over && guard++ < TUNE.maxSec * 10 + 5000) g.step(b.act(g.peek()));
   const m = g.peek().metrics;
-  const tot = m.dmgBy.gun + m.dmgBy.blast + m.dmgBy.bolt || 1;
+  const tot = m.dmgBy.gun + m.dmgBy.blast + m.dmgBy.bolt + m.dmgBy.ring || 1;
   return {
     seed,
     score: m.score,
@@ -320,6 +334,11 @@ export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: P
     extra: {
       blastShare: m.dmgBy.blast / tot,
       boltShare: m.dmgBy.bolt / tot,
+      ringShare: m.dmgBy.ring / tot,
+      bossEarly: m.bossTotal ? m.bossEarly / m.bossTotal : 0,
+      ringKills: m.ringKills,
+      chargeTook1: m.chargeTook[0] ?? -1,
+      bell: g.peek().player.items.bell,
       killsBlast: m.killsBy.blast,
       bestChain: m.bestChain,
       bestTickKills: m.bestTickKills,
@@ -364,6 +383,7 @@ export function summarize(rs: RunResult[]) {
     chests: r2(f('chests')),
     blastShare: r3(ex('blastShare')),
     boltShare: r3(ex('boltShare')),
+    ringShare: r3(ex('ringShare')),
     bestChain: r2(ex('bestChain')),
     bestTickKills: r2(ex('bestTickKills')),
     maxAlive: r2(ex('maxAlive')),

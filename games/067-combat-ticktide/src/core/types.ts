@@ -14,7 +14,7 @@ export type ItemId =
   | 'powder' // 火薬の実: 倒すと爆ぜる（半径・威力が重なる）
   | 'whet' // 研ぎ石: 弾の威力 +20%
   | 'feather' // 速射の羽: 撃つ速さ +18%
-  | 'bell' // 雷の鈴: 当てると 12% で雷が近くの 3 体へ跳ぶ（重ねると確率が上がる）
+  | 'bell' // 雷の鈴: 倒すと 30% で雷が近くの 3 体へ跳ぶ（重ねると確率・数・威力が上がる。v0.1.0 は当てると）
   | 'fang' // 吸血の牙: 当てるたびに HP +0.8
   | 'shell' // 鉄の殻: 最大 HP +25
   | 'pierce' // 貫きの矢じり: 弾が 1 体多く貫く
@@ -41,10 +41,10 @@ export const ITEM_NAME: Record<ItemId, string> = {
 
 /** 1 個あたりの効果（拾った時の帯と凡例に出す） */
 export const ITEM_DESC: Record<ItemId, string> = {
-  powder: '倒すと爆ぜる（半径 +0.35・威力 +9）',
+  powder: '倒すと爆ぜる（威力・半径は重ねた数の √）',
   whet: '弾の威力 +20%',
   feather: '撃つ速さ +18%',
-  bell: '当てると雷が 3 体へ跳ぶ（確率 +12%）',
+  bell: '倒すと雷が 3 体へ跳ぶ（確率 30%・重ねると上がる）',
   fang: '当てるたび HP +0.8',
   shell: '最大 HP +25',
   pierce: '弾が 1 体多く貫く',
@@ -113,6 +113,10 @@ export interface Tele {
   bossId: number;
   /** ぬしが倒れた */
   bossDead: boolean;
+  /** この起動の溜めの秒（起動した時の係数で決まる） */
+  sec: number;
+  /** この起動の溜めの間の敵の予算の倍率 */
+  mul: number;
 }
 
 export interface Player {
@@ -154,9 +158,27 @@ export type GEvent =
   | { k: 'clear'; stage: number; melt: number }
   | { k: 'dash'; x: number; y: number }
   | { k: 'poor'; x: number; y: number; price: number }
-  | { k: 'heal'; v: number };
+  | { k: 'heal'; v: number }
+  | { k: 'pulse'; x: number; y: number; r: number };
 
-export type DmgSrc = 'gun' | 'blast' | 'bolt' | 'clear';
+export type DmgSrc = 'gun' | 'blast' | 'bolt' | 'ring' | 'clear';
+
+/** 島を抜けた時の戦績カード */
+export interface StageCard {
+  stage: number;
+  chests: number;
+  teleSec: number;
+  teleCoef: number;
+  chargeSec: number;
+  kills: number;
+  gun: number;
+  blast: number;
+  bolt: number;
+  ring: number;
+  ringKills: number;
+  melt: number;
+  coef: number;
+}
 
 export interface Metrics {
   score: number;
@@ -184,6 +206,14 @@ export interface Metrics {
   /** 最初に 10 体以上が 1 秒で溶けた時刻（秒、無ければ -1） */
   firstMelt: number;
   finalCoef: number;
+  /** ぬしが溜め切る前に倒れた回数・ぬしを倒して抜けた回数 */
+  bossEarly: number;
+  bossTotal: number;
+  /** 輪の中で倒して溜めを進めた数 */
+  ringKills: number;
+  /** 起動から抜けるまでの秒（島ごと） */
+  chargeTook: number[];
+  stageCards: StageCard[];
 }
 
 export interface GameState {
@@ -212,7 +242,24 @@ export interface GameState {
   tele: Tele;
   credits: number;
   /** 今起動した時の見積もり（カードに出す） */
-  est: { bossHp: number; perMin: number; chestPrice: number; bigPrice: number; nextTierSec: number };
+  est: {
+    bossHp: number;
+    perMin: number;
+    chestPrice: number;
+    bigPrice: number;
+    nextTierSec: number;
+    /** 今起動した時・次の段で起動した時の溜めの敵の予算の倍率 */
+    mulNow: number;
+    mulNext: number;
+    /** 今起動した時の溜めの秒 */
+    chargeNow: number;
+    /** 1 分待つと: 溜め +秒・ぬし HP +n・箱 +% */
+    wait1Charge: number;
+    /** 次の段に上がった後に起動すると溜め +秒 */
+    tierCharge: number;
+    wait1Boss: number;
+    wait1Chest: number;
+  };
   over: boolean;
   won: boolean;
   /** 面を抜けた直後の間（tick、0 で動く） */
