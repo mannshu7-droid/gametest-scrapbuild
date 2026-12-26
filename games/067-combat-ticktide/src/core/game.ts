@@ -24,15 +24,15 @@ export const TUNE = {
   stageMul: 1.15,
   /** ディレクターの予算: 1 秒あたり credit × 係数 */
   credit: 1.7,
-  /** 環を起動して溜めている間は予算 ×chargeMul */
-  chargeMul: 2.0,
+  /** 環を起動して溜めている間は予算 ×(chargeMul + chargeMulK × この島で上がった段)（v0.1.0 は ×2.0 一定） */
+  chargeMul: 1.3,
   /** 溜め切るまでの秒（環の輪の中に居る間だけ進む） */
   chargeSec: 50,
   /** 環の輪の半径（マス） */
   teleR: 6,
-  /** 敵の HP ×(1+(係数-1)×hpK)・攻撃 ×(1+(係数-1)×dmgK) */
+  /** 敵の HP ×(1+(係数-1)×hpK)・攻撃 ×(1+(係数-1)×dmgK)（v0.1.0 の dmgK は 0.5） */
   hpK: 1.1,
-  dmgK: 0.5,
+  dmgK: 0.75,
   /** 箱の値段 = chestBase × 係数^chestExp（大箱 ×bigMul） */
   chestBase: 22,
   chestExp: 1.25,
@@ -67,18 +67,46 @@ export const TUNE = {
   frozen: 0,
   /** 対照: 1 で火薬の実を出さない（ほかの物が出る） */
   noPowder: 0,
+  /** 対照: 1 で雷の鈴を出さない */
+  noBell: 0,
   /** 面を抜けた時、足りない HP のこの割合を戻す */
   clearHeal: 0.5,
   /** 1 ランの上限（秒） */
   maxSec: 1800,
+  // ── v0.2.0 ──
+  /** 1 で火薬の実の威力と半径を重ねた数の平方根に（威力 blastSq×√n、半径 blastR0+blastRSq×√n） */
+  powderSqrt: 1,
+  blastSq: 12,
+  blastRSq: 0.3,
+  /** 1 で雷の鈴を「倒すと雷」に（確率 1−(1−bellP)^n、跳ぶ数 3+⌊n/2⌋、威力 boltD×(1+0.3(n−1))×研ぎ石×係数の伸び） */
+  bellKill: 1,
+  bellP: 0.3,
+  boltD: 18,
+  /** 雷・爆ぜの威力が係数で伸びる割合（0 で伸びない） */
+  procCoefK: 0.2,
+  /** 溜めの長さ = chargeSec ×（1 + chargeK ×（起動した時の係数 − 島に入った時の係数）） */
+  chargeK: 0,
+  /** 溜めの間の予算の倍率 = chargeMul + chargeMulK × 上がった段（早く起動するほど溜めの群れが小さい） */
+  chargeMulK: 0.35,
+  /** 1 で溜めの伸びを段（係数 1.0 ごと）で数える＝段が上がる直前に起動すると得（0 で係数の連続） */
+  chargeStep: 1,
+  /** 輪の中で倒すと溜めが進む秒（1 体あたり） */
+  ringKill: 0.12,
+  /** ぬしが先に倒れたら残りの溜めの速さ ×bossFast */
+  bossFast: 2,
+  /** 輪の脈: 溜めている間 pulseSec 秒ごとに輪の中の敵（ぬし以外）へ最大 HP の pulsePct */
+  pulseSec: 4,
+  pulsePct: 0.25,
 };
 export type Tune = typeof TUNE;
 const TUNE0: Tune = { ...TUNE };
 
-/** 版のプリセット（今は v0.1.0 だけ） */
+/** v0.1.0 の規則（--preset v01） */
+const V01: Partial<Tune> = { powderSqrt: 0, bellKill: 0, procCoefK: 0, chargeK: 0, chargeMulK: 0, chargeMul: 2, ringKill: 0, bossFast: 1, pulsePct: 0, dmgK: 0.5 };
+/** 版のプリセット: 既定は v0.2.0、v01 で v0.1.0 の規則 */
 export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, TUNE0);
-  void name;
+  if (name === 'v01') Object.assign(TUNE, V01);
 }
 
 export const TIER_NAMES = ['やさしい', 'ふつう', 'むずかしい', 'とても', '狂気', 'まだ上がる', 'もう無理', 'HAHAHA'];
@@ -116,7 +144,11 @@ export class Game {
   private flow: Int16Array = new Int16Array(0);
   private flowFrom = -1;
   private blastQ: { x: number; y: number; r: number; d: number; chain: number }[] = [];
+  /** 倒すと雷（雷の鈴）の待ち行列 */
+  private boltQ: { x: number; y: number; n: number; d: number; id: number }[] = [];
+  private pulseT = 0;
   private tickKills = 0;
+  private stageKills0 = { kills: 0, gun: 0, blast: 0, bolt: 0, ring: 0, ringKills: 0 };
   private meltWin: number[] = [];
 
   constructor(seed: number) {
@@ -145,8 +177,8 @@ export class Game {
       won: false,
       died: false,
       kills: 0,
-      killsBy: { gun: 0, blast: 0, bolt: 0, clear: 0 },
-      dmgBy: { gun: 0, blast: 0, bolt: 0, clear: 0 },
+      killsBy: { gun: 0, blast: 0, bolt: 0, ring: 0, clear: 0 },
+      dmgBy: { gun: 0, blast: 0, bolt: 0, ring: 0, clear: 0 },
       goldEarned: 0,
       goldLeft: 0,
       chests: 0,
@@ -161,6 +193,11 @@ export class Game {
       maxAlive: 0,
       firstMelt: -1,
       finalCoef: 1,
+      bossEarly: 0,
+      bossTotal: 0,
+      ringKills: 0,
+      chargeTook: [],
+      stageCards: [],
     };
     this.s = {
       seed,
@@ -181,9 +218,9 @@ export class Game {
       bullets: [],
       spits: [],
       chests: [],
-      tele: { x: 0, y: 0, state: 'idle', charge: 0, bossId: 0, bossDead: false },
+      tele: { x: 0, y: 0, state: 'idle', charge: 0, bossId: 0, bossDead: false, sec: TUNE.chargeSec, mul: TUNE.chargeMul },
       credits: 0,
-      est: { bossHp: 0, perMin: 0, chestPrice: 0, bigPrice: 0, nextTierSec: 0 },
+      est: { bossHp: 0, perMin: 0, chestPrice: 0, bigPrice: 0, nextTierSec: 0, mulNow: 0, mulNext: 0, chargeNow: 0, wait1Charge: 0, tierCharge: 0, wait1Boss: 0, wait1Chest: 0 },
       over: false,
       won: false,
       pause: 0,
@@ -274,7 +311,7 @@ export class Game {
       s.chests = chests;
       s.player.x = (start % W) + 0.5;
       s.player.y = Math.floor(start / W) + 0.5;
-      s.tele = { x: (ti % W) + 0.5, y: Math.floor(ti / W) + 0.5, state: 'idle', charge: 0, bossId: 0, bossDead: false };
+      s.tele = { x: (ti % W) + 0.5, y: Math.floor(ti / W) + 0.5, state: 'idle', charge: 0, bossId: 0, bossDead: false, sec: TUNE.chargeSec, mul: TUNE.chargeMul };
       this.flowFrom = -1;
       return;
     }
@@ -355,13 +392,43 @@ export class Game {
     const clockRate = this.clockRate();
     const nextCoef = 1 + (s.tier + 1) * TIER_STEP;
     const perSecCoef = TUNE.frozen ? 0 : (TUNE.perMin / 60) * clockRate * dpow(TUNE.stageMul, s.stage);
+    const perMinCoef = perSecCoef * 60;
+    const c1 = s.coef + perMinCoef;
     s.est = {
       bossHp: Math.round(KIND.boss.hp * hpMul),
-      perMin: Math.round(TUNE.credit * s.coef * TUNE.chargeMul * 60),
+      perMin: Math.round(TUNE.credit * s.coef * this.chargeMulAt(s.coef) * 60),
+      mulNow: Math.round(this.chargeMulAt(s.coef) * 100) / 100,
+      mulNext: Math.round(this.chargeMulAt(nextCoef + 1e-6) * 100) / 100,
       chestPrice: this.price(false),
       bigPrice: this.price(true),
       nextTierSec: perSecCoef > 0 ? Math.max(0, Math.ceil((nextCoef - s.coef) / perSecCoef)) : -1,
+      chargeNow: Math.round(this.chargeLen(s.coef)),
+      wait1Charge: Math.round(this.chargeLen(c1) - this.chargeLen(s.coef)),
+      tierCharge: Math.round(this.chargeLen(nextCoef + 1e-6) - this.chargeLen(s.coef)),
+      wait1Boss: Math.round(KIND.boss.hp * (1 + (c1 - 1) * TUNE.hpK)) - Math.round(KIND.boss.hp * hpMul),
+      wait1Chest: Math.round((dpow(c1 / s.coef, TUNE.chestExp) - 1) * 100),
     };
+  }
+
+  /** 係数 c で起動した時の溜めの秒 */
+  /** この島に入ってから上がった段（chargeStep 0 なら係数の差） */
+  rise(c: number): number {
+    return TUNE.chargeStep ? Math.max(0, tierOf(c) - tierOf(this.s.stageCoef)) : Math.max(0, c - this.s.stageCoef);
+  }
+
+  /** 係数 c で起動した時の、溜めの間の敵の予算の倍率 */
+  chargeMulAt(c: number): number {
+    return TUNE.chargeMul + TUNE.chargeMulK * this.rise(c);
+  }
+
+  chargeLen(c: number): number {
+    const rise = TUNE.chargeStep ? Math.max(0, tierOf(c) - tierOf(this.s.stageCoef)) : Math.max(0, c - this.s.stageCoef);
+    return TUNE.chargeSec * (1 + TUNE.chargeK * rise);
+  }
+
+  /** 雷・爆ぜの係数の伸び */
+  private procMul(): number {
+    return 1 + (this.s.coef - 1) * TUNE.procCoefK;
   }
 
   private clockRate(): number {
@@ -400,6 +467,7 @@ export class Game {
     this.enemyStep();
     this.bulletStep();
     this.blastStep();
+    this.boltStep();
     this.teleStep();
     // 1 秒で 10 体溶けた最初の時刻
     this.meltWin.push(this.tickKills);
@@ -529,6 +597,7 @@ export class Game {
     best.opened = true;
     let pool = best.big ? RARE_ITEMS : COMMON_ITEMS;
     if (TUNE.noPowder) pool = pool.filter((q) => q !== 'powder');
+    if (TUNE.noBell) pool = pool.filter((q) => q !== 'bell');
     const item = pool[randInt(this.rng, pool.length)];
     best.item = item;
     p.items[item]++;
@@ -546,6 +615,9 @@ export class Game {
     const t = s.tele;
     t.state = 'charging';
     t.charge = 0;
+    t.sec = this.chargeLen(s.coef);
+    t.mul = this.chargeMulAt(s.coef);
+    this.pulseT = 0;
     s.metrics.teleCoef.push(Math.round(s.coef * 100) / 100);
     s.metrics.teleSec.push(Math.round(s.stageT / 10));
     s.metrics.stageChests.push(s.chests.filter((c) => c.opened).length);
@@ -573,7 +645,7 @@ export class Game {
   private director(): void {
     const s = this.s;
     const charging = s.tele.state === 'charging';
-    s.credits += (TUNE.credit * s.coef * (charging ? TUNE.chargeMul : 1)) / 10;
+    s.credits += (TUNE.credit * s.coef * (charging ? s.tele.mul : 1)) / 10;
     s.credits = Math.min(s.credits, 120 * s.coef);
     // 2 秒ごとに使う
     if (s.stageT % 20 !== 0 || s.stageT < 30) return;
@@ -868,7 +940,7 @@ export class Game {
     const s = this.s;
     const fang = this.eff('fang');
     if (fang) s.player.hp = Math.min(s.player.maxHp, s.player.hp + 0.8 * fang);
-    const bell = this.eff('bell');
+    const bell = TUNE.bellKill ? 0 : this.eff('bell');
     if (bell && this.rng() < 1 - dpow(0.88, bell)) {
       const pts = [e.x, e.y];
       let from = e;
@@ -922,9 +994,25 @@ export class Game {
       this.tickKills++;
       s.events.push({ k: 'kill', x: e.x, y: e.y, kind: e.kind, src, gold: src === 'clear' ? 0 : gold });
       if (e.kind === 'boss' && e.id === s.tele.bossId) s.tele.bossDead = true;
-      if (powder && src !== 'clear') {
+      if (src === 'clear') continue;
+      if (e.kind === 'boss' && e.id === s.tele.bossId && s.tele.charge < 1) s.metrics.bossEarly++;
+      // 輪の中で倒すと溜めが進む
+      const t = s.tele;
+      if (t.state === 'charging' && TUNE.ringKill > 0 && dhypot(e.x - t.x, e.y - t.y) <= TUNE.teleR) {
+        t.charge = Math.min(1, t.charge + TUNE.ringKill / t.sec);
+        s.metrics.ringKills++;
+      }
+      const whet = 1 + 0.2 * this.eff('whet');
+      if (powder) {
         const big = e.kind === 'boss' ? 2 : e.kind === 'brute' ? 1.4 : 1;
-        this.blastQ.push({ x: e.x, y: e.y, r: (TUNE.blastR0 + TUNE.blastR * powder) * big, d: TUNE.blastD * powder * (1 + 0.2 * this.eff('whet')), chain: chain + 1 });
+        const sq = TUNE.powderSqrt ? Math.sqrt(powder) : 0;
+        const r = TUNE.powderSqrt ? TUNE.blastR0 + TUNE.blastRSq * sq : TUNE.blastR0 + TUNE.blastR * powder;
+        const d = (TUNE.powderSqrt ? TUNE.blastSq * sq : TUNE.blastD * powder) * whet * this.procMul();
+        this.blastQ.push({ x: e.x, y: e.y, r: r * big, d, chain: chain + 1 });
+      }
+      const bell = TUNE.bellKill ? this.eff('bell') : 0;
+      if (bell && this.rng() < 1 - dpow(1 - TUNE.bellP, bell)) {
+        this.boltQ.push({ x: e.x, y: e.y, n: 3 + Math.floor(bell / 2), d: TUNE.boltD * (1 + 0.3 * (bell - 1)) * whet * this.procMul(), id: e.id });
       }
     }
   }
@@ -948,6 +1036,53 @@ export class Game {
     s.metrics.bestChain = Math.max(s.metrics.bestChain, chainKills);
   }
 
+  /** 倒すと雷: 近い敵へ順に跳ぶ（1 tick に blastPerTick まで、残りは次の tick） */
+  private boltStep(): void {
+    const s = this.s;
+    let n = 0;
+    while (this.boltQ.length && n < TUNE.blastPerTick) {
+      const b = this.boltQ.shift()!;
+      n++;
+      const pts = [b.x, b.y];
+      let fx = b.x;
+      let fy = b.y;
+      const done = new Set<number>([b.id]);
+      for (let k = 0; k < b.n; k++) {
+        let best: Enemy | null = null;
+        let bd = 4.5;
+        for (const o of s.enemies) {
+          if (o.hp <= 0 || done.has(o.id) || o.spawnT > 0) continue;
+          const d = Math.abs(o.x - fx) + Math.abs(o.y - fy);
+          if (d < bd) {
+            bd = d;
+            best = o;
+          }
+        }
+        if (!best) break;
+        done.add(best.id);
+        pts.push(best.x, best.y);
+        this.damage(best, b.d, 'bolt');
+        fx = best.x;
+        fy = best.y;
+      }
+      if (pts.length > 2) s.events.push({ k: 'bolt', pts });
+      this.reap();
+    }
+  }
+
+  /** 輪の脈: 溜めている間、輪の中の敵（ぬし以外）へ最大 HP の割合 */
+  private pulse(): void {
+    const s = this.s;
+    const t = s.tele;
+    s.events.push({ k: 'pulse', x: t.x, y: t.y, r: TUNE.teleR });
+    for (const e of s.enemies) {
+      if (e.hp <= 0 || e.spawnT > 0 || e.kind === 'boss') continue;
+      if ((e.x - t.x) ** 2 + (e.y - t.y) ** 2 > TUNE.teleR * TUNE.teleR) continue;
+      this.damage(e, e.maxHp * TUNE.pulsePct, 'ring');
+    }
+    this.reap();
+  }
+
   // ───────────── 転送の環 ─────────────
 
   private teleStep(): void {
@@ -956,7 +1091,12 @@ export class Game {
     if (t.state !== 'charging') return;
     const p = s.player;
     const was = t.charge;
-    if (dhypot(p.x - t.x, p.y - t.y) <= TUNE.teleR) t.charge = Math.min(1, t.charge + 1 / (TUNE.chargeSec * 10));
+    const fast = t.bossDead ? TUNE.bossFast : 1;
+    if (dhypot(p.x - t.x, p.y - t.y) <= TUNE.teleR) t.charge = Math.min(1, t.charge + fast / (t.sec * 10));
+    if (TUNE.pulsePct > 0 && ++this.pulseT >= TUNE.pulseSec * 10) {
+      this.pulseT = 0;
+      this.pulse();
+    }
     if (was < 1 && t.charge >= 1) s.events.push({ k: 'charged' });
     if (t.charge >= 1 && t.bossDead) this.clearStage();
   }
@@ -966,12 +1106,32 @@ export class Game {
     s.tele.state = 'done';
     // 島に残った敵は溶ける（お金は出ない）
     const melt = s.enemies.length;
+    const m0 = s.metrics;
+    m0.chargeTook.push(Math.round((s.stageT / 10 - (m0.teleSec[m0.teleSec.length - 1] ?? 0)) * 10) / 10);
+    m0.bossTotal++;
+    const k0 = this.stageKills0;
+    m0.stageCards.push({
+      stage: s.stage + 1,
+      chests: s.chests.filter((c) => c.opened).length,
+      teleSec: m0.teleSec[m0.teleSec.length - 1] ?? 0,
+      teleCoef: m0.teleCoef[m0.teleCoef.length - 1] ?? s.coef,
+      chargeSec: m0.chargeTook[m0.chargeTook.length - 1],
+      kills: m0.kills - k0.kills,
+      gun: m0.killsBy.gun - k0.gun,
+      blast: m0.killsBy.blast - k0.blast,
+      bolt: m0.killsBy.bolt - k0.bolt,
+      ring: m0.killsBy.ring - k0.ring,
+      ringKills: m0.ringKills - k0.ringKills,
+      melt,
+      coef: Math.round(s.coef * 100) / 100,
+    });
     for (const e of s.enemies) {
       e.hp = 0;
       (e as Enemy & { by?: DmgSrc }).by = 'clear';
     }
     this.reap();
     this.blastQ = [];
+    this.boltQ = [];
     s.spits = [];
     s.bullets = [];
     s.metrics.stagesCleared++;
@@ -993,6 +1153,8 @@ export class Game {
     s.credits = 0;
     // お金は島に置いていく（次の島へは持てない）
     s.player.gold = 0;
+    const m = s.metrics;
+    this.stageKills0 = { kills: m.kills, gun: m.killsBy.gun, blast: m.killsBy.blast, bolt: m.killsBy.bolt, ring: m.killsBy.ring, ringKills: m.ringKills };
     this.buildStage();
     this.updateCoef();
     s.stageCoef = s.coef;
