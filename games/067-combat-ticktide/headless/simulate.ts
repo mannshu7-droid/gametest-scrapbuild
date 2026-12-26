@@ -205,7 +205,7 @@ export class Bot {
       const walk = dhypot(t.x - p.x, t.y - p.y) / 3.5;
       // 時計を読む: 段が上がる直前に、次の段の間に開けられる箱を見積もり、それで窓（want+tierSlack）を越えるなら今行く
       let beat = false;
-      if (o.tierBeat > 0 && (s.est.tierCharge > 0 || s.est.mulNext > s.est.mulNow) && s.est.nextTierSec >= 0 && s.est.nextTierSec <= o.tierBeat + walk && opened >= o.want - o.tierSlack) {
+      if (o.tierBeat > 0 && (s.est.tierCharge > 0 || s.est.mulNext > s.est.mulNow || s.est.tierCost > 0) && s.est.nextTierSec >= 0 && s.est.nextTierSec <= o.tierBeat + walk && opened >= o.want - o.tierSlack) {
         const perTier = 60 / Math.max(1e-6, TUNE.perMin * Math.pow(TUNE.stageMul, s.stage) * Math.pow(0.85, p.items.sand));
         const spb = waitSec / Math.max(1, opened);
         beat = opened + perTier / spb > o.want + o.tierSlack;
@@ -350,6 +350,8 @@ export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: P
       powder: g.peek().player.items.powder,
       diedCharging: m.died && g.peek().tele.state === 'charging' ? 1 : 0,
       diedStage: m.died ? g.peek().stage + 1 : 0,
+      vanished: m.vanished,
+      carried: m.carried,
     },
   };
 }
