@@ -97,16 +97,25 @@ export const TUNE = {
   /** 輪の脈: 溜めている間 pulseSec 秒ごとに輪の中の敵（ぬし以外）へ最大 HP の pulsePct */
   pulseSec: 4,
   pulsePct: 0.25,
+  // ── v0.3.0（3回目の候補。確かめの組 401〜560 で +30 以上だった carry だけ既定にした） ──
+  /** 段が上がった時、環を起動していなければ開けていない箱を tierChest 個消す（遠い物から）。確かめの組で時計を読む値打ち +7.5±6.1pt＝入れない */
+  tierChest: 0,
+  /** この島で段が上がる前に起動したら、残りのお金の carry の割合を次の島へ持ち越す（v0.3.0 の既定 1、v0.2.0 は 0） */
+  carry: 1,
+  /** 輪の脈を上がった段で弱める: pulsePct × max(0, 1 − pulseTierK × 段)。確かめの組で hint +5.6±4.0pt・p01 −1.9＝入れない */
+  pulseTierK: 0,
 };
 export type Tune = typeof TUNE;
 const TUNE0: Tune = { ...TUNE };
 
 /** v0.1.0 の規則（--preset v01） */
-const V01: Partial<Tune> = { powderSqrt: 0, bellKill: 0, procCoefK: 0, chargeK: 0, chargeMulK: 0, chargeMul: 2, ringKill: 0, bossFast: 1, pulsePct: 0, dmgK: 0.5 };
-/** 版のプリセット: 既定は v0.2.0、v01 で v0.1.0 の規則 */
+const V02: Partial<Tune> = { carry: 0 };
+const V01: Partial<Tune> = { carry: 0, powderSqrt: 0, bellKill: 0, procCoefK: 0, chargeK: 0, chargeMulK: 0, chargeMul: 2, ringKill: 0, bossFast: 1, pulsePct: 0, dmgK: 0.5 };
+/** 版のプリセット: 既定は v0.3.0、v02 で v0.2.0、v01 で v0.1.0 の規則 */
 export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, TUNE0);
   if (name === 'v01') Object.assign(TUNE, V01);
+  if (name === 'v02') Object.assign(TUNE, V02);
 }
 
 export const TIER_NAMES = ['やさしい', 'ふつう', 'むずかしい', 'とても', '狂気', 'まだ上がる', 'もう無理', 'HAHAHA'];
@@ -150,6 +159,7 @@ export class Game {
   private tickKills = 0;
   private stageKills0 = { kills: 0, gun: 0, blast: 0, bolt: 0, ring: 0, ringKills: 0 };
   private meltWin: number[] = [];
+  private carryGold = 0;
 
   constructor(seed: number) {
     this.seed = seed;
@@ -198,6 +208,8 @@ export class Game {
       ringKills: 0,
       chargeTook: [],
       stageCards: [],
+      vanished: 0,
+      carried: 0,
     };
     this.s = {
       seed,
@@ -218,9 +230,9 @@ export class Game {
       bullets: [],
       spits: [],
       chests: [],
-      tele: { x: 0, y: 0, state: 'idle', charge: 0, bossId: 0, bossDead: false, sec: TUNE.chargeSec, mul: TUNE.chargeMul },
+      tele: { x: 0, y: 0, state: 'idle', charge: 0, bossId: 0, bossDead: false, sec: TUNE.chargeSec, mul: TUNE.chargeMul, rise: 0 },
       credits: 0,
-      est: { bossHp: 0, perMin: 0, chestPrice: 0, bigPrice: 0, nextTierSec: 0, mulNow: 0, mulNext: 0, chargeNow: 0, wait1Charge: 0, tierCharge: 0, wait1Boss: 0, wait1Chest: 0 },
+      est: { bossHp: 0, perMin: 0, chestPrice: 0, bigPrice: 0, nextTierSec: 0, mulNow: 0, mulNext: 0, chargeNow: 0, wait1Charge: 0, tierCharge: 0, wait1Boss: 0, wait1Chest: 0, tierCost: 0, carryNow: 0 },
       over: false,
       won: false,
       pause: 0,
@@ -311,7 +323,7 @@ export class Game {
       s.chests = chests;
       s.player.x = (start % W) + 0.5;
       s.player.y = Math.floor(start / W) + 0.5;
-      s.tele = { x: (ti % W) + 0.5, y: Math.floor(ti / W) + 0.5, state: 'idle', charge: 0, bossId: 0, bossDead: false, sec: TUNE.chargeSec, mul: TUNE.chargeMul };
+      s.tele = { x: (ti % W) + 0.5, y: Math.floor(ti / W) + 0.5, state: 'idle', charge: 0, bossId: 0, bossDead: false, sec: TUNE.chargeSec, mul: TUNE.chargeMul, rise: 0 };
       this.flowFrom = -1;
       return;
     }
@@ -387,6 +399,7 @@ export class Game {
       s.tier = t;
       s.tierName = TIER_NAMES[t];
       s.events.push({ k: 'tier', tier: t, name: TIER_NAMES[t] });
+      if (TUNE.tierChest > 0 && s.tele.state === 'idle' && s.pause === 0) this.vanishChests(TUNE.tierChest);
     }
     const hpMul = 1 + (s.coef - 1) * TUNE.hpK;
     const clockRate = this.clockRate();
@@ -407,10 +420,23 @@ export class Game {
       tierCharge: Math.round(this.chargeLen(nextCoef + 1e-6) - this.chargeLen(s.coef)),
       wait1Boss: Math.round(KIND.boss.hp * (1 + (c1 - 1) * TUNE.hpK)) - Math.round(KIND.boss.hp * hpMul),
       wait1Chest: Math.round((dpow(c1 / s.coef, TUNE.chestExp) - 1) * 100),
+      tierCost: (TUNE.tierChest > 0 && s.chests.some((c) => !c.opened)) || (TUNE.carry > 0 && this.rise(s.coef) === 0) ? 1 : 0,
+      carryNow: TUNE.carry > 0 && this.rise(s.coef) === 0 ? Math.floor(s.player.gold * TUNE.carry) : 0,
     };
   }
 
-  /** 係数 c で起動した時の溜めの秒 */
+  /** 段が上がった時に開けていない箱を消す（プレイヤーから遠い物から。乱数は使わない） */
+  private vanishChests(n: number): void {
+    const s = this.s;
+    const p = s.player;
+    const left = s.chests.filter((c) => !c.opened).sort((a, b) => dhypot(b.x - p.x, b.y - p.y) - dhypot(a.x - p.x, a.y - p.y) || a.id - b.id);
+    for (const c of left.slice(0, n)) {
+      s.chests.splice(s.chests.indexOf(c), 1);
+      s.metrics.vanished++;
+      s.events.push({ k: 'vanish', x: c.x, y: c.y, big: c.big });
+    }
+  }
+
   /** この島に入ってから上がった段（chargeStep 0 なら係数の差） */
   rise(c: number): number {
     return TUNE.chargeStep ? Math.max(0, tierOf(c) - tierOf(this.s.stageCoef)) : Math.max(0, c - this.s.stageCoef);
@@ -617,6 +643,7 @@ export class Game {
     t.charge = 0;
     t.sec = this.chargeLen(s.coef);
     t.mul = this.chargeMulAt(s.coef);
+    t.rise = this.rise(s.coef);
     this.pulseT = 0;
     s.metrics.teleCoef.push(Math.round(s.coef * 100) / 100);
     s.metrics.teleSec.push(Math.round(s.stageT / 10));
@@ -1074,11 +1101,13 @@ export class Game {
   private pulse(): void {
     const s = this.s;
     const t = s.tele;
+    const pct = TUNE.pulsePct * Math.max(0, 1 - TUNE.pulseTierK * t.rise);
+    if (pct <= 0) return;
     s.events.push({ k: 'pulse', x: t.x, y: t.y, r: TUNE.teleR });
     for (const e of s.enemies) {
       if (e.hp <= 0 || e.spawnT > 0 || e.kind === 'boss') continue;
       if ((e.x - t.x) ** 2 + (e.y - t.y) ** 2 > TUNE.teleR * TUNE.teleR) continue;
-      this.damage(e, e.maxHp * TUNE.pulsePct, 'ring');
+      this.damage(e, e.maxHp * pct, 'ring');
     }
     this.reap();
   }
@@ -1137,6 +1166,10 @@ export class Game {
     s.metrics.stagesCleared++;
     const p = s.player;
     p.hp += (p.maxHp - p.hp) * TUNE.clearHeal;
+    // 段が上がる前に起動していたら、残りのお金の一部を次の島へ
+    this.carryGold = TUNE.carry > 0 && s.tele.rise === 0 && s.stage + 1 < TUNE.stages ? Math.floor(p.gold * TUNE.carry) : 0;
+    s.metrics.carried += this.carryGold;
+    m0.stageCards[m0.stageCards.length - 1].carry = this.carryGold;
     s.events.push({ k: 'clear', stage: s.stage + 1, melt });
     if (s.stage + 1 >= TUNE.stages) {
       this.end(true);
@@ -1151,8 +1184,9 @@ export class Game {
     s.stageT = 0;
     s.enemies = [];
     s.credits = 0;
-    // お金は島に置いていく（次の島へは持てない）
-    s.player.gold = 0;
+    // お金は島に置いていく（v0.3.0: 段が上がる前に起動していたら carryGold だけ持ち越す）
+    s.player.gold = this.carryGold;
+    this.carryGold = 0;
     const m = s.metrics;
     this.stageKills0 = { kills: m.kills, gun: m.killsBy.gun, blast: m.killsBy.blast, bolt: m.killsBy.bolt, ring: m.killsBy.ring, ringKills: m.ringKills };
     this.buildStage();

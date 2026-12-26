@@ -61,6 +61,12 @@ export class Renderer {
   private lastStage = -1;
   /** 島を抜けた時の戦績カード（出した時刻） */
   private card: { c: StageCard; t0: number } | null = null;
+  /** 生きている敵の数（群れが重なった時に小虫を小さく描く） */
+  private crowd = 0;
+  /** 終わりの 4 島の戦績が出た時刻 */
+  private endT = -1;
+  /** 前のフレームで「今起動すれば持ち越せる」だったか */
+  private carryLive = false;
   /** 輪の脈（広がる輪） */
   private pulses: { x: number; y: number; r: number; t0: number }[] = [];
 
@@ -80,6 +86,7 @@ export class Renderer {
     this.bgKey = '';
     this.lastStage = -1;
     this.card = null;
+    this.endT = -1;
     this.pulses = [];
     this.tally = { gun: 0, blast: 0, bolt: 0, ring: 0 };
   }
@@ -147,7 +154,7 @@ export class Renderer {
           this.floats.add(e.x * TS, e.y * TS - 30, `¥${e.price} 足りない`, '#ff8a8a', 13, 0.8);
           break;
         case 'tier':
-          this.banners.push(`難易度が上がった: ${e.name}`, TIER_COL[e.tier] ?? '#fff', 'tier', now, at);
+          this.banners.push(`難易度が上がった: ${e.name}${TUNE.carry > 0 && s.tele.state === 'idle' && s.stage + 1 < s.stages && this.carryLive ? '——この島のお金の持ち越しは無くなった' : ''}`, TIER_COL[e.tier] ?? '#fff', 'tier', now, at);
           this.shake.add(0.15);
           break;
         case 'spawn':
@@ -169,7 +176,10 @@ export class Renderer {
           this.banners.push('溜め切った！ ぬしを倒せば次の島へ', '#ffe27a', 'charged', now, at);
           break;
         case 'clear':
-          this.banners.push(`島 ${e.stage} を抜けた！ 残った ${e.melt} 体が溶けた`, '#ffe27a', 'clear', now, at);
+          {
+            const cc = s.metrics.stageCards[s.metrics.stageCards.length - 1];
+            this.banners.push(`島 ${e.stage} を抜けた！ 残った ${e.melt} 体が溶けた${cc?.carry ? `・¥${cc.carry} を次の島へ` : ''}`, '#ffe27a', 'clear', now, at);
+          }
           {
             const c = s.metrics.stageCards[s.metrics.stageCards.length - 1];
             if (c) this.card = { c, t0: now };
@@ -182,6 +192,10 @@ export class Renderer {
           break;
         case 'heal':
           break;
+        case 'vanish':
+          this.parts.emit(e.x * TS, e.y * TS, { count: 18, colors: ['#c8a46a', '#7a5a30', '#ffb347'], speed: [40, 160], life: [0.5, 1.0], size: [2, 5], shape: 'smoke' });
+          this.floats.add(e.x * TS, e.y * TS - 24, '段が上がって箱が消えた', '#ffb347', 13, 1.2);
+          break;
         case 'pulse':
           this.pulses.push({ x: e.x * TS, y: e.y * TS, r: e.r * TS, t0: now });
           if (this.pulses.length > 4) this.pulses.shift();
@@ -189,6 +203,8 @@ export class Renderer {
           break;
       }
     }
+    this.carryLive = s.est.carryNow > 0;
+    if (s.over && this.endT < 0) this.endT = now;
     if (s.over) this.banners.push(s.won ? `4 つの島を抜けた！ 点 ${s.metrics.score}` : `倒れた… 島 ${s.stage + 1}・係数 ×${s.coef.toFixed(2)}・点 ${s.metrics.score}`, s.won ? '#ffe27a' : '#ff6b6b', 'end', now, at);
   }
 
@@ -267,13 +283,15 @@ export class Renderer {
     }
     this.drawEdgeArrows(s);
     this.drawBanner(s, now);
-    this.drawStageCard(now);
+    if (!s.over) this.drawStageCard(now);
+    this.drawRunSummary(s, now);
     ctx.restore();
     this.drawTop(s, now);
     this.drawPanel(s, now);
   }
 
   private drawWorld(s: GameState, now: number, pp: { x: number; y: number; walk: number; moving: boolean }): void {
+    this.crowd = s.enemies.length;
     const ctx = this.ctx;
     if (this.bg) ctx.drawImage(this.bg, 0, 0);
     // 海の波（見えている所だけ、軽く）
@@ -551,7 +569,9 @@ export class Renderer {
       ctx.fillRect(cx - w / 2 + 1, cy - TS * 1.55 + 1, (w - 2) * clamp01(e.hp / e.maxHp), 5);
     } else {
       const kind = e.kind === 'mite' ? 'mite' : e.kind === 'spitter' ? 'leaper' : 'charger';
-      const size = e.kind === 'mite' ? TS * 0.72 : e.kind === 'spitter' ? TS * 0.9 : TS * 1.25;
+      // 群れが 60 体を越えると小虫を一回り小さく（重なって見えなくならない）
+      const crowdK = e.kind === 'mite' ? Math.max(0.7, 1 - Math.max(0, this.crowd - 60) / 200) : 1;
+      const size = e.kind === 'mite' ? TS * 0.72 * crowdK : e.kind === 'spitter' ? TS * 0.9 : TS * 1.25;
       drawShadow(ctx, cx, cy + size * 0.35, size * 0.6);
       drawBug(ctx, cx, cy, size, kind, face, { bob: ip.walk || (now / 400 + e.id * 0.13) % 1, flash: fl, lunge: e.wind > 0 ? 0.5 : 0, t: now });
       if (e.kind !== 'mite' && e.hp < e.maxHp) {
@@ -563,6 +583,94 @@ export class Renderer {
       }
     }
     ctx.globalAlpha = 1;
+  }
+
+  /** 終わりに 4 島分の戦績を横に並べる（前の島より何倍倒したか＝前は無理だった相手に手が届いたか） */
+  private drawRunSummary(s: GameState, now: number): void {
+    if (!s.over || this.endT < 0) return;
+    const ctx = this.ctx;
+    const k = clamp01((now - this.endT - 600) / 400);
+    if (k <= 0) return;
+    const cards = s.metrics.stageCards;
+    const cols = Math.min(4, cards.length + (s.won ? 0 : 1));
+    const cw = 196;
+    const gap = 10;
+    const w = cols * cw + (cols - 1) * gap + 24;
+    const h = 236;
+    const x0 = CW / 2 - w / 2;
+    const y0 = BH / 2 - h / 2 + 30;
+    ctx.save();
+    ctx.globalAlpha = k;
+    ctx.fillStyle = 'rgba(8,12,20,0.92)';
+    ctx.strokeStyle = s.won ? '#ffe27a' : '#ff8a8a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x0, y0, w, h, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillStyle = s.won ? '#ffe27a' : '#ff8a8a';
+    ctx.fillText(s.won ? '4 つの島の戦績' : `島 ${s.stage + 1} で倒れた——ここまでの戦績`, x0 + 12, y0 + 10);
+    const maxK = Math.max(1, ...cards.map((c) => c.kills));
+    const mm = (v: number) => `${Math.floor(v / 60)}:${String(Math.round(v % 60)).padStart(2, '0')}`;
+    for (let i = 0; i < cols; i++) {
+      const cx = x0 + 12 + i * (cw + gap);
+      const cy = y0 + 38;
+      const c = cards[i];
+      const at = clamp01((now - this.endT - 600 - i * 250) / 300);
+      ctx.globalAlpha = k * at;
+      ctx.fillStyle = '#16212c';
+      ctx.beginPath();
+      ctx.roundRect(cx, cy + (1 - at) * 16, cw, h - 50, 8);
+      ctx.fill();
+      ctx.font = 'bold 14px sans-serif';
+      if (!c) {
+        ctx.fillStyle = '#ff8a8a';
+        ctx.fillText(`島 ${s.stage + 1}`, cx + 10, cy + 8);
+        ctx.font = '12px sans-serif';
+        ctx.fillStyle = '#e8eef4';
+        ctx.fillText(`倒れた 係数 ×${s.coef.toFixed(2)}`, cx + 10, cy + 32, cw - 20);
+        ctx.fillText(s.tele.state === 'charging' ? `溜め ${Math.floor(s.tele.charge * 100)}% の途中` : '起動する前', cx + 10, cy + 52, cw - 20);
+        continue;
+      }
+      ctx.fillStyle = '#ffe27a';
+      ctx.fillText(`島 ${c.stage}`, cx + 10, cy + 8);
+      ctx.font = '12px sans-serif';
+      ctx.fillStyle = '#e8eef4';
+      const lines = [
+        `箱 ${c.chests}・起動 ${mm(c.teleSec)}`,
+        `起動の係数 ×${c.teleCoef.toFixed(2)}`,
+        `溜め ${Math.round(c.chargeSec)} 秒・溶けた ${c.melt}`,
+        c.carry ? `持ち越し ¥${c.carry}` : '',
+      ].filter(Boolean);
+      lines.forEach((l, j) => ctx.fillText(l, cx + 10, cy + 30 + j * 17, cw - 20));
+      // 倒した数の棒（4 島で同じ物差し）＋前の島からの倍
+      const by = cy + 112;
+      ctx.fillStyle = '#9fb0c0';
+      ctx.fillText(`倒した ${c.kills}`, cx + 10, by);
+      const bw = (cw - 20) * (c.kills / maxK);
+      const tot = Math.max(1, c.gun + c.blast + c.bolt + c.ring);
+      let bx = cx + 10;
+      for (const [v, col] of [[c.gun, '#fff2a8'], [c.blast, '#ff9a3c'], [c.bolt, '#8fe0ff'], [c.ring, '#5fd0c0']] as [number, string][]) {
+        const ww = bw * (v / tot);
+        ctx.fillStyle = col;
+        ctx.fillRect(bx, by + 18, ww, 12);
+        bx += ww;
+      }
+      const prev = cards[i - 1];
+      if (prev && prev.kills > 0) {
+        const r = c.kills / prev.kills;
+        ctx.fillStyle = r >= 1 ? '#7dff9a' : '#ffb347';
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillText(`前の島の ×${r.toFixed(1)}`, cx + 10, by + 36);
+      }
+      ctx.font = '11px sans-serif';
+      ctx.fillStyle = '#9fb0c0';
+      ctx.fillText(`爆ぜ ${Math.round((c.blast / tot) * 100)}%・雷 ${Math.round((c.bolt / tot) * 100)}%`, cx + 10, by + 54, cw - 20);
+    }
+    ctx.restore();
   }
 
   /** 画面の外の環と買える箱の向き */
@@ -798,7 +906,7 @@ export class Renderer {
       ctx.fillText(`今起動すると: ぬし HP ${s.est.bossHp}・溜めの敵 ×${s.est.mulNow.toFixed(2)}${up && s.est.nextTierSec >= 0 ? `（${s.est.nextTierSec} 秒後に ×${s.est.mulNext.toFixed(2)}）` : ''}`, cx + 8, y + 26, 364);
       ctx.fillStyle = up && s.est.nextTierSec >= 0 && s.est.nextTierSec <= 15 ? '#ffb347' : '#c8d2dc';
       ctx.font = '12px sans-serif';
-      ctx.fillText(`1 分待つと: ぬし HP +${s.est.wait1Boss}・箱 +${s.est.wait1Chest}%・段が上がると溜めの敵が増える`, cx + 8, y + 46, 364);
+      ctx.fillText(`1 分待つと: ぬし HP +${s.est.wait1Boss}・箱 +${s.est.wait1Chest}%｜起動すると倍率は ×${s.est.mulNow.toFixed(2)} で止まる${s.est.carryNow > 0 ? `・¥${s.est.carryNow} 持ち越し` : ''}`, cx + 8, y + 46, 364);
     } else {
       const boss = s.enemies.find((e) => e.id === s.tele.bossId);
       ctx.fillText(`溜め ${Math.floor(s.tele.charge * 100)}%（輪の中に居る間・輪の中で倒すと +${TUNE.ringKill} 秒）`, cx + 8, y + 6, 364);
@@ -806,7 +914,7 @@ export class Renderer {
       ctx.fillText(boss ? `ぬし HP ${Math.ceil(boss.hp)}/${boss.maxHp}・溜めの敵 ×${s.tele.mul.toFixed(2)}` : `ぬしは倒れた → 残りの溜めは ×${TUNE.bossFast} の速さ`, cx + 8, y + 26, 364);
       ctx.fillStyle = '#c8d2dc';
       ctx.font = '12px sans-serif';
-      ctx.fillText(`輪の脈: ${TUNE.pulseSec} 秒ごとに輪の中の敵へ最大 HP の ${Math.round(TUNE.pulsePct * 100)}%（お金は島に置いていく）`, cx + 8, y + 46, 364);
+      ctx.fillText(`輪の脈: ${TUNE.pulseSec} 秒ごとに輪の中の敵へ最大 HP の ${Math.round(TUNE.pulsePct * 100)}%${s.tele.rise === 0 && TUNE.carry > 0 && s.stage + 1 < s.stages ? '（段の前に起動＝お金を持ち越す）' : '（お金は島に置いていく）'}`, cx + 8, y + 46, 364);
     }
     // 倒した内訳（銃・爆ぜ・雷）
     const tx = 822;

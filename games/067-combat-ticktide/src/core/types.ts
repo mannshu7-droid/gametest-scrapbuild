@@ -117,6 +117,8 @@ export interface Tele {
   sec: number;
   /** この起動の溜めの間の敵の予算の倍率 */
   mul: number;
+  /** 起動した時にこの島で上がっていた段 */
+  rise: number;
 }
 
 export interface Player {
@@ -159,7 +161,8 @@ export type GEvent =
   | { k: 'dash'; x: number; y: number }
   | { k: 'poor'; x: number; y: number; price: number }
   | { k: 'heal'; v: number }
-  | { k: 'pulse'; x: number; y: number; r: number };
+  | { k: 'pulse'; x: number; y: number; r: number }
+  | { k: 'vanish'; x: number; y: number; big: boolean };
 
 export type DmgSrc = 'gun' | 'blast' | 'bolt' | 'ring' | 'clear';
 
@@ -178,6 +181,8 @@ export interface StageCard {
   ringKills: number;
   melt: number;
   coef: number;
+  /** 次の島へ持ち越したお金 */
+  carry?: number;
 }
 
 export interface Metrics {
@@ -214,6 +219,9 @@ export interface Metrics {
   /** 起動から抜けるまでの秒（島ごと） */
   chargeTook: number[];
   stageCards: StageCard[];
+  /** 段が上がって消えた箱・持ち越したお金 */
+  vanished: number;
+  carried: number;
 }
 
 export interface GameState {
@@ -259,6 +267,10 @@ export interface GameState {
     tierCharge: number;
     wait1Boss: number;
     wait1Chest: number;
+    /** 次の段をまたぐと時計でしか分からない損がある（箱が消える・持ち越しが無くなる） */
+    tierCost: number;
+    /** 今起動すると次の島へ持ち越せるお金 */
+    carryNow: number;
   };
   over: boolean;
   won: boolean;
