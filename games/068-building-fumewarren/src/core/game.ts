@@ -732,8 +732,12 @@ export class Game {
           }
         }
       }
+      b.stopRun = st !== 'ok' && st !== 'idle' && st === b.status ? (b.stopRun ?? 0) + 1 : st !== 'ok' && st !== 'idle' ? 1 : 0;
       b.status = st;
-      if (st !== 'ok' && st !== 'idle') s.metrics.stallTicks[st] = (s.metrics.stallTicks[st] ?? 0) + 1;
+      if (st !== 'ok' && st !== 'idle') {
+        s.metrics.stallTicks[st] = (s.metrics.stallTicks[st] ?? 0) + 1;
+        b.stopTotal = (b.stopTotal ?? 0) + 1;
+      }
     }
     // 掘り下げの仕事（湧き水）
     spring.prio = 5;
