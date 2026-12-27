@@ -629,17 +629,23 @@ export interface LegendItem {
 /** 凡例を1行で描く（左上 x,y、アイコン一辺 s）。返り値は使った幅 */
 export function drawLegend(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, items: LegendItem[], maxW = Infinity): number {
   ctx.save();
-  ctx.font = `${Math.max(10, Math.round(s * 0.62))}px sans-serif`;
-  ctx.textBaseline = 'middle';
+  const font = `${Math.max(10, Math.round(s * 0.62))}px sans-serif`;
   let cx = x;
   let cy = y;
   for (const it of items) {
+    // 絵の関数が font や textBaseline を変えても、字の大きさがずれないよう毎回戻す（2026-12-27、068 v0.2.0）
+    ctx.font = font;
+    ctx.textBaseline = 'middle';
     const w = s + 4 + ctx.measureText(it.label).width + 10;
     if (cx + w - x > maxW && cx > x) {
       cx = x;
       cy += s + 4;
     }
+    ctx.save();
     it.draw(ctx, cx, cy, s);
+    ctx.restore();
+    ctx.font = font;
+    ctx.textBaseline = 'middle';
     ctx.fillStyle = '#cfd6e0';
     ctx.fillText(it.label, cx + s + 4, cy + s / 2);
     cx += w;
@@ -4784,4 +4790,83 @@ export function drawHatch(ctx: CanvasRenderingContext2D, x: number, y: number, s
   ctx.lineTo(x + s * 0.05, y + s * 0.9);
   ctx.closePath();
   ctx.fill();
+}
+
+/** 換気口: 天井へ伸びる太い筒と回る羽根。on の間は筒の口から空気の渦が昇る（068 v0.2.0） */
+export function drawVent(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, on: boolean, t = 0): void {
+  plinth(ctx, x, y, s);
+  // 天井へ伸びる筒（マスの上へはみ出す＝地上へつながっている印）
+  const g = ctx.createLinearGradient(x + s * 0.3, 0, x + s * 0.7, 0);
+  g.addColorStop(0, '#5d6b78');
+  g.addColorStop(0.5, '#9aa9b6');
+  g.addColorStop(1, '#4a5662');
+  ctx.fillStyle = g;
+  ctx.fillRect(x + s * 0.32, y - s * 0.55, s * 0.36, s * 0.75);
+  ctx.fillStyle = '#3a444e';
+  for (let i = 0; i < 3; i++) ctx.fillRect(x + s * 0.3, y - s * 0.5 + i * s * 0.25, s * 0.4, s * 0.04);
+  // 羽根の箱
+  ctx.fillStyle = '#2b333b';
+  ctx.fillRect(x + s * 0.12, y + s * 0.2, s * 0.76, s * 0.62);
+  ctx.strokeStyle = '#7d8a96';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x + s * 0.12, y + s * 0.2, s * 0.76, s * 0.62);
+  const cx = x + s * 0.5;
+  const cy = y + s * 0.51;
+  const a = on ? t / 120 : 0.4;
+  ctx.fillStyle = on ? '#cfe8ff' : '#8796a3';
+  for (let k = 0; k < 4; k++) {
+    const r = a + (k * Math.PI) / 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.ellipse(cx + Math.cos(r) * s * 0.14, cy + Math.sin(r) * s * 0.14, s * 0.15, s * 0.06, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#3a444e';
+  ctx.beginPath();
+  ctx.arc(cx, cy, s * 0.05, 0, Math.PI * 2);
+  ctx.fill();
+  if (on) {
+    // 筒を昇る空気の渦（緑がかった CO2 が出ていく）
+    for (let k = 0; k < 3; k++) {
+      const p = ((t / 700 + k / 3) % 1 + 1) % 1;
+      ctx.fillStyle = `rgba(170,200,120,${0.55 * (1 - p)})`;
+      ctx.beginPath();
+      ctx.arc(x + s * (0.5 + 0.08 * Math.sin(p * 6 + k)), y + s * 0.15 - p * s * 0.75, s * (0.06 + 0.06 * p), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/** 仕事の割り振りの線: 住民から設備へ流れる点線（t で点が流れる）。strong で太く（優先度を変えた直後など） */
+export function drawAssignLine(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, color: string, t = 0, strong = false): void {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = strong ? 0.95 : 0.45;
+  ctx.lineWidth = strong ? 2.5 : 1.3;
+  ctx.setLineDash([5, 5]);
+  ctx.lineDashOffset = -((t / 40) % 10);
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  // 段が違う時は縦にゆるく曲げる
+  const mx = (x0 + x1) / 2;
+  ctx.quadraticCurveTo(mx, Math.min(y0, y1) - 10, x1, y1);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 設備に来ている人数の丸（「2人」）。n=0 で灰色 */
+export function drawWorkerCount(ctx: CanvasRenderingContext2D, x: number, y: number, n: number, color: string): void {
+  ctx.save();
+  ctx.fillStyle = n > 0 ? color : 'rgba(90,90,90,0.8)';
+  ctx.beginPath();
+  ctx.arc(x, y, 7.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 10px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`${n}`, x, y + 3.5);
+  ctx.restore();
 }

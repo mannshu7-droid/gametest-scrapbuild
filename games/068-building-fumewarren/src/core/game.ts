@@ -71,6 +71,10 @@ export const TUNE = {
   scrubCo2: 0.03,
   scrubPower: 0.5,
   scrubHeat: 0.03,
+  // 換気口（v0.2.0）: 地上の空気とそのマスを入れ替える（電気も水も要らない。CO2 は出ていくが、昼は暑い空気・夜は冷たい空気が入る）
+  ventRate: 0.06,
+  outDayT: 30,
+  outNightT: 12,
   /** 1: 冷却器が汲んだ熱は浄水器で出る（熱は消えない）。0: 汲んだ熱は消える（検証用） */
   heatKeep: 1,
   // 水と電気
@@ -90,6 +94,12 @@ export const TUNE = {
   buildWork: 40,
   deepenWork: 60,
   offerSec: 20,
+  // 受け入れる人数の山（v0.2.0）: 入居の資材は受け入れるたびに上がる。住民が crowd0 を越えると 1 人あたりの息と食事が増える（狭さ）
+  admit0: 2,
+  admitStep: 3,
+  crowd0: 8,
+  crowdK: 0.15,
+  crowdHeat: 0, // 狭さ: crowd0 を越えた 1 人ごとに、みんなの暑さの上限が下がる（℃）
   // 点
   scoreDay: 10,
   scoreEnd: 30,
@@ -98,13 +108,18 @@ export const TUNE = {
 export type Tune = typeof TUNE;
 const TUNE0 = { ...TUNE };
 
-/** ?preset= で前の版の値に戻す（v0.1.0 は無し） */
+/** ?preset= で前の版の値に戻す（v01 = v0.1.0: 入居の資材・狭さなし。換気口は置けるがボットは使わない） */
 export function applyPreset(p: string | null | undefined): void {
   Object.assign(TUNE, TUNE0);
-  void p;
+  if (p === 'v01') Object.assign(TUNE, { admit0: 0, admitStep: 0, crowdK: 0 });
 }
 
-export const COST: Record<Exclude<Kind, 'spring'>, number> = { o2: 14, gen: 8, farm: 6, cool: 8, puri: 12, scrub: 10 };
+/** 狭さ: 住民 n 人の時の 1 人あたりの息と食事の倍率 */
+export function crowdMul(n: number): number {
+  return 1 + TUNE.crowdK * Math.max(0, n - TUNE.crowd0);
+}
+
+export const COST: Record<Exclude<Kind, 'spring'>, number> = { o2: 14, gen: 8, farm: 6, cool: 8, puri: 12, scrub: 10, vent: 10 };
 
 const NAMES = ['ハル', 'ミナ', 'ソウ', 'リク', 'ユイ', 'カイ', 'ノア', 'メイ', 'タオ', 'レン', 'サキ', 'ジン', 'ナツ', 'コウ', 'ルイ', 'アオ', 'ヒナ', 'トキ', 'マオ', 'セナ'];
 
@@ -213,6 +228,8 @@ export class Game {
         prioChanges: 0,
         workTicks: {},
         spillTicks: 0,
+        admitPaid: 0,
+        vented: 0,
       },
       hatch: { x: Math.floor(W / 2), y: standRow(0) },
     };
@@ -359,13 +376,23 @@ export class Game {
         const b = this.buildingAt(a.x, a.y);
         if (!b || b.kind === 'spring') return;
         const p = Math.max(0, Math.min(9, Math.round(a.p)));
-        if (p !== b.prio) s.metrics.prioChanges++;
+        if (p !== b.prio) {
+          s.metrics.prioChanges++;
+          s.events.push({ type: 'prio', bid: b.id, x: b.x, y: b.y, p });
+        }
         b.prio = p;
         return;
       }
       case 'accept': {
         if (!s.offer) return;
         const o = s.offer;
+        const c = this.admitCost();
+        if (s.mats < c) {
+          s.events.push({ type: 'fail', text: `入居の資材が足りない（${c}）` });
+          return;
+        }
+        s.mats -= c;
+        s.metrics.admitPaid += c;
         s.offer = null;
         const r = this.addResident(s.hatch.x, 0, o.trait, o.name);
         s.metrics.accepted++;
@@ -393,6 +420,11 @@ export class Game {
       default:
         return;
     }
+  }
+
+  /** 次に受け入れる時の入居の資材（受け入れるたびに上がる） */
+  admitCost(): number {
+    return Math.round(TUNE.admit0 + TUNE.admitStep * this.s.metrics.accepted);
   }
 
   deepenCost(): number {
@@ -506,8 +538,9 @@ export class Game {
     const s = this.s;
     let ate = 0;
     let short = 0;
+    const cm = crowdMul(this.alive().length);
     for (const r of this.alive()) {
-      const need = TUNE.meal * (r.trait === '大食い' ? 1.6 : 1);
+      const need = TUNE.meal * (r.trait === '大食い' ? 1.6 : 1) * cm;
       if (s.food >= need) {
         s.food -= need;
         ate++;
@@ -680,6 +713,18 @@ export class Game {
             }
             break;
           }
+          case 'vent': {
+            const outT = s.night ? T.outNightT : T.outDayT;
+            const k = T.ventRate;
+            const dc = (s.co2[i] - 0.03) * k;
+            s.co2[i] -= dc;
+            s.o2[i] += (1 - s.o2[i]) * k;
+            s.temp[i] += (outT - s.temp[i]) * k;
+            b.made += Math.max(0, dc);
+            s.metrics.vented += Math.max(0, dc);
+            if (s.co2[i] < 0.05) st = 'idle';
+            break;
+          }
           case 'gen': {
             if (s.night) st = 'night';
             else if (s.tick - b.worked > 1) st = s.power.bat >= s.power.cap * 0.9 ? 'idle' : 'noWorker';
@@ -801,6 +846,7 @@ export class Game {
     const s = this.s;
     const T = TUNE;
     const live = this.alive();
+    const cm = crowdMul(live.length);
     // 仕事の取り合いの数
     const taken = new Map<string, number>();
     for (const r of live) if (r.job) taken.set(r.job.kind + r.job.bid, (taken.get(r.job.kind + r.job.bid) ?? 0) + 1);
@@ -809,7 +855,7 @@ export class Game {
       const cy = Math.round(r.y);
       const ci = idx(cx, cy);
       // 息
-      const need = T.breathUse * (r.trait === '肺が強い' ? 0.75 : 1);
+      const need = T.breathUse * (r.trait === '肺が強い' ? 0.75 : 1) * cm;
       const take = Math.min(s.o2[ci], need);
       s.o2[ci] -= take;
       s.co2[ci] += take;
@@ -824,7 +870,7 @@ export class Game {
         if (s.tick % 20 === 0) s.events.push({ type: 'gasp', rid: r.id, x: r.x, y: r.y });
       }
       // 暑さ
-      const lim = T.heatLimit - (r.trait === '暑がり' ? T.heatHot : 0);
+      const lim = T.heatLimit - (r.trait === '暑がり' ? T.heatHot : 0) - T.crowdHeat * Math.max(0, live.length - T.crowd0);
       const tt = s.temp[ci];
       if (tt > lim) r.hp -= 0.03 * (tt - lim);
       else if (r.breath > 60 && r.hunger === 0) r.hp = Math.min(100, r.hp + 0.05);
@@ -1025,7 +1071,8 @@ export class Game {
     const run = (k: Kind) => s.buildings.filter((b) => b.kind === k && b.status === 'ok').length;
     const n = this.alive();
     e.o2Make = run('o2') * T.o2Out * 10;
-    e.o2Breath = n.reduce((a, r) => a + T.breathUse * (r.trait === '肺が強い' ? 0.75 : 1), 0) * 10;
+    const cm = crowdMul(n.length);
+    e.o2Breath = n.reduce((a, r) => a + T.breathUse * (r.trait === '肺が強い' ? 0.75 : 1), 0) * 10 * cm;
     const farmsOk = s.buildings.filter((b) => b.kind === 'farm' && b.built && b.prio > 0 && b.status !== 'noPipe' && b.status !== 'hot').length;
     e.waterIn = s.net.springRate * 10 + run('puri') * T.puriIn * 10;
     e.waterOut = (run('o2') * T.o2Water + run('farm') * T.farmWater + run('cool') * T.coolWater + run('scrub') * T.scrubWater) * 10;
@@ -1035,7 +1082,7 @@ export class Game {
     e.powerMake = e.powerMake * 0.95 + this.genAcc * 10 * 0.05;
     e.powerUse = e.powerUse * 0.95 + this.useAcc * 10 * 0.05;
     e.foodMake = farmsOk * (DAY / T.farmGrow) * 0.85;
-    e.foodNeed = n.reduce((a, r) => a + T.meal * (r.trait === '大食い' ? 1.6 : 1), 0);
+    e.foodNeed = n.reduce((a, r) => a + T.meal * (r.trait === '大食い' ? 1.6 : 1), 0) * cm;
     const tiers = [];
     for (let t = 0; t < TIERS; t++) {
       let so = 0;
@@ -1060,8 +1107,24 @@ export class Game {
     for (const b of s.buildings) if (b.kind !== 'spring' && b.status !== 'ok' && b.status !== 'idle') stalls[b.status] = (stalls[b.status] ?? 0) + 1;
     e.stalls = stalls;
     e.deepenCost = this.deepenCost();
-    e.perO2 = T.breathUse * 10;
-    e.perFood = T.meal;
+    // 1 人増えると: その人の分＋みんなの狭さの上がり分
+    const cn = crowdMul(n.length + 1);
+    e.crowd = cm;
+    e.crowdNext = cn;
+    e.perO2 = T.breathUse * 10 * cn + (e.o2Breath / cm) * (cn - cm);
+    e.perFood = T.meal * cn + (e.foodNeed / cm) * (cn - cm);
+    e.admitCost = this.admitCost();
+    const jobs: Record<string, number> = { build: 0, gen: 0, tend: 0, deepen: 0, idle: 0, flee: 0, sleep: 0 };
+    const workers: Record<number, number> = {};
+    for (const r of n) {
+      if (r.state === 'flee' || r.state === 'sleep') jobs[r.state]++;
+      else if (r.job) {
+        jobs[r.job.kind]++;
+        workers[r.job.bid] = (workers[r.job.bid] ?? 0) + 1;
+      } else jobs.idle++;
+    }
+    e.jobs = jobs;
+    e.workers = workers;
   }
 }
 
@@ -1082,6 +1145,11 @@ function emptyEst(): Est {
     deepenCost: 0,
     perO2: 0,
     perFood: 0,
+    crowd: 1,
+    crowdNext: 1,
+    admitCost: 0,
+    jobs: {},
+    workers: {},
   };
 }
 

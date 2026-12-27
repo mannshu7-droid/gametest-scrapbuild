@@ -17,8 +17,8 @@ export const standRow = (t: number): number => 4 * t + 3;
 export const tierOf = (y: number): number => Math.max(0, Math.min(TIERS - 1, Math.floor((y - 1) / 4)));
 export const idx = (x: number, y: number): number => y * W + x;
 
-export type Kind = 'o2' | 'gen' | 'farm' | 'cool' | 'puri' | 'scrub' | 'spring';
-export const BUILD_KINDS: Exclude<Kind, 'spring'>[] = ['o2', 'gen', 'farm', 'cool', 'puri', 'scrub'];
+export type Kind = 'o2' | 'gen' | 'farm' | 'cool' | 'puri' | 'scrub' | 'vent' | 'spring';
+export const BUILD_KINDS: Exclude<Kind, 'spring'>[] = ['o2', 'gen', 'farm', 'cool', 'puri', 'scrub', 'vent'];
 
 export const KIND_NAME: Record<Kind, string> = {
   o2: '酸素機',
@@ -27,6 +27,7 @@ export const KIND_NAME: Record<Kind, string> = {
   cool: '冷却器',
   puri: '浄水器',
   scrub: '吸い取り機',
+  vent: '換気口',
   spring: '湧き水',
 };
 
@@ -167,9 +168,17 @@ export interface Est {
   stalls: Partial<Record<Status, number>>;
   /** 掘り下げの値段 */
   deepenCost: number;
-  /** 受け入れると増える 1 秒の酸素・1 日の食料 */
+  /** 受け入れると増える 1 秒の酸素・1 日の食料（狭さを含む） */
   perO2: number;
   perFood: number;
+  /** 狭さ: 1 人あたりの息と食事の倍率（今 / 1 人増えると） */
+  crowd: number;
+  crowdNext: number;
+  /** 次に受け入れる時の入居の資材 */
+  admitCost: number;
+  /** 住民の仕事の割り振り（仕事の種類ごとの人数）と、設備ごとの人数 */
+  jobs: Record<string, number>;
+  workers: Record<number, number>;
 }
 
 export type GameEvent =
@@ -186,7 +195,8 @@ export type GameEvent =
   | { type: 'placed'; kind: Kind | 'pipe'; x: number; y: number }
   | { type: 'removed'; x: number; y: number }
   | { type: 'spill'; x: number; y: number }
-  | { type: 'fail'; text: string };
+  | { type: 'fail'; text: string }
+  | { type: 'prio'; bid: number; x: number; y: number; p: number };
 
 export interface Metrics {
   score: number;
@@ -216,6 +226,10 @@ export interface Metrics {
   workTicks: Record<string, number>;
   /** 汚水があふれた tick */
   spillTicks: number;
+  /** 入居に払った資材の合計 */
+  admitPaid: number;
+  /** 換気口が外へ出した CO2 */
+  vented: number;
 }
 
 export interface GameState {
@@ -267,11 +281,11 @@ export interface ActionSpecEntry {
 
 export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'wait', params: '', desc: '何もしない（1 tick 進む）' },
-  { type: 'build', params: 'kind: o2|gen|farm|cool|puri|scrub, x: 1..22, y: standRow(段)=3|7|11|15', desc: '設備を置く（資材を払い、住民が建てる）。縦穴の列・湧き水・他の設備の上には置けない' },
+  { type: 'build', params: 'kind: o2|gen|farm|cool|puri|scrub|vent, x: 1..22, y: standRow(段)=3|7|11|15', desc: '設備を置く（資材を払い、住民が建てる）。縦穴の列・湧き水・他の設備の上には置けない' },
   { type: 'pipe', params: 'x: 1..22, y: 1..15', desc: '管を 1 マス置く（資材 1、すぐできる、岩の中も通せる）。湧き水から管がつながった設備に水が届く' },
   { type: 'remove', params: 'x, y', desc: 'そのマスの設備（半分返る）か管を外す' },
   { type: 'prio', params: 'x, y, p: 0..9', desc: '設備の優先度。高いほど住民が先に仕事を拾い、水と電気も先に回る。0 で止める' },
-  { type: 'accept', params: '', desc: '朝に来た新しい住民を受け入れる' },
+  { type: 'accept', params: '', desc: '朝に来た新しい住民を受け入れる（入居の資材を払う。受け入れるたびに上がる。住民が多いほど 1 人あたりの息と食事が増える＝狭さ）' },
   { type: 'decline', params: '', desc: '断る（20 秒で自動的に断ったことになる）' },
   { type: 'deepen', params: '', desc: '湧き水を掘り下げる（資材、住民が掘る）。湧く量が増えるが温かい水になる' },
 ];
