@@ -3,6 +3,7 @@ import { DAY, DAYS, H, KIND_NAME, NIGHT_AT, STATUS_NAME, TIERS, W, idx, standRow
 import { BannerQueue, Flash, Floaters, Interp, Light, Particles, Shake, clamp01, easeOutBack, type LightSpot } from './juice';
 import {
   drawAssignLine,
+  drawBuildingTag,
   drawCooler,
   drawHatch,
   drawLegend,
@@ -67,6 +68,8 @@ export class Renderer {
   private light = new Light(0.5);
   private banners = new BannerQueue();
   private spin = new Map<number, number>();
+  /** 冷却器ごとの汲んだ熱の履歴（直近 10 秒の差を札に出す） */
+  private coolHist = new Map<number, { tick: number; made: number }[]>();
   /** 優先度を変えた設備（bid → 変えた時刻）。線を太く出す */
   private prioAt = new Map<number, number>();
   private lastTick = -1;
@@ -325,6 +328,8 @@ export class Renderer {
     this.interp.keep(live.map((r) => r.id));
     this.drawAssignments(s, live, now);
     for (const r of live) this.drawResident(s, r, now);
+    // 冷却器の札（下げた ℃・止まっている理由と秒）
+    this.drawCoolerTags(s);
     // 倒れた住民の墓標
     for (const r of s.residents) {
       if (r.alive) continue;
@@ -453,6 +458,48 @@ export class Renderer {
       drawStatusBadge(ctx, p.x + S * 0.82, p.y - S * 0.22, 8, bd[0], bd[1]);
       ctx.globalAlpha = 1;
     }
+  }
+
+  private drawCoolerTags(s: GameState): void {
+    const ctx = this.ctx;
+    const cools = s.buildings.filter((b) => b.kind === 'cool' && b.built).sort((a, c) => a.y - c.y || a.x - c.x);
+    const d10 = new Map<number, number>();
+    for (const b of cools) {
+      let h = this.coolHist.get(b.id);
+      if (!h) this.coolHist.set(b.id, (h = []));
+      if (!h.length || h[h.length - 1].tick !== s.tick) {
+        if (h.length && h[h.length - 1].tick > s.tick) h.length = 0; // 巻き戻し（やり直し）
+        h.push({ tick: s.tick, made: b.made });
+        while (h.length > 1 && s.tick - h[0].tick > 100) h.shift();
+      }
+      d10.set(b.id, b.made - h[0].made);
+    }
+    // 隣り合う冷却器（同じ段で 3 マス以内）は札を 1 枚にまとめる（重なって読めなくなるのを防ぐ）
+    const groups: Building[][] = [];
+    for (const b of cools) {
+      const g = groups[groups.length - 1];
+      const last = g?.[g.length - 1];
+      if (last && last.y === b.y && b.x - last.x <= 3) g.push(b);
+      else groups.push([b]);
+    }
+    for (const g of groups) {
+      const sum = g.reduce((a, b) => a + (d10.get(b.id) ?? 0), 0);
+      const tot = g.reduce((a, b) => a + b.made, 0);
+      const cnt = g.length > 1 ? `×${g.length} ` : '';
+      const lines: [string, string][] = [];
+      lines.push(sum > 0.05 ? [`${cnt}−${sum.toFixed(1)}℃/10秒`, '#80deea'] : [`${cnt}−0℃/10秒`, '#90a4ae']);
+      const stop = g.filter((b) => b.status !== 'ok' && b.status !== 'idle');
+      if (stop.length) {
+        const st = stop[0].status;
+        const sec = Math.ceil(Math.max(...stop.map((b) => b.stopRun ?? 0)) / 10);
+        lines.push([`${g.length > 1 ? `${stop.length} 台 ` : ''}${STATUS_NAME[st]} ${sec}秒`, '#ff8a80']);
+      } else if (g.every((b) => b.status === 'idle')) lines.push([`冷えている ${TUNE.coolTarget}℃以下`, '#a5d6a7']);
+      else lines.push([`計 −${Math.round(tot)}℃`, '#b2ebf2']);
+      const p0 = this.cellPx(g[0].x, g[0].y);
+      const p1 = this.cellPx(g[g.length - 1].x, g[0].y);
+      drawBuildingTag(ctx, (p0.x + p1.x + S) / 2, p0.y - S * 0.45, lines);
+    }
+    for (const id of [...this.coolHist.keys()]) if (!cools.some((b) => b.id === id)) this.coolHist.delete(id);
   }
 
   private drawResident(s: GameState, r: Resident, now: number): void {
@@ -631,26 +678,44 @@ export class Renderer {
     ctx.font = 'bold 13px sans-serif';
     ctx.fillText('詰まっている所', x + 2, y + 12);
     y += 18;
-    const stuck = s.buildings.filter((b) => b.built && BADGE[b.status]).slice(0, 6);
-    if (!stuck.length) {
+    // 同じ設備・同じ理由は 1 行にまとめる（「菜園 ×4（3・4 段目）: 暑すぎる 30〜33℃」）
+    const groups = new Map<string, Building[]>();
+    for (const b of s.buildings) {
+      if (!b.built || !BADGE[b.status]) continue;
+      const k = b.kind + '|' + b.status;
+      const g = groups.get(k);
+      if (g) g.push(b);
+      else groups.set(k, [b]);
+    }
+    const rows = [...groups.values()].sort((a, c) => c.length - a.length).slice(0, 6);
+    if (!rows.length) {
       ctx.fillStyle = '#81c784';
       ctx.font = '12px sans-serif';
       ctx.fillText('なし（全部動いている）', x + 6, y + 12);
       y += 16;
     }
-    for (const b of stuck) {
+    for (const g of rows) {
+      const b = g[0];
       const bd = BADGE[b.status]!;
       drawStatusBadge(ctx, x + 10, y + 7, 7, bd[0], bd[1]);
       ctx.fillStyle = '#ffccbc';
       ctx.font = '12px sans-serif';
-      let extra = b.status === 'hot' ? ` ${Math.round(s.temp[idx(b.x, b.y)])}℃` : '';
-      if (b.status === 'noWorker') {
+      let extra = '';
+      if (b.status === 'hot') {
+        const ts = g.map((q) => Math.round(s.temp[idx(q.x, q.y)]));
+        const lo = Math.min(...ts);
+        const hi = Math.max(...ts);
+        extra = lo === hi ? ` ${lo}℃` : ` ${lo}〜${hi}℃`;
+      } else if (b.status === 'noWorker') {
         // 人がどこへ行っているか（一番多い仕事）
         const j = e.jobs ?? {};
         const top = ['gen', 'tend', 'build', 'deepen', 'flee', 'idle'].sort((a, c) => (j[c] ?? 0) - (j[a] ?? 0))[0];
         if ((j[top] ?? 0) > 0) extra = `（${JOB_NAME[top]}へ ${j[top]} 人）`;
       }
-      ctx.fillText(`${KIND_NAME[b.kind]}（${b.tier + 1} 段目）: ${STATUS_NAME[b.status]}${extra}`, x + 22, y + 11);
+      const tiers = [...new Set(g.map((q) => q.tier + 1))].sort((a, c) => a - c).join('・');
+      const longest = Math.ceil(Math.max(...g.map((q) => q.stopRun ?? 0)) / 10);
+      const cnt = g.length > 1 ? ` ×${g.length}` : '';
+      ctx.fillText(`${KIND_NAME[b.kind]}${cnt}（${tiers} 段目）: ${STATUS_NAME[b.status]}${extra}・${longest}秒`, x + 22, y + 11);
       y += 16;
     }
     y += 6;

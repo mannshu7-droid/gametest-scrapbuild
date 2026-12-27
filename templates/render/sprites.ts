@@ -4792,49 +4792,68 @@ export function drawHatch(ctx: CanvasRenderingContext2D, x: number, y: number, s
   ctx.fill();
 }
 
-/** 換気口: 天井へ伸びる太い筒と回る羽根。on の間は筒の口から空気の渦が昇る（068 v0.2.0） */
+/** 換気口（v0.3.0 で描き直し）: 太い灰色の筒が天井へ抜け、下は横に傾いた灰色のよろい戸（羽根）。冷却器（丸い青い扇）と形も色も違う */
 export function drawVent(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, on: boolean, t = 0): void {
   plinth(ctx, x, y, s);
-  // 天井へ伸びる筒（マスの上へはみ出す＝地上へつながっている印）
-  const g = ctx.createLinearGradient(x + s * 0.3, 0, x + s * 0.7, 0);
-  g.addColorStop(0, '#5d6b78');
-  g.addColorStop(0.5, '#9aa9b6');
-  g.addColorStop(1, '#4a5662');
+  // 天井へ伸びる太い筒（マスの上へはみ出す＝地上へつながっている印）
+  const g = ctx.createLinearGradient(x + s * 0.2, 0, x + s * 0.8, 0);
+  g.addColorStop(0, '#59616a');
+  g.addColorStop(0.5, '#a3abb3');
+  g.addColorStop(1, '#474e56');
   ctx.fillStyle = g;
-  ctx.fillRect(x + s * 0.32, y - s * 0.55, s * 0.36, s * 0.75);
-  ctx.fillStyle = '#3a444e';
-  for (let i = 0; i < 3; i++) ctx.fillRect(x + s * 0.3, y - s * 0.5 + i * s * 0.25, s * 0.4, s * 0.04);
-  // 羽根の箱
-  ctx.fillStyle = '#2b333b';
-  ctx.fillRect(x + s * 0.12, y + s * 0.2, s * 0.76, s * 0.62);
-  ctx.strokeStyle = '#7d8a96';
+  ctx.fillRect(x + s * 0.22, y - s * 0.6, s * 0.56, s * 0.8);
+  ctx.fillStyle = '#3a4047';
+  for (let i = 0; i < 3; i++) ctx.fillRect(x + s * 0.19, y - s * 0.55 + i * s * 0.26, s * 0.62, s * 0.05);
+  // よろい戸の枠
+  ctx.fillStyle = '#2e3338';
+  ctx.fillRect(x + s * 0.1, y + s * 0.18, s * 0.8, s * 0.66);
+  ctx.strokeStyle = '#8a9099';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(x + s * 0.12, y + s * 0.2, s * 0.76, s * 0.62);
-  const cx = x + s * 0.5;
-  const cy = y + s * 0.51;
-  const a = on ? t / 120 : 0.4;
-  ctx.fillStyle = on ? '#cfe8ff' : '#8796a3';
+  ctx.strokeRect(x + s * 0.1, y + s * 0.18, s * 0.8, s * 0.66);
+  // 灰色の羽根（動いている時は少し開いたり閉じたりする）
+  const tilt = on ? 0.55 + 0.2 * Math.sin(t / 260) : 0.15;
   for (let k = 0; k < 4; k++) {
-    const r = a + (k * Math.PI) / 2;
+    const yy = y + s * (0.27 + k * 0.15);
+    ctx.fillStyle = k % 2 ? '#9ca3ab' : '#b4bac1';
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.ellipse(cx + Math.cos(r) * s * 0.14, cy + Math.sin(r) * s * 0.14, s * 0.15, s * 0.06, r, 0, Math.PI * 2);
+    ctx.moveTo(x + s * 0.14, yy);
+    ctx.lineTo(x + s * 0.86, yy);
+    ctx.lineTo(x + s * 0.86, yy + s * 0.1 * (1 - tilt) + 1);
+    ctx.lineTo(x + s * 0.14, yy + s * 0.1 * (1 - tilt) + 1);
+    ctx.closePath();
     ctx.fill();
   }
-  ctx.fillStyle = '#3a444e';
-  ctx.beginPath();
-  ctx.arc(cx, cy, s * 0.05, 0, Math.PI * 2);
-  ctx.fill();
   if (on) {
     // 筒を昇る空気の渦（緑がかった CO2 が出ていく）
     for (let k = 0; k < 3; k++) {
       const p = ((t / 700 + k / 3) % 1 + 1) % 1;
       ctx.fillStyle = `rgba(170,200,120,${0.55 * (1 - p)})`;
       ctx.beginPath();
-      ctx.arc(x + s * (0.5 + 0.08 * Math.sin(p * 6 + k)), y + s * 0.15 - p * s * 0.75, s * (0.06 + 0.06 * p), 0, Math.PI * 2);
+      ctx.arc(x + s * (0.5 + 0.1 * Math.sin(p * 6 + k)), y + s * 0.15 - p * s * 0.8, s * (0.07 + 0.07 * p), 0, Math.PI * 2);
       ctx.fill();
     }
   }
+}
+
+/** 設備の上の小さな札（冷却器の「−12℃」「汚水がいっぱい 34秒」など）。cx は中心、y は札の下端 */
+export function drawBuildingTag(ctx: CanvasRenderingContext2D, cx: number, y: number, lines: [string, string][]): void {
+  ctx.save();
+  ctx.font = 'bold 10px sans-serif';
+  const w = Math.max(...lines.map(([t]) => ctx.measureText(t).width)) + 8;
+  const h = lines.length * 12 + 3;
+  const x = Math.round(cx - w / 2);
+  const top = Math.round(y - h);
+  ctx.fillStyle = 'rgba(10,16,24,0.82)';
+  ctx.fillRect(x, top, w, h);
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, top + 0.5, w - 1, h - 1);
+  ctx.textAlign = 'center';
+  lines.forEach(([t, c], i) => {
+    ctx.fillStyle = c;
+    ctx.fillText(t, cx, top + 11 + i * 12);
+  });
+  ctx.restore();
 }
 
 /** 仕事の割り振りの線: 住民から設備へ流れる点線（t で点が流れる）。strong で太く（優先度を変えた直後など） */

@@ -46,10 +46,12 @@ export interface BotOpts {
   ventAt: number;
   /** 受け入れた後に残したい資材 */
   reserve: number;
+  /** 1 = 建てた冷却器が水・汚水の槽で止まっている間は冷却器を建て増さない（v0.3.0、冷却器の札を見て判断する人） */
+  coolStall: number;
 }
 
 export function botOpts(st: Strat, over: Partial<BotOpts> = {}): BotOpts {
-  const base: BotOpts = { want: 10, margin: 0, coolAt: 27, tierPlace: 1, prio: 1, cool: 1, pick: 0, o2Spare: 1.3, react: 10, sites: 2, prioStyle: 1, ventAt: 0.5, reserve: 0 };
+  const base: BotOpts = { want: 10, margin: 0, coolAt: 27, tierPlace: 1, prio: 1, cool: 1, pick: 0, o2Spare: 1.3, react: 10, sites: 2, prioStyle: 1, ventAt: 0.5, reserve: 0, coolStall: 0 };
   const by: Partial<Record<Strat, Partial<BotOpts>>> = {
     p01: { want: 99, margin: 0, tierPlace: 0, coolAt: 31, o2Spare: 1.2, prioStyle: 0, ventAt: 0.8, reserve: 0 },
     p02: { want: 6, margin: 1, coolAt: 25, pick: 1, o2Spare: 1.5, reserve: 10 },
@@ -258,7 +260,8 @@ export class Bot {
     }
     if (o.cool) {
       const hotTier = this.hotTier(s);
-      if (hotTier >= 0) {
+      const stalled = o.coolStall && s.buildings.some((b) => b.kind === 'cool' && b.built && (b.status === 'noWater' || b.status === 'dirtyFull'));
+      if (hotTier >= 0 && !stalled) {
         if (this.tryPlace(s, 'cool', hotTier)) return;
       }
     }

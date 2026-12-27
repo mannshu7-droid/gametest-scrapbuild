@@ -81,6 +81,10 @@ export interface Building {
   made: number;
   /** 踏み車: 最後に人が回した tick */
   worked: number;
+  /** 今の止まった理由が続いている tick（表示用、v0.3.0） */
+  stopRun?: number;
+  /** 止まっていた tick の合計（表示用、v0.3.0） */
+  stopTotal?: number;
 }
 
 export type Trait = '早足' | '暑がり' | '大食い' | '肺が強い' | '働き者';
