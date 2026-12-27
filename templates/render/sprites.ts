@@ -4889,3 +4889,226 @@ export function drawWorkerCount(ctx: CanvasRenderingContext2D, x: number, y: num
   ctx.fillText(`${n}`, x, y + 3.5);
   ctx.restore();
 }
+
+// ───────────── 2026-12-27（069-mining-ringhew）: 同心円の岩盤・炉の拠点・出張所・道具の段・打数の札 ─────────────
+
+/** 輪ごとの岩の色（1 土・2 粘土・3 石・4 硬岩） */
+export const RING_ROCK: Record<number, string> = { 1: '#7a5634', 2: '#9a5a3e', 3: '#6e7277', 4: '#3e4a66' };
+/** 輪ごとの床（掘った跡）の色 */
+export const RING_FLOOR: Record<number, string> = { 0: '#2b2722', 1: '#2a2018', 2: '#2c1c16', 3: '#22252a', 4: '#1a1f2c' };
+
+/**
+ * 輪の岩（真上から）: 1 土は粒の多い柔らかい塊、2 粘土は横縞、3 石は石積み、4 硬岩は角ばった面と青い筋。
+ * dmg（0〜1）でひびを重ねる
+ */
+export function tileRingRock(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, ring: number, dmg = 0): void {
+  const base = RING_ROCK[ring] ?? '#666';
+  if (ring === 1) {
+    tileDirt(ctx, x, y, s, tx, ty);
+  } else if (ring === 2) {
+    ctx.fillStyle = base;
+    ctx.fillRect(x, y, s, s);
+    ctx.strokeStyle = shade(base, -0.35);
+    ctx.lineWidth = 1.5;
+    for (let i = 1; i < 4; i++) {
+      const yy = y + (s * i) / 4 + (hash01(tx, ty, i) - 0.5) * 3;
+      ctx.beginPath();
+      ctx.moveTo(x, yy);
+      ctx.quadraticCurveTo(x + s / 2, yy + (hash01(tx, ty, i + 5) - 0.5) * 5, x + s, yy);
+      ctx.stroke();
+    }
+    ctx.fillStyle = shade(base, 0.25);
+    ctx.fillRect(x, y, s, 1.5);
+    ctx.fillStyle = shade(base, -0.5);
+    ctx.fillRect(x, y + s - 1.5, s, 1.5);
+  } else if (ring === 3) {
+    tileRock(ctx, x, y, s, tx, ty, base);
+  } else {
+    ctx.fillStyle = base;
+    ctx.fillRect(x, y, s, s);
+    // 角ばった面（三角の明暗）
+    const mx = x + s * (0.3 + 0.4 * hash01(tx, ty, 3));
+    const my = y + s * (0.3 + 0.4 * hash01(tx, ty, 4));
+    ctx.fillStyle = shade(base, 0.22);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + s, y);
+    ctx.lineTo(mx, my);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = shade(base, -0.3);
+    ctx.beginPath();
+    ctx.moveTo(x, y + s);
+    ctx.lineTo(x + s, y + s);
+    ctx.lineTo(mx, my);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(120,170,255,0.45)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + s * hash01(tx, ty, 8), y);
+    ctx.lineTo(mx, my);
+    ctx.lineTo(x + s, y + s * hash01(tx, ty, 9));
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.strokeRect(x + 0.5, y + 0.5, s - 1, s - 1);
+  }
+  if (dmg > 0) drawCracks(ctx, x, y, s, dmg, tx, ty);
+}
+
+/** 掘った跡の床（輪の色。外ほど青く暗い）。小石の粒 */
+export function tileRingFloor(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, ring: number): void {
+  const base = RING_FLOOR[ring] ?? '#222';
+  ctx.fillStyle = base;
+  ctx.fillRect(x, y, s, s);
+  ctx.fillStyle = shade(base, 0.35);
+  for (let i = 0; i < 4; i++) {
+    const px = x + hash01(tx, ty, i) * (s - 3);
+    const py = y + hash01(tx, ty, i + 9) * (s - 3);
+    ctx.fillRect(px, py, 2, 2);
+  }
+}
+
+/** 真ん中の拠点: 3×3 の石の台に炉（火の口と金床）と預け箱。tier（0〜4）で炉の火の色が変わる。cx,cy は中心、s は1マス */
+export function drawRingCore(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, tier: number, t = 0, pulse = 0): void {
+  ctx.save();
+  const w = s * 3;
+  ctx.fillStyle = '#4d4a46';
+  ctx.strokeStyle = '#1b1a19';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(cx - w / 2 + 2, cy - w / 2 + 2, w - 4, w - 4, s * 0.3);
+  ctx.fill();
+  ctx.stroke();
+  // 敷石
+  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 3; i++) {
+    ctx.beginPath();
+    ctx.moveTo(cx - w / 2 + 4, cy - w / 2 + (w * i) / 3);
+    ctx.lineTo(cx + w / 2 - 4, cy - w / 2 + (w * i) / 3);
+    ctx.stroke();
+  }
+  // 炉（上）: 石の円と火の口
+  const fire = ['#ff9a3c', '#ffb347', '#ffd84a', '#9ae6ff', '#e0a0ff'][Math.max(0, Math.min(4, tier))];
+  const fy = cy - s * 0.55;
+  ctx.fillStyle = '#6a625a';
+  ctx.beginPath();
+  ctx.arc(cx, fy, s * 0.7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#2a2622';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  const fl = 0.8 + 0.2 * Math.sin(t / 90) + pulse * 0.6;
+  const g = ctx.createRadialGradient(cx, fy, 1, cx, fy, s * 0.55 * fl);
+  g.addColorStop(0, '#fff6d0');
+  g.addColorStop(0.45, fire);
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(cx, fy, s * 0.55, 0, Math.PI * 2);
+  ctx.fill();
+  // 金床（左下）
+  ctx.fillStyle = '#9aa3ad';
+  ctx.strokeStyle = '#2b2f35';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 1.05, cy + s * 0.45);
+  ctx.lineTo(cx - s * 0.25, cy + s * 0.45);
+  ctx.lineTo(cx - s * 0.4, cy + s * 0.65);
+  ctx.lineTo(cx - s * 0.55, cy + s * 0.65);
+  ctx.lineTo(cx - s * 0.55, cy + s * 0.95);
+  ctx.lineTo(cx - s * 0.8, cy + s * 0.95);
+  ctx.lineTo(cx - s * 0.8, cy + s * 0.65);
+  ctx.lineTo(cx - s * 1.05, cy + s * 0.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // 預け箱（右下）
+  ctx.fillStyle = '#8a5a2b';
+  ctx.strokeStyle = '#3a2410';
+  ctx.beginPath();
+  ctx.rect(cx + s * 0.2, cy + s * 0.35, s * 0.85, s * 0.6);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ffd34a';
+  ctx.beginPath();
+  ctx.arc(cx + s * 0.62, cy + s * 0.43, s * 0.13, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** 出張所: 木の箱と小さな旗とランタン（真上から）。got（0〜1）で箱に鉱石が盛られる */
+export function drawOutpost(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, t = 0, got = 0, flash = 0): void {
+  ctx.save();
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  drawShadow(ctx, cx, cy + s * 0.38, s * 0.8, 0.4);
+  ctx.fillStyle = flash > 0 ? '#ffe9b0' : '#9a6a36';
+  ctx.strokeStyle = '#3a2410';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.rect(x + s * 0.14, y + s * 0.3, s * 0.72, s * 0.55);
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(58,36,16,0.6)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.14, y + s * 0.57);
+  ctx.lineTo(x + s * 0.86, y + s * 0.57);
+  ctx.stroke();
+  if (got > 0) {
+    for (let i = 0; i < 3; i++) {
+      ctx.fillStyle = ['#ffd34a', '#5ef0ff', '#dfe6f0'][i];
+      ctx.beginPath();
+      ctx.arc(x + s * (0.3 + 0.2 * i), y + s * 0.3, s * 0.08 * Math.min(1, got * 3), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // 旗の棒と旗（なびく）
+  ctx.strokeStyle = '#2a2a2a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.8, y + s * 0.32);
+  ctx.lineTo(x + s * 0.8, y - s * 0.15);
+  ctx.stroke();
+  const wv = Math.sin(t / 160) * s * 0.05;
+  ctx.fillStyle = '#e25b4a';
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.8, y - s * 0.15);
+  ctx.lineTo(x + s * 0.4, y - s * 0.05 + wv);
+  ctx.lineTo(x + s * 0.8, y + s * 0.07);
+  ctx.closePath();
+  ctx.fill();
+  // ランタン
+  ctx.fillStyle = '#ffdc7a';
+  ctx.beginPath();
+  ctx.arc(x + s * 0.22, y + s * 0.22, s * 0.09, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/** 道具の段の印（つるはしの頭の色: 0 木・1 銅・2 鉄・3 金・4 青い刃） */
+export const TIER_COLOR = ['#a07850', '#d9824a', '#c9d2dc', '#ffd34a', '#7ae8ff'];
+export function drawPickIcon(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tier: number): void {
+  ctx.save();
+  ctx.strokeStyle = '#6b4a2f';
+  ctx.lineWidth = Math.max(2, s * 0.12);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.25, y + s * 0.85);
+  ctx.lineTo(x + s * 0.7, y + s * 0.3);
+  ctx.stroke();
+  ctx.strokeStyle = TIER_COLOR[Math.max(0, Math.min(4, tier))];
+  ctx.lineWidth = Math.max(3, s * 0.16);
+  ctx.beginPath();
+  ctx.arc(x + s * 0.62, y + s * 0.42, s * 0.36, -Math.PI * 0.95, -Math.PI * 0.05);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 打数の札: 壁の上に「あと n 打」。少ないほど緑、多いほど赤。big で大きく */
+export function drawHitTag(ctx: CanvasRenderingContext2D, cx: number, cy: number, n: number, big = false): void {
+  const col = n <= 2 ? '#3fbf6a' : n <= 5 ? '#d8a531' : n <= 12 ? '#d8642f' : '#b8323a';
+  drawStatusBadge(ctx, cx, cy, big ? 12 : 9, String(n), col);
+}

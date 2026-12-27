@@ -1,0 +1,423 @@
+/**
+ * ヘッドレスのボット（npm run simulate）。ブラウザの単一HTMLにも esbuild で埋め込んで __AIP__ 越しに同じ判断をする。
+ * 使い方: tsx headless/simulate.ts [--bots hint,p01,…] [--seeds 81-240] [--tune k=v,…] [--rows]
+ *   --rows で 1 シード 1 行（JSON）を出す（同じシードの対の差を外で数える）
+ */
+import { Game, TUNE, applyPreset, hitsFor, oreYen, outpostCost, forgeCost } from '../src/core/game';
+import type { Action, GameState } from '../src/core/types';
+
+export interface BotOpts {
+  /** 段を上げるのは、残りの体力 ≥ 値段 × forgeK の時だけ */
+  forgeK: number;
+  /** 上げる段の上限 */
+  maxTier: number;
+  /** 掘りに行く一番外の輪 */
+  capRing: number;
+  /** 出張所の数の上限・置く輪・拠点からの歩数・置くのに要る残りの体力 */
+  outMax: number;
+  outRing: number;
+  outDist: number;
+  outMinSta: number;
+  /** 帰り分に足す余裕（体力） */
+  margin: number;
+  /** 袋がこの数で帰る */
+  bagReturn: number;
+  /** 外の輪の好み（値段 ^ bias で選ぶ。1 で値段どおり） */
+  bias: number;
+  /** 出張所は道具がこの段になってから（鍛えるのを先に） */
+  outAfterTier: number;
+  /** でたらめ */
+  random: boolean;
+}
+
+export const BOTS: Record<string, Partial<BotOpts>> = {
+  /** おすすめ: 打数と値段で鉱石を選び、払い戻せる時だけ鍛え、遠い輪に出張所を 2 つ */
+  hint: {},
+  /** 野望型: すぐ鍛える・一番外が好き・出張所 3・帰りの余裕が薄い */
+  p01: { forgeK: 0, bias: 1.6, outMax: 3, outRing: 2, outDist: 7, outMinSta: 0, margin: 2, outAfterTier: 0 },
+  /** あき型: 粘土まで・段 2 まで・出張所なし・袋 4 で帰る・余裕を厚く */
+  p02: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8 },
+  noforge: { maxTier: 0 },
+  tier1: { maxTier: 1 },
+  tier2: { maxTier: 2 },
+  tier3: { maxTier: 3 },
+  cap1: { capRing: 1 },
+  cap2: { capRing: 2 },
+  cap3: { capRing: 3 },
+  noout: { outMax: 0 },
+  out1: { outMax: 1 },
+  out3: { outMax: 3 },
+  outfirst: { outAfterTier: 0 },
+  rushforge: { forgeK: 0 },
+  fk1: { forgeK: 1 },
+  fk15: { forgeK: 1.5 },
+  fk4: { forgeK: 4 },
+  lateforge: { forgeK: 6 },
+  outer: { bias: 1.6 },
+  p02far: { forgeK: 5, maxTier: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8 },
+  random: { random: true },
+};
+
+const DEF: BotOpts = {
+  forgeK: 2.5,
+  maxTier: 4,
+  capRing: 4,
+  outMax: 2,
+  outRing: 3,
+  outDist: 11,
+  outMinSta: 350,
+  margin: 8,
+  bagReturn: 6,
+  bias: 1,
+  outAfterTier: 3,
+  random: false,
+};
+
+export function botOpts(name: string): BotOpts {
+  return { ...DEF, ...(BOTS[name] ?? {}) };
+}
+
+const DIRS: [number, number][] = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
+
+/** 小さな二分ヒープ（距離, マス） */
+class Heap {
+  k: number[] = [];
+  v: number[] = [];
+  push(key: number, val: number): void {
+    const k = this.k;
+    const v = this.v;
+    let i = k.length;
+    k.push(key);
+    v.push(val);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (k[p] <= key) break;
+      k[i] = k[p];
+      v[i] = v[p];
+      i = p;
+    }
+    k[i] = key;
+    v[i] = val;
+  }
+  pop(): number {
+    const k = this.k;
+    const v = this.v;
+    const top = v[0];
+    const lk = k.pop()!;
+    const lv = v.pop()!;
+    const n = k.length;
+    if (n) {
+      let i = 0;
+      for (;;) {
+        let c = 2 * i + 1;
+        if (c >= n) break;
+        if (c + 1 < n && k[c + 1] < k[c]) c++;
+        if (k[c] >= lk) break;
+        k[i] = k[c];
+        v[i] = v[c];
+        i = c;
+      }
+      k[i] = lk;
+      v[i] = lv;
+    }
+    return top;
+  }
+  get size(): number {
+    return this.k.length;
+  }
+}
+
+export class Bot {
+  o: BotOpts;
+  private r: number;
+  constructor(public name = 'hint', seed = 1) {
+    this.o = botOpts(name);
+    this.r = (seed * 9301 + 49297) % 233280;
+  }
+  private rand(): number {
+    this.r = (this.r * 9301 + 49297) % 233280;
+    return this.r / 233280;
+  }
+
+  /** 預け場への床の歩数 */
+  private home(s: GameState): Int32Array {
+    const { w, h } = s;
+    const home = new Int32Array(w * h).fill(-1);
+    const q: number[] = [];
+    const depot = (x: number, y: number) => {
+      for (const [dx, dy] of [[0, 0], ...DIRS]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx >= 0 && ny >= 0 && nx < w && ny < h && s.cell[ny * w + nx] === 4) return true;
+      }
+      return s.outposts.some((o) => Math.abs(o.x - x) + Math.abs(o.y - y) <= 1);
+    };
+    for (let i = 0; i < w * h; i++) {
+      if (s.cell[i] === 0 && depot(i % w, Math.floor(i / w))) {
+        home[i] = 0;
+        q.push(i);
+      }
+    }
+    for (let qi = 0; qi < q.length; qi++) {
+      const i = q[qi];
+      const x = i % w;
+      const y = (i - x) / w;
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx;
+        if (s.cell[j] !== 0 || home[j] >= 0) continue;
+        home[j] = home[i] + 1;
+        q.push(j);
+      }
+    }
+    return home;
+  }
+
+  act(s: GameState): Action {
+    const p = s.player;
+    if (s.over || p.cd > 0) return { type: 'wait' };
+    const o = this.o;
+    if (o.random) {
+      const d = DIRS[Math.floor(this.rand() * 4)];
+      if (this.rand() < 0.01) return { type: 'forge' };
+      return { type: 'move', dx: d[0], dy: d[1] };
+    }
+    const { w } = s;
+    const here = p.y * w + p.x;
+    const home = this.home(s);
+    const hd = home[here];
+    const free = s.metrics.banked - s.metrics.spent;
+    // 拠点で鍛える
+    if (hd === 0 && p.tier < o.maxTier && s.nextForgeCost && free >= s.nextForgeCost && p.stamina >= s.nextForgeCost * o.forgeK) {
+      const nearCore = Math.abs(p.x - s.cx) <= 2 && Math.abs(p.y - s.cy) <= 2;
+      if (nearCore) return { type: 'forge' };
+    }
+    // 出張所を置く
+    if (
+      s.outposts.length < o.outMax &&
+      p.tier >= Math.min(o.outAfterTier, o.maxTier) &&
+      s.nextOutpostCost &&
+      free >= s.nextOutpostCost &&
+      p.stamina >= o.outMinSta &&
+      s.ring[here] >= o.outRing &&
+      hd >= o.outDist &&
+      Math.hypot(p.x - s.cx, p.y - s.cy) >= TUNE.outMinDist &&
+      !s.outposts.some((q) => Math.abs(q.x - p.x) + Math.abs(q.y - p.y) < 3)
+    )
+      return { type: 'outpost' };
+    const goHome = (): Action => {
+      if (hd <= 0) return { type: 'wait' };
+      for (const [dx, dy] of DIRS) {
+        const j = (p.y + dy) * w + p.x + dx;
+        if (home[j] === hd - 1 && s.cell[j] === 0) return { type: 'move', dx, dy };
+      }
+      return { type: 'wait' };
+    };
+    if (p.bag.length >= Math.min(o.bagReturn, TUNE.bag)) return goHome();
+    if (p.bag.length && hd >= 0 && p.stamina - hd <= o.margin) return goHome();
+    // 鉱石を選ぶ（打数＋歩数の道のり、帰りの見積もり、値段）。盤面が変わらない間は前の道を使う
+    const key = `${s.metrics.wallsByRing.join(',')}|${s.outposts.length}|${p.tier}|${p.skill}|${p.bag.length}`;
+    if (key === this.planKey && this.target >= 0 && s.cell[this.target] === 2 && this.sinceplan++ < 40) {
+      const a = this.stepToward(s, this.target);
+      if (a.type !== 'wait') return a;
+    }
+    const t = this.pick(s, home);
+    this.planKey = key;
+    this.target = t;
+    this.sinceplan = 0;
+    if (t < 0) {
+      if (p.bag.length) return goHome();
+      // 預けた後で、行ける鉱石が無い: 鍛えればまだ行けるかもしれないので拠点へ、もう無理なら終える
+      if (hd === 0) return { type: 'finish' };
+      return goHome();
+    }
+    return this.stepToward(s, t);
+  }
+
+  private planKey = '';
+  private target = -1;
+  private sinceplan = 0;
+  private dist: Float64Array | null = null;
+  private prev: Int32Array | null = null;
+
+  private dijkstra(s: GameState): void {
+    const { w, h } = s;
+    const n = w * h;
+    if (!this.dist || this.dist.length !== n) {
+      this.dist = new Float64Array(n);
+      this.prev = new Int32Array(n);
+    }
+    const dist = this.dist;
+    const prev = this.prev!;
+    dist.fill(Infinity);
+    prev.fill(-1);
+    const p = s.player;
+    const start = p.y * w + p.x;
+    dist[start] = 0;
+    const hp = new Heap();
+    hp.push(0, start);
+    const dmgOf = (i: number): number => {
+      const c = s.cell[i];
+      if (c === 0) return 1;
+      if (c === 3 || c === 4) return Infinity;
+      const r = s.ring[i];
+      if (r > this.o.capRing) return Infinity;
+      const full = hitsFor(r, c === 2, p.tier, p.skill);
+      const hpFull = s.hp[i];
+      const hpMax = (c === 2 ? TUNE.oreHp : 1) * [0, TUNE.hp1, TUNE.hp2, TUNE.hp3, TUNE.hp4][r];
+      const left = Math.max(1, Math.round((full * hpFull) / hpMax));
+      return left + 1;
+    };
+    while (hp.size) {
+      const kk = hp.k[0];
+      const i = hp.pop();
+      if (kk > dist[i]) continue;
+      const x = i % w;
+      const y = (i - x) / w;
+      // 鉱石のマスは通り抜けない（そこで掘って袋へ）
+      if (i !== start && s.cell[i] === 2) continue;
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx;
+        const c = dmgOf(j);
+        if (c === Infinity) continue;
+        const nd = dist[i] + c;
+        if (nd < dist[j]) {
+          dist[j] = nd;
+          prev[j] = i;
+          hp.push(nd, j);
+        }
+      }
+    }
+  }
+
+  private pick(s: GameState, home: Int32Array): number {
+    this.dijkstra(s);
+    const dist = this.dist!;
+    const p = s.player;
+    const o = this.o;
+    const { w } = s;
+    const depots: [number, number][] = [[s.cx, s.cy], ...s.outposts.map((q) => [q.x, q.y] as [number, number])];
+    const bagLeft = TUNE.bag - p.bag.length;
+    let best = -1;
+    let bestV = 0;
+    for (let i = 0; i < s.cell.length; i++) {
+      if (s.cell[i] !== 2) continue;
+      const d = dist[i];
+      if (d === Infinity) continue;
+      const r = s.ring[i];
+      if (r > o.capRing) continue;
+      const x = i % w;
+      const y = (i - x) / w;
+      let he = Infinity;
+      for (const [dx, dy] of depots) he = Math.min(he, Math.abs(x - dx) + Math.abs(y - dy));
+      // 帰りは掘った道を通る（来た道を引き返す）: 今の場所の帰りの歩数＋行きの道のり（掘る分を除く）を上限に
+      const back = Math.min(he * 1.25 + 2, (home[p.y * w + p.x] >= 0 ? home[p.y * w + p.x] : he) + d);
+      if (p.stamina - d - back - o.margin < 0) continue;
+      const v = Math.pow(oreYen(r), o.bias) / (d + back / Math.max(1, bagLeft) + 0.5);
+      if (v > bestV) {
+        bestV = v;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  private stepToward(s: GameState, t: number): Action {
+    const prev = this.prev!;
+    const p = s.player;
+    const start = p.y * s.w + p.x;
+    let c = t;
+    let guard = 0;
+    while (prev[c] !== start && prev[c] >= 0 && guard++ < 5000) c = prev[c];
+    if (prev[c] !== start) return { type: 'wait' };
+    if (c === start) return { type: 'wait' };
+    const x = c % s.w;
+    const y = (c - x) / s.w;
+    return { type: 'move', dx: x - p.x, dy: y - p.y };
+  }
+}
+
+export function runOne(seed: number, bot: string): GameState {
+  const g = new Game(seed);
+  const b = new Bot(bot, seed);
+  while (!g.over) g.step(b.act(g.peek()));
+  return g.getState();
+}
+
+function parseSeeds(s: string): number[] {
+  const out: number[] = [];
+  for (const part of s.split(',')) {
+    const [a, b] = part.split('-').map(Number);
+    if (b === undefined) out.push(a);
+    else for (let i = a; i <= b; i++) out.push(i);
+  }
+  return out;
+}
+
+export function summary(st: GameState): Record<string, number> {
+  const m = st.metrics;
+  return {
+    score: m.score,
+    banked: m.banked,
+    spent: m.spent,
+    lost: m.lostBag,
+    tier: m.tier,
+    skill: m.skill,
+    maxRing: m.maxRing,
+    outposts: m.outposts,
+    trip: +m.tripLen.toFixed(2),
+    hits: m.hits,
+    steps: m.steps,
+    y1: m.yenByRing[1],
+    y2: m.yenByRing[2],
+    y3: m.yenByRing[3],
+    y4: m.yenByRing[4],
+    ring3At: m.ringAt[3],
+    ring4At: m.ringAt[4],
+    endTick: m.endTick,
+  };
+}
+
+if (typeof process !== 'undefined' && process.argv[1] && /simulate\.ts$/.test(process.argv[1])) {
+  const args = process.argv.slice(2);
+  const get = (k: string, d: string) => {
+    const i = args.indexOf(k);
+    return i >= 0 ? args[i + 1] : d;
+  };
+  applyPreset(get('--preset', ''));
+  for (const kv of get('--tune', '').split(',').filter(Boolean)) {
+    const [k, v] = kv.split('=');
+    if (!(k in TUNE)) throw new Error('unknown tune ' + k);
+    (TUNE as Record<string, number>)[k] = Number(v);
+  }
+  const bots = get('--bots', 'hint,p01,p02,noforge,noout,random').split(',');
+  const seeds = parseSeeds(get('--seeds', '1-10'));
+  const rows = args.includes('--rows');
+  const out: Record<string, unknown> = { seeds: `${seeds[0]}-${seeds[seeds.length - 1]}`, n: seeds.length, tune: get('--tune', ''), costs: { forge: [1, 2, 3, 4].map((t) => forgeCost(t - 1)), outpost: [0, 1, 2].map(outpostCost) } };
+  for (const b of bots) {
+    const acc: Record<string, number[]> = {};
+    for (const sd of seeds) {
+      const sm = summary(runOne(sd, b));
+      if (rows) console.log(JSON.stringify({ bot: b, seed: sd, ...sm }));
+      for (const [k, v] of Object.entries(sm)) (acc[k] ??= []).push(v);
+    }
+    const res: Record<string, string> = {};
+    for (const [k, vs] of Object.entries(acc)) {
+      const mean = vs.reduce((a, c) => a + c, 0) / vs.length;
+      const sd = Math.sqrt(vs.reduce((a, c) => a + (c - mean) ** 2, 0) / Math.max(1, vs.length - 1));
+      res[k] = k === 'score' ? `${mean.toFixed(1)}±${(sd / Math.sqrt(vs.length)).toFixed(1)}` : mean.toFixed(1);
+    }
+    out[b] = res;
+  }
+  if (!rows) console.log(JSON.stringify(out, null, 1));
+}
