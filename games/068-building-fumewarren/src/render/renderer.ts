@@ -1,7 +1,8 @@
-import { COST } from '../core/game';
+import { COST, TUNE } from '../core/game';
 import { DAY, DAYS, H, KIND_NAME, NIGHT_AT, STATUS_NAME, TIERS, W, idx, standRow, type Building, type GameState, type Kind, type Resident, type Status } from '../core/types';
 import { BannerQueue, Flash, Floaters, Interp, Light, Particles, Shake, clamp01, easeOutBack, type LightSpot } from './juice';
 import {
+  drawAssignLine,
   drawCooler,
   drawHatch,
   drawLegend,
@@ -16,6 +17,8 @@ import {
   drawSpring,
   drawStatusBadge,
   drawTreadwheel,
+  drawVent,
+  drawWorkerCount,
   hash01,
   tileDirt,
   tileRock,
@@ -33,6 +36,8 @@ export const CH = BY + H * S + 70;
 export type Overlay = 'mix' | 'o2' | 'co2' | 'heat';
 const OVERLAY_NAME: Record<Overlay, string> = { mix: 'ふつう', o2: '酸素', co2: 'CO2', heat: '温度' };
 
+const JOB_COLOR: Record<string, string> = { build: '#ffcc80', gen: '#fff176', tend: '#81c784', deepen: '#80d8ff' };
+const JOB_NAME: Record<string, string> = { build: '建てる', gen: '踏み車', tend: '菜園の世話', deepen: '掘る', idle: '暇', flee: '逃げる', sleep: '眠る' };
 const TRAIT_COLOR: Record<string, string> = { 早足: '#4fc3f7', 暑がり: '#ff8a65', 大食い: '#ffd54f', 肺が強い: '#81c784', 働き者: '#ba68c8' };
 const BADGE: Partial<Record<Status, [string, string]>> = {
   noPipe: ['管', '#7d8796'],
@@ -62,6 +67,8 @@ export class Renderer {
   private light = new Light(0.5);
   private banners = new BannerQueue();
   private spin = new Map<number, number>();
+  /** 優先度を変えた設備（bid → 変えた時刻）。線を太く出す */
+  private prioAt = new Map<number, number>();
   private lastTick = -1;
   private hurtEdge = 0;
   private bgCache: HTMLCanvasElement | null = null;
@@ -79,6 +86,7 @@ export class Renderer {
     this.floats.clear();
     this.banners.clear();
     this.spin.clear();
+    this.prioAt.clear();
     this.lastTick = -1;
     this.bgCache = null;
   }
@@ -153,6 +161,14 @@ export class Renderer {
         case 'spill': {
           const p = this.cellPx(e.x, e.y);
           this.floats.addMerge(p.x + S / 2, p.y - 4, '汚水があふれた', '#c9a46a', 12, 1, 60);
+          break;
+        }
+        case 'prio': {
+          const p = this.cellPx(e.x, e.y);
+          const recent = now - (this.prioAt.get(e.bid) ?? -1e9) < 1500;
+          this.prioAt.set(e.bid, now);
+          // 続けて変えた時は字を重ねない（線が太くなるだけ）
+          if (!recent) this.floats.add(p.x + S / 2, p.y - 8, `優先 ${e.p}`, e.p >= 7 ? '#ffd54f' : e.p === 0 ? '#ff5252' : '#e0e0e0', 13, 0.8);
           break;
         }
         case 'fail':
@@ -307,6 +323,7 @@ export class Renderer {
     // 住民
     const live = s.residents.filter((r) => r.alive);
     this.interp.keep(live.map((r) => r.id));
+    this.drawAssignments(s, live, now);
     for (const r of live) this.drawResident(s, r, now);
     // 倒れた住民の墓標
     for (const r of s.residents) {
@@ -339,6 +356,29 @@ export class Renderer {
       ctx.strokeRect(p.x + 1, p.y + 1, S - 2, S - 2);
     }
     this.floats.draw(ctx, 0, 0);
+  }
+
+  /** 仕事の割り振り: 住民から仕事の設備への点線と、設備に来ている人数（優先度を変えた直後の 2.5 秒は太く） */
+  private drawAssignments(s: GameState, live: Resident[], now: number): void {
+    const ctx = this.ctx;
+    const byId = new Map(s.buildings.map((b) => [b.id, b]));
+    for (const r of live) {
+      if (!r.job || r.state === 'sleep' || r.state === 'flee') continue;
+      const b = byId.get(r.job.bid);
+      if (!b) continue;
+      const pos = this.interp.get(r.id, r.x, r.y, now);
+      const p = this.cellPx(b.x, b.y);
+      const strong = now - (this.prioAt.get(b.id) ?? -1e9) < 2500 || (this.ui.human && this.ui.cx === b.x && this.ui.cy === b.y);
+      drawAssignLine(ctx, BX + (pos.x + 0.5) * S, BY + (pos.y + 0.35) * S, p.x + S / 2, p.y + S * 0.3, JOB_COLOR[r.job.kind] ?? '#fff', now, strong);
+    }
+    for (const b of s.buildings) {
+      const n = s.est.workers?.[b.id] ?? 0;
+      const wantsHands = !b.built || b.kind === 'gen' || b.kind === 'farm' || (b.kind === 'spring' && s.net.deepenWork > 0);
+      if (!wantsHands || (n === 0 && b.status !== 'noWorker')) continue;
+      const p = this.cellPx(b.x, b.y);
+      const kind = !b.built ? 'build' : b.kind === 'gen' ? 'gen' : b.kind === 'farm' ? 'tend' : 'deepen';
+      drawWorkerCount(ctx, p.x + 7, p.y - S * 0.18, n, JOB_COLOR[kind]);
+    }
   }
 
   private netCells(s: GameState): Uint8Array {
@@ -387,6 +427,9 @@ export class Renderer {
         case 'scrub':
           drawScrubber(ctx, p.x, p.y, S, on, now);
           break;
+        case 'vent':
+          drawVent(ctx, p.x, p.y, S, on, now);
+          break;
         case 'spring':
           drawSpring(ctx, p.x, p.y, S, s.net.level, now);
           break;
@@ -417,7 +460,8 @@ export class Renderer {
     const ip = this.interp.get(r.id, r.x, r.y, now);
     const cx = BX + (ip.x + 0.5) * S;
     const foot = BY + (ip.y + 1) * S;
-    const sleeping = r.state === 'sleep';
+    // 梯子の途中では横にならない（段に着いてから眠る）
+    const sleeping = r.state === 'sleep' && !r.climbing && Math.abs(ip.y - Math.round(ip.y)) < 0.05;
     drawShadow(ctx, cx, foot - 1, S * 0.5, 0.3);
     const body = TRAIT_COLOR[r.trait] ?? '#90a4ae';
     const T = s.temp[idx(Math.round(r.x), Math.round(r.y))];
@@ -549,6 +593,12 @@ export class Renderer {
     line('電気', `作る ${e.powerMake.toFixed(1)} ／ 使う ${e.powerUse.toFixed(1)}`, '#fff59d', e.powerUse > e.powerMake * 1.05 && s.power.bat < s.power.cap * 0.3);
     bar(s.power.bat / s.power.cap, '#fdd835', `電池 ${Math.round(s.power.bat)}`);
     line('食料', `1 日 +${e.foodMake.toFixed(1)} ／ −${e.foodNeed.toFixed(1)}`, '#c8e6c9', e.foodMake < e.foodNeed);
+    {
+      const j = e.jobs ?? {};
+      const parts = ['build', 'gen', 'tend', 'deepen', 'idle', 'flee'].filter((k) => (j[k] ?? 0) > 0).map((k) => `${JOB_NAME[k]} ${j[k]}`);
+      line('仕事', parts.join('・') || '—', '#ffe0b2');
+    }
+    line('狭さ', `1 人の息と食事 ×${e.crowd.toFixed(2)}（${TUNE.crowd0} 人を越えると +${Math.round(TUNE.crowdK * 100)}%/人）`, e.crowd > 1.2 ? '#ffab91' : '#e0e0e0');
     line('湧き水', `段 ${s.net.level}・G で掘り下げ ${e.deepenCost}${s.net.deepenWork > 0 ? '（掘っている）' : ''}`, '#80d8ff');
     y += 4;
     ctx.fillStyle = '#fff';
@@ -593,7 +643,13 @@ export class Renderer {
       drawStatusBadge(ctx, x + 10, y + 7, 7, bd[0], bd[1]);
       ctx.fillStyle = '#ffccbc';
       ctx.font = '12px sans-serif';
-      const extra = b.status === 'hot' ? ` ${Math.round(s.temp[idx(b.x, b.y)])}℃` : '';
+      let extra = b.status === 'hot' ? ` ${Math.round(s.temp[idx(b.x, b.y)])}℃` : '';
+      if (b.status === 'noWorker') {
+        // 人がどこへ行っているか（一番多い仕事）
+        const j = e.jobs ?? {};
+        const top = ['gen', 'tend', 'build', 'deepen', 'flee', 'idle'].sort((a, c) => (j[c] ?? 0) - (j[a] ?? 0))[0];
+        if ((j[top] ?? 0) > 0) extra = `（${JOB_NAME[top]}へ ${j[top]} 人）`;
+      }
       ctx.fillText(`${KIND_NAME[b.kind]}（${b.tier + 1} 段目）: ${STATUS_NAME[b.status]}${extra}`, x + 22, y + 11);
       y += 16;
     }
@@ -604,17 +660,19 @@ export class Renderer {
       const left = Math.max(0, Math.ceil((o.until - s.tick) / 10));
       const pulse = 0.5 + 0.5 * Math.sin(now / 200);
       ctx.fillStyle = `rgba(255,224,130,${0.12 + 0.1 * pulse})`;
-      ctx.fillRect(x, y, w, 64);
+      ctx.fillRect(x, y, w, 74);
       ctx.strokeStyle = '#ffe082';
-      ctx.strokeRect(x, y, w, 64);
+      ctx.strokeRect(x, y, w, 74);
       ctx.fillStyle = '#ffe082';
       ctx.font = 'bold 13px sans-serif';
       ctx.fillText(`入りたい人: ${o.name}（${o.trait}）　あと ${left} 秒`, x + 6, y + 17);
       ctx.fillStyle = '#fff';
       ctx.font = '12px sans-serif';
-      ctx.fillText(`受け入れると 酸素 −${e.perO2.toFixed(2)}/秒・食料 −${o.trait === '大食い' ? 1.6 : 1}/日・資材 +2/日`, x + 6, y + 35);
-      ctx.fillText('Y 受け入れる ／ N 断る（黙っていると断る）', x + 6, y + 53);
-      y += 70;
+      ctx.fillText(`入居の資材 ${e.admitCost}（今 ${s.mats}）・狭さ ×${e.crowd.toFixed(2)} → ×${e.crowdNext.toFixed(2)}`, x + 6, y + 34);
+      ctx.fillText(`受け入れると 酸素 −${e.perO2.toFixed(3)}/秒・食料 −${(e.perFood * (o.trait === '大食い' ? 1.3 : 1)).toFixed(2)}/日・資材 +2/日`, x + 6, y + 50);
+      ctx.fillStyle = s.mats >= e.admitCost ? '#fff' : '#ff8a80';
+      ctx.fillText(s.mats >= e.admitCost ? 'Y 受け入れる ／ N 断る（黙っていると断る）' : `資材が足りない（あと ${e.admitCost - s.mats}）・N 断る`, x + 6, y + 66);
+      y += 80;
     }
     // 道具
     const tools: [string, Kind | 'pipe' | 'remove', string][] = [
@@ -625,6 +683,7 @@ export class Renderer {
       ['5', 'puri', `浄水器 ${COST.puri}`],
       ['6', 'scrub', `吸い取り機 ${COST.scrub}`],
       ['7', 'pipe', '管 1'],
+      ['8', 'vent', `換気口 ${COST.vent}`],
       ['X', 'remove', '外す'],
     ];
     const by = BY + H * S - 92;
@@ -632,11 +691,11 @@ export class Renderer {
     ctx.font = '11px sans-serif';
     ctx.fillText('置く物（数字キー → Space／クリック）', x + 2, by - 4);
     tools.forEach(([k, id, label], i) => {
-      const tx = x + (i % 4) * (w / 4);
-      const ty = by + Math.floor(i / 4) * 26;
+      const tx = x + (i % 5) * (w / 5);
+      const ty = by + Math.floor(i / 5) * 26;
       const sel = this.ui.tool === id;
       ctx.fillStyle = sel ? '#3949ab' : '#232a36';
-      ctx.fillRect(tx + 1, ty, w / 4 - 3, 22);
+      ctx.fillRect(tx + 1, ty, w / 5 - 3, 22);
       ctx.fillStyle = sel ? '#fff' : '#cfd8dc';
       ctx.font = `${sel ? 'bold ' : ''}11px sans-serif`;
       ctx.fillText(`${k} ${label}`, tx + 5, ty + 15);
@@ -663,7 +722,7 @@ export class Renderer {
       ctx,
       BX,
       y,
-      22,
+      20,
       [
         { label: '住民（服の色＝特性）', draw: (c, x, yy, s) => drawPlayer(c, x + s / 2, yy + s * 0.45, s * 0.85, { body: '#4fc3f7', tool: 'none' }) },
         { label: '酸素機（水＋電気→O₂＋熱）', draw: (c, x, yy, s) => drawO2Machine(c, x, yy + 4, s * 0.8, true, t) },
@@ -672,11 +731,16 @@ export class Renderer {
         { label: '冷却器（水→汚水、熱を汲む）', draw: (c, x, yy, s) => drawCooler(c, x, yy, s * 0.9, true, t) },
         { label: '浄水器（汚水→水、汲んだ熱が出る）', draw: (c, x, yy, s) => drawPurifier(c, x, yy + 2, s * 0.85, true, 0.6, t) },
         { label: '吸い取り機（CO₂→汚水）', draw: (c, x, yy, s) => drawScrubber(c, x, yy, s * 0.9, true, t) },
+        { label: '換気口（CO₂→地上、外気が入る）', draw: (c, x, yy, s) => drawVent(c, x, yy + 6, s * 0.8, true, t) },
+        { label: '仕事の線・人数', draw: (c, x, yy, s) => {
+          drawAssignLine(c, x, yy + s * 0.8, x + s * 0.8, yy + s * 0.3, JOB_COLOR.tend, t, true);
+          drawWorkerCount(c, x + s * 0.75, yy + s * 0.3, 2, JOB_COLOR.tend);
+        } },
         { label: '湧き水', draw: (c, x, yy, s) => drawSpring(c, x, yy, s, 1, t) },
         { label: '管', draw: (c, x, yy, s) => drawPipeCell(c, x, yy, s, [false, true, false, true], true, false, (t / 900) % 1) },
         { label: '岩', draw: (c, x, yy, s) => tileRock(c, x, yy, s, 1, 1) },
         { label: '床（土）', draw: (c, x, yy, s) => tileDirt(c, x, yy, s, 2, 4) },
-        { label: '赤＝熱い・緑＝CO₂・暗い＝酸素が薄い', draw: (c, x, yy, s) => {
+        { label: '赤＝熱・緑＝CO₂・暗＝O₂薄', draw: (c, x, yy, s) => {
           c.fillStyle = 'rgba(255,90,40,0.7)';
           c.fillRect(x, yy, s / 3, s);
           c.fillStyle = 'rgba(120,145,55,0.8)';

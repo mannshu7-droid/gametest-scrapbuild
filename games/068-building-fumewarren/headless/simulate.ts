@@ -40,13 +40,19 @@ export interface BotOpts {
   react: number;
   /** 同時に建てる現場の上限 */
   sites: number;
+  /** 優先度の上げ方: 1 = 足りない物の仕事を 1 つだけ 7（v0.2.0 の hint）、0 = その種類を全部 7（v0.1.0 の hint・p01） */
+  prioStyle: number;
+  /** 換気口を置く（CO2 がこれを越えた段に）。0 で置かない */
+  ventAt: number;
+  /** 受け入れた後に残したい資材 */
+  reserve: number;
 }
 
 export function botOpts(st: Strat, over: Partial<BotOpts> = {}): BotOpts {
-  const base: BotOpts = { want: 10, margin: 1, coolAt: 27, tierPlace: 1, prio: 1, cool: 1, pick: 0, o2Spare: 1.3, react: 10, sites: 2 };
+  const base: BotOpts = { want: 10, margin: 0, coolAt: 27, tierPlace: 1, prio: 1, cool: 1, pick: 0, o2Spare: 1.3, react: 10, sites: 2, prioStyle: 1, ventAt: 0.5, reserve: 0 };
   const by: Partial<Record<Strat, Partial<BotOpts>>> = {
-    p01: { want: 99, margin: 0, tierPlace: 0, coolAt: 31, o2Spare: 1.2 },
-    p02: { want: 6, margin: 1, coolAt: 25, pick: 1, o2Spare: 1.5 },
+    p01: { want: 99, margin: 0, tierPlace: 0, coolAt: 31, o2Spare: 1.2, prioStyle: 0, ventAt: 0.8, reserve: 0 },
+    p02: { want: 6, margin: 1, coolAt: 25, pick: 1, o2Spare: 1.5, reserve: 10 },
     noprio: { prio: 0 },
     nocool: { cool: 0 },
     flat: { tierPlace: 0 },
@@ -56,8 +62,8 @@ export function botOpts(st: Strat, over: Partial<BotOpts> = {}): BotOpts {
 }
 
 type BK = Exclude<Kind, 'spring'>;
-const HEAT: Record<BK, boolean> = { o2: true, gen: true, puri: true, scrub: false, farm: false, cool: false };
-const WATER: Record<BK, boolean> = { o2: true, gen: false, puri: true, scrub: true, farm: true, cool: true };
+const HEAT: Record<BK, boolean> = { o2: true, gen: true, puri: true, scrub: false, farm: false, cool: false, vent: false };
+const WATER: Record<BK, boolean> = { o2: true, gen: false, puri: true, scrub: true, farm: true, cool: true, vent: false };
 /** 段の好み（0 が上） */
 const PREF: Record<BK, number[]> = {
   o2: [2, 3, 2, 0],
@@ -66,6 +72,7 @@ const PREF: Record<BK, number[]> = {
   scrub: [0, 1, 2, 3],
   farm: [0, 1, 2, 3],
   cool: [0, 0, 0, 0],
+  vent: [0, 0, 0, 0],
 };
 
 export class Bot {
@@ -108,6 +115,8 @@ export class Bot {
     const o = this.o;
     const n = this.alive(s);
     if (n >= o.want) return { type: 'decline' };
+    // 入居の資材が払えない時は待つ（期限ぎりぎりで断る）
+    if (s.mats < s.est.admitCost + o.reserve) return s.offer && s.offer.until - s.tick <= 2 ? { type: 'decline' } : null;
     if (o.pick && s.offer && (s.offer.trait === '暑がり' || s.offer.trait === '大食い')) return { type: 'decline' };
     if (!o.margin) return { type: 'accept' };
     const e = s.est;
@@ -123,6 +132,8 @@ export class Bot {
   }
 
   private prioAct(s: GameState): Action | null {
+    if (this.o.prioStyle === 2) return this.prioFlow(s);
+    if (this.o.prioStyle) return this.prioOne(s);
     const e = s.est;
     const lowBat = s.power.bat < s.power.cap * 0.35;
     const lowFood = s.food < e.foodNeed * 1.2;
@@ -135,6 +146,64 @@ export class Bot {
       else if (b.kind === 'farm') p = lowFood ? 7 : 5;
       else if (b.kind === 'o2') p = 6;
       else if (b.kind === 'cool') p = farmHot ? 7 : 5;
+      if (p !== b.prio) return { type: 'prio', x: b.x, y: b.y, p };
+    }
+    return null;
+  }
+
+  /** 水と電気を先に回す順番: 足りない物を作る設備を上げ、余っている物のために水を使う設備を下げる */
+  private prioFlow(s: GameState): Action | null {
+    const e = s.est;
+    const lowFood = s.food < e.foodNeed * 1.5 || e.foodMake < e.foodNeed;
+    const lowO2 = e.tiers.some((t) => t.o2 < 0.55) || e.o2Make < e.o2Breath;
+    const dry = s.net.fresh < s.net.cap * 0.3;
+    const lowBat = s.power.bat < s.power.cap * 0.35;
+    const farmHot = s.buildings.some((b) => b.kind === 'farm' && b.status === 'hot');
+    const highCo2 = e.tiers.some((t) => t.co2 > 0.8);
+    for (const b of s.buildings) {
+      if (b.kind === 'spring') continue;
+      let p = 5;
+      if (!b.built) p = 6;
+      else if (b.kind === 'farm') p = lowFood ? 7 : 5;
+      else if (b.kind === 'o2') p = lowO2 ? 7 : dry && lowFood ? 4 : 5;
+      else if (b.kind === 'cool') p = farmHot ? 6 : dry ? 3 : 5;
+      else if (b.kind === 'scrub') p = highCo2 ? 5 : dry || lowBat ? 3 : 5;
+      else if (b.kind === 'puri') p = 6;
+      else if (b.kind === 'gen') p = lowBat ? 6 : 5;
+      if (p !== b.prio) return { type: 'prio', x: b.x, y: b.y, p };
+    }
+    return null;
+  }
+
+  /** 足りない物の仕事を 1 つだけ 7 に上げる（他は 5、建てかけは 6） */
+  private prioOne(s: GameState): Action | null {
+    const e = s.est;
+    const built = (k: Kind) => s.buildings.filter((b) => b.kind === k && b.built);
+    let target = -1;
+    if (this.o.prioStyle === 3) return this.setAll(s, -1);
+    const lowFood = s.food < e.foodNeed * 1.2;
+    const lowBat = s.power.bat < s.power.cap * 0.35;
+    const hotFarm = s.buildings.find((b) => b.kind === 'farm' && b.status === 'hot');
+    if (lowFood) {
+      // 世話の切れかけた菜園（暑くて止まっている物は除く）
+      const fs = built('farm').filter((b) => b.status !== 'hot' && b.status !== 'noPipe').sort((a, b) => a.tend - b.tend || a.id - b.id);
+      if (fs.length && fs[0].tend < 0.6) target = fs[0].id;
+    }
+    if (target < 0 && lowBat) {
+      const gs = built('gen').sort((a, b) => (e.workers[a.id] ?? 0) - (e.workers[b.id] ?? 0) || a.id - b.id);
+      if (gs.length) target = gs[0].id;
+    }
+    if (target < 0 && hotFarm) {
+      const cs = built('cool').sort((a, b) => Math.abs(a.x - hotFarm.x) + 4 * Math.abs(a.tier - hotFarm.tier) - (Math.abs(b.x - hotFarm.x) + 4 * Math.abs(b.tier - hotFarm.tier)));
+      if (cs.length) target = cs[0].id;
+    }
+    return this.setAll(s, target);
+  }
+
+  private setAll(s: GameState, target: number): Action | null {
+    for (const b of s.buildings) {
+      if (b.kind === 'spring') continue;
+      const p = b.id === target ? 7 : !b.built ? 6 : 5;
       if (p !== b.prio) return { type: 'prio', x: b.x, y: b.y, p };
     }
     return null;
@@ -173,6 +242,20 @@ export class Bot {
     if (nO2 < needO2) wants.push('o2');
     if (nFarm < needFarm) wants.push('farm');
     if (maxCo2 > 0.35 && nScrub < Math.max(1, Math.ceil(n / 3))) wants.push('scrub');
+    if (o.ventAt > 0) {
+      // CO2 の一番濃い段に換気口（段に 2 つまで）
+      let vt = -1;
+      let vc = o.ventAt;
+      for (let t = 0; t < TIERS; t++) {
+        const c = e.tiers[t]?.co2 ?? 0;
+        const nv = s.buildings.filter((b) => b.kind === 'vent' && b.tier === t).length;
+        if (c > vc && nv < 2) {
+          vc = c;
+          vt = t;
+        }
+      }
+      if (vt >= 0 && this.tryPlace(s, 'vent', vt)) return;
+    }
     if (o.cool) {
       const hotTier = this.hotTier(s);
       if (hotTier >= 0) {
@@ -243,6 +326,19 @@ export class Bot {
             for (const b of s.buildings) if (b.tier === t && HEAT[b.kind as BK] && Math.abs(b.x - x) <= 2) v -= 4;
             // 菜園の近くに熱を置かない
             for (const b of s.buildings) if (b.tier === t && b.kind === 'farm' && Math.abs(b.x - x) <= 3) v -= 6;
+          }
+          if (k === 'vent') {
+            let hx = x;
+            let hc = -Infinity;
+            for (let xx = 1; xx < W - 1; xx++) {
+              const c = s.co2[idx(xx, y)];
+              if (c > hc) {
+                hc = c;
+                hx = xx;
+              }
+            }
+            v -= Math.abs(hx - x) * 1.0;
+            for (const b of s.buildings) if (b.tier === t && b.kind === 'farm' && Math.abs(b.x - x) <= 1) v -= 3;
           }
           if (k === 'cool') {
             // 一番熱い所の近く
@@ -423,6 +519,9 @@ export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: P
       nPuri: m.built.puri ?? 0,
       nScrub: m.built.scrub ?? 0,
       wGen: m.workTicks.gen ?? 0,
+      admitPaid: m.admitPaid,
+      vented: m.vented,
+      nVent: m.built.vent ?? 0,
       wTend: m.workTicks.tend ?? 0,
       wBuild: m.workTicks.build ?? 0,
       endTop: s.est.tiers[0]?.t ?? 0,

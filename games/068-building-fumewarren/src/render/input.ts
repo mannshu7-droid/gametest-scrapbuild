@@ -3,7 +3,7 @@ import type { UiState, Overlay } from './renderer';
 
 /**
  * キーボード・マウスの入力を 1 tick 分のアクションに変える（1 tick に 1 つ。押した物は列に積んで次の tick から順に効かせる）。
- * 矢印キー・WASD＝カーソルを動かす（マウスを乗せても動く）。1〜6＝置く設備、7＝管、X＝外す。Space・クリック＝カーソルのマスに置く／外す
+ * 矢印キー・WASD＝カーソルを動かす（マウスを乗せても動く）。1〜6＝置く設備、7＝管、8＝換気口、X＝外す。Space・クリック＝カーソルのマスに置く／外す
  * （管はドラッグで続けて引ける）。+／−＝カーソルの設備の優先度、0＝止める／戻す。Y／N＝入りたい人を受け入れる／断る。G＝湧き水を掘り下げる。Tab＝重ね表示（酸素・CO2・温度）。
  * タッチ（移植時に src/render/ に足す）: 下の帯の道具をタップして選び、盤面のマスをタップで置く・指でなぞって管を引く。設備を長押しで優先度の輪（0〜9）。
  * 入りたい人のカードに大きな「受け入れる／断る」。重ね表示は右上のボタン。
@@ -24,6 +24,7 @@ export class Input {
       else if (k === 'arrowdown' || k === 's') mv(0, 1);
       else if ('123456'.includes(k) && k.length === 1) u.tool = (['o2', 'gen', 'farm', 'cool', 'puri', 'scrub'] as Kind[])[Number(k) - 1];
       else if (k === '7') u.tool = 'pipe';
+      else if (k === '8') u.tool = 'vent';
       else if (k === 'x') u.tool = 'remove';
       else if (k === ' ' || k === 'enter') this.place();
       else if (k === '+' || k === '=' || k === ';') this.prioDelta(1);
