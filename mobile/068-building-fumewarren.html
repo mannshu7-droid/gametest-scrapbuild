@@ -1,0 +1,1945 @@
+<title>Fumewarren (068)</title>
+<meta name="claude:search" content="横から見た地中の居住区で、酸素を作ると熱が出る副産物の連鎖を、設備の置き場所と優先度だけで 12 日越える建築のプロトタイプ。住民は直接動かさず、酸素機・踏み車・菜園・冷却器・浄水器・吸い取り機・換気口を置き、管でつなぎ、優先度で仕事を拾わせる。朝ごとに入りたい人を受け入れるか決める（入居の資材と狭さ）。検証ボットの観戦（×1〜×16）か、盤面のマスをタップして置くタッチ操作で遊べる。人の形の住民・設備の絵・岩と土のタイル・気体と熱の色・凡例と、大きな字の HUD。">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+[hidden] { display: none !important; }
+/* 1画面のアプリ: 上に盤面（横幅いっぱい）、下に観戦／操作の切り替えパネル。ゲーム画面に合わせて暗い1色の世界にする */
+:root {
+  --ground: #0e1116; --panel: #171c24; --line: #2a3340; --ink: #e3e7ee; --muted: #8b96a8;
+  --accent: #5fc4d6; --warn: #e0a84a;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--sans); -webkit-tap-highlight-color: transparent;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 8px;
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bar h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+.ver { color: var(--muted); font: 12px var(--mono); }
+#stage { width: 100%; max-width: 960px; align-self: center; }
+#game { display: block; width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; background: #000; }
+.status { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.status b { color: var(--ink); font-weight: 600; }
+.hud { font: 600 16px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.hud div { min-height: 1.5em; overflow-wrap: anywhere; }
+.acts button.off { opacity: 0.4; filter: grayscale(0.8); }
+.acts button.on { border-color: #6fb6ff; box-shadow: 0 0 0 2px rgba(111,182,255,0.45); }
+.tabs { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
+.tabs button { border: 0; border-radius: 0; background: transparent; }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: #062026; }
+button, select, input { font: 14px var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 40px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+input[type=number] { width: 6.5em; font-family: var(--mono); }
+.panel { display: flex; flex-direction: column; gap: 10px; }
+.pad { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 4px; }
+.dpad button { padding: 0; font-size: 20px; min-height: 0; }
+.dpad .c { visibility: hidden; }
+.stick { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--line); background: radial-gradient(circle, var(--panel) 0 55%, transparent 56%); position: relative; touch-action: none; }
+.stick .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); opacity: .85; transition: transform 60ms ease-out; pointer-events: none; }
+.stick.on .knob { transition: none; }
+/* 052: スティック型は操作パッドを画面の下に固定する（縦画面で盤面とスティックを同時に見る） */
+.pad.float { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); }
+.pad.float .stick { width: 120px; height: 120px; }
+.pad.float .stick .knob { left: 35px; top: 35px; }
+.pad.float .acts button { min-height: 36px; padding: 6px 10px; }
+body.padspace { padding-bottom: 180px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
+.acts button { min-width: 64px; }
+.pad.wide { grid-template-columns: 1fr; }
+.pad.wide .dpad { justify-self: center; }
+.pad.wide .acts { display: grid; grid-template-columns: repeat(3, 1fr); }
+.pad.wide .acts button { min-width: 0; padding: 8px 4px; font-size: 14px; }
+.shop { display: flex; flex-wrap: wrap; gap: 6px; }
+.shop button { padding: 6px 10px; min-height: 36px; font-size: 13px; }
+.down { background: var(--accent) !important; color: #062026 !important; }
+.help { color: var(--muted); font-size: 12px; line-height: 1.6; max-width: 65ch; }
+.note { color: var(--warn); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<div class="bar"><h1>Fumewarren (068)</h1><span class="ver">v0.3.0</span></div>
+<div id="stage"><canvas id="game"></canvas></div>
+<div class="hud" id="hud" hidden></div>
+<div class="status" id="status">読み込み中…</div>
+<div class="bar">
+  <div class="tabs" role="group" aria-label="モード">
+    <button id="tabWatch" aria-pressed="true">ボット観戦</button>
+    <button id="tabPlay" aria-pressed="false">自分で操作</button>
+  </div>
+  <label class="ver" for="seed">シード</label><input id="seed" type="number" min="1" value="501">
+  <button id="reset">最初から</button>
+</div>
+<section class="panel" id="watch">
+  <div class="bar">
+    <label class="ver" for="strategy">戦略</label><select id="strategy"></select>
+    <button id="playpause">▶ 再生</button>
+    <span class="ver">速度</span>
+    <span class="bar" id="speeds"></span>
+  </div>
+  <p class="help">検証ボットが遊ぶ様子を見ます。p01＝野望型、p02＝あき型のペルソナを真似たボットです。同じシードと戦略なら毎回同じ展開になります（ヘッドレスの simulate と一致）。</p>
+</section>
+<section class="panel" id="play" hidden>
+  <div class="pad">
+    <div class="dpad" id="dpad">
+      <span class="c"></span><button data-key="ArrowUp" aria-label="上">▲</button><span class="c"></span>
+      <button data-key="ArrowLeft" aria-label="左">◀</button><span class="c"></span><button data-key="ArrowRight" aria-label="右">▶</button>
+      <span class="c"></span><button data-key="ArrowDown" aria-label="下">▼</button><span class="c"></span>
+    </div>
+    <div class="stick" id="stick" hidden aria-label="仮想スティック"><div class="knob" id="knob"></div></div>
+    <div class="acts" id="acts"></div>
+  </div>
+  <div class="shop" id="shop"></div>
+  <p class="help" id="help"></p>
+  <p class="note">タッチ操作は動作確認用の仮のボタンです（キーボードがあればそのままキーでも遊べます）。</p>
+</section>
+<script type="module">
+(function(){const t=document.createElement("link").relList;if(t&&t.supports&&t.supports("modulepreload"))return;for(const o of document.querySelectorAll('link[rel="modulepreload"]'))e(o);new MutationObserver(o=>{for(const l of o)if(l.type==="childList")for(const n of l.addedNodes)n.tagName==="LINK"&&n.rel==="modulepreload"&&e(n)}).observe(document,{childList:!0,subtree:!0});function i(o){const l={};return o.integrity&&(l.integrity=o.integrity),o.referrerPolicy&&(l.referrerPolicy=o.referrerPolicy),o.crossOrigin==="use-credentials"?l.credentials="include":o.crossOrigin==="anonymous"?l.credentials="omit":l.credentials="same-origin",l}function e(o){if(o.ep)return;o.ep=!0;const l=i(o);fetch(o.href,l)}})();function Ee(s){let t=s>>>0;return function(){t|=0,t=t+1831565813|0;let i=Math.imul(t^t>>>15,1|t);return i=i+Math.imul(i^i>>>7,61|i)^i,((i^i>>>14)>>>0)/4294967296}}function U(s,t){return Math.floor(s()*t)}const M=24,S=17,j=4,O=600,H=480,q=12,F=s=>4*s+3,oe=s=>Math.max(0,Math.min(j-1,Math.floor((s-1)/4))),T=(s,t)=>t*M+s,ne={o2:"酸素機",gen:"踏み車",farm:"菜園",cool:"冷却器",puri:"浄水器",scrub:"吸い取り機",vent:"換気口",spring:"湧き水"},pe={ok:"動いている",build:"建設中",noPipe:"管がつながっていない",noWater:"水が足りない",noPower:"電気が足りない",hot:"暑すぎる",pressure:"空気がいっぱい",dirtyFull:"汚水の槽がいっぱい",noWorker:"人が来ない",idle:"待機",off:"止めている",night:"夜（眠っている）"},Q=["早足","暑がり","大食い","肺が強い","働き者"],Ne=[{type:"wait",params:"",desc:"何もしない（1 tick 進む）"},{type:"build",params:"kind: o2|gen|farm|cool|puri|scrub|vent, x: 1..22, y: standRow(段)=3|7|11|15",desc:"設備を置く（資材を払い、住民が建てる）。縦穴の列・湧き水・他の設備の上には置けない"},{type:"pipe",params:"x: 1..22, y: 1..15",desc:"管を 1 マス置く（資材 1、すぐできる、岩の中も通せる）。湧き水から管がつながった設備に水が届く"},{type:"remove",params:"x, y",desc:"そのマスの設備（半分返る）か管を外す"},{type:"prio",params:"x, y, p: 0..9",desc:"設備の優先度。高いほど住民が先に仕事を拾い、水と電気も先に回る。0 で止める"},{type:"accept",params:"",desc:"朝に来た新しい住民を受け入れる（入居の資材を払う。受け入れるたびに上がる。住民が多いほど 1 人あたりの息と食事が増える＝狭さ）"},{type:"decline",params:"",desc:"断る（20 秒で自動的に断ったことになる）"},{type:"deepen",params:"",desc:"湧き水を掘り下げる（資材、住民が掘る）。湧く量が増えるが温かい水になる"}],w={kGas:.14,kSink:.05,kHeat:.1,kRise:.04,kRock:1e-4,rockT:18,startT:21,pMax:1.8,breathUse:.006,breathLow:.35,breathOk:.5,heatLimit:38,heatHot:5,bodyHeat:.01,walk:.3,climb:.22,dirtyPer:.003,meal:1,missDmg:35,startPop:3,o2Water:.04,o2Out:.024,o2Power:.8,o2Heat:.3,genPower:2.4,genHeat:.15,farmWater:.015,farmGrow:280,farmCo2:.002,farmHot:30,farmStop:36,tendDecay:300,coolWater:.04,coolRate:.5,coolTarget:20,puriIn:.05,puriPower:.6,puriHeat:.15,scrubWater:.02,scrubCo2:.03,scrubPower:.5,scrubHeat:.03,ventRate:.06,outDayT:30,outNightT:12,heatKeep:1,spring0:.06,springStep:.035,springHeat:.06,netCap:30,netCapPipe:.5,batCap:150,mats0:45,matsDay:12,matsPer:2,deepen0:15,deepenMul:1.6,buildWork:40,deepenWork:60,offerSec:20,admit0:2,admitStep:3,crowd0:8,crowdK:.15,crowdHeat:0,scoreDay:10,scoreEnd:30,scoreDeath:30},De={...w};function He(s){Object.assign(w,De),s==="v01"&&Object.assign(w,{admit0:0,admitStep:0,crowdK:0})}function Z(s){return 1+w.crowdK*Math.max(0,s-w.crowd0)}const B={o2:14,gen:8,farm:6,cool:8,puri:12,scrub:10,vent:10},x=["ハル","ミナ","ソウ","リク","ユイ","カイ","ノア","メイ","タオ","レン","サキ","ジン","ナツ","コウ","ルイ","アオ","ヒナ","トキ","マオ","セナ"];class he{constructor(t){this.netDirty=!0,this.nameI=0,this.genAcc=0,this.useAcc=0,this.seed=t,this.rng=Ee(t*2654435761+7),this.s=this.init()}get over(){return this.s.over}peek(){return this.s}getState(){return JSON.parse(JSON.stringify(this.s))}init(){const t=this.rng,i=new Array(M*S).fill(1),e=[3+U(t,3),17+U(t,3)];for(let h=0;h<j;h++){for(let b=4*h+1;b<=4*h+3;b++)for(let y=1;y<M-1;y++)i[T(y,b)]=0;const p=U(t,3);for(let b=0;b<p;b++){const y=2+U(t,M-4);e.includes(y)||(i[T(y,4*h+1)]=1)}}for(const h of e)for(let p=0;p<j-1;p++)i[T(h,4*p+4)]=0;for(const h of e)for(let p=1;p<S-1;p++)p%4!==0&&(i[T(h,p)]=0);const o=new Array(M*S).fill(0),l=new Array(M*S).fill(0),n=new Array(M*S).fill(w.rockT);for(let h=0;h<M*S;h++){if(i[h])continue;const p=Math.floor(h/M),b=oe(p);o[h]=1-.03*b,l[h]=.03*b,n[h]=w.startT+(j-1-b)*.6}const a=t()<.5?1:M-2,f={seed:this.seed,tick:0,day:1,night:!1,over:!1,won:!1,solid:i,shafts:e,o2:o,co2:l,temp:n,pipe:new Array(M*S).fill(0),buildings:[],residents:[],nextId:1,offer:null,net:{fresh:20,dirty:0,cap:w.netCap,pipes:0,level:0,springRate:w.spring0,deepenWork:0,heat:0,connected:[]},power:{bat:60,cap:w.batCap},food:8,mats:w.mats0,est:Le(),events:[],metrics:{score:0,alive:0,deaths:0,deathsBy:{breath:0,heat:0,hunger:0},peakPop:0,accepted:0,declined:0,residentDays:0,built:{},pipes:0,foodMade:0,o2Made:0,maxT:0,firstGasp:-1,firstFarmHot:-1,stallTicks:{},missedMeals:0,deepen:0,prioChanges:0,workTicks:{},spillTicks:0,admitPaid:0,vented:0},hatch:{x:Math.floor(M/2),y:F(0)}};this.s=f;const c=this.addBuilding("spring",a,F(j-1),!0);f.pipe[T(c.x,c.y)]=1;const r=a===1?2:M-3;this.addBuilding("farm",r,F(j-1),!0),f.pipe[T(r,F(j-1))]=1;const d=this.freeX(j-2,a===1?8:M-9);this.addBuilding("gen",d,F(j-2),!0);for(let h=0;h<w.startPop;h++)this.addResident(8+h*3,1);return f.metrics.peakPop=w.startPop,this.recalcNet(),this.updateEst(),f}freeX(t,i){for(let e=0;e<M;e++)for(const o of[i+e,i-e])if(this.canPlace(o,F(t)))return o;return i}nextName(){const t=x[this.nameI%x.length]+(this.nameI>=x.length?String(Math.floor(this.nameI/x.length)+1):"");return this.nameI++,t}addResident(t,i,e,o){const l=this.s,n={id:l.nextId++,name:o??this.nextName(),trait:e??Q[U(this.rng,Q.length)],x:t,y:F(i),tier:i,climbing:!1,hp:100,breath:100,hunger:0,job:null,state:"idle",face:1,alive:!0,fx:t,ft:i,cause:""};return l.residents.push(n),n}addBuilding(t,i,e,o){const l=this.s,n={id:l.nextId++,kind:t,x:i,y:e,tier:oe(e),prio:5,built:o,work:o?0:w.buildWork,status:o?"ok":"build",grow:0,tend:t==="farm"?1:0,made:0,worked:-99};return l.buildings.push(n),this.netDirty=!0,n}buildingAt(t,i){return this.s.buildings.find(e=>e.x===t&&e.y===i)}canPlace(t,i){const e=this.s;return!(t<1||t>M-2||i<1||i>S-2||(i+1)%4!==0||e.solid[T(t,i)]||e.shafts.includes(t)||this.buildingAt(t,i))}apply(t){var e;const i=this.s;switch(t.type){case"build":{const o=B[t.kind];if(o===void 0||!this.canPlace(t.x,t.y))return;if(i.mats<o){i.events.push({type:"fail",text:`資材が足りない（${o}）`});return}i.mats-=o,this.addBuilding(t.kind,t.x,t.y,!1),i.events.push({type:"placed",kind:t.kind,x:t.x,y:t.y});return}case"pipe":{if(t.x<1||t.x>M-2||t.y<1||t.y>S-2)return;const o=T(t.x,t.y);if(i.pipe[o]||i.mats<1)return;i.mats-=1,i.pipe[o]=1,i.metrics.pipes++,this.netDirty=!0,i.events.push({type:"placed",kind:"pipe",x:t.x,y:t.y});return}case"remove":{const o=this.buildingAt(t.x,t.y);if(o&&o.kind!=="spring"){i.buildings=i.buildings.filter(n=>n!==o),i.mats+=Math.floor(B[o.kind]/2);for(const n of i.residents)((e=n.job)==null?void 0:e.bid)===o.id&&(n.job=null);this.netDirty=!0,i.events.push({type:"removed",x:t.x,y:t.y});return}const l=T(t.x,t.y);i.pipe[l]&&!(o&&o.kind==="spring")&&(i.pipe[l]=0,this.netDirty=!0,i.events.push({type:"removed",x:t.x,y:t.y}));return}case"prio":{const o=this.buildingAt(t.x,t.y);if(!o||o.kind==="spring")return;const l=Math.max(0,Math.min(9,Math.round(t.p)));l!==o.prio&&(i.metrics.prioChanges++,i.events.push({type:"prio",bid:o.id,x:o.x,y:o.y,p:l})),o.prio=l;return}case"accept":{if(!i.offer)return;const o=i.offer,l=this.admitCost();if(i.mats<l){i.events.push({type:"fail",text:`入居の資材が足りない（${l}）`});return}i.mats-=l,i.metrics.admitPaid+=l,i.offer=null;const n=this.addResident(i.hatch.x,0,o.trait,o.name);i.metrics.accepted++,i.events.push({type:"arrived",rid:n.id,name:n.name,trait:n.trait});return}case"decline":{if(!i.offer)return;i.events.push({type:"declined",name:i.offer.name}),i.offer=null,i.metrics.declined++;return}case"deepen":{if(i.net.deepenWork>0)return;const o=this.deepenCost();if(i.mats<o){i.events.push({type:"fail",text:`資材が足りない（${o}）`});return}i.mats-=o,i.net.deepenWork=w.deepenWork;return}default:return}}admitCost(){return Math.round(w.admit0+w.admitStep*this.s.metrics.accepted)}deepenCost(){return Math.round(w.deepen0*Math.pow(w.deepenMul,this.s.net.level))}recalcNet(){const t=this.s,i=t.buildings.find(a=>a.kind==="spring"),e=new Uint8Array(M*S),o=[T(i.x,i.y)];e[o[0]]=1;let l=0;for(;o.length;){const a=o.pop();l++;const f=a%M,c=(a-f)/M;for(const[r,d]of[[1,0],[-1,0],[0,1],[0,-1]]){const h=f+r,p=c+d;if(h<0||p<0||h>=M||p>=S)continue;const b=T(h,p);e[b]||!t.pipe[b]||(e[b]=1,o.push(b))}}const n=[];for(const a of t.buildings){if(a.kind==="spring"){n.push(a.id);continue}[[0,0],[1,0],[-1,0],[0,1],[0,-1]].some(([c,r])=>{const d=a.x+c,h=a.y+r;return d>=0&&h>=0&&d<M&&h<S&&e[T(d,h)]===1})&&n.push(a.id)}t.net.connected=n,t.net.pipes=l,t.net.cap=w.netCap+w.netCapPipe*l,this.netDirty=!1}step(t={type:"wait"}){const i=this.s;if(i.over)return;i.events=[],this.apply(t),this.netDirty&&this.recalcNet();const e=i.tick%O;e===0&&i.tick>0&&this.dawn(),!i.over&&(i.night=e>=H,e===H&&this.dusk(),i.offer&&i.tick>=i.offer.until&&(i.events.push({type:"declined",name:i.offer.name}),i.offer=null,i.metrics.declined++),this.genAcc=0,this.useAcc=0,this.machines(),this.residentsStep(),this.gas(),this.updateEst(),i.tick++,i.tick>=q*O&&this.finish())}alive(){return this.s.residents.filter(t=>t.alive)}dawn(){const t=this.s;t.day=Math.floor(t.tick/O)+1;const i=this.alive().length,e=w.matsDay+w.matsPer*i;if(t.mats+=e,t.metrics.residentDays+=i,t.events.push({type:"dawn",day:t.day,mats:e}),t.day>=2&&i>0){const o=this.nextName(),l=Q[U(this.rng,Q.length)];t.offer={name:o,trait:l,until:t.tick+w.offerSec*10},t.events.push({type:"offer",name:o,trait:l})}}dusk(){const t=this.s;let i=0,e=0;const o=Z(this.alive().length);for(const n of this.alive()){const a=w.meal*(n.trait==="大食い"?1.6:1)*o;t.food>=a?(t.food-=a,i++,n.hunger=0):(t.food=0,e++,n.hunger++,n.hp-=w.missDmg*n.hunger,t.metrics.missedMeals++,n.hp<=0&&this.kill(n,"hunger"))}const l=this.alive().length;t.metrics.score+=l*w.scoreDay,t.events.push({type:"dusk",day:t.day,ate:i,short:e})}finish(){const t=this.s,i=this.alive().length;t.metrics.score+=i*w.scoreEnd,t.over=!0,t.won=i>=w.startPop}kill(t,i){const e=this.s;if(!t.alive)return;t.alive=!1,t.cause=i,t.job=null,e.metrics.deaths++,e.metrics.deathsBy[i]++,e.metrics.score-=w.scoreDeath;const o=i==="breath"?"息ができず":i==="heat"?"暑さで":"飢えて";e.events.push({type:"died",rid:t.id,name:t.name,cause:o,x:t.x,y:t.y}),this.alive().length===0&&(e.over=!0,e.won=!1)}machines(){const t=this.s,i=w,e=t.net,o=new Set(e.connected),l=t.buildings.find(r=>r.kind==="spring"),n=Math.min(e.springRate,Math.max(0,e.cap-e.fresh));e.fresh+=n,l.made+=n,t.temp[T(l.x,l.y)]+=i.springHeat*e.level,l.status=n>0?"ok":"idle";const f=this.alive().length*i.dirtyPer;e.dirty+f<=e.cap?e.dirty+=f:(e.dirty=e.cap,t.co2[T(l.x,l.y)]+=f,t.metrics.spillTicks++,t.tick%50===0&&t.events.push({type:"spill",x:l.x,y:l.y}));const c=t.buildings.filter(r=>r.kind!=="spring").sort((r,d)=>d.prio-r.prio||r.id-d.id);for(const r of c){const d=T(r.x,r.y);let h="ok";if(!r.built)h="build";else if(r.prio===0)h="off";else{const p=o.has(r.id);switch(r.kind){case"o2":{p?t.o2[d]+t.co2[d]>i.pMax?h="pressure":e.fresh<i.o2Water?h="noWater":t.power.bat<i.o2Power?h="noPower":(e.fresh-=i.o2Water,t.power.bat-=i.o2Power,this.useAcc+=i.o2Power,t.o2[d]+=i.o2Out,t.temp[d]+=i.o2Heat,r.made+=i.o2Out,t.metrics.o2Made+=i.o2Out):h="noPipe";break}case"farm":{const b=t.temp[d];if(!p)h="noPipe";else if(b>i.farmStop)h="hot";else if(e.fresh<i.farmWater)h="noWater";else if(r.tend<=0)h="noWorker";else{e.fresh-=i.farmWater;let y=1/i.farmGrow;b>i.farmHot&&(y*=.5),t.co2[d]>.2&&(y*=1.3),r.grow+=y;const m=Math.min(t.co2[d],i.farmCo2);t.co2[d]-=m,t.o2[d]+=m*.5,r.grow>=1&&(r.grow-=1,t.food+=1,r.made+=1,t.metrics.foodMade++,t.events.push({type:"harvest",bid:r.id,x:r.x,y:r.y})),b>i.farmHot&&(h="hot")}h==="hot"&&t.metrics.firstFarmHot<0&&(t.metrics.firstFarmHot=t.tick),r.tend=Math.max(0,r.tend-1/i.tendDecay);break}case"cool":{if(!p)h="noPipe";else if(t.temp[d]<=i.coolTarget)h="idle";else if(e.fresh<i.coolWater)h="noWater";else if(e.dirty+i.coolWater>e.cap)h="dirtyFull";else{e.fresh-=i.coolWater,e.dirty+=i.coolWater;const b=Math.min(i.coolRate,t.temp[d]-10);t.temp[d]-=b,e.heat+=b,r.made+=b}break}case"puri":{if(!p)h="noPipe";else if(e.dirty<i.puriIn)h="idle";else if(e.fresh+i.puriIn>e.cap)h="idle";else if(t.power.bat<i.puriPower)h="noPower";else{const b=e.dirty>0?e.heat*i.puriIn/e.dirty*i.heatKeep:0;e.heat=Math.max(0,e.heat-(e.dirty>0?e.heat*i.puriIn/e.dirty:0)),e.dirty-=i.puriIn,e.fresh+=i.puriIn,t.power.bat-=i.puriPower,this.useAcc+=i.puriPower,t.temp[d]+=i.puriHeat+b,r.made+=i.puriIn}break}case"scrub":{if(!p)h="noPipe";else if(t.co2[d]<.03)h="idle";else if(e.fresh<i.scrubWater)h="noWater";else if(e.dirty+i.scrubWater>e.cap)h="dirtyFull";else if(t.power.bat<i.scrubPower)h="noPower";else{e.fresh-=i.scrubWater,e.dirty+=i.scrubWater,t.power.bat-=i.scrubPower,this.useAcc+=i.scrubPower;const b=Math.min(t.co2[d],i.scrubCo2);t.co2[d]-=b,t.temp[d]+=i.scrubHeat,r.made+=b}break}case"vent":{const b=t.night?i.outNightT:i.outDayT,y=i.ventRate,m=(t.co2[d]-.03)*y;t.co2[d]-=m,t.o2[d]+=(1-t.o2[d])*y,t.temp[d]+=(b-t.temp[d])*y,r.made+=Math.max(0,m),t.metrics.vented+=Math.max(0,m),t.co2[d]<.05&&(h="idle");break}case"gen":{t.night?h="night":t.tick-r.worked>1&&(h=t.power.bat>=t.power.cap*.9?"idle":"noWorker");break}}}r.stopRun=h!=="ok"&&h!=="idle"&&h===r.status?(r.stopRun??0)+1:h!=="ok"&&h!=="idle"?1:0,r.status=h,h!=="ok"&&h!=="idle"&&(t.metrics.stallTicks[h]=(t.metrics.stallTicks[h]??0)+1,r.stopTotal=(r.stopTotal??0)+1)}l.prio=5}shaftFor(t,i){const e=this.s.shafts;let o=e[0],l=1/0;for(const n of e){const a=Math.abs(t-n)+Math.abs(i-n);a<l&&(l=a,o=n)}return o}dist(t,i,e){if(t.tier===e&&!t.climbing)return Math.abs(t.x-i);const o=this.shaftFor(t.x,i);return Math.abs(t.x-o)+Math.abs(i-o)+4*Math.abs(t.tier-e)}moveTo(t,i,e){const o=w,l=o.walk*(t.trait==="早足"?1.4:1);if(!t.climbing&&t.tier===e){const r=i-t.x;if(Math.abs(r)<.05)return t.x=i,!0;const d=Math.min(Math.abs(r),l);return t.x+=Math.sign(r)*d,t.face=Math.sign(r),!1}const n=this.shaftFor(t.x,i);if(!t.climbing){const r=n-t.x;if(Math.abs(r)<.05)t.x=n,t.climbing=!0;else return t.x+=Math.sign(r)*Math.min(Math.abs(r),l),t.face=Math.sign(r),!1}const a=F(e),f=a-t.y,c=o.climb*(t.trait==="早足"?1.3:1);return Math.abs(f)<=c?(t.y=a,t.tier=e,t.climbing=!1):(t.y+=Math.sign(f)*c,t.tier=oe(Math.round(t.y))),!1}jobValue(t,i,e,o,l){return e*100-this.dist(t,o,l)}pickJob(t,i){const e=this.s;let o=null,l=-1/0;const n=a=>i.get(a)??0;for(const a of e.buildings){if(a.prio===0)continue;let f=null,c=1;if(a.built?a.kind==="gen"&&e.power.bat<e.power.cap*.9?f="gen":a.kind==="farm"&&a.tend<.55?f="tend":a.kind==="spring"&&e.net.deepenWork>0&&(f="deepen",c=2):(f="build",c=2),!f)continue;const r=f+a.id,d=t.job&&t.job.bid===a.id&&t.job.kind===f;if(!d&&n(r)>=c)continue;const h=this.jobValue(t,{kind:f,bid:a.id},a.prio,a.x,a.tier)+(d?30:0);h>l&&(l=h,o={kind:f,bid:a.id})}if(o){const a=o.kind+o.bid;t.job&&t.job.bid===o.bid&&t.job.kind===o.kind||i.set(a,n(a)+1)}t.job=o}residentsStep(){const t=this.s,i=w,e=this.alive(),o=Z(e.length),l=new Map;for(const a of e)a.job&&l.set(a.job.kind+a.job.bid,(l.get(a.job.kind+a.job.bid)??0)+1);for(const a of e){const f=Math.round(a.x),c=Math.round(a.y),r=T(f,c),d=i.breathUse*(a.trait==="肺が強い"?.75:1)*o,h=Math.min(t.o2[r],d);t.o2[r]-=h,t.co2[r]+=h,t.temp[r]+=i.bodyHeat;const p=t.o2[r];p<i.breathLow?a.breath-=.6*(a.trait==="肺が強い"?.7:1):p>=i.breathOk&&(a.breath=Math.min(100,a.breath+1)),a.breath<50&&t.metrics.firstGasp<0&&(t.metrics.firstGasp=t.tick),a.breath<=0&&(a.breath=0,a.hp-=.5,t.tick%20===0&&t.events.push({type:"gasp",rid:a.id,x:a.x,y:a.y}));const b=i.heatLimit-(a.trait==="暑がり"?i.heatHot:0)-i.crowdHeat*Math.max(0,e.length-i.crowd0),y=t.temp[r];if(y>b?a.hp-=.03*(y-b):a.breath>60&&a.hunger===0&&(a.hp=Math.min(100,a.hp+.05)),a.hp<=0){this.kill(a,a.breath<=0?"breath":"heat");continue}const m=a.state==="flee";if((a.breath<45||y>b+3)&&!m){const P=this.refuge(a,b);a.fx=P.x,a.ft=P.t,a.state="flee",a.job&&(l.set(a.job.kind+a.job.bid,Math.max(0,(l.get(a.job.kind+a.job.bid)??1)-1)),a.job=null)}if(a.state==="flee"){const P=this.moveTo(a,a.fx,a.ft);if(a.breath>85&&y<=b)a.state="idle";else if(P&&t.tick%30===0){const W=this.refuge(a,b);a.fx=W.x,a.ft=W.t}continue}if(t.night){a.job&&(a.job=null),a.climbing&&this.moveTo(a,a.x,a.tier),a.state="sleep";continue}if(a.state==="sleep"&&(a.state="idle"),!a.job||(t.tick+a.id)%20===0){const P=a.job?a.job.kind+a.job.bid:"";a.job&&l.set(P,Math.max(0,(l.get(P)??1)-1)),this.pickJob(a,l),a.job&&a.job.kind+a.job.bid}const g=a.job;if(!g){a.state="idle";continue}const k=t.buildings.find(P=>P.id===g.bid);if(!k){a.job=null;continue}if(!this.moveTo(a,k.x,k.tier)){a.state="walk";continue}a.state="work";const I=(a.trait==="働き者"?1.3:1)*(y>b-4?.6:1);if(t.metrics.workTicks[g.kind]=(t.metrics.workTicks[g.kind]??0)+1,g.kind==="build"){if(k.built){a.job=null;continue}k.work-=I,k.work<=0&&(k.built=!0,k.work=0,k.status="ok",t.metrics.built[k.kind]=(t.metrics.built[k.kind]??0)+1,t.events.push({type:"built",bid:k.id,kind:k.kind,x:k.x,y:k.y}),a.job=null,this.netDirty=!0)}else if(g.kind==="gen"){const P=Math.min(i.genPower*I,t.power.cap-t.power.bat);t.power.bat+=P,this.genAcc+=P,k.made+=P,k.worked=t.tick,k.status="ok",t.temp[T(k.x,k.y)]+=i.genHeat,t.power.bat>=t.power.cap*.98&&(a.job=null)}else g.kind==="tend"?(k.tend=Math.min(1,k.tend+1/30*I),k.tend>=1&&(a.job=null)):g.kind==="deepen"&&(t.net.deepenWork-=I,t.net.deepenWork<=0&&(t.net.deepenWork=0,t.net.level++,t.net.springRate=i.spring0+i.springStep*t.net.level,t.metrics.deepen++,t.events.push({type:"deepened",level:t.net.level}),a.job=null))}this.netDirty&&this.recalcNet();const n=this.alive().length;t.metrics.alive=n,n>t.metrics.peakPop&&(t.metrics.peakPop=n)}refuge(t,i){const e=this.s;let o={x:t.x,t:t.tier},l=-1/0;for(let n=0;n<j;n++){const a=F(n);for(let f=1;f<M-1;f++){const c=T(f,a);if(e.solid[c])continue;const r=e.o2[c]-Math.max(0,e.temp[c]-(i-3))*.08-this.dist(t,f,n)*.012;r>l&&(l=r,o={x:f,t:n})}}return o}gas(){const t=this.s,i=w,{o2:e,co2:o,temp:l,solid:n}=t;for(let f=1;f<S-1;f++)for(let c=1;c<M-1;c++){const r=T(c,f);if(n[r])continue;const d=r+1;if(!n[d]){let p=i.kGas*(e[r]-e[d]);e[r]-=p,e[d]+=p,p=i.kGas*(o[r]-o[d]),o[r]-=p,o[d]+=p,p=i.kHeat*(l[r]-l[d]),l[r]-=p,l[d]+=p}const h=r+M;if(!n[h]){let p=i.kGas*(e[r]-e[h]);e[r]-=p,e[h]+=p,p=i.kGas*(o[r]-o[h]),o[r]-=p,o[h]+=p;const b=i.kSink*Math.min(o[r],e[h]);o[r]-=b,o[h]+=b,e[h]-=b,e[r]+=b,p=i.kHeat*(l[r]-l[h]),l[h]>l[r]&&(p-=i.kRise*(l[h]-l[r])),l[r]-=p,l[h]+=p}}let a=0;for(let f=1;f<S-1;f++)for(let c=1;c<M-1;c++){const r=T(c,f);if(n[r])continue;const d=n[r-1]+n[r+1]+n[r-M]+n[r+M];d&&(l[r]-=i.kRock*d*(l[r]-i.rockT)),l[r]>a&&(a=l[r]),e[r]<0&&(e[r]=0),o[r]<0&&(o[r]=0)}a>t.metrics.maxT&&(t.metrics.maxT=a)}updateEst(){const t=this.s,i=w,e=t.est,o=p=>t.buildings.filter(b=>b.kind===p&&b.status==="ok").length,l=this.alive();e.o2Make=o("o2")*i.o2Out*10;const n=Z(l.length);e.o2Breath=l.reduce((p,b)=>p+i.breathUse*(b.trait==="肺が強い"?.75:1),0)*10*n;const a=t.buildings.filter(p=>p.kind==="farm"&&p.built&&p.prio>0&&p.status!=="noPipe"&&p.status!=="hot").length;e.waterIn=t.net.springRate*10+o("puri")*i.puriIn*10,e.waterOut=(o("o2")*i.o2Water+o("farm")*i.farmWater+o("cool")*i.coolWater+o("scrub")*i.scrubWater)*10,e.dirtyIn=(l.length*i.dirtyPer+o("cool")*i.coolWater+o("scrub")*i.scrubWater)*10,e.dirtyOut=o("puri")*i.puriIn*10,e.powerMake=e.powerMake*.95+this.genAcc*10*.05,e.powerUse=e.powerUse*.95+this.useAcc*10*.05,e.foodMake=a*(O/i.farmGrow)*.85,e.foodNeed=l.reduce((p,b)=>p+i.meal*(b.trait==="大食い"?1.6:1),0)*n;const f=[];for(let p=0;p<j;p++){let b=0,y=0,m=0,g=0,k=0;for(let v=4*p+1;v<=4*p+3;v++)for(let I=1;I<M-1;I++){const P=T(I,v);t.solid[P]||(b+=t.o2[P],y+=t.co2[P],m+=t.temp[P],t.temp[P]>g&&(g=t.temp[P]),k++)}f.push({o2:b/k,co2:y/k,t:m/k,maxT:g})}e.tiers=f;const c={};for(const p of t.buildings)p.kind!=="spring"&&p.status!=="ok"&&p.status!=="idle"&&(c[p.status]=(c[p.status]??0)+1);e.stalls=c,e.deepenCost=this.deepenCost();const r=Z(l.length+1);e.crowd=n,e.crowdNext=r,e.perO2=i.breathUse*10*r+e.o2Breath/n*(r-n),e.perFood=i.meal*r+e.foodNeed/n*(r-n),e.admitCost=this.admitCost();const d={build:0,gen:0,tend:0,deepen:0,idle:0,flee:0,sleep:0},h={};for(const p of l)p.state==="flee"||p.state==="sleep"?d[p.state]++:p.job?(d[p.job.kind]++,h[p.job.bid]=(h[p.job.bid]??0)+1):d.idle++;e.jobs=d,e.workers=h}}function Le(){return{o2Make:0,o2Breath:0,waterIn:0,waterOut:0,dirtyIn:0,dirtyOut:0,powerMake:0,powerUse:0,foodMake:0,foodNeed:0,tiers:[],stalls:{},deepenCost:0,perO2:0,perFood:0,crowd:1,crowdNext:1,admitCost:0,jobs:{},workers:{}}}const A=s=>s<0?0:s>1?1:s,ee=(s,t,i)=>s+(t-s)*i,ze=s=>1-Math.pow(1-A(s),3),Ge=s=>-(Math.cos(Math.PI*A(s))-1)/2,je=s=>{const e=A(s);return 1+2.70158*Math.pow(e-1,3)+1.70158*Math.pow(e-1,2)};let le=1234567;function Oe(){return le=le*1664525+1013904223>>>0,le/4294967296}const D=(s,t)=>s+(t-s)*Oe();class Ue{constructor(t=100,i=2.5){this.dur=t,this.jump=i,this.m=new Map}get(t,i,e,o){let l=this.m.get(t);if(l||(l={fx:i,fy:e,tx:i,ty:e,t0:o,moving:-1e9,face:1},this.m.set(t,l)),l.tx!==i||l.ty!==e){const f=A((o-l.t0)/this.dur),c=ee(l.fx,l.tx,f),r=ee(l.fy,l.ty,f),d=Math.abs(i-c)>this.jump||Math.abs(e-r)>this.jump;i!==l.tx&&(l.face=i>l.tx?1:-1),l.fx=d?i:c,l.fy=d?e:r,l.tx=i,l.ty=e,l.t0=o,l.moving=o}const n=Ge((o-l.t0)/this.dur),a=o-l.moving<this.dur*1.6;return{x:ee(l.fx,l.tx,n),y:ee(l.fy,l.ty,n),walk:a?(o-l.moving)/(this.dur*2)%1:0,moving:a,face:l.face}}keep(t){const i=new Set(t);for(const e of this.m.keys())i.has(e)||this.m.delete(e)}}class Ke{constructor(t=900){this.cap=t,this.ps=[]}clear(){this.ps=[]}emit(t,i,e={}){const o=e.count??8,l=e.colors??["#ffffff"];for(let n=0;n<o;n++){this.ps.length>=this.cap&&this.ps.shift();const a=e.angle!==void 0?e.angle+D(-(e.spread??Math.PI),e.spread??Math.PI):D(0,Math.PI*2),f=D(...e.speed??[40,160]),c=D(...e.life??[.3,.7]),r=e.jitter??0;this.ps.push({x:t+D(-r,r),y:i+D(-r,r),vx:Math.cos(a)*f,vy:Math.sin(a)*f,life:c,max:c,size:D(...e.size??[2,4]),color:l[Math.floor(Oe()*l.length)],shape:e.shape??"square",g:e.gravity??420,drag:e.drag??1.5,spin:D(-8,8),rot:D(0,Math.PI),floor:e.floor??null})}}update(t){for(const i of this.ps){i.life-=t,i.vy+=i.g*t;const e=Math.exp(-i.drag*t);i.vx*=e,i.vy*=e,i.x+=i.vx*t,i.y+=i.vy*t,i.rot+=i.spin*t,i.floor!==null&&i.y>i.floor&&(i.y=i.floor,i.vy*=-.35,i.vx*=.6,i.spin*=.5)}this.ps=this.ps.filter(i=>i.life>0)}draw(t,i,e=0){t.save();for(const o of this.ps){const l=A(o.life/o.max),n=o.x-i,a=o.y-e;switch(t.globalAlpha=o.shape==="smoke"?l*.45:Math.min(1,l*1.6),t.fillStyle=o.color,t.strokeStyle=o.color,o.shape){case"circle":t.beginPath(),t.arc(n,a,o.size*(.5+.5*l),0,Math.PI*2),t.fill();break;case"smoke":t.beginPath(),t.arc(n,a,o.size*(1.8-l),0,Math.PI*2),t.fill();break;case"ring":t.lineWidth=Math.max(1,o.size*.4*l),t.beginPath(),t.arc(n,a,o.size*(1+(1-l)*4),0,Math.PI*2),t.stroke();break;case"spark":{t.lineWidth=Math.max(1,o.size*.5),t.lineCap="round",t.beginPath(),t.moveTo(n,a),t.lineTo(n-o.vx*.04,a-o.vy*.04),t.stroke();break}case"drop":t.lineWidth=1.2,t.beginPath(),t.moveTo(n,a),t.lineTo(n-o.vx*.025,a-o.vy*.025),t.stroke();break;default:t.translate(n,a),t.rotate(o.rot),t.fillRect(-o.size/2,-o.size/2,o.size,o.size),t.setTransform(1,0,0,1,0,0)}}t.restore()}get count(){return this.ps.length}}class _e{constructor(){this.fs=[],this.avoid=null}clear(){this.fs=[]}add(t,i,e,o="#fff",l=14,n=.9){const a=this.fs.filter(f=>Math.abs(f.x-t)<20&&f.t<.3).length;this.fs.push({x:t+a*6,y:i-a*10,text:e,color:o,t:0,max:n,size:l}),this.fs.length>60&&this.fs.shift()}addMerge(t,i,e,o="#fff",l=14,n=.9,a=70){const f=this.fs.find(c=>c.base===e&&c.t<c.max*.6&&Math.abs(c.x-t)<a&&Math.abs(c.y-i)<a);if(!f){this.add(t,i,e,o,l,n);const c=this.fs[this.fs.length-1];c.base=e,c.n=1;return}f.n=(f.n??1)+1,f.text=`${e} ×${f.n}`,f.size=Math.min(l*1.8,l+f.n*.6),f.t=Math.min(f.t,f.max*.2)}addSum(t,i,e,o,l="#fff",n=12,a=.7,f=60,c=r=>`${Math.round(r)}`){const r="sum:"+e,d=this.fs.find(h=>h.base===r&&h.t<h.max*.6&&Math.abs(h.x-t)<f&&Math.abs(h.y-i)<f);if(!d){this.add(t,i,c(o),l,n,a);const h=this.fs[this.fs.length-1];h.base=r,h.sum=o,h.n=1,h.fmt=c;return}d.sum=(d.sum??0)+o,d.n=(d.n??1)+1,d.text=(d.fmt??c)(d.sum),d.size=Math.min(n*1.9,n+Math.sqrt(d.n)*1.2),d.t=Math.min(d.t,d.max*.2)}update(t){for(const i of this.fs)i.t+=t;this.fs=this.fs.filter(i=>i.t<i.max)}draw(t,i,e=0){t.save(),t.textAlign="center";let o=0;const l=[];for(const n of this.fs){const a=n.t/n.max,f=a<.18?je(a/.18):1,c=ze(a)*26;let r=n.y-e-c;const d=this.avoid;d&&r>d.y0-n.size*.4&&r-n.size<d.y1&&(r=d.y1+n.size+2+o,o+=n.size+4),t.font=`bold ${Math.round(n.size*(.6+.4*f))}px sans-serif`;const h=t.measureText(n.text).width/2+2,p=n.x-i;for(let b=0;b<5;b++){const y=l.find(m=>p+h>m.x0&&p-h<m.x1&&r>m.y0&&r-n.size<m.y1);if(!y)break;r=y.y0-1}d&&r>d.y0-n.size*.4&&r-n.size<d.y1&&(r=d.y1+n.size+2+o,o+=n.size+4),l.push({x0:p-h,x1:p+h,y0:r-n.size,y1:r+1}),t.globalAlpha=a>.7?1-(a-.7)/.3:1,t.lineWidth=3,t.strokeStyle="rgba(0,0,0,0.8)",t.strokeText(n.text,n.x-i,r),t.fillStyle=n.color,t.fillText(n.text,n.x-i,r)}t.restore()}}class qe{constructor(){this.trauma=0}add(t){this.trauma=Math.min(1,this.trauma+t)}update(t){this.trauma=Math.max(0,this.trauma-t*1.6)}offset(t,i=10){const e=this.trauma*this.trauma*i;return{x:e*Math.sin(t*.061+1.3)*Math.cos(t*.023),y:e*Math.sin(t*.047+.4)*Math.cos(t*.031+2)}}}class Je{constructor(){this.m=new Map}hit(t,i,e=120){this.m.set(t,i+e)}level(t,i,e=120){const o=this.m.get(t);if(o===void 0)return 0;const l=o-i;return l<=0?(this.m.delete(t),0):A(l/e)}}class Ye{constructor(t=.5){this.scale=t,this.cv=null}draw(t,i,e,o,l,n,a,f,c){if(n<=.01)return;const r=this.scale,d=Math.max(1,Math.round(o*r)),h=Math.max(1,Math.round(l*r));(!this.cv||this.cv.width!==d||this.cv.height!==h)&&(this.cv=Object.assign(document.createElement("canvas"),{width:d,height:h}));const p=this.cv.getContext("2d");p.globalCompositeOperation="source-over",p.clearRect(0,0,d,h),p.fillStyle=a,p.globalAlpha=n,p.fillRect(0,0,d,h),p.globalAlpha=1,p.globalCompositeOperation="destination-out";for(const b of f){const y=b.flicker?1+Math.sin(c*.013+b.x)*b.flicker*.5+Math.sin(c*.031+b.y)*b.flicker*.5:1,m=b.r*y*r,g=b.x*r,k=b.y*r;if(!Number.isFinite(g)||!Number.isFinite(k)||!Number.isFinite(m)||m<=0)continue;const v=p.createRadialGradient(g,k,m*.15,g,k,m);v.addColorStop(0,`rgba(0,0,0,${b.power??1})`),v.addColorStop(1,"rgba(0,0,0,0)"),p.fillStyle=v,p.fillRect(g-m,k-m,m*2,m*2)}p.globalCompositeOperation="source-over",t.drawImage(this.cv,i,e,o,l)}}function Xe(s){let t=performance.now(),i=0;const e=o=>{var n;const l=Math.min(.1,(o-t)/1e3);if(t=o,!((n=s.paused)!=null&&n.call(s))){i+=l*1e3;let a=0;for(;i>=s.tickMs&&a<(s.maxCatchUp??5);)s.step(),i-=s.tickMs,a++;a>=(s.maxCatchUp??5)&&(i=0)}s.draw(l,o),requestAnimationFrame(e)};requestAnimationFrame(e)}class Ve{constructor(){this.cur=null,this.wait=[]}push(t,i,e=t,o=0,l=o){if(this.cur&&this.cur.key===e&&e!==t){this.cur.n++,this.cur.text=t,this.cur.t0=Math.max(this.cur.t0,o-300);return}const n=this.wait.find(a=>a.key===e&&e!==t);if(n){n.n++,n.text=t,n.at=l;return}this.wait.push({text:t,color:i,key:e,n:1,t0:0,at:l}),this.wait.length>6&&this.wait.shift()}get(t,i=2200,e=0,o=t){if(e>0&&this.wait.length>1){const n=this.wait[this.wait.length-1];this.wait=this.wait.filter(a=>a===n||a.key==="end"||o-(a.at??o)<=e)}const l=this.wait.length>2?i*.55:i;return this.cur&&t-this.cur.t0>=l&&(this.cur=null),!this.cur&&this.wait.length&&(this.cur=this.wait.shift(),this.cur.t0=t),this.cur?{b:this.cur,k:(t-this.cur.t0)/l}:null}drop(t){this.cur&&this.cur.key===t&&(this.cur=null),this.wait=this.wait.filter(i=>i.key!==t)}clear(){this.cur=null,this.wait=[]}}function L(s,t,i=0){let e=s*374761393+t*668265263+i*1442695041|0;return e=Math.imul(e^e>>>13,1274126177),e^=e>>>16,(e>>>0)/4294967296}function J(s,t){const i=parseInt(s.slice(1),16),e=o=>Math.max(0,Math.min(255,Math.round(t>=0?o+(255-o)*t:o*(1+t))));return`rgb(${e(i>>16&255)},${e(i>>8&255)},${e(i&255)})`}function te(s,t){return t>0?J(s,Math.min(1,t)):s}function ue(s,t,i,e,o=.35){s.save(),s.fillStyle=`rgba(0,0,0,${o})`,s.beginPath(),s.ellipse(t,i,e/2,e/7,0,0,Math.PI*2),s.fill(),s.restore()}function be(s,t,i,e,o,l){s.fillStyle="#6b4a2f",s.fillRect(t,i,e,e);for(let n=0;n<7;n++){const a=t+L(o,l,n)*(e-3),f=i+L(o,l,n+20)*(e-3);s.fillStyle=n%2?"#553821":"#85603e",s.fillRect(a,f,2+(n%3===0?1:0),2)}s.fillStyle="rgba(255,220,170,0.10)",s.fillRect(t,i,e,2),s.strokeStyle="rgba(0,0,0,0.35)",s.strokeRect(t+.5,i+.5,e-1,e-1)}function me(s,t,i,e,o,l,n="#707070"){s.fillStyle=n,s.fillRect(t,i,e,e),s.strokeStyle=J(n,-.45),s.lineWidth=1;const a=e/2,f=(l+o)%2?e*.5:e*.25;if(s.beginPath(),s.moveTo(t,i+a+.5),s.lineTo(t+e,i+a+.5),s.moveTo(t+f+.5,i),s.lineTo(t+f+.5,i+a),s.moveTo(t+(f+e*.5)%e+.5,i+a),s.lineTo(t+(f+e*.5)%e+.5,i+e),s.stroke(),s.fillStyle=J(n,.25),s.fillRect(t,i,e,1.5),s.fillRect(t,i,1.5,e),s.fillStyle=J(n,-.5),s.fillRect(t,i+e-1.5,e,1.5),s.fillRect(t+e-1.5,i,1.5,e),L(o,l,77)<.4){s.strokeStyle=J(n,-.55),s.beginPath();const c=t+e*(.3+.4*L(o,l,5));s.moveTo(c,i+3),s.lineTo(c+e*.12,i+e*.3),s.lineTo(c-e*.05,i+e*.42),s.stroke()}}function ae(s,t,i,e,o={}){const l=o.face??1,n=e/10,a=o.walk??0,f=a*Math.PI*2,c=a>0?Math.sin(f):0,r=a>0?-Math.abs(Math.sin(f))*n*.9:o.idle!==void 0?Math.sin(o.idle/420)*n*.25:0,d=(o.squash??0)+(o.idle!==void 0&&a===0?Math.sin(o.idle/420)*.02:0),h=o.flash??0;s.save(),o.glow&&(s.fillStyle=o.glow,s.beginPath(),s.arc(t,i,e*.62,0,Math.PI*2),s.fill());const p=i+n*4.6;s.translate(t,p+r),s.scale(1-d*.5,1+d),s.translate(-t,-p),s.lineJoin="round",s.lineCap="round";const b=o.swing??0,y=b>0?b<.35?-(b/.35)*1.1:-1.1+(b-.35)/.65*2.3:a>0?c*.15:0;if(s.save(),s.translate(t+l*n*1.6,i+n*.2),s.rotate(l*y),s.translate(-(t+l*n*1.6),-(i+n*.2)),o.tool!=="none"&&(s.strokeStyle="#8a5a2b",s.lineWidth=Math.max(1.5,n*.8),s.beginPath(),s.moveTo(t+l*n*2,i+n*1.5),s.lineTo(t+l*n*4.2,i-n*2.5),s.stroke()),o.tool!=="none")if((o.tool??"pick")==="pick")s.strokeStyle=te("#d8dde3",h),s.lineWidth=Math.max(1.5,n*.9),s.beginPath(),s.moveTo(t+l*n*2.6,i-n*3.6),s.quadraticCurveTo(t+l*n*4.4,i-n*3.4,t+l*n*5.6,i-n*1.6),s.stroke();else if(o.tool==="gun"){const m=b>0?(1-b)*n*.8:0;s.fillStyle="#2a2f36",s.strokeStyle="#c9d2dc",s.lineWidth=1,s.beginPath(),s.rect(Math.min(t+l*n*2.4,t+l*(n*7-m)),i-n*3.2-m*.4,Math.abs(n*4.6-m),n*1.3),s.fill(),s.stroke(),s.fillStyle="#5a4630",s.fillRect(Math.min(t+l*n*1.2,t+l*n*2.6),i-n*2.6,n*1.4,n*1.6)}else s.strokeStyle="#e8eef5",s.lineWidth=Math.max(1.5,n*.9),s.beginPath(),s.moveTo(t+l*n*4.2,i-n*2.5),s.lineTo(t+l*n*5.4,i-n*5),s.stroke();if(b>.35&&b<.9&&(s.strokeStyle="rgba(255,255,255,0.35)",s.lineWidth=n*1.2,s.beginPath(),s.arc(t+l*n*1.6,i+n*.2,n*5.2,l>0?-1.9:Math.PI+1.9-1.4,l>0?-1.9+1.4:Math.PI+1.9),s.stroke()),s.restore(),s.strokeStyle="#2b2f3a",s.lineWidth=Math.max(1.5,n*1.1),s.beginPath(),s.moveTo(t-n*1,i+n*2),s.lineTo(t-n*1.3+c*n*1.4,i+n*4.6-Math.max(0,c)*n*.6),s.moveTo(t+n*1,i+n*2),s.lineTo(t+n*1.3-c*n*1.4,i+n*4.6-Math.max(0,-c)*n*.6),s.stroke(),s.fillStyle=te(o.body??"#2f7fd8",h),s.strokeStyle="#ffffff",s.lineWidth=Math.max(1,n*.5),s.beginPath(),s.moveTo(t-n*2.2,i+n*2.4),s.lineTo(t-n*1.8,i-n*1.2),s.lineTo(t+n*1.8,i-n*1.2),s.lineTo(t+n*2.2,i+n*2.4),s.closePath(),s.fill(),s.stroke(),s.fillStyle=te("#f2c9a0",h),s.beginPath(),s.arc(t,i-n*2.8,n*1.9,0,Math.PI*2),s.fill(),s.stroke(),s.fillStyle=te("#f1c40f",h),s.beginPath(),s.arc(t,i-n*3.1,n*2.05,Math.PI,0),s.closePath(),s.fill(),(o.lamp??!0)&&(s.fillStyle="#fffbe0",s.beginPath(),s.arc(t+l*n*1.2,i-n*4.1,n*.6,0,Math.PI*2),s.fill()),s.fillStyle="#1a1a1a",h>.3){s.strokeStyle="#1a1a1a",s.lineWidth=Math.max(1,n*.4);for(const m of[t+l*n*.4,t+l*n*1.3])s.beginPath(),s.moveTo(m-n*.35,i-n*2.8),s.lineTo(m+n*.35,i-n*2.4),s.moveTo(m-n*.35,i-n*2),s.lineTo(m+n*.35,i-n*2.4),s.stroke()}else{const g=o.idle!==void 0&&o.idle%3100<110?n*.15:n*.8;s.fillRect(t+l*n*.4-n*.35,i-n*2.7+(n*.8-g)/2,n*.7,g),s.fillRect(t+l*n*1.3-n*.35,i-n*2.7+(n*.8-g)/2,n*.7,g)}s.restore()}function Qe(s,t,i,e,o,l=1/0){s.save();const n=`${Math.max(10,Math.round(e*.62))}px sans-serif`;let a=t,f=i;for(const c of o){s.font=n,s.textBaseline="middle";const r=e+4+s.measureText(c.label).width+10;a+r-t>l&&a>t&&(a=t,f+=e+4),s.save(),c.draw(s,a,f,e),s.restore(),s.font=n,s.textBaseline="middle",s.fillStyle="#cfd6e0",s.fillText(c.label,a+e+4,f+e/2),a+=r}return s.restore(),f+e-i}function Ze(s,t,i,e,o,l,n,a){s.fillStyle=(o+l)%2?"#2a1f18":"#2d2119",s.fillRect(t,i,e,e),s.fillStyle="rgba(0,0,0,0.25)";for(let f=0;f<3;f++){const c=t+e*L(o,l,f+70),r=i+e*L(o,l,f+80);s.fillRect(c,r,3,2)}if(a&&(s.fillStyle="#6b4a2b",s.fillRect(t,i,e,e*.09),s.fillStyle="#4e3520",s.fillRect(t+1,i,e*.08,e)),n){s.strokeStyle="#a77a45",s.lineWidth=Math.max(2,e*.06),s.beginPath(),s.moveTo(t+e*.3,i),s.lineTo(t+e*.3,i+e),s.moveTo(t+e*.7,i),s.lineTo(t+e*.7,i+e);for(let f=0;f<3;f++){const c=i+e*(.18+f*.32);s.moveTo(t+e*.3,c),s.lineTo(t+e*.7,c)}s.stroke(),s.lineWidth=1}}function _(s,t,i,e){s.fillStyle="#3d4450",s.fillRect(t+e*.06,i+e*.86,e*.88,e*.14),s.fillStyle="#7d8796",s.fillRect(t+e*.06,i+e*.86,e*.88,e*.03),s.fillStyle="#20242b",s.fillRect(t+e*.14,i+e*.92,2,2),s.fillRect(t+e*.82,i+e*.92,2,2)}function ge(s,t,i,e,o,l=0){_(s,t,i,e);const n=t+e*.22,a=e*.56,f=i-e*.28,c=e*1.14;s.fillStyle="#2a3440",s.fillRect(n-3,f-3,a+6,c+6);const r=s.createLinearGradient(n,0,n+a,0);if(r.addColorStop(0,o?"#2e6fa8":"#2b3e52"),r.addColorStop(.5,o?"#6cc4ff":"#45607a"),r.addColorStop(1,o?"#2e6fa8":"#2b3e52"),s.fillStyle=r,s.fillRect(n,f,a,c),s.fillStyle="rgba(160,220,255,0.55)",s.fillRect(n,f+c*.28,a,2),o){s.fillStyle="rgba(230,250,255,0.9)";for(let d=0;d<5;d++){const h=(l/900+d*.21)%1,p=n+a*(.2+.6*(d*.37%1))+Math.sin(l/200+d)*2,b=f+c-h*c*.7;s.beginPath(),s.arc(p,b,1.5+d%2,0,Math.PI*2),s.fill()}}s.fillStyle="#9aa6b5",s.fillRect(n-3,f+c*.62,a+6,3),s.fillStyle=o?`rgba(120,220,255,${.75+.25*Math.sin(l/250)})`:"#3a4654",s.beginPath(),s.arc(t+e*.5,f-4,e*.1,0,Math.PI*2),s.fill(),s.fillStyle="#e8f6ff",s.font=`bold ${Math.round(e*.26)}px sans-serif`,s.textAlign="center",s.fillText("O₂",t+e*.5,f+c*.5),s.textAlign="start"}function ye(s,t,i,e,o,l,n=0){_(s,t,i,e);const a=t+e*.5,f=i+e*.36,c=e*.5;s.strokeStyle="#7a4f28",s.lineWidth=Math.max(3,e*.1),s.beginPath(),s.arc(a,f,c,0,Math.PI*2),s.stroke(),s.strokeStyle="#b07a42",s.lineWidth=Math.max(1.5,e*.04),s.beginPath(),s.arc(a,f,c-e*.07,0,Math.PI*2),s.stroke(),s.strokeStyle="#8a5a2b",s.lineWidth=2;for(let r=0;r<6;r++){const d=o+r*Math.PI/3;s.beginPath(),s.moveTo(a,f),s.lineTo(a+Math.cos(d)*(c-3),f+Math.sin(d)*(c-3)),s.stroke()}s.fillStyle="#5a3a1e",s.beginPath(),s.arc(a,f,e*.07,0,Math.PI*2),s.fill(),s.strokeStyle="#4a3220",s.lineWidth=3,s.beginPath(),s.moveTo(a,f),s.lineTo(t+e*.18,i+e*.88),s.moveTo(a,f),s.lineTo(t+e*.82,i+e*.88),s.stroke(),s.fillStyle="#39424e",s.fillRect(t+e*.78,i+e*.5,e*.22,e*.36),s.fillStyle=l?`rgba(255,220,80,${.7+.3*Math.sin(n/90)})`:"#5b5f45",s.beginPath(),s.moveTo(t+e*.9,i+e*.54),s.lineTo(t+e*.83,i+e*.7),s.lineTo(t+e*.9,i+e*.69),s.lineTo(t+e*.86,i+e*.83),s.lineTo(t+e*.96,i+e*.64),s.lineTo(t+e*.9,i+e*.65),s.closePath(),s.fill()}function ke(s,t,i,e,o,l,n,a=0){s.fillStyle="#6b4a2b",s.fillRect(t+e*.08,i+e*.62,e*.84,e*.38),s.fillStyle="#8c6236",s.fillRect(t+e*.08,i+e*.62,e*.84,e*.06),s.fillStyle="#3b2a1a",s.fillRect(t+e*.12,i+e*.68,e*.76,e*.08);const f=l<=0?.6:l<.3?.3:0,c=n?"#b8b24a":l<=0?"#6f8a4a":"#4caf50",r=n?"#8a8436":"#2e7d32";for(let d=0;d<3;d++){const h=t+e*(.25+d*.25),p=e*(.25+.45*Math.min(1,o+.15))*(1-f*.4),b=Math.sin(a/700+d*1.7)*1.5;s.strokeStyle=r,s.lineWidth=2,s.beginPath(),s.moveTo(h,i+e*.68),s.quadraticCurveTo(h+b,i+e*.68-p*.6,h+b*2+f*5,i+e*.68-p),s.stroke();for(const y of[-1,1])s.fillStyle=y<0?c:r,s.beginPath(),s.ellipse(h+y*e*.08+b,i+e*.68-p*(.55+.1*y)+f*4,e*.09,e*.045,y*(.6+f),0,Math.PI*2),s.fill();o>.75&&!n&&(s.fillStyle="#e53935",s.beginPath(),s.arc(h+b*2,i+e*.68-p-1,e*.055,0,Math.PI*2),s.fill())}}function Me(s,t,i,e,o,l=0){_(s,t,i,e),s.fillStyle="#2f5d73",s.fillRect(t+e*.14,i+e*.12,e*.72,e*.74),s.fillStyle="#9fd8ef",s.fillRect(t+e*.14,i+e*.12,e*.72,e*.05);const n=t+e*.5,a=i+e*.47;s.fillStyle="#16323f",s.beginPath(),s.arc(n,a,e*.27,0,Math.PI*2),s.fill();const f=o?l/120:.3;s.fillStyle=o?"#dff6ff":"#7aa3b5";for(let c=0;c<4;c++){const r=f+c*Math.PI/2;s.beginPath(),s.ellipse(n+Math.cos(r)*e*.12,a+Math.sin(r)*e*.12,e*.12,e*.05,r,0,Math.PI*2),s.fill()}s.strokeStyle="rgba(230,250,255,0.85)",s.lineWidth=1;for(const[c,r]of[[.2,.2],[.8,.22],[.22,.78],[.78,.76]]){const d=t+e*c,h=i+e*r;s.beginPath(),s.moveTo(d-3,h),s.lineTo(d+3,h),s.moveTo(d,h-3),s.lineTo(d,h+3),s.stroke()}}function we(s,t,i,e,o,l,n=0){_(s,t,i,e);const a=t+e*.12,f=e*.5,c=i-e*.12,r=e*.98;if(s.fillStyle="#2a3038",s.fillRect(a-2,c-2,f+4,r+4),s.fillStyle="#7a6a3a",s.fillRect(a,c,f,r*.35),s.fillStyle="#d8c58a",s.fillRect(a,c+r*.35,f,r*.2),s.fillStyle=o?"#4aa8ff":"#36597a",s.fillRect(a,c+r*.55,f,r*.45),o){s.fillStyle="rgba(200,235,255,0.9)";const h=n/600%1;s.fillRect(a+f*.45,c+r*(.35+h*.6),2,4)}const d=Math.max(0,Math.min(1,l));for(let h=0;h<4;h++)s.fillStyle=`rgb(${110+145*d},${70+30*d},60)`,s.fillRect(t+e*.68,c+r*(.12+h*.2),e*.24,r*.11)}function Se(s,t,i,e,o,l=0){_(s,t,i,e),s.fillStyle="#44505a",s.fillRect(t+e*.1,i+e*.42,e*.8,e*.44),s.fillStyle="#1d2329";for(let a=0;a<4;a++)s.fillRect(t+e*(.16+a*.18),i+e*.52,e*.1,e*.26);const n=s.createRadialGradient(t+e*.45,i+e*.18,2,t+e*.5,i+e*.25,e*.26);if(n.addColorStop(0,o?"#d9f59a":"#8a9a6a"),n.addColorStop(1,o?"#5f8a2a":"#46553a"),s.fillStyle=n,s.beginPath(),s.arc(t+e*.5,i+e*.24,e*.22,0,Math.PI*2),s.fill(),s.strokeStyle="#2a3320",s.lineWidth=1.5,s.stroke(),o){s.strokeStyle="rgba(190,230,120,0.6)";const a=l/300;s.beginPath(),s.arc(t+e*.5,i+e*.64,e*.3,a,a+1.6),s.stroke()}}function ve(s,t,i,e,o,l=0){s.fillStyle="#25313d",s.beginPath(),s.ellipse(t+e*.5,i+e*.82,e*.48,e*.2,0,0,Math.PI*2),s.fill();const n=s.createLinearGradient(0,i+e*.65,0,i+e);n.addColorStop(0,"#5ab8ff"),n.addColorStop(1,"#1f5f9a"),s.fillStyle=n,s.beginPath(),s.ellipse(t+e*.5,i+e*.82,e*.42,e*.15,0,0,Math.PI*2),s.fill(),s.strokeStyle="rgba(220,245,255,0.7)",s.lineWidth=1;const a=l/900%1;s.beginPath(),s.ellipse(t+e*.5,i+e*.82,e*.1+a*e*.3,(e*.1+a*e*.3)*.35,0,0,Math.PI*2),s.globalAlpha=1-a,s.stroke(),s.globalAlpha=1,s.fillStyle="rgba(150,215,255,0.85)",s.fillRect(t+e*.47,i+e*.05,3,e*.72);for(let f=0;f<o;f++)s.fillStyle="#ffb347",s.fillRect(t+e*.08+f*6,i+e*.08,4,4);if(o>0){s.fillStyle=`rgba(255,255,255,${.15+.05*o})`;for(let f=0;f<o;f++){const c=(l/1400+f*.33)%1;s.beginPath(),s.arc(t+e*(.35+.15*f),i+e*.7-c*e*.6,3+c*3,0,Math.PI*2),s.fill()}}}function Te(s,t,i,e,o,l,n,a=0){const f=t+e/2,c=i+e/2,r=Math.max(4,e*.18),d=[[0,-1],[1,0],[0,1],[-1,0]],h=o.some(Boolean);s.lineCap="butt";for(const p of[0,1]){s.strokeStyle=p===0?"#1a1f26":l?"#3d8fd6":"#6e7884",s.lineWidth=p===0?r+3:r,s.beginPath();for(let b=0;b<4;b++)o[b]&&(s.moveTo(f,c),s.lineTo(f+d[b][0]*e*.5,c+d[b][1]*e*.5));h||(s.moveTo(f-e*.2,c),s.lineTo(f+e*.2,c)),s.stroke()}if(s.fillStyle=l?"#77b9ee":"#8d96a0",s.fillRect(f-r*.6,c-r*.6,r*1.2,r*1.2),n&&l&&(s.fillStyle="rgba(150,110,50,0.8)",s.fillRect(f-r*.25,c-r*.25,r*.5,r*.5)),l){s.fillStyle="rgba(230,248,255,0.9)";for(let p=0;p<4;p++){if(!o[p])continue;const b=(a+p*.25)%1;s.fillRect(f+d[p][0]*e*.5*b-1.5,c+d[p][1]*e*.5*b-1.5,3,3)}}s.lineCap="round"}function xe(s,t,i,e,o){s.save(),s.setLineDash([4,3]),s.strokeStyle="rgba(255,220,140,0.8)",s.lineWidth=1.5,s.strokeRect(t+e*.1,i-e*.2,e*.8,e*1.15),s.setLineDash([]),s.strokeStyle="#c8913f",s.lineWidth=2,s.beginPath(),s.moveTo(t+e*.15,i+e),s.lineTo(t+e*.15,i),s.moveTo(t+e*.85,i+e),s.lineTo(t+e*.85,i),s.moveTo(t+e*.15,i+e*.5),s.lineTo(t+e*.85,i+e*.5),s.moveTo(t+e*.15,i+e),s.lineTo(t+e*.85,i+e*.5),s.stroke(),s.fillStyle="rgba(0,0,0,0.6)",s.fillRect(t+e*.1,i+e*.02,e*.8,5),s.fillStyle="#ffd166",s.fillRect(t+e*.1,i+e*.02,e*.8*Math.max(0,Math.min(1,o)),5),s.restore()}function Pe(s,t,i,e,o,l){s.fillStyle=l,s.strokeStyle="#111",s.lineWidth=2,s.beginPath(),s.arc(t,i,e,0,Math.PI*2),s.fill(),s.stroke(),s.fillStyle="#fff",s.font=`bold ${Math.round(e*1.25)}px sans-serif`,s.textAlign="center",s.textBaseline="middle",s.fillText(o,t,i+1),s.textAlign="start",s.textBaseline="alphabetic"}function et(s,t,i,e,o=0){s.fillStyle="#4b535e",s.fillRect(t+e*.1,i,e*.8,e*.2),s.fillStyle="#9aa4b0",s.fillRect(t+e*.1,i,e*.8,e*.05),s.fillStyle=`rgba(255,240,190,${.25+.5*o})`,s.beginPath(),s.moveTo(t+e*.2,i+e*.2),s.lineTo(t+e*.8,i+e*.2),s.lineTo(t+e*.95,i+e*.9),s.lineTo(t+e*.05,i+e*.9),s.closePath(),s.fill()}function $e(s,t,i,e,o,l=0){_(s,t,i,e);const n=s.createLinearGradient(t+e*.2,0,t+e*.8,0);n.addColorStop(0,"#59616a"),n.addColorStop(.5,"#a3abb3"),n.addColorStop(1,"#474e56"),s.fillStyle=n,s.fillRect(t+e*.22,i-e*.6,e*.56,e*.8),s.fillStyle="#3a4047";for(let f=0;f<3;f++)s.fillRect(t+e*.19,i-e*.55+f*e*.26,e*.62,e*.05);s.fillStyle="#2e3338",s.fillRect(t+e*.1,i+e*.18,e*.8,e*.66),s.strokeStyle="#8a9099",s.lineWidth=1.5,s.strokeRect(t+e*.1,i+e*.18,e*.8,e*.66);const a=o?.55+.2*Math.sin(l/260):.15;for(let f=0;f<4;f++){const c=i+e*(.27+f*.15);s.fillStyle=f%2?"#9ca3ab":"#b4bac1",s.beginPath(),s.moveTo(t+e*.14,c),s.lineTo(t+e*.86,c),s.lineTo(t+e*.86,c+e*.1*(1-a)+1),s.lineTo(t+e*.14,c+e*.1*(1-a)+1),s.closePath(),s.fill()}if(o)for(let f=0;f<3;f++){const c=((l/700+f/3)%1+1)%1;s.fillStyle=`rgba(170,200,120,${.55*(1-c)})`,s.beginPath(),s.arc(t+e*(.5+.1*Math.sin(c*6+f)),i+e*.15-c*e*.8,e*(.07+.07*c),0,Math.PI*2),s.fill()}}function tt(s,t,i,e){s.save(),s.font="bold 10px sans-serif";const o=Math.max(...e.map(([f])=>s.measureText(f).width))+8,l=e.length*12+3,n=Math.round(t-o/2),a=Math.round(i-l);s.fillStyle="rgba(10,16,24,0.82)",s.fillRect(n,a,o,l),s.strokeStyle="rgba(255,255,255,0.25)",s.lineWidth=1,s.strokeRect(n+.5,a+.5,o-1,l-1),s.textAlign="center",e.forEach(([f,c],r)=>{s.fillStyle=c,s.fillText(f,t,a+11+r*12)}),s.restore()}function Re(s,t,i,e,o,l,n=0,a=!1){s.save(),s.strokeStyle=l,s.globalAlpha=a?.95:.45,s.lineWidth=a?2.5:1.3,s.setLineDash([5,5]),s.lineDashOffset=-(n/40%10),s.beginPath(),s.moveTo(t,i);const f=(t+e)/2;s.quadraticCurveTo(f,Math.min(i,o)-10,e,o),s.stroke(),s.restore()}function Ce(s,t,i,e,o){s.save(),s.fillStyle=e>0?o:"rgba(90,90,90,0.8)",s.beginPath(),s.arc(t,i,7.5,0,Math.PI*2),s.fill(),s.strokeStyle="rgba(0,0,0,0.6)",s.lineWidth=1,s.stroke(),s.fillStyle="#fff",s.font="bold 10px sans-serif",s.textAlign="center",s.fillText(`${e}`,t,i+3.5),s.restore()}const u=34,R=8,$=50,Ie=R+M*u+12,K=1250,re=$+S*u+70,it={mix:"ふつう",o2:"酸素",co2:"CO2",heat:"温度"},ie={build:"#ffcc80",gen:"#fff176",tend:"#81c784",deepen:"#80d8ff"},We={build:"建てる",gen:"踏み車",tend:"菜園の世話",deepen:"掘る",idle:"暇",flee:"逃げる",sleep:"眠る"},st={早足:"#4fc3f7",暑がり:"#ff8a65",大食い:"#ffd54f",肺が強い:"#81c784",働き者:"#ba68c8"},fe={noPipe:["管","#7d8796"],noWater:["水","#2f80d1"],noPower:["電","#d4a017"],hot:["熱","#e0452b"],pressure:["圧","#6a5acd"],dirtyFull:["汚","#8d6e3f"],noWorker:["人","#c2185b"]};class ot{constructor(t){this.parts=new Ke(700),this.floats=new _e,this.interp=new Ue(100,3),this.shake=new qe,this.flash=new Je,this.light=new Ye(.5),this.banners=new Ve,this.spin=new Map,this.coolHist=new Map,this.prioAt=new Map,this.lastTick=-1,this.hurtEdge=0,this.bgCache=null,this.bgKey="",this.ui={cx:10,cy:F(1),tool:"o2",overlay:"mix",human:!0},t.width=K,t.height=re,this.ctx=t.getContext("2d")}reset(){this.parts.clear(),this.floats.clear(),this.banners.clear(),this.spin.clear(),this.prioAt.clear(),this.lastTick=-1,this.bgCache=null}toCell(t,i){return{x:Math.floor((t-R)/u),y:Math.floor((i-$)/u)}}cellPx(t,i){return{x:R+t*u,y:$+i*u}}consume(t){if(t.tick===this.lastTick)return;this.lastTick=t.tick;const i=performance.now(),e=t.tick*100;for(const o of t.events)switch(o.type){case"built":{const l=this.cellPx(o.x,o.y);this.parts.emit(l.x+u/2,l.y+u*.8,{count:18,colors:["#c8a46a","#e8d3a0","#8a6a40"],speed:[30,120],angle:-Math.PI/2,spread:2.2,gravity:260,life:[.4,.9],size:[2,4],floor:l.y+u}),this.parts.emit(l.x+u/2,l.y+u*.3,{count:10,colors:["#fff6c0","#ffe082"],shape:"spark",speed:[40,140],life:[.3,.6]}),this.floats.add(l.x+u/2,l.y-6,`${ne[o.kind]} 完成`,"#ffe082",14),this.flash.hit("b"+o.bid,i,260),this.shake.add(.08);break}case"harvest":{const l=this.cellPx(o.x,o.y);this.parts.emit(l.x+u/2,l.y+u*.4,{count:10,colors:["#66bb6a","#a5d6a7","#e53935"],speed:[30,90],angle:-Math.PI/2,spread:1.6,gravity:200,life:[.5,1],size:[2,4]}),this.floats.addMerge(l.x+u/2,l.y-4,"+1 食","#a5d6a7",13,.9,40);break}case"died":{const l=this.cellPx(o.x,o.y);this.banners.push(`${o.name} が${o.cause}倒れた`,"#ff6b6b","died"+o.rid,i,e),this.parts.emit(l.x+u/2,l.y+u*.4,{count:22,colors:["#ffffff","#b0bec5"],shape:"smoke",speed:[10,50],angle:-Math.PI/2,spread:1.2,life:[.8,1.6],size:[4,8]}),this.shake.add(.45),this.hurtEdge=1;break}case"arrived":this.banners.push(`${o.name}（${o.trait}）が降りて来た`,"#9be7ff","arr"+o.rid,i,e);break;case"offer":this.banners.push(`入りたい人: ${o.name}（${o.trait}）— Y で受け入れる`,"#ffe082","offer",i,e);break;case"dawn":this.banners.push(`${o.day} 日目の朝　資材 +${o.mats}`,"#fff3c4","dawn",i,e);break;case"dusk":this.banners.push(o.short?`夜: 食事 ${o.ate} 人・${o.short} 人が食べられなかった`:`夜: みんなで食事（${o.ate} 人）・眠る`,o.short?"#ff8a65":"#c5cae9","dusk",i,e);break;case"deepened":this.banners.push(`湧き水を掘り下げた（段 ${o.level}）: 水が増え、温かくなった`,"#80d8ff","deep",i,e);break;case"gasp":{const l=this.cellPx(o.x,o.y);this.floats.addMerge(l.x+u/2,l.y-6,"息！","#80d8ff",13,.8,30),this.hurtEdge=Math.max(this.hurtEdge,.5);break}case"placed":{const l=this.cellPx(o.x,o.y);this.parts.emit(l.x+u/2,l.y+u/2,{count:5,colors:o.kind==="pipe"?["#77b9ee"]:["#ffe082"],speed:[20,60],life:[.2,.4],size:[2,3]}),o.kind!=="pipe"&&this.floats.add(l.x+u/2,l.y,`−${B[o.kind]} 資材`,"#ffcc80",12,.7);break}case"spill":{const l=this.cellPx(o.x,o.y);this.floats.addMerge(l.x+u/2,l.y-4,"汚水があふれた","#c9a46a",12,1,60);break}case"prio":{const l=this.cellPx(o.x,o.y),n=i-(this.prioAt.get(o.bid)??-1e9)<1500;this.prioAt.set(o.bid,i),n||this.floats.add(l.x+u/2,l.y-8,`優先 ${o.p}`,o.p>=7?"#ffd54f":o.p===0?"#ff5252":"#e0e0e0",13,.8);break}case"fail":this.floats.add(R+M*u*.5,$+30,o.text,"#ff8a80",14,.9);break}for(const o of t.buildings){if(!o.built||o.status!=="ok")continue;const l=this.cellPx(o.x,o.y);o.kind==="o2"&&t.tick%4===0&&this.parts.emit(l.x+u/2,l.y-u*.3,{count:1,colors:["#bfefff","#e0f7ff"],shape:"circle",speed:[10,25],angle:-Math.PI/2,spread:.6,life:[.8,1.4],size:[2,3.5],gravity:-20,drag:1.5}),o.kind==="cool"&&t.tick%5===0&&this.parts.emit(l.x+u/2,l.y+u*.4,{count:1,colors:["#e3f8ff"],shape:"smoke",speed:[10,30],life:[.6,1],size:[3,6],drag:2}),o.kind==="scrub"&&t.tick%6===0&&this.parts.emit(l.x+u/2+(L(t.tick,o.id)-.5)*u,l.y+u*.5,{count:1,colors:["#a5c46a"],shape:"circle",speed:[10,20],angle:Math.PI/2,spread:.4,life:[.4,.6],size:[2,3]})}if(t.tick%3===0)for(let o=0;o<6;o++){const l=1+Math.floor(L(t.tick,o,3)*(M-2)),n=1+Math.floor(L(t.tick,o,5)*(S-2)),a=T(l,n);if(t.solid[a])continue;const f=this.cellPx(l,n);t.temp[a]>31?this.parts.emit(f.x+u/2,f.y+u/2,{count:1,colors:["rgba(255,140,80,0.5)","rgba(255,190,120,0.45)"],shape:"smoke",speed:[8,20],angle:-Math.PI/2,spread:.5,life:[.6,1.1],size:[4,7],gravity:-15}):t.co2[a]>.7&&this.parts.emit(f.x+u/2,f.y+u*.8,{count:1,colors:["rgba(140,160,70,0.45)"],shape:"smoke",speed:[4,10],life:[1,1.8],size:[6,10],drag:1})}}draw(t,i,e){const o=this.ctx;this.parts.update(e),this.floats.update(e),this.shake.update(e),this.hurtEdge=Math.max(0,this.hurtEdge-e*.8),o.save(),o.fillStyle="#0d0f13",o.fillRect(0,0,K,re);const l=this.shake.offset(i,8);if(o.translate(l.x,l.y),this.drawBoard(t,i),o.restore(),this.drawTop(t),this.drawPanel(t,i),this.drawLegendRow(),this.drawBanner(t,i),this.hurtEdge>0){const n=o.createRadialGradient(R+M*u/2,$+S*u/2,S*u*.35,R+M*u/2,$+S*u/2,M*u*.62);n.addColorStop(0,"rgba(120,200,255,0)"),n.addColorStop(1,`rgba(200,40,40,${.45*this.hurtEdge})`),o.fillStyle=n,o.fillRect(R,$,M*u,S*u)}t.over&&this.drawEnd(t)}drawBg(t){const i=t.seed+":"+t.solid.join("");if(this.bgCache&&this.bgKey===i)return this.bgCache;const e=document.createElement("canvas");e.width=M*u,e.height=S*u;const o=e.getContext("2d");for(let l=0;l<S;l++)for(let n=0;n<M;n++){const a=T(n,l),f=n*u,c=l*u;t.solid[a]?l%4===0&&l>0&&l<S-1&&n>0&&n<M-1?be(o,f,c,u,n,l):me(o,f,c,u,n,l,l===0?"#5d5a55":"#6d6862"):(Ze(o,f,c,u,n,l,t.shafts.includes(n),l%4===1&&n%5===0),t.solid[a+M]&&(o.fillStyle="rgba(0,0,0,0.25)",o.fillRect(f,c+u-4,u,4)))}return this.bgCache=e,this.bgKey=i,e}drawBoard(t,i){const e=this.ctx;e.drawImage(this.drawBg(t),R,$);const o=this.ui.overlay;for(let d=1;d<S-1;d++)for(let h=1;h<M-1;h++){const p=T(h,d);if(t.solid[p])continue;const b=R+h*u,y=$+d*u,m=t.temp[p],g=t.o2[p],k=t.co2[p];if(o==="mix"||o==="heat"){const v=o==="heat"?.75:.5;m>23?(e.fillStyle=`rgba(255,${Math.round(150-Math.min(110,(m-23)*6))},40,${v*A((m-23)/20)})`,e.fillRect(b,y,u,u)):m<19&&(e.fillStyle=`rgba(80,170,255,${v*A((19-m)/8)})`,e.fillRect(b,y,u,u))}if(o==="mix"||o==="co2"){const v=o==="co2"?.85:.6;k>.1&&(e.fillStyle=`rgba(120,145,55,${v*A((k-.1)/1.2)})`,e.fillRect(b,y,u,u))}if(o==="mix"&&g<.5&&(e.fillStyle=`rgba(10,15,40,${.9*A((.5-g)/.5)})`,e.fillRect(b,y,u,u)),o==="o2"&&(e.fillStyle=g>=.5?`rgba(80,180,255,${.25+.4*A((g-.5)/1)})`:`rgba(220,60,60,${.3+.5*A((.5-g)/.5)})`,e.fillRect(b,y,u,u)),o!=="mix"&&(h+d)%2===0){e.fillStyle="#fff",e.font="10px sans-serif",e.textAlign="center";const v=o==="o2"?g.toFixed(2):o==="co2"?k.toFixed(2):`${Math.round(m)}°`;e.fillText(v,b+u/2,y+u/2+3),e.textAlign="start"}}const l=this.netCells(t),n=i/900%1;for(let d=1;d<S-1;d++)for(let h=1;h<M-1;h++){const p=T(h,d);if(!t.pipe[p])continue;const b=[!!t.pipe[p-M],!!t.pipe[p+1],!!t.pipe[p+M],!!t.pipe[p-1]];Te(e,R+h*u,$+d*u,u,b,l[p]===1&&t.net.fresh>.05,t.net.dirty>t.net.cap*.5,n)}et(e,R+t.hatch.x*u,$+u,u,t.offer?.6+.4*Math.sin(i/200):0);for(const d of t.buildings)this.drawBuilding(t,d,i);const a=t.residents.filter(d=>d.alive);this.interp.keep(a.map(d=>d.id)),this.drawAssignments(t,a,i);for(const d of a)this.drawResident(t,d,i);this.drawCoolerTags(t);for(const d of t.residents){if(d.alive)continue;const h=R+(d.x+.5)*u,p=$+(Math.round(d.y)+1)*u;e.fillStyle="#9e9e9e",e.fillRect(h-2,p-16,4,14),e.fillRect(h-7,p-12,14,4)}this.parts.draw(e,0,0);const f=t.tick%O,c=f>=H?A((f-H)/40)*(f>O-30?A((O-f)/30):1):0,r=[];for(const d of t.buildings){if(!d.built)continue;const h=this.cellPx(d.x,d.y);r.push({x:h.x+u/2-R,y:h.y+u*.3-$,r:u*(d.status==="ok"?2.6:1.6),power:.9,flicker:d.kind==="gen"?.1:0})}for(const d of a)r.push({x:(d.x+.5)*u,y:(d.y+.3)*u,r:u*1.6,power:.8});if(r.push({x:(t.hatch.x+.5)*u,y:u*1.5,r:u*3,power:.7}),this.light.draw(e,R,$,M*u,S*u,.22+.45*c,"#05060c",r,i),this.ui.human){const d=this.ui,h=this.cellPx(d.cx,d.cy);e.strokeStyle=`rgba(255,230,120,${.6+.4*Math.sin(i/160)})`,e.lineWidth=2,e.strokeRect(h.x+1,h.y+1,u-2,u-2)}this.floats.draw(e,0,0)}drawAssignments(t,i,e){var n;const o=this.ctx,l=new Map(t.buildings.map(a=>[a.id,a]));for(const a of i){if(!a.job||a.state==="sleep"||a.state==="flee")continue;const f=l.get(a.job.bid);if(!f)continue;const c=this.interp.get(a.id,a.x,a.y,e),r=this.cellPx(f.x,f.y),d=e-(this.prioAt.get(f.id)??-1e9)<2500||this.ui.human&&this.ui.cx===f.x&&this.ui.cy===f.y;Re(o,R+(c.x+.5)*u,$+(c.y+.35)*u,r.x+u/2,r.y+u*.3,ie[a.job.kind]??"#fff",e,d)}for(const a of t.buildings){const f=((n=t.est.workers)==null?void 0:n[a.id])??0;if(!(!a.built||a.kind==="gen"||a.kind==="farm"||a.kind==="spring"&&t.net.deepenWork>0)||f===0&&a.status!=="noWorker")continue;const r=this.cellPx(a.x,a.y),d=a.built?a.kind==="gen"?"gen":a.kind==="farm"?"tend":"deepen":"build";Ce(o,r.x+7,r.y-u*.18,f,ie[d])}}netCells(t){const i=new Uint8Array(M*S),e=t.buildings.find(l=>l.kind==="spring");if(!e)return i;const o=[T(e.x,e.y)];for(i[o[0]]=1;o.length;){const l=o.pop();for(const n of[l+1,l-1,l+M,l-M])n>=0&&n<M*S&&!i[n]&&t.pipe[n]&&(i[n]=1,o.push(n))}return i}drawBuilding(t,i,e){const o=this.ctx,l=this.cellPx(i.x,i.y),n=i.status==="ok";if(i.kind!=="spring"&&ue(o,l.x+u/2,l.y+u-1,u*.8,.3),!i.built)xe(o,l.x,l.y,u,1-i.work/40);else{switch(i.kind){case"o2":ge(o,l.x,l.y,u,n,e);break;case"gen":{const c=(this.spin.get(i.id)??0)+(n?.06:0);this.spin.set(i.id,c),ye(o,l.x,l.y,u,c,n,e);break}case"farm":ke(o,l.x,l.y,u,i.grow,i.tend,i.status==="hot",e);break;case"cool":Me(o,l.x,l.y,u,n,e);break;case"puri":we(o,l.x,l.y,u,n,A((t.temp[T(i.x,i.y)]-24)/16),e);break;case"scrub":Se(o,l.x,l.y,u,n,e);break;case"vent":$e(o,l.x,l.y,u,n,e);break;case"spring":ve(o,l.x,l.y,u,t.net.level,e);break}const f=this.flash.level("b"+i.id,e,260);f>0&&(o.fillStyle=`rgba(255,255,220,${.6*f})`,o.fillRect(l.x,l.y-u*.3,u,u*1.3))}i.kind!=="spring"&&(o.fillStyle=i.prio===0?"#ff5252":i.prio>=7?"#ffd54f":"rgba(255,255,255,0.7)",o.font="bold 10px sans-serif",o.fillText(String(i.prio),l.x+2,l.y+u-3));const a=fe[i.status];a&&i.built&&(o.globalAlpha=.65+.35*Math.sin(e/180),Pe(o,l.x+u*.82,l.y-u*.22,8,a[0],a[1]),o.globalAlpha=1)}drawCoolerTags(t){const i=this.ctx,e=t.buildings.filter(n=>n.kind==="cool"&&n.built).sort((n,a)=>n.y-a.y||n.x-a.x),o=new Map;for(const n of e){let a=this.coolHist.get(n.id);if(a||this.coolHist.set(n.id,a=[]),!a.length||a[a.length-1].tick!==t.tick)for(a.length&&a[a.length-1].tick>t.tick&&(a.length=0),a.push({tick:t.tick,made:n.made});a.length>1&&t.tick-a[0].tick>100;)a.shift();o.set(n.id,n.made-a[0].made)}const l=[];for(const n of e){const a=l[l.length-1],f=a==null?void 0:a[a.length-1];f&&f.y===n.y&&n.x-f.x<=3?a.push(n):l.push([n])}for(const n of l){const a=n.reduce((b,y)=>b+(o.get(y.id)??0),0),f=n.reduce((b,y)=>b+y.made,0),c=n.length>1?`×${n.length} `:"",r=[];r.push(a>.05?[`${c}−${a.toFixed(1)}℃/10秒`,"#80deea"]:[`${c}−0℃/10秒`,"#90a4ae"]);const d=n.filter(b=>b.status!=="ok"&&b.status!=="idle");if(d.length){const b=d[0].status,y=Math.ceil(Math.max(...d.map(m=>m.stopRun??0))/10);r.push([`${n.length>1?`${d.length} 台 `:""}${pe[b]} ${y}秒`,"#ff8a80"])}else n.every(b=>b.status==="idle")?r.push([`冷えている ${w.coolTarget}℃以下`,"#a5d6a7"]):r.push([`計 −${Math.round(f)}℃`,"#b2ebf2"]);const h=this.cellPx(n[0].x,n[0].y),p=this.cellPx(n[n.length-1].x,n[0].y);tt(i,(h.x+p.x+u)/2,h.y-u*.45,r)}for(const n of[...this.coolHist.keys()])e.some(a=>a.id===n)||this.coolHist.delete(n)}drawResident(t,i,e){var d;const o=this.ctx,l=this.interp.get(i.id,i.x,i.y,e),n=R+(l.x+.5)*u,a=$+(l.y+1)*u,f=i.state==="sleep"&&!i.climbing&&Math.abs(l.y-Math.round(l.y))<.05;ue(o,n,a-1,u*.5,.3);const c=st[i.trait]??"#90a4ae",r=t.temp[T(Math.round(i.x),Math.round(i.y))];if(f){o.save(),o.translate(n,a-5),o.rotate(-Math.PI/2),ae(o,0,0,u*.8,{body:c,tool:"none",face:1}),o.restore(),o.fillStyle="#c5cae9",o.font="bold 11px sans-serif";const h=(e/700+i.id*.3)%1;o.globalAlpha=1-h,o.fillText("z",n+6+h*6,a-14-h*12),o.globalAlpha=1}else{const h=i.state==="work",p=(d=i.job)==null?void 0:d.kind,b=l.moving||i.climbing?l.walk:h&&p==="gen"?e/400%1:0,y=h&&(p==="build"||p==="tend"||p==="deepen")?(e/450+i.id*.2)%1:0,m=i.breath<40;if(ae(o,n,a-u*.42,u*.8,{body:c,tool:p==="build"||p==="deepen"?"pick":"none",face:i.climbing?1:l.face,walk:b,swing:y,flash:m?.4+.4*Math.sin(e/90):0,idle:e+i.id*300}),r>34){o.fillStyle="#80d8ff";const g=(e/500+i.id)%1;o.fillRect(n+5,a-u*.75+g*10,2,3)}}(i.breath<99||i.hp<99)&&(o.fillStyle="rgba(0,0,0,0.6)",o.fillRect(n-10,a-u-6,20,6),o.fillStyle="#4fc3f7",o.fillRect(n-10,a-u-6,20*i.breath/100,3),o.fillStyle=i.hp<40?"#ff5252":"#81c784",o.fillRect(n-10,a-u-3,20*i.hp/100,3)),o.fillStyle="rgba(255,255,255,0.75)",o.font="9px sans-serif",o.textAlign="center",o.fillText(i.name,n,a+9),o.textAlign="start"}drawTop(t){const i=this.ctx;i.fillStyle="#161a22",i.fillRect(0,0,K,44);const e=t.tick%O,o=t.residents.filter(a=>a.alive).length;i.fillStyle="#fff",i.font="bold 18px sans-serif",i.fillText(`${Math.min(q,t.day)} 日目 / ${q}`,12,28);const l=130,n=260;i.fillStyle="#2a3040",i.fillRect(l,16,n,14),i.fillStyle="#ffd166",i.fillRect(l,16,n*Math.min(e,H)/O,14),i.fillStyle="#5c6bc0",i.fillRect(l+n*H/O,16,n*Math.max(0,e-H)/O,14),i.strokeStyle="#fff",i.strokeRect(l+n*H/O,14,1,18),i.font="12px sans-serif",i.fillStyle="#ddd",i.fillText(t.night?"夜（眠る）":`夜まで ${Math.ceil((H-e)/10)} 秒`,l+n+8,28),i.font="bold 15px sans-serif",i.fillStyle="#e0f2f1",i.fillText(`住民 ${o} 人`,520,28),i.fillStyle="#ffe0b2",i.fillText(`資材 ${t.mats}`,620,28),i.fillStyle="#c8e6c9",i.fillText(`食料 ${t.food.toFixed(1)}`,710,28),i.fillStyle="#fff59d",i.fillText(`点 ${Math.round(t.metrics.score)}`,820,28),i.fillStyle="#90a4ae",i.font="12px sans-serif",i.fillText(`表示: ${it[this.ui.overlay]}（Tab）`,920,28)}drawPanel(t,i){const e=this.ctx,o=Ie;let l=$;const n=K-Ie-8;e.fillStyle="#141820",e.fillRect(o-4,l-4,n+8,S*u+8);const a=t.est,f=(m,g,k="#e0e0e0",v=!1)=>{e.font="12px sans-serif",e.fillStyle="#9aa5b1",e.fillText(m,o+2,l+13),e.fillStyle=v?"#ff8a80":k,e.font="bold 12px sans-serif",e.fillText(g,o+62,l+13),l+=18},c=(m,g,k)=>{e.fillStyle="#2a3040",e.fillRect(o+62,l+2,n-70,9),e.fillStyle=g,e.fillRect(o+62,l+2,(n-70)*A(m),9),e.fillStyle="#cfd8dc",e.font="10px sans-serif",e.fillText(k,o+2,l+11),l+=14};e.fillStyle="#fff",e.font="bold 14px sans-serif",e.fillText("流れ（1 秒あたり）",o+2,l+12),l+=20;const r=m=>m.toFixed(2);f("酸素",`作る ${r(a.o2Make)} ／ 吸う ${r(a.o2Breath)}`,"#b3e5fc",a.o2Make<a.o2Breath),f("水",`湧く+戻る ${r(a.waterIn)} ／ 使う ${r(a.waterOut)}`,"#90caf9",a.waterOut>a.waterIn),c(t.net.fresh/t.net.cap,"#42a5f5",`槽 ${Math.round(t.net.fresh)}/${Math.round(t.net.cap)}`),f("汚水",`出る ${r(a.dirtyIn)} ／ 戻す ${r(a.dirtyOut)}`,"#d7b98a",a.dirtyIn>a.dirtyOut&&t.net.dirty>t.net.cap*.8),c(t.net.dirty/t.net.cap,"#a1887f",`汚 ${Math.round(t.net.dirty)}・熱 ${Math.round(t.net.heat)}`),f("電気",`作る ${a.powerMake.toFixed(1)} ／ 使う ${a.powerUse.toFixed(1)}`,"#fff59d",a.powerUse>a.powerMake*1.05&&t.power.bat<t.power.cap*.3),c(t.power.bat/t.power.cap,"#fdd835",`電池 ${Math.round(t.power.bat)}`),f("食料",`1 日 +${a.foodMake.toFixed(1)} ／ −${a.foodNeed.toFixed(1)}`,"#c8e6c9",a.foodMake<a.foodNeed);{const m=a.jobs??{},g=["build","gen","tend","deepen","idle","flee"].filter(k=>(m[k]??0)>0).map(k=>`${We[k]} ${m[k]}`);f("仕事",g.join("・")||"—","#ffe0b2")}f("狭さ",`1 人の息と食事 ×${a.crowd.toFixed(2)}（${w.crowd0} 人を越えると +${Math.round(w.crowdK*100)}%/人）`,a.crowd>1.2?"#ffab91":"#e0e0e0"),f("湧き水",`段 ${t.net.level}・G で掘り下げ ${a.deepenCost}${t.net.deepenWork>0?"（掘っている）":""}`,"#80d8ff"),l+=4,e.fillStyle="#fff",e.font="bold 13px sans-serif",e.fillText("段ごとの空気",o+2,l+12),l+=18;for(let m=0;m<j;m++){const g=a.tiers[m];if(!g)continue;e.font="11px sans-serif",e.fillStyle="#9aa5b1",e.fillText(`${m+1} 段目`,o+2,l+11);const k=[[`O₂ ${g.o2.toFixed(2)}`,g.o2<.5?"#ff8a80":"#b3e5fc"],[`CO₂ ${g.co2.toFixed(2)}`,g.co2>.6?"#dce775":"#c5e1a5"],[`${g.t.toFixed(1)}℃（最高 ${Math.round(g.maxT)}）`,g.maxT>34?"#ff8a65":g.maxT>29?"#ffcc80":"#e0e0e0"]];let v=o+52;for(const[I,P]of k)e.fillStyle=P,e.font="bold 11px sans-serif",e.fillText(I,v,l+11),v+=e.measureText(I).width+10;l+=16}l+=4,e.fillStyle="#fff",e.font="bold 13px sans-serif",e.fillText("詰まっている所",o+2,l+12),l+=18;const d=new Map;for(const m of t.buildings){if(!m.built||!fe[m.status])continue;const g=m.kind+"|"+m.status,k=d.get(g);k?k.push(m):d.set(g,[m])}const h=[...d.values()].sort((m,g)=>g.length-m.length).slice(0,6);h.length||(e.fillStyle="#81c784",e.font="12px sans-serif",e.fillText("なし（全部動いている）",o+6,l+12),l+=16);for(const m of h){const g=m[0],k=fe[g.status];Pe(e,o+10,l+7,7,k[0],k[1]),e.fillStyle="#ffccbc",e.font="12px sans-serif";let v="";if(g.status==="hot"){const W=m.map(V=>Math.round(t.temp[T(V.x,V.y)])),N=Math.min(...W),X=Math.max(...W);v=N===X?` ${N}℃`:` ${N}〜${X}℃`}else if(g.status==="noWorker"){const W=a.jobs??{},N=["gen","tend","build","deepen","flee","idle"].sort((X,V)=>(W[V]??0)-(W[X]??0))[0];(W[N]??0)>0&&(v=`（${We[N]}へ ${W[N]} 人）`)}const I=[...new Set(m.map(W=>W.tier+1))].sort((W,N)=>W-N).join("・"),P=Math.ceil(Math.max(...m.map(W=>W.stopRun??0))/10),G=m.length>1?` ×${m.length}`:"";e.fillText(`${ne[g.kind]}${G}（${I} 段目）: ${pe[g.status]}${v}・${P}秒`,o+22,l+11),l+=16}if(l+=6,t.offer){const m=t.offer,g=Math.max(0,Math.ceil((m.until-t.tick)/10)),k=.5+.5*Math.sin(i/200);e.fillStyle=`rgba(255,224,130,${.12+.1*k})`,e.fillRect(o,l,n,74),e.strokeStyle="#ffe082",e.strokeRect(o,l,n,74),e.fillStyle="#ffe082",e.font="bold 13px sans-serif",e.fillText(`入りたい人: ${m.name}（${m.trait}）　あと ${g} 秒`,o+6,l+17),e.fillStyle="#fff",e.font="12px sans-serif",e.fillText(`入居の資材 ${a.admitCost}（今 ${t.mats}）・狭さ ×${a.crowd.toFixed(2)} → ×${a.crowdNext.toFixed(2)}`,o+6,l+34),e.fillText(`受け入れると 酸素 −${a.perO2.toFixed(3)}/秒・食料 −${(a.perFood*(m.trait==="大食い"?1.3:1)).toFixed(2)}/日・資材 +2/日`,o+6,l+50),e.fillStyle=t.mats>=a.admitCost?"#fff":"#ff8a80",e.fillText(t.mats>=a.admitCost?"Y 受け入れる ／ N 断る（黙っていると断る）":`資材が足りない（あと ${a.admitCost-t.mats}）・N 断る`,o+6,l+66),l+=80}const p=[["1","o2",`酸素機 ${B.o2}`],["2","gen",`踏み車 ${B.gen}`],["3","farm",`菜園 ${B.farm}`],["4","cool",`冷却器 ${B.cool}`],["5","puri",`浄水器 ${B.puri}`],["6","scrub",`吸い取り機 ${B.scrub}`],["7","pipe","管 1"],["8","vent",`換気口 ${B.vent}`],["X","remove","外す"]],b=$+S*u-92;e.fillStyle="#9aa5b1",e.font="11px sans-serif",e.fillText("置く物（数字キー → Space／クリック）",o+2,b-4),p.forEach(([m,g,k],v)=>{const I=o+v%5*(n/5),P=b+Math.floor(v/5)*26,G=this.ui.tool===g;e.fillStyle=G?"#3949ab":"#232a36",e.fillRect(I+1,P,n/5-3,22),e.fillStyle=G?"#fff":"#cfd8dc",e.font=`${G?"bold ":""}11px sans-serif`,e.fillText(`${m} ${k}`,I+5,P+15)});const y=this.ui;if(y.cx>=0&&y.cx<M&&y.cy>=0&&y.cy<S){const m=T(y.cx,y.cy),g=t.buildings.find(v=>v.x===y.cx&&v.y===y.cy);e.fillStyle="#b0bec5",e.font="11px sans-serif";const k=t.solid[m]?`岩（管は通せる）${t.pipe[m]?"・管":""}`:`O₂ ${t.o2[m].toFixed(2)} CO₂ ${t.co2[m].toFixed(2)} ${t.temp[m].toFixed(1)}℃${t.pipe[m]?"・管":""}`;e.fillText(`(${y.cx},${y.cy}) ${k}${g?`　${ne[g.kind]} 優先 ${g.prio}（+/− で変える・0 で止める）`:""}`,o+2,b+62)}}drawLegendRow(){const t=this.ctx,i=$+S*u+8;t.fillStyle="#11141a",t.fillRect(0,i-4,K,re-i+4);const e=performance.now();Qe(t,R,i,20,[{label:"住民（服の色＝特性）",draw:(o,l,n,a)=>ae(o,l+a/2,n+a*.45,a*.85,{body:"#4fc3f7",tool:"none"})},{label:"酸素機（水＋電気→O₂＋熱）",draw:(o,l,n,a)=>ge(o,l,n+4,a*.8,!0,e)},{label:"踏み車（人が回す→電気＋熱）",draw:(o,l,n,a)=>ye(o,l,n+2,a*.85,e/400,!0,e)},{label:"菜園（水＋世話→食料、暑いと止まる）",draw:(o,l,n,a)=>ke(o,l,n,a,.8,1,!1,e)},{label:"冷却器（水→汚水、熱を汲む）",draw:(o,l,n,a)=>Me(o,l,n,a*.9,!0,e)},{label:"浄水器（汚水→水、汲んだ熱が出る）",draw:(o,l,n,a)=>we(o,l,n+2,a*.85,!0,.6,e)},{label:"吸い取り機（CO₂→汚水）",draw:(o,l,n,a)=>Se(o,l,n,a*.9,!0,e)},{label:"換気口（CO₂→地上、外気が入る）",draw:(o,l,n,a)=>$e(o,l,n+6,a*.8,!0,e)},{label:"仕事の線・人数",draw:(o,l,n,a)=>{Re(o,l,n+a*.8,l+a*.8,n+a*.3,ie.tend,e,!0),Ce(o,l+a*.75,n+a*.3,2,ie.tend)}},{label:"湧き水",draw:(o,l,n,a)=>ve(o,l,n,a,1,e)},{label:"管",draw:(o,l,n,a)=>Te(o,l,n,a,[!1,!0,!1,!0],!0,!1,e/900%1)},{label:"岩",draw:(o,l,n,a)=>me(o,l,n,a,1,1)},{label:"床（土）",draw:(o,l,n,a)=>be(o,l,n,a,2,4)},{label:"赤＝熱・緑＝CO₂・暗＝O₂薄",draw:(o,l,n,a)=>{o.fillStyle="rgba(255,90,40,0.7)",o.fillRect(l,n,a/3,a),o.fillStyle="rgba(120,145,55,0.8)",o.fillRect(l+a/3,n,a/3,a),o.fillStyle="rgba(10,15,40,0.9)",o.fillRect(l+2*a/3,n,a/3,a)}}],K-16)}drawBanner(t,i){const e=this.ctx,o=this.banners.get(i,2200,8e3,t.tick*100);if(!o)return;const l=o.k,n=l<.15?je(l/.15):1,a=l>.8?1-(l-.8)/.2:1,f=$+3*u;e.save(),e.globalAlpha=a,e.fillStyle="rgba(0,0,0,0.65)",e.fillRect(R,f-24*n,M*u,48*n),e.fillStyle=o.b.color,e.font=`bold ${Math.round(22*n)}px sans-serif`,e.textAlign="center",e.fillText(o.b.text+(o.b.n>1?` ×${o.b.n}`:""),R+M*u/2,f+8),e.restore(),this.floats.avoid={y0:f-24,y1:f+24}}drawEnd(t){const i=this.ctx,e=t.metrics,o=R+M*u*.18,l=$+S*u*.2,n=M*u*.64,a=S*u*.6;i.fillStyle="rgba(8,10,16,0.88)",i.fillRect(o,l,n,a),i.strokeStyle=t.won?"#81c784":"#ff8a80",i.lineWidth=2,i.strokeRect(o,l,n,a),i.fillStyle=t.won?"#a5d6a7":"#ff8a80",i.font="bold 26px sans-serif",i.textAlign="center",i.fillText(t.won?`${q} 日を越えた！`:e.alive===0?"居住区は息絶えた…":`${q} 日目の終わり（はじめの人数を割った）`,o+n/2,l+42),i.font="15px sans-serif",i.fillStyle="#fff",[`点 ${Math.round(e.score)}　住民 ${e.alive} 人（最多 ${e.peakPop}・受け入れ ${e.accepted}・断った ${e.declined}）`,`倒れた ${e.deaths}（息 ${e.deathsBy.breath}・暑さ ${e.deathsBy.heat}・飢え ${e.deathsBy.hunger}）　食べ損ね ${e.missedMeals}`,`作った酸素 ${Math.round(e.o2Made)}・食料 ${e.foodMade}　管 ${e.pipes}　最高 ${Math.round(e.maxT)}℃`,`止まっていた時間（秒）: 水 ${Math.round((e.stallTicks.noWater??0)/10)}・電気 ${Math.round((e.stallTicks.noPower??0)/10)}・熱 ${Math.round((e.stallTicks.hot??0)/10)}・圧 ${Math.round((e.stallTicks.pressure??0)/10)}・人 ${Math.round((e.stallTicks.noWorker??0)/10)}`,"R でもう一度（次のシード）"].forEach((c,r)=>i.fillText(c,o+n/2,l+86+r*30)),i.textAlign="start",i.lineWidth=1}}class nt{constructor(t){this.ui=t,this.q=[],this.state=null,window.addEventListener("keydown",i=>{const e=i.key.toLowerCase(),o=this.ui,l=(n,a)=>{o.cx=Math.max(1,Math.min(M-2,o.cx+n)),o.cy=Math.max(1,Math.min(S-2,o.cy+a))};if(e==="arrowleft"||e==="a")l(-1,0);else if(e==="arrowright"||e==="d")l(1,0);else if(e==="arrowup"||e==="w")l(0,-1);else if(e==="arrowdown"||e==="s")l(0,1);else if("123456".includes(e)&&e.length===1)o.tool=["o2","gen","farm","cool","puri","scrub"][Number(e)-1];else if(e==="7")o.tool="pipe";else if(e==="8")o.tool="vent";else if(e==="x")o.tool="remove";else if(e===" "||e==="enter")this.place();else if(e==="+"||e==="="||e===";")this.prioDelta(1);else if(e==="-")this.prioDelta(-1);else if(e==="0")this.prioToggle();else if(e==="y")this.q.push({type:"accept"});else if(e==="n")this.q.push({type:"decline"});else if(e==="g")this.q.push({type:"deepen"});else if(e==="tab"){const n=["mix","o2","co2","heat"];o.overlay=n[(n.indexOf(o.overlay)+1)%n.length]}else return;i.preventDefault()})}setState(t){this.state=t}place(){const t=this.ui;t.tool==="pipe"?this.q.push({type:"pipe",x:t.cx,y:t.cy}):t.tool==="remove"?this.q.push({type:"remove",x:t.cx,y:t.cy}):t.tool!=="spring"&&this.q.push({type:"build",kind:t.tool,x:t.cx,y:t.cy})}prioDelta(t){var e;const i=(e=this.state)==null?void 0:e.buildings.find(o=>o.x===this.ui.cx&&o.y===this.ui.cy);i&&this.q.push({type:"prio",x:i.x,y:i.y,p:i.prio+t})}prioToggle(){var i;const t=(i=this.state)==null?void 0:i.buildings.find(e=>e.x===this.ui.cx&&e.y===this.ui.cy);t&&this.q.push({type:"prio",x:t.x,y:t.y,p:t.prio===0?5:0})}poll(){return this.q.shift()??{type:"wait"}}}function lt(s){return{version:1,takeControl:()=>s.setAiControlled(!0),release:()=>s.setAiControlled(!1),reset(t){return s.setGame(new he(t)),s.getGame().getState()},getState:()=>s.getGame().getState(),step(t){return s.getGame().step(t??{type:"wait"}),s.afterStep(),s.getGame().getState()},run(t){const i=s.getGame();for(const e of t)if(i.step(e),s.afterStep(),i.over)break;return i.getState()},getActionSpec:()=>Ne}}const at=100,se=new URLSearchParams(location.search);He(se.get("preset"));for(const s of(se.get("tune")??"").split(",").filter(Boolean)){const[t,i]=s.split("=");t in w&&(w[t]=Number(i))}const z=document.getElementById("game"),C=new ot(z),Y=new nt(C.ui);let E=new he(Number(se.get("seed")??1)),de=!1;const Ae=Math.max(1,Number(se.get("speed")??1)),Fe=()=>C.consume(E.peek());window.__AIP__=lt({getGame:()=>E,setGame:s=>{E=s,C.reset()},afterStep:Fe,setAiControlled:s=>{de=s,C.ui.human=!s}});window.addEventListener("keydown",s=>{s.key.toLowerCase()==="r"&&E.over&&!de&&(E=new he(E.seed+1),C.reset())});const Be=s=>{const t=z.getBoundingClientRect();return C.toCell((s.clientX-t.left)/t.width*z.width,(s.clientY-t.top)/t.height*z.height)};let ce=!1;z.addEventListener("pointermove",s=>{const t=Be(s);if(t.x<0||t.y<0||t.x>=24||t.y>=17)return;const i=t.x!==C.ui.cx||t.y!==C.ui.cy;C.ui.cx=t.x,C.ui.cy=t.y,ce&&i&&C.ui.tool==="pipe"&&Y.place()});z.addEventListener("pointerdown",s=>{const t=Be(s);if(!(t.x<0||t.y<0||t.x>=24||t.y>=17)){if(C.ui.cx=t.x,C.ui.cy=t.y,s.button===2){const i=C.ui.tool;C.ui.tool="remove",Y.place(),C.ui.tool=i;return}ce=!0,Y.place()}});window.addEventListener("pointerup",()=>ce=!1);z.addEventListener("contextmenu",s=>s.preventDefault());Xe({tickMs:at/Ae,maxCatchUp:5*Ae,paused:()=>de||E.over,step:()=>{Y.setState(E.peek()),E.step(Y.poll()),Fe()},draw:(s,t)=>C.draw(E.peek(),t,s)});
+
+</script>
+<script>
+"use strict";
+var __BOTLIB__ = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // headless/simulate.ts
+  var simulate_exports = {};
+  __export(simulate_exports, {
+    Bot: () => Bot,
+    STRATEGIES: () => STRATEGIES,
+    botOpts: () => botOpts,
+    pairDiff: () => pairDiff,
+    runOne: () => runOne,
+    summarize: () => summarize
+  });
+
+  // src/core/rng.ts
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = a + 1831565813 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function randInt(rng, n) {
+    return Math.floor(rng() * n);
+  }
+
+  // src/core/types.ts
+  var W = 24;
+  var H = 17;
+  var TIERS = 4;
+  var DAY = 600;
+  var NIGHT_AT = 480;
+  var DAYS = 12;
+  var standRow = (t) => 4 * t + 3;
+  var tierOf = (y) => Math.max(0, Math.min(TIERS - 1, Math.floor((y - 1) / 4)));
+  var idx = (x, y) => y * W + x;
+  var BUILD_KINDS = ["o2", "gen", "farm", "cool", "puri", "scrub", "vent"];
+  var TRAITS = ["\u65E9\u8DB3", "\u6691\u304C\u308A", "\u5927\u98DF\u3044", "\u80BA\u304C\u5F37\u3044", "\u50CD\u304D\u8005"];
+
+  // src/core/game.ts
+  var TUNE = {
+    // 気体と熱の広がり
+    kGas: 0.14,
+    kSink: 0.05,
+    // 重い CO2 が下のマスの O2 と入れ替わる速さ
+    kHeat: 0.1,
+    kRise: 0.04,
+    // 暖かい空気が上へ昇る
+    kRock: 1e-4,
+    // 岩へ逃げる熱（1 面あたり）
+    rockT: 18,
+    startT: 21,
+    pMax: 1.8,
+    // これより濃い所では酸素機が止まる
+    // 住民
+    breathUse: 6e-3,
+    breathLow: 0.35,
+    // これより薄いと息が減る
+    breathOk: 0.5,
+    heatLimit: 38,
+    heatHot: 5,
+    // 暑がりは −5℃
+    bodyHeat: 0.01,
+    walk: 0.3,
+    climb: 0.22,
+    dirtyPer: 3e-3,
+    // 住民の排水（汚水）
+    meal: 1,
+    missDmg: 35,
+    startPop: 3,
+    // 設備（1 tick）
+    o2Water: 0.04,
+    o2Out: 0.024,
+    o2Power: 0.8,
+    o2Heat: 0.3,
+    genPower: 2.4,
+    genHeat: 0.15,
+    farmWater: 0.015,
+    farmGrow: 280,
+    // 1 食に要る tick
+    farmCo2: 2e-3,
+    farmHot: 30,
+    farmStop: 36,
+    tendDecay: 300,
+    // 世話が切れるまでの tick
+    coolWater: 0.04,
+    coolRate: 0.5,
+    coolTarget: 20,
+    puriIn: 0.05,
+    puriPower: 0.6,
+    puriHeat: 0.15,
+    scrubWater: 0.02,
+    scrubCo2: 0.03,
+    scrubPower: 0.5,
+    scrubHeat: 0.03,
+    // 換気口（v0.2.0）: 地上の空気とそのマスを入れ替える（電気も水も要らない。CO2 は出ていくが、昼は暑い空気・夜は冷たい空気が入る）
+    ventRate: 0.06,
+    outDayT: 30,
+    outNightT: 12,
+    /** 1: 冷却器が汲んだ熱は浄水器で出る（熱は消えない）。0: 汲んだ熱は消える（検証用） */
+    heatKeep: 1,
+    // 水と電気
+    spring0: 0.06,
+    springStep: 0.035,
+    springHeat: 0.06,
+    // 掘り下げ 1 段ごとの湧き水のマスの熱
+    netCap: 30,
+    netCapPipe: 0.5,
+    batCap: 150,
+    // 経済
+    mats0: 45,
+    matsDay: 12,
+    matsPer: 2,
+    deepen0: 15,
+    deepenMul: 1.6,
+    // 手間（tick）
+    buildWork: 40,
+    deepenWork: 60,
+    offerSec: 20,
+    // 受け入れる人数の山（v0.2.0）: 入居の資材は受け入れるたびに上がる。住民が crowd0 を越えると 1 人あたりの息と食事が増える（狭さ）
+    admit0: 2,
+    admitStep: 3,
+    crowd0: 8,
+    crowdK: 0.15,
+    crowdHeat: 0,
+    // 狭さ: crowd0 を越えた 1 人ごとに、みんなの暑さの上限が下がる（℃）
+    // 点
+    scoreDay: 10,
+    scoreEnd: 30,
+    scoreDeath: 30
+  };
+  var TUNE0 = { ...TUNE };
+  function applyPreset(p) {
+    Object.assign(TUNE, TUNE0);
+    if (p === "v01") Object.assign(TUNE, { admit0: 0, admitStep: 0, crowdK: 0 });
+  }
+  function crowdMul(n) {
+    return 1 + TUNE.crowdK * Math.max(0, n - TUNE.crowd0);
+  }
+  var COST = { o2: 14, gen: 8, farm: 6, cool: 8, puri: 12, scrub: 10, vent: 10 };
+  var NAMES = ["\u30CF\u30EB", "\u30DF\u30CA", "\u30BD\u30A6", "\u30EA\u30AF", "\u30E6\u30A4", "\u30AB\u30A4", "\u30CE\u30A2", "\u30E1\u30A4", "\u30BF\u30AA", "\u30EC\u30F3", "\u30B5\u30AD", "\u30B8\u30F3", "\u30CA\u30C4", "\u30B3\u30A6", "\u30EB\u30A4", "\u30A2\u30AA", "\u30D2\u30CA", "\u30C8\u30AD", "\u30DE\u30AA", "\u30BB\u30CA"];
+  var Game = class {
+    constructor(seed) {
+      this.netDirty = true;
+      this.nameI = 0;
+      this.genAcc = 0;
+      this.useAcc = 0;
+      this.seed = seed;
+      this.rng = mulberry32(seed * 2654435761 + 7);
+      this.s = this.init();
+    }
+    get over() {
+      return this.s.over;
+    }
+    /** 内部の状態（写さない、読むだけに使う） */
+    peek() {
+      return this.s;
+    }
+    getState() {
+      return JSON.parse(JSON.stringify(this.s));
+    }
+    // ───────────── 初期化 ─────────────
+    init() {
+      const r = this.rng;
+      const solid = new Array(W * H).fill(1);
+      const shafts = [3 + randInt(r, 3), 17 + randInt(r, 3)];
+      for (let t = 0; t < TIERS; t++) {
+        for (let y = 4 * t + 1; y <= 4 * t + 3; y++) for (let x = 1; x < W - 1; x++) solid[idx(x, y)] = 0;
+        const n = randInt(r, 3);
+        for (let k = 0; k < n; k++) {
+          const x = 2 + randInt(r, W - 4);
+          if (shafts.includes(x)) continue;
+          solid[idx(x, 4 * t + 1)] = 1;
+        }
+      }
+      for (const sx of shafts) for (let t = 0; t < TIERS - 1; t++) solid[idx(sx, 4 * t + 4)] = 0;
+      for (const sx of shafts) for (let y = 1; y < H - 1; y++) if (y % 4 !== 0) solid[idx(sx, y)] = 0;
+      const o2 = new Array(W * H).fill(0);
+      const co2 = new Array(W * H).fill(0);
+      const temp = new Array(W * H).fill(TUNE.rockT);
+      for (let i = 0; i < W * H; i++) {
+        if (solid[i]) continue;
+        const y = Math.floor(i / W);
+        const t = tierOf(y);
+        o2[i] = 1 - 0.03 * t;
+        co2[i] = 0.03 * t;
+        temp[i] = TUNE.startT + (TIERS - 1 - t) * 0.6;
+      }
+      const springX = r() < 0.5 ? 1 : W - 2;
+      const s = {
+        seed: this.seed,
+        tick: 0,
+        day: 1,
+        night: false,
+        over: false,
+        won: false,
+        solid,
+        shafts,
+        o2,
+        co2,
+        temp,
+        pipe: new Array(W * H).fill(0),
+        buildings: [],
+        residents: [],
+        nextId: 1,
+        offer: null,
+        net: { fresh: 20, dirty: 0, cap: TUNE.netCap, pipes: 0, level: 0, springRate: TUNE.spring0, deepenWork: 0, heat: 0, connected: [] },
+        power: { bat: 60, cap: TUNE.batCap },
+        food: 8,
+        mats: TUNE.mats0,
+        est: emptyEst(),
+        events: [],
+        metrics: {
+          score: 0,
+          alive: 0,
+          deaths: 0,
+          deathsBy: { breath: 0, heat: 0, hunger: 0 },
+          peakPop: 0,
+          accepted: 0,
+          declined: 0,
+          residentDays: 0,
+          built: {},
+          pipes: 0,
+          foodMade: 0,
+          o2Made: 0,
+          maxT: 0,
+          firstGasp: -1,
+          firstFarmHot: -1,
+          stallTicks: {},
+          missedMeals: 0,
+          deepen: 0,
+          prioChanges: 0,
+          workTicks: {},
+          spillTicks: 0,
+          admitPaid: 0,
+          vented: 0
+        },
+        hatch: { x: Math.floor(W / 2), y: standRow(0) }
+      };
+      this.s = s;
+      const sp = this.addBuilding("spring", springX, standRow(TIERS - 1), true);
+      s.pipe[idx(sp.x, sp.y)] = 1;
+      const farmX = springX === 1 ? 2 : W - 3;
+      this.addBuilding("farm", farmX, standRow(TIERS - 1), true);
+      s.pipe[idx(farmX, standRow(TIERS - 1))] = 1;
+      const gx = this.freeX(TIERS - 2, springX === 1 ? 8 : W - 9);
+      this.addBuilding("gen", gx, standRow(TIERS - 2), true);
+      for (let k = 0; k < TUNE.startPop; k++) this.addResident(8 + k * 3, 1);
+      s.metrics.peakPop = TUNE.startPop;
+      this.recalcNet();
+      this.updateEst();
+      return s;
+    }
+    freeX(tier, x0) {
+      for (let d = 0; d < W; d++) {
+        for (const x of [x0 + d, x0 - d]) if (this.canPlace(x, standRow(tier))) return x;
+      }
+      return x0;
+    }
+    nextName() {
+      const n = NAMES[this.nameI % NAMES.length] + (this.nameI >= NAMES.length ? String(Math.floor(this.nameI / NAMES.length) + 1) : "");
+      this.nameI++;
+      return n;
+    }
+    addResident(x, tier, trait, name) {
+      const s = this.s;
+      const rr = {
+        id: s.nextId++,
+        name: name ?? this.nextName(),
+        trait: trait ?? TRAITS[randInt(this.rng, TRAITS.length)],
+        x,
+        y: standRow(tier),
+        tier,
+        climbing: false,
+        hp: 100,
+        breath: 100,
+        hunger: 0,
+        job: null,
+        state: "idle",
+        face: 1,
+        alive: true,
+        fx: x,
+        ft: tier,
+        cause: ""
+      };
+      s.residents.push(rr);
+      return rr;
+    }
+    addBuilding(kind, x, y, built) {
+      const s = this.s;
+      const b = {
+        id: s.nextId++,
+        kind,
+        x,
+        y,
+        tier: tierOf(y),
+        prio: 5,
+        built,
+        work: built ? 0 : TUNE.buildWork,
+        status: built ? "ok" : "build",
+        grow: 0,
+        tend: kind === "farm" ? 1 : 0,
+        made: 0,
+        worked: -99
+      };
+      s.buildings.push(b);
+      this.netDirty = true;
+      return b;
+    }
+    // ───────────── 置く・外す ─────────────
+    buildingAt(x, y) {
+      return this.s.buildings.find((b) => b.x === x && b.y === y);
+    }
+    canPlace(x, y) {
+      const s = this.s;
+      if (x < 1 || x > W - 2) return false;
+      if (y < 1 || y > H - 2) return false;
+      if ((y + 1) % 4 !== 0) return false;
+      if (s.solid[idx(x, y)]) return false;
+      if (s.shafts.includes(x)) return false;
+      if (this.buildingAt(x, y)) return false;
+      return true;
+    }
+    apply(a) {
+      const s = this.s;
+      switch (a.type) {
+        case "build": {
+          const c = COST[a.kind];
+          if (c === void 0 || !this.canPlace(a.x, a.y)) return;
+          if (s.mats < c) {
+            s.events.push({ type: "fail", text: `\u8CC7\u6750\u304C\u8DB3\u308A\u306A\u3044\uFF08${c}\uFF09` });
+            return;
+          }
+          s.mats -= c;
+          this.addBuilding(a.kind, a.x, a.y, false);
+          s.events.push({ type: "placed", kind: a.kind, x: a.x, y: a.y });
+          return;
+        }
+        case "pipe": {
+          if (a.x < 1 || a.x > W - 2 || a.y < 1 || a.y > H - 2) return;
+          const i = idx(a.x, a.y);
+          if (s.pipe[i]) return;
+          if (s.mats < 1) return;
+          s.mats -= 1;
+          s.pipe[i] = 1;
+          s.metrics.pipes++;
+          this.netDirty = true;
+          s.events.push({ type: "placed", kind: "pipe", x: a.x, y: a.y });
+          return;
+        }
+        case "remove": {
+          const b = this.buildingAt(a.x, a.y);
+          if (b && b.kind !== "spring") {
+            s.buildings = s.buildings.filter((q) => q !== b);
+            s.mats += Math.floor(COST[b.kind] / 2);
+            for (const r of s.residents) if (r.job?.bid === b.id) r.job = null;
+            this.netDirty = true;
+            s.events.push({ type: "removed", x: a.x, y: a.y });
+            return;
+          }
+          const i = idx(a.x, a.y);
+          if (s.pipe[i] && !(b && b.kind === "spring")) {
+            s.pipe[i] = 0;
+            this.netDirty = true;
+            s.events.push({ type: "removed", x: a.x, y: a.y });
+          }
+          return;
+        }
+        case "prio": {
+          const b = this.buildingAt(a.x, a.y);
+          if (!b || b.kind === "spring") return;
+          const p = Math.max(0, Math.min(9, Math.round(a.p)));
+          if (p !== b.prio) {
+            s.metrics.prioChanges++;
+            s.events.push({ type: "prio", bid: b.id, x: b.x, y: b.y, p });
+          }
+          b.prio = p;
+          return;
+        }
+        case "accept": {
+          if (!s.offer) return;
+          const o = s.offer;
+          const c = this.admitCost();
+          if (s.mats < c) {
+            s.events.push({ type: "fail", text: `\u5165\u5C45\u306E\u8CC7\u6750\u304C\u8DB3\u308A\u306A\u3044\uFF08${c}\uFF09` });
+            return;
+          }
+          s.mats -= c;
+          s.metrics.admitPaid += c;
+          s.offer = null;
+          const r = this.addResident(s.hatch.x, 0, o.trait, o.name);
+          s.metrics.accepted++;
+          s.events.push({ type: "arrived", rid: r.id, name: r.name, trait: r.trait });
+          return;
+        }
+        case "decline": {
+          if (!s.offer) return;
+          s.events.push({ type: "declined", name: s.offer.name });
+          s.offer = null;
+          s.metrics.declined++;
+          return;
+        }
+        case "deepen": {
+          if (s.net.deepenWork > 0) return;
+          const c = this.deepenCost();
+          if (s.mats < c) {
+            s.events.push({ type: "fail", text: `\u8CC7\u6750\u304C\u8DB3\u308A\u306A\u3044\uFF08${c}\uFF09` });
+            return;
+          }
+          s.mats -= c;
+          s.net.deepenWork = TUNE.deepenWork;
+          return;
+        }
+        default:
+          return;
+      }
+    }
+    /** 次に受け入れる時の入居の資材（受け入れるたびに上がる） */
+    admitCost() {
+      return Math.round(TUNE.admit0 + TUNE.admitStep * this.s.metrics.accepted);
+    }
+    deepenCost() {
+      return Math.round(TUNE.deepen0 * Math.pow(TUNE.deepenMul, this.s.net.level));
+    }
+    // ───────────── 管 ─────────────
+    recalcNet() {
+      const s = this.s;
+      const spring = s.buildings.find((b) => b.kind === "spring");
+      const seen = new Uint8Array(W * H);
+      const q = [idx(spring.x, spring.y)];
+      seen[q[0]] = 1;
+      let n = 0;
+      while (q.length) {
+        const i = q.pop();
+        n++;
+        const x = i % W;
+        const y = (i - x) / W;
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1]
+        ]) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const j = idx(nx, ny);
+          if (seen[j] || !s.pipe[j]) continue;
+          seen[j] = 1;
+          q.push(j);
+        }
+      }
+      const conn = [];
+      for (const b of s.buildings) {
+        if (b.kind === "spring") {
+          conn.push(b.id);
+          continue;
+        }
+        const ok = [
+          [0, 0],
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1]
+        ].some(([dx, dy]) => {
+          const nx = b.x + dx;
+          const ny = b.y + dy;
+          return nx >= 0 && ny >= 0 && nx < W && ny < H && seen[idx(nx, ny)] === 1;
+        });
+        if (ok) conn.push(b.id);
+      }
+      s.net.connected = conn;
+      s.net.pipes = n;
+      s.net.cap = TUNE.netCap + TUNE.netCapPipe * n;
+      this.netDirty = false;
+    }
+    // ───────────── 1 tick ─────────────
+    step(a = { type: "wait" }) {
+      const s = this.s;
+      if (s.over) return;
+      s.events = [];
+      this.apply(a);
+      if (this.netDirty) this.recalcNet();
+      const dt = s.tick % DAY;
+      if (dt === 0 && s.tick > 0) this.dawn();
+      if (s.over) return;
+      s.night = dt >= NIGHT_AT;
+      if (dt === NIGHT_AT) this.dusk();
+      if (s.offer && s.tick >= s.offer.until) {
+        s.events.push({ type: "declined", name: s.offer.name });
+        s.offer = null;
+        s.metrics.declined++;
+      }
+      this.genAcc = 0;
+      this.useAcc = 0;
+      this.machines();
+      this.residentsStep();
+      this.gas();
+      this.updateEst();
+      s.tick++;
+      if (s.tick >= DAYS * DAY) this.finish();
+    }
+    alive() {
+      return this.s.residents.filter((r) => r.alive);
+    }
+    dawn() {
+      const s = this.s;
+      s.day = Math.floor(s.tick / DAY) + 1;
+      const n = this.alive().length;
+      const add = TUNE.matsDay + TUNE.matsPer * n;
+      s.mats += add;
+      s.metrics.residentDays += n;
+      s.events.push({ type: "dawn", day: s.day, mats: add });
+      if (s.day >= 2 && n > 0) {
+        const name = this.nextName();
+        const trait = TRAITS[randInt(this.rng, TRAITS.length)];
+        s.offer = { name, trait, until: s.tick + TUNE.offerSec * 10 };
+        s.events.push({ type: "offer", name, trait });
+      }
+    }
+    dusk() {
+      const s = this.s;
+      let ate = 0;
+      let short = 0;
+      const cm = crowdMul(this.alive().length);
+      for (const r of this.alive()) {
+        const need = TUNE.meal * (r.trait === "\u5927\u98DF\u3044" ? 1.6 : 1) * cm;
+        if (s.food >= need) {
+          s.food -= need;
+          ate++;
+          r.hunger = 0;
+        } else {
+          s.food = 0;
+          short++;
+          r.hunger++;
+          r.hp -= TUNE.missDmg * r.hunger;
+          s.metrics.missedMeals++;
+          if (r.hp <= 0) this.kill(r, "hunger");
+        }
+      }
+      const n = this.alive().length;
+      s.metrics.score += n * TUNE.scoreDay;
+      s.events.push({ type: "dusk", day: s.day, ate, short });
+    }
+    finish() {
+      const s = this.s;
+      const n = this.alive().length;
+      s.metrics.score += n * TUNE.scoreEnd;
+      s.over = true;
+      s.won = n >= TUNE.startPop;
+    }
+    kill(r, cause) {
+      const s = this.s;
+      if (!r.alive) return;
+      r.alive = false;
+      r.cause = cause;
+      r.job = null;
+      s.metrics.deaths++;
+      s.metrics.deathsBy[cause]++;
+      s.metrics.score -= TUNE.scoreDeath;
+      const label = cause === "breath" ? "\u606F\u304C\u3067\u304D\u305A" : cause === "heat" ? "\u6691\u3055\u3067" : "\u98E2\u3048\u3066";
+      s.events.push({ type: "died", rid: r.id, name: r.name, cause: label, x: r.x, y: r.y });
+      if (this.alive().length === 0) {
+        s.over = true;
+        s.won = false;
+      }
+    }
+    // ───────────── 設備 ─────────────
+    machines() {
+      const s = this.s;
+      const T = TUNE;
+      const net = s.net;
+      const conn = new Set(net.connected);
+      const spring = s.buildings.find((b) => b.kind === "spring");
+      const add = Math.min(net.springRate, Math.max(0, net.cap - net.fresh));
+      net.fresh += add;
+      spring.made += add;
+      s.temp[idx(spring.x, spring.y)] += T.springHeat * net.level;
+      spring.status = add > 0 ? "ok" : "idle";
+      const nA = this.alive().length;
+      const dIn = nA * T.dirtyPer;
+      if (net.dirty + dIn <= net.cap) net.dirty += dIn;
+      else {
+        net.dirty = net.cap;
+        s.co2[idx(spring.x, spring.y)] += dIn;
+        s.metrics.spillTicks++;
+        if (s.tick % 50 === 0) s.events.push({ type: "spill", x: spring.x, y: spring.y });
+      }
+      const list = s.buildings.filter((b) => b.kind !== "spring").sort((a, b) => b.prio - a.prio || a.id - b.id);
+      for (const b of list) {
+        const i = idx(b.x, b.y);
+        let st = "ok";
+        if (!b.built) st = "build";
+        else if (b.prio === 0) st = "off";
+        else {
+          const piped = conn.has(b.id);
+          switch (b.kind) {
+            case "o2": {
+              if (!piped) st = "noPipe";
+              else if (s.o2[i] + s.co2[i] > T.pMax) st = "pressure";
+              else if (net.fresh < T.o2Water) st = "noWater";
+              else if (s.power.bat < T.o2Power) st = "noPower";
+              else {
+                net.fresh -= T.o2Water;
+                s.power.bat -= T.o2Power;
+                this.useAcc += T.o2Power;
+                s.o2[i] += T.o2Out;
+                s.temp[i] += T.o2Heat;
+                b.made += T.o2Out;
+                s.metrics.o2Made += T.o2Out;
+              }
+              break;
+            }
+            case "farm": {
+              const tt = s.temp[i];
+              if (!piped) st = "noPipe";
+              else if (tt > T.farmStop) st = "hot";
+              else if (net.fresh < T.farmWater) st = "noWater";
+              else if (b.tend <= 0) st = "noWorker";
+              else {
+                net.fresh -= T.farmWater;
+                let g = 1 / T.farmGrow;
+                if (tt > T.farmHot) g *= 0.5;
+                if (s.co2[i] > 0.2) g *= 1.3;
+                b.grow += g;
+                const take = Math.min(s.co2[i], T.farmCo2);
+                s.co2[i] -= take;
+                s.o2[i] += take * 0.5;
+                if (b.grow >= 1) {
+                  b.grow -= 1;
+                  s.food += 1;
+                  b.made += 1;
+                  s.metrics.foodMade++;
+                  s.events.push({ type: "harvest", bid: b.id, x: b.x, y: b.y });
+                }
+                if (tt > T.farmHot) st = "hot";
+              }
+              if (st === "hot" && s.metrics.firstFarmHot < 0) s.metrics.firstFarmHot = s.tick;
+              b.tend = Math.max(0, b.tend - 1 / T.tendDecay);
+              break;
+            }
+            case "cool": {
+              if (!piped) st = "noPipe";
+              else if (s.temp[i] <= T.coolTarget) st = "idle";
+              else if (net.fresh < T.coolWater) st = "noWater";
+              else if (net.dirty + T.coolWater > net.cap) st = "dirtyFull";
+              else {
+                net.fresh -= T.coolWater;
+                net.dirty += T.coolWater;
+                const d = Math.min(T.coolRate, s.temp[i] - 10);
+                s.temp[i] -= d;
+                net.heat += d;
+                b.made += d;
+              }
+              break;
+            }
+            case "puri": {
+              if (!piped) st = "noPipe";
+              else if (net.dirty < T.puriIn) st = "idle";
+              else if (net.fresh + T.puriIn > net.cap) st = "idle";
+              else if (s.power.bat < T.puriPower) st = "noPower";
+              else {
+                const rel = net.dirty > 0 ? net.heat * T.puriIn / net.dirty * T.heatKeep : 0;
+                net.heat = Math.max(0, net.heat - (net.dirty > 0 ? net.heat * T.puriIn / net.dirty : 0));
+                net.dirty -= T.puriIn;
+                net.fresh += T.puriIn;
+                s.power.bat -= T.puriPower;
+                this.useAcc += T.puriPower;
+                s.temp[i] += T.puriHeat + rel;
+                b.made += T.puriIn;
+              }
+              break;
+            }
+            case "scrub": {
+              if (!piped) st = "noPipe";
+              else if (s.co2[i] < 0.03) st = "idle";
+              else if (net.fresh < T.scrubWater) st = "noWater";
+              else if (net.dirty + T.scrubWater > net.cap) st = "dirtyFull";
+              else if (s.power.bat < T.scrubPower) st = "noPower";
+              else {
+                net.fresh -= T.scrubWater;
+                net.dirty += T.scrubWater;
+                s.power.bat -= T.scrubPower;
+                this.useAcc += T.scrubPower;
+                const take = Math.min(s.co2[i], T.scrubCo2);
+                s.co2[i] -= take;
+                s.temp[i] += T.scrubHeat;
+                b.made += take;
+              }
+              break;
+            }
+            case "vent": {
+              const outT = s.night ? T.outNightT : T.outDayT;
+              const k = T.ventRate;
+              const dc = (s.co2[i] - 0.03) * k;
+              s.co2[i] -= dc;
+              s.o2[i] += (1 - s.o2[i]) * k;
+              s.temp[i] += (outT - s.temp[i]) * k;
+              b.made += Math.max(0, dc);
+              s.metrics.vented += Math.max(0, dc);
+              if (s.co2[i] < 0.05) st = "idle";
+              break;
+            }
+            case "gen": {
+              if (s.night) st = "night";
+              else if (s.tick - b.worked > 1) st = s.power.bat >= s.power.cap * 0.9 ? "idle" : "noWorker";
+              break;
+            }
+          }
+        }
+        b.stopRun = st !== "ok" && st !== "idle" && st === b.status ? (b.stopRun ?? 0) + 1 : st !== "ok" && st !== "idle" ? 1 : 0;
+        b.status = st;
+        if (st !== "ok" && st !== "idle") {
+          s.metrics.stallTicks[st] = (s.metrics.stallTicks[st] ?? 0) + 1;
+          b.stopTotal = (b.stopTotal ?? 0) + 1;
+        }
+      }
+      spring.prio = 5;
+    }
+    // ───────────── 住民 ─────────────
+    shaftFor(x, tx) {
+      const sh = this.s.shafts;
+      let best = sh[0];
+      let bd = Infinity;
+      for (const c of sh) {
+        const d = Math.abs(x - c) + Math.abs(tx - c);
+        if (d < bd) {
+          bd = d;
+          best = c;
+        }
+      }
+      return best;
+    }
+    dist(r, x, t) {
+      if (r.tier === t && !r.climbing) return Math.abs(r.x - x);
+      const c = this.shaftFor(r.x, x);
+      return Math.abs(r.x - c) + Math.abs(x - c) + 4 * Math.abs(r.tier - t);
+    }
+    /** 目標へ 1 tick 近づける。着いたら true */
+    moveTo(r, tx, tt) {
+      const T = TUNE;
+      const sp = T.walk * (r.trait === "\u65E9\u8DB3" ? 1.4 : 1);
+      if (!r.climbing && r.tier === tt) {
+        const dx = tx - r.x;
+        if (Math.abs(dx) < 0.05) {
+          r.x = tx;
+          return true;
+        }
+        const st = Math.min(Math.abs(dx), sp);
+        r.x += Math.sign(dx) * st;
+        r.face = Math.sign(dx);
+        return false;
+      }
+      const c = this.shaftFor(r.x, tx);
+      if (!r.climbing) {
+        const dx = c - r.x;
+        if (Math.abs(dx) < 0.05) {
+          r.x = c;
+          r.climbing = true;
+        } else {
+          r.x += Math.sign(dx) * Math.min(Math.abs(dx), sp);
+          r.face = Math.sign(dx);
+          return false;
+        }
+      }
+      const ty = standRow(tt);
+      const dy = ty - r.y;
+      const cs = T.climb * (r.trait === "\u65E9\u8DB3" ? 1.3 : 1);
+      if (Math.abs(dy) <= cs) {
+        r.y = ty;
+        r.tier = tt;
+        r.climbing = false;
+      } else {
+        r.y += Math.sign(dy) * cs;
+        r.tier = tierOf(Math.round(r.y));
+      }
+      return false;
+    }
+    jobValue(r, j, prio, x, t) {
+      void j;
+      return prio * 100 - this.dist(r, x, t);
+    }
+    pickJob(r, taken) {
+      const s = this.s;
+      let best = null;
+      let bv = -Infinity;
+      const cap = (k) => taken.get(k) ?? 0;
+      for (const b of s.buildings) {
+        if (b.prio === 0) continue;
+        let kind = null;
+        let lim = 1;
+        if (!b.built) {
+          kind = "build";
+          lim = 2;
+        } else if (b.kind === "gen" && s.power.bat < s.power.cap * 0.9) kind = "gen";
+        else if (b.kind === "farm" && b.tend < 0.55) kind = "tend";
+        else if (b.kind === "spring" && s.net.deepenWork > 0) {
+          kind = "deepen";
+          lim = 2;
+        }
+        if (!kind) continue;
+        const key = kind + b.id;
+        const mine = r.job && r.job.bid === b.id && r.job.kind === kind;
+        if (!mine && cap(key) >= lim) continue;
+        const v = this.jobValue(r, { kind, bid: b.id }, b.prio, b.x, b.tier) + (mine ? 30 : 0);
+        if (v > bv) {
+          bv = v;
+          best = { kind, bid: b.id };
+        }
+      }
+      if (best) {
+        const key = best.kind + best.bid;
+        if (!(r.job && r.job.bid === best.bid && r.job.kind === best.kind)) taken.set(key, cap(key) + 1);
+      }
+      r.job = best;
+    }
+    residentsStep() {
+      const s = this.s;
+      const T = TUNE;
+      const live = this.alive();
+      const cm = crowdMul(live.length);
+      const taken = /* @__PURE__ */ new Map();
+      for (const r of live) if (r.job) taken.set(r.job.kind + r.job.bid, (taken.get(r.job.kind + r.job.bid) ?? 0) + 1);
+      for (const r of live) {
+        const cx = Math.round(r.x);
+        const cy = Math.round(r.y);
+        const ci = idx(cx, cy);
+        const need = T.breathUse * (r.trait === "\u80BA\u304C\u5F37\u3044" ? 0.75 : 1) * cm;
+        const take = Math.min(s.o2[ci], need);
+        s.o2[ci] -= take;
+        s.co2[ci] += take;
+        s.temp[ci] += T.bodyHeat;
+        const o = s.o2[ci];
+        if (o < T.breathLow) r.breath -= 0.6 * (r.trait === "\u80BA\u304C\u5F37\u3044" ? 0.7 : 1);
+        else if (o >= T.breathOk) r.breath = Math.min(100, r.breath + 1);
+        if (r.breath < 50 && s.metrics.firstGasp < 0) s.metrics.firstGasp = s.tick;
+        if (r.breath <= 0) {
+          r.breath = 0;
+          r.hp -= 0.5;
+          if (s.tick % 20 === 0) s.events.push({ type: "gasp", rid: r.id, x: r.x, y: r.y });
+        }
+        const lim = T.heatLimit - (r.trait === "\u6691\u304C\u308A" ? T.heatHot : 0) - T.crowdHeat * Math.max(0, live.length - T.crowd0);
+        const tt = s.temp[ci];
+        if (tt > lim) r.hp -= 0.03 * (tt - lim);
+        else if (r.breath > 60 && r.hunger === 0) r.hp = Math.min(100, r.hp + 0.05);
+        if (r.hp <= 0) {
+          this.kill(r, r.breath <= 0 ? "breath" : "heat");
+          continue;
+        }
+        const fleeing = r.state === "flee";
+        if ((r.breath < 45 || tt > lim + 3) && !fleeing) {
+          const dst = this.refuge(r, lim);
+          r.fx = dst.x;
+          r.ft = dst.t;
+          r.state = "flee";
+          if (r.job) {
+            taken.set(r.job.kind + r.job.bid, Math.max(0, (taken.get(r.job.kind + r.job.bid) ?? 1) - 1));
+            r.job = null;
+          }
+        }
+        if (r.state === "flee") {
+          const arrived = this.moveTo(r, r.fx, r.ft);
+          const ok = r.breath > 85 && tt <= lim;
+          if (ok) r.state = "idle";
+          else if (arrived && s.tick % 30 === 0) {
+            const dst = this.refuge(r, lim);
+            r.fx = dst.x;
+            r.ft = dst.t;
+          }
+          continue;
+        }
+        if (s.night) {
+          if (r.job) r.job = null;
+          if (r.climbing) this.moveTo(r, r.x, r.tier);
+          r.state = "sleep";
+          continue;
+        }
+        if (r.state === "sleep") r.state = "idle";
+        if (!r.job || (s.tick + r.id) % 20 === 0) {
+          const before = r.job ? r.job.kind + r.job.bid : "";
+          if (r.job) taken.set(before, Math.max(0, (taken.get(before) ?? 1) - 1));
+          this.pickJob(r, taken);
+          if (r.job && before === r.job.kind + r.job.bid) {
+          }
+        }
+        const j = r.job;
+        if (!j) {
+          r.state = "idle";
+          continue;
+        }
+        const b = s.buildings.find((q) => q.id === j.bid);
+        if (!b) {
+          r.job = null;
+          continue;
+        }
+        const at = this.moveTo(r, b.x, b.tier);
+        if (!at) {
+          r.state = "walk";
+          continue;
+        }
+        r.state = "work";
+        const rate = (r.trait === "\u50CD\u304D\u8005" ? 1.3 : 1) * (tt > lim - 4 ? 0.6 : 1);
+        s.metrics.workTicks[j.kind] = (s.metrics.workTicks[j.kind] ?? 0) + 1;
+        if (j.kind === "build") {
+          if (b.built) {
+            r.job = null;
+            continue;
+          }
+          b.work -= rate;
+          if (b.work <= 0) {
+            b.built = true;
+            b.work = 0;
+            b.status = "ok";
+            s.metrics.built[b.kind] = (s.metrics.built[b.kind] ?? 0) + 1;
+            s.events.push({ type: "built", bid: b.id, kind: b.kind, x: b.x, y: b.y });
+            r.job = null;
+            this.netDirty = true;
+          }
+        } else if (j.kind === "gen") {
+          const add = Math.min(T.genPower * rate, s.power.cap - s.power.bat);
+          s.power.bat += add;
+          this.genAcc += add;
+          b.made += add;
+          b.worked = s.tick;
+          b.status = "ok";
+          s.temp[idx(b.x, b.y)] += T.genHeat;
+          if (s.power.bat >= s.power.cap * 0.98) r.job = null;
+        } else if (j.kind === "tend") {
+          b.tend = Math.min(1, b.tend + 1 / 30 * rate);
+          if (b.tend >= 1) r.job = null;
+        } else if (j.kind === "deepen") {
+          s.net.deepenWork -= rate;
+          if (s.net.deepenWork <= 0) {
+            s.net.deepenWork = 0;
+            s.net.level++;
+            s.net.springRate = T.spring0 + T.springStep * s.net.level;
+            s.metrics.deepen++;
+            s.events.push({ type: "deepened", level: s.net.level });
+            r.job = null;
+          }
+        }
+      }
+      if (this.netDirty) this.recalcNet();
+      const n = this.alive().length;
+      s.metrics.alive = n;
+      if (n > s.metrics.peakPop) s.metrics.peakPop = n;
+    }
+    /** 息のできる・涼しい立ち位置（近い所を少し好む） */
+    refuge(r, lim) {
+      const s = this.s;
+      let best = { x: r.x, t: r.tier };
+      let bv = -Infinity;
+      for (let t = 0; t < TIERS; t++) {
+        const y = standRow(t);
+        for (let x = 1; x < W - 1; x++) {
+          const i = idx(x, y);
+          if (s.solid[i]) continue;
+          const v = s.o2[i] - Math.max(0, s.temp[i] - (lim - 3)) * 0.08 - this.dist(r, x, t) * 0.012;
+          if (v > bv) {
+            bv = v;
+            best = { x, t };
+          }
+        }
+      }
+      return best;
+    }
+    // ───────────── 気体と熱 ─────────────
+    gas() {
+      const s = this.s;
+      const T = TUNE;
+      const { o2, co2, temp, solid } = s;
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          const i = idx(x, y);
+          if (solid[i]) continue;
+          const j = i + 1;
+          if (!solid[j]) {
+            let d = T.kGas * (o2[i] - o2[j]);
+            o2[i] -= d;
+            o2[j] += d;
+            d = T.kGas * (co2[i] - co2[j]);
+            co2[i] -= d;
+            co2[j] += d;
+            d = T.kHeat * (temp[i] - temp[j]);
+            temp[i] -= d;
+            temp[j] += d;
+          }
+          const k = i + W;
+          if (!solid[k]) {
+            let d = T.kGas * (o2[i] - o2[k]);
+            o2[i] -= d;
+            o2[k] += d;
+            d = T.kGas * (co2[i] - co2[k]);
+            co2[i] -= d;
+            co2[k] += d;
+            const sw = T.kSink * Math.min(co2[i], o2[k]);
+            co2[i] -= sw;
+            co2[k] += sw;
+            o2[k] -= sw;
+            o2[i] += sw;
+            d = T.kHeat * (temp[i] - temp[k]);
+            if (temp[k] > temp[i]) d -= T.kRise * (temp[k] - temp[i]);
+            temp[i] -= d;
+            temp[k] += d;
+          }
+        }
+      }
+      let mx = 0;
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          const i = idx(x, y);
+          if (solid[i]) continue;
+          const n = solid[i - 1] + solid[i + 1] + solid[i - W] + solid[i + W];
+          if (n) temp[i] -= T.kRock * n * (temp[i] - T.rockT);
+          if (temp[i] > mx) mx = temp[i];
+          if (o2[i] < 0) o2[i] = 0;
+          if (co2[i] < 0) co2[i] = 0;
+        }
+      }
+      if (mx > s.metrics.maxT) s.metrics.maxT = mx;
+    }
+    // ───────────── 見積もり（HUD とボット） ─────────────
+    updateEst() {
+      const s = this.s;
+      const T = TUNE;
+      const e = s.est;
+      const run = (k) => s.buildings.filter((b) => b.kind === k && b.status === "ok").length;
+      const n = this.alive();
+      e.o2Make = run("o2") * T.o2Out * 10;
+      const cm = crowdMul(n.length);
+      e.o2Breath = n.reduce((a, r) => a + T.breathUse * (r.trait === "\u80BA\u304C\u5F37\u3044" ? 0.75 : 1), 0) * 10 * cm;
+      const farmsOk = s.buildings.filter((b) => b.kind === "farm" && b.built && b.prio > 0 && b.status !== "noPipe" && b.status !== "hot").length;
+      e.waterIn = s.net.springRate * 10 + run("puri") * T.puriIn * 10;
+      e.waterOut = (run("o2") * T.o2Water + run("farm") * T.farmWater + run("cool") * T.coolWater + run("scrub") * T.scrubWater) * 10;
+      e.dirtyIn = (n.length * T.dirtyPer + run("cool") * T.coolWater + run("scrub") * T.scrubWater) * 10;
+      e.dirtyOut = run("puri") * T.puriIn * 10;
+      e.powerMake = e.powerMake * 0.95 + this.genAcc * 10 * 0.05;
+      e.powerUse = e.powerUse * 0.95 + this.useAcc * 10 * 0.05;
+      e.foodMake = farmsOk * (DAY / T.farmGrow) * 0.85;
+      e.foodNeed = n.reduce((a, r) => a + T.meal * (r.trait === "\u5927\u98DF\u3044" ? 1.6 : 1), 0) * cm;
+      const tiers = [];
+      for (let t = 0; t < TIERS; t++) {
+        let so = 0;
+        let sc = 0;
+        let st = 0;
+        let m = 0;
+        let c = 0;
+        for (let y = 4 * t + 1; y <= 4 * t + 3; y++)
+          for (let x = 1; x < W - 1; x++) {
+            const i = idx(x, y);
+            if (s.solid[i]) continue;
+            so += s.o2[i];
+            sc += s.co2[i];
+            st += s.temp[i];
+            if (s.temp[i] > m) m = s.temp[i];
+            c++;
+          }
+        tiers.push({ o2: so / c, co2: sc / c, t: st / c, maxT: m });
+      }
+      e.tiers = tiers;
+      const stalls = {};
+      for (const b of s.buildings) if (b.kind !== "spring" && b.status !== "ok" && b.status !== "idle") stalls[b.status] = (stalls[b.status] ?? 0) + 1;
+      e.stalls = stalls;
+      e.deepenCost = this.deepenCost();
+      const cn = crowdMul(n.length + 1);
+      e.crowd = cm;
+      e.crowdNext = cn;
+      e.perO2 = T.breathUse * 10 * cn + e.o2Breath / cm * (cn - cm);
+      e.perFood = T.meal * cn + e.foodNeed / cm * (cn - cm);
+      e.admitCost = this.admitCost();
+      const jobs = { build: 0, gen: 0, tend: 0, deepen: 0, idle: 0, flee: 0, sleep: 0 };
+      const workers = {};
+      for (const r of n) {
+        if (r.state === "flee" || r.state === "sleep") jobs[r.state]++;
+        else if (r.job) {
+          jobs[r.job.kind]++;
+          workers[r.job.bid] = (workers[r.job.bid] ?? 0) + 1;
+        } else jobs.idle++;
+      }
+      e.jobs = jobs;
+      e.workers = workers;
+    }
+  };
+  function emptyEst() {
+    return {
+      o2Make: 0,
+      o2Breath: 0,
+      waterIn: 0,
+      waterOut: 0,
+      dirtyIn: 0,
+      dirtyOut: 0,
+      powerMake: 0,
+      powerUse: 0,
+      foodMake: 0,
+      foodNeed: 0,
+      tiers: [],
+      stalls: {},
+      deepenCost: 0,
+      perO2: 0,
+      perFood: 0,
+      crowd: 1,
+      crowdNext: 1,
+      admitCost: 0,
+      jobs: {},
+      workers: {}
+    };
+  }
+
+  // headless/simulate.ts
+  var STRATEGIES = [
+    "hint",
+    // おすすめ: 住民 10 人まで、熱を出す物は上の段・菜園と吸い取り機は下の段、優先度を電池と食料で動かす
+    "p01",
+    // 野望型: 来た人は全部受け入れる、置き場所は管が短い所（湧き水の近く）、冷やすのは菜園が暑くなってから
+    "p02",
+    // 慎重型: 住民 6 人まで・暑がりと大食いは断る、余裕があるときだけ受け入れる、早めに冷やす
+    "noprio",
+    // hint から優先度を一度も変えない（全部 5）
+    "nocool",
+    // hint から冷却器を置かない
+    "flat",
+    // hint から段を見ずに置く（管の短い所＝湧き水の近く）
+    "closed",
+    // 誰も受け入れない（3 人のまま）
+    "random"
+  ];
+  function botOpts(st, over = {}) {
+    const base = { want: 10, margin: 0, coolAt: 27, tierPlace: 1, prio: 1, cool: 1, pick: 0, o2Spare: 1.3, react: 10, sites: 2, prioStyle: 1, ventAt: 0.5, reserve: 0, coolStall: 0 };
+    const by = {
+      p01: { want: 99, margin: 0, tierPlace: 0, coolAt: 31, o2Spare: 1.2, prioStyle: 0, ventAt: 0.8, reserve: 0 },
+      p02: { want: 6, margin: 1, coolAt: 25, pick: 1, o2Spare: 1.5, reserve: 10 },
+      noprio: { prio: 0 },
+      nocool: { cool: 0 },
+      flat: { tierPlace: 0 },
+      closed: { want: 0 }
+    };
+    return { ...base, ...by[st] ?? {}, ...over };
+  }
+  var HEAT = { o2: true, gen: true, puri: true, scrub: false, farm: false, cool: false, vent: false };
+  var WATER = { o2: true, gen: false, puri: true, scrub: true, farm: true, cool: true, vent: false };
+  var PREF = {
+    o2: [2, 3, 2, 0],
+    gen: [3, 2, 1, 0],
+    puri: [3, 2, 1, 0],
+    scrub: [0, 1, 2, 3],
+    farm: [0, 1, 2, 3],
+    cool: [0, 0, 0, 0],
+    vent: [0, 0, 0, 0]
+  };
+  var Bot = class {
+    constructor(st, over = {}, seed = 1) {
+      this.st = st;
+      this.q = [];
+      this.o = botOpts(st, over);
+      this.rnd = seed * 7919 + 13 >>> 0;
+    }
+    rand() {
+      this.rnd = Math.imul(this.rnd ^ this.rnd >>> 15, 2246822507) + 2654435769 >>> 0;
+      return this.rnd / 4294967296;
+    }
+    decide(s) {
+      if (s.over) return { type: "wait" };
+      if (this.st === "random") return this.randomAct(s);
+      if (s.offer) {
+        const a = this.offer(s);
+        if (a) return a;
+      }
+      if (this.q.length) return this.q.shift();
+      if (s.tick % this.o.react !== 0) return { type: "wait" };
+      const p = this.o.prio ? this.prioAct(s) : null;
+      if (p) return p;
+      this.plan(s);
+      return this.q.shift() ?? { type: "wait" };
+    }
+    alive(s) {
+      return s.residents.filter((r) => r.alive).length;
+    }
+    offer(s) {
+      const o = this.o;
+      const n = this.alive(s);
+      if (n >= o.want) return { type: "decline" };
+      if (s.mats < s.est.admitCost + o.reserve) return s.offer && s.offer.until - s.tick <= 2 ? { type: "decline" } : null;
+      if (o.pick && s.offer && (s.offer.trait === "\u6691\u304C\u308A" || s.offer.trait === "\u5927\u98DF\u3044")) return { type: "decline" };
+      if (!o.margin) return { type: "accept" };
+      const e = s.est;
+      const o2ok = e.o2Make + 0.02 >= e.o2Breath || n < 4;
+      const foodOk = s.food >= e.foodNeed * 0.5 || e.foodMake >= e.foodNeed;
+      const hot = Math.max(...e.tiers.map((t) => t.t));
+      const powOk = e.powerMake >= e.powerUse * 0.9 || s.power.bat > s.power.cap * 0.5;
+      if (o2ok && foodOk && powOk && hot < 34) return { type: "accept" };
+      if (s.offer && s.offer.until - s.tick <= 2) return { type: "decline" };
+      return null;
+    }
+    prioAct(s) {
+      if (this.o.prioStyle === 2) return this.prioFlow(s);
+      if (this.o.prioStyle) return this.prioOne(s);
+      const e = s.est;
+      const lowBat = s.power.bat < s.power.cap * 0.35;
+      const lowFood = s.food < e.foodNeed * 1.2;
+      const farmHot = s.buildings.some((b) => b.kind === "farm" && b.status === "hot");
+      for (const b of s.buildings) {
+        if (b.kind === "spring") continue;
+        let p = 5;
+        if (!b.built) p = 6;
+        else if (b.kind === "gen") p = lowBat ? 7 : 4;
+        else if (b.kind === "farm") p = lowFood ? 7 : 5;
+        else if (b.kind === "o2") p = 6;
+        else if (b.kind === "cool") p = farmHot ? 7 : 5;
+        if (p !== b.prio) return { type: "prio", x: b.x, y: b.y, p };
+      }
+      return null;
+    }
+    /** 水と電気を先に回す順番: 足りない物を作る設備を上げ、余っている物のために水を使う設備を下げる */
+    prioFlow(s) {
+      const e = s.est;
+      const lowFood = s.food < e.foodNeed * 1.5 || e.foodMake < e.foodNeed;
+      const lowO2 = e.tiers.some((t) => t.o2 < 0.55) || e.o2Make < e.o2Breath;
+      const dry = s.net.fresh < s.net.cap * 0.3;
+      const lowBat = s.power.bat < s.power.cap * 0.35;
+      const farmHot = s.buildings.some((b) => b.kind === "farm" && b.status === "hot");
+      const highCo2 = e.tiers.some((t) => t.co2 > 0.8);
+      for (const b of s.buildings) {
+        if (b.kind === "spring") continue;
+        let p = 5;
+        if (!b.built) p = 6;
+        else if (b.kind === "farm") p = lowFood ? 7 : 5;
+        else if (b.kind === "o2") p = lowO2 ? 7 : dry && lowFood ? 4 : 5;
+        else if (b.kind === "cool") p = farmHot ? 6 : dry ? 3 : 5;
+        else if (b.kind === "scrub") p = highCo2 ? 5 : dry || lowBat ? 3 : 5;
+        else if (b.kind === "puri") p = 6;
+        else if (b.kind === "gen") p = lowBat ? 6 : 5;
+        if (p !== b.prio) return { type: "prio", x: b.x, y: b.y, p };
+      }
+      return null;
+    }
+    /** 足りない物の仕事を 1 つだけ 7 に上げる（他は 5、建てかけは 6） */
+    prioOne(s) {
+      const e = s.est;
+      const built = (k) => s.buildings.filter((b) => b.kind === k && b.built);
+      let target = -1;
+      if (this.o.prioStyle === 3) return this.setAll(s, -1);
+      const lowFood = s.food < e.foodNeed * 1.2;
+      const lowBat = s.power.bat < s.power.cap * 0.35;
+      const hotFarm = s.buildings.find((b) => b.kind === "farm" && b.status === "hot");
+      if (lowFood) {
+        const fs = built("farm").filter((b) => b.status !== "hot" && b.status !== "noPipe").sort((a, b) => a.tend - b.tend || a.id - b.id);
+        if (fs.length && fs[0].tend < 0.6) target = fs[0].id;
+      }
+      if (target < 0 && lowBat) {
+        const gs = built("gen").sort((a, b) => (e.workers[a.id] ?? 0) - (e.workers[b.id] ?? 0) || a.id - b.id);
+        if (gs.length) target = gs[0].id;
+      }
+      if (target < 0 && hotFarm) {
+        const cs = built("cool").sort((a, b) => Math.abs(a.x - hotFarm.x) + 4 * Math.abs(a.tier - hotFarm.tier) - (Math.abs(b.x - hotFarm.x) + 4 * Math.abs(b.tier - hotFarm.tier)));
+        if (cs.length) target = cs[0].id;
+      }
+      return this.setAll(s, target);
+    }
+    setAll(s, target) {
+      for (const b of s.buildings) {
+        if (b.kind === "spring") continue;
+        const p = b.id === target ? 7 : !b.built ? 6 : 5;
+        if (p !== b.prio) return { type: "prio", x: b.x, y: b.y, p };
+      }
+      return null;
+    }
+    count(s, k) {
+      return s.buildings.filter((b) => b.kind === k).length;
+    }
+    plan(s) {
+      const o = this.o;
+      const e = s.est;
+      const T = TUNE;
+      const n = this.alive(s);
+      const sites = s.buildings.filter((b) => !b.built).length;
+      if (s.net.fresh < s.net.cap * 0.3 && e.waterOut > e.waterIn && s.net.deepenWork <= 0 && s.mats >= e.deepenCost + 4 && s.net.level < 4) {
+        this.q.push({ type: "deepen" });
+        return;
+      }
+      if (sites >= o.sites) return;
+      const nO2 = this.count(s, "o2");
+      const nGen = this.count(s, "gen");
+      const nFarm = this.count(s, "farm");
+      const nScrub = this.count(s, "scrub");
+      const nPuri = this.count(s, "puri");
+      const needO2 = Math.ceil(n * T.breathUse * o.o2Spare / T.o2Out);
+      const demand = nO2 * T.o2Power + nPuri * T.puriPower * 0.6 + nScrub * T.scrubPower * 0.7;
+      const needGen = Math.max(1, Math.ceil(demand * 1.45 / T.genPower));
+      const needFarm = Math.ceil(e.foodNeed * 1.2 / (DAY / T.farmGrow * 0.8)) + (s.food < e.foodNeed ? 1 : 0);
+      const maxCo2 = Math.max(...e.tiers.map((t) => t.co2));
+      const wants = [];
+      const lowO2 = e.tiers.some((t) => t.o2 < 0.55);
+      if (lowO2 && nO2 < needO2 + 1) wants.push("o2");
+      if (nGen < needGen) wants.push("gen");
+      if (nO2 < needO2) wants.push("o2");
+      if (nFarm < needFarm) wants.push("farm");
+      if (maxCo2 > 0.35 && nScrub < Math.max(1, Math.ceil(n / 3))) wants.push("scrub");
+      if (o.ventAt > 0) {
+        let vt = -1;
+        let vc = o.ventAt;
+        for (let t = 0; t < TIERS; t++) {
+          const c = e.tiers[t]?.co2 ?? 0;
+          const nv = s.buildings.filter((b) => b.kind === "vent" && b.tier === t).length;
+          if (c > vc && nv < 2) {
+            vc = c;
+            vt = t;
+          }
+        }
+        if (vt >= 0 && this.tryPlace(s, "vent", vt)) return;
+      }
+      if (o.cool) {
+        const hotTier = this.hotTier(s);
+        const stalled = o.coolStall && s.buildings.some((b) => b.kind === "cool" && b.built && (b.status === "noWater" || b.status === "dirtyFull"));
+        if (hotTier >= 0 && !stalled) {
+          if (this.tryPlace(s, "cool", hotTier)) return;
+        }
+      }
+      if ((s.net.dirty > s.net.cap * 0.45 || s.net.fresh < s.net.cap * 0.25 && s.net.dirty > 8) && nPuri < 3) wants.push("puri");
+      for (const k of wants) if (this.tryPlace(s, k, -1)) return;
+    }
+    /** 冷やしたい段（菜園のある段が coolAt を越える・住民の暑さ） */
+    hotTier(s) {
+      const o = this.o;
+      let best = -1;
+      let bt = 0;
+      for (let t = 0; t < TIERS; t++) {
+        const st = s.est.tiers[t];
+        const farms = s.buildings.some((b) => b.kind === "farm" && b.tier === t);
+        const coolers = s.buildings.filter((b) => b.kind === "cool" && b.tier === t).length;
+        if (coolers >= 3) continue;
+        const lim = farms ? o.coolAt : o.coolAt + 6;
+        const over = st.maxT - lim;
+        if (over > bt) {
+          bt = over;
+          best = t;
+        }
+      }
+      return best;
+    }
+    /** 置き場所を選んで、建てる＋管を並べる */
+    tryPlace(s, k, tier) {
+      if (s.mats < COST[k]) return false;
+      const dist = this.pipeField(s);
+      let best = null;
+      for (let t = 0; t < TIERS; t++) {
+        if (tier >= 0 && t !== tier) continue;
+        const y = standRow(t);
+        for (let x = 1; x < W - 1; x++) {
+          if (!this.free(s, x, y)) continue;
+          let v = 0;
+          let end = -1;
+          if (WATER[k]) {
+            let dmin = Infinity;
+            for (const [dx, dy] of [
+              [0, 0],
+              [1, 0],
+              [-1, 0],
+              [0, 1],
+              [0, -1]
+            ]) {
+              const nx = x + dx;
+              const ny = y + dy;
+              if (nx < 1 || nx > W - 2 || ny < 1 || ny > H - 2) continue;
+              const d = dist.d[idx(nx, ny)];
+              if (d < dmin) {
+                dmin = d;
+                end = idx(nx, ny);
+              }
+            }
+            if (!Number.isFinite(dmin)) continue;
+            if (dmin + COST[k] > s.mats) continue;
+            v -= dmin * 0.6;
+          }
+          if (this.o.tierPlace) {
+            v += PREF[k][t] * 10;
+            if (HEAT[k]) {
+              for (const b of s.buildings) if (b.tier === t && HEAT[b.kind] && Math.abs(b.x - x) <= 2) v -= 4;
+              for (const b of s.buildings) if (b.tier === t && b.kind === "farm" && Math.abs(b.x - x) <= 3) v -= 6;
+            }
+            if (k === "vent") {
+              let hx = x;
+              let hc = -Infinity;
+              for (let xx = 1; xx < W - 1; xx++) {
+                const c = s.co2[idx(xx, y)];
+                if (c > hc) {
+                  hc = c;
+                  hx = xx;
+                }
+              }
+              v -= Math.abs(hx - x) * 1;
+              for (const b of s.buildings) if (b.tier === t && b.kind === "farm" && Math.abs(b.x - x) <= 1) v -= 3;
+            }
+            if (k === "cool") {
+              let hx = x;
+              let ht = -Infinity;
+              for (let xx = 1; xx < W - 1; xx++) {
+                const tt = s.temp[idx(xx, y)];
+                if (tt > ht) {
+                  ht = tt;
+                  hx = xx;
+                }
+              }
+              v -= Math.abs(hx - x) * 1.2;
+            }
+          } else if (!WATER[k]) {
+            const sp = s.buildings.find((b) => b.kind === "spring");
+            v -= (Math.abs(sp.x - x) + Math.abs(sp.tier - t) * 4) * 0.6;
+          } else if (k === "cool") {
+            let hx = x;
+            let ht = -Infinity;
+            for (let xx = 1; xx < W - 1; xx++) {
+              const tt = s.temp[idx(xx, y)];
+              if (tt > ht) {
+                ht = tt;
+                hx = xx;
+              }
+            }
+            v -= Math.abs(hx - x) * 1.2;
+          }
+          if (s.shafts.some((c) => Math.abs(c - x) === 1)) v -= 1;
+          v -= x * 1e-3;
+          if (!best || v > best.v) best = { x, y, v, end };
+        }
+      }
+      if (!best) return false;
+      this.q.push({ type: "build", kind: k, x: best.x, y: best.y });
+      if (WATER[k] && best.end >= 0) {
+        const path = [];
+        let c = best.end;
+        while (c >= 0 && dist.d[c] > 0) {
+          path.push(c);
+          c = dist.par[c];
+        }
+        for (const i of path.reverse()) this.q.push({ type: "pipe", x: i % W, y: Math.floor(i / W) });
+      }
+      return true;
+    }
+    free(s, x, y) {
+      if (s.solid[idx(x, y)]) return false;
+      if (s.shafts.includes(x)) return false;
+      if (s.buildings.some((b) => b.x === x && b.y === y)) return false;
+      return true;
+    }
+    /** つながった管からの距離（新しく並べる管の数）と親 */
+    pipeField(s) {
+      const d = new Float64Array(W * H).fill(Infinity);
+      const par = new Int32Array(W * H).fill(-1);
+      const sp = s.buildings.find((b) => b.kind === "spring");
+      const q = [];
+      const net = new Uint8Array(W * H);
+      const st = [idx(sp.x, sp.y)];
+      net[st[0]] = 1;
+      while (st.length) {
+        const i = st.pop();
+        d[i] = 0;
+        q.push(i);
+        for (const j of [i + 1, i - 1, i + W, i - W]) if (j >= 0 && j < W * H && !net[j] && s.pipe[j]) {
+          net[j] = 1;
+          st.push(j);
+        }
+      }
+      let h = 0;
+      while (h < q.length) {
+        const i = q[h++];
+        const x = i % W;
+        const y = (i - x) / W;
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1]
+        ]) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 1 || nx > W - 2 || ny < 1 || ny > H - 2) continue;
+          const j = idx(nx, ny);
+          if (d[j] <= d[i] + 1) continue;
+          d[j] = d[i] + 1;
+          par[j] = i;
+          q.push(j);
+        }
+      }
+      return { d, par };
+    }
+    randomAct(s) {
+      if (s.offer && this.rand() < 0.05) return { type: this.rand() < 0.5 ? "accept" : "decline" };
+      if (s.tick % 15 !== 0) return { type: "wait" };
+      const r = this.rand();
+      if (r < 0.4) {
+        const k = BUILD_KINDS[Math.floor(this.rand() * BUILD_KINDS.length)];
+        return { type: "build", kind: k, x: 1 + Math.floor(this.rand() * (W - 2)), y: standRow(Math.floor(this.rand() * TIERS)) };
+      }
+      if (r < 0.75) return { type: "pipe", x: 1 + Math.floor(this.rand() * (W - 2)), y: 1 + Math.floor(this.rand() * (H - 2)) };
+      if (r < 0.85 && s.buildings.length > 1) {
+        const b = s.buildings[Math.floor(this.rand() * s.buildings.length)];
+        return { type: "prio", x: b.x, y: b.y, p: Math.floor(this.rand() * 10) };
+      }
+      return { type: "wait" };
+    }
+  };
+  function runOne(seed, st, tune = {}, bot = {}, preset) {
+    applyPreset(preset);
+    Object.assign(TUNE, tune);
+    const g = new Game(seed);
+    const b = new Bot(st, bot, seed);
+    let guard = 0;
+    while (!g.over && guard++ < 2e4) g.step(b.decide(g.peek()));
+    const s = g.peek();
+    const m = s.metrics;
+    const st2 = m.stallTicks;
+    const res = {
+      seed,
+      st,
+      score: m.score,
+      won: s.won,
+      alive: m.alive,
+      deaths: m.deaths,
+      peakPop: m.peakPop,
+      accepted: m.accepted,
+      days: Math.min(12, s.tick / DAY),
+      extra: {
+        dBreath: m.deathsBy.breath,
+        dHeat: m.deathsBy.heat,
+        dHunger: m.deathsBy.hunger,
+        residentDays: m.residentDays,
+        pipes: m.pipes,
+        foodMade: m.foodMade,
+        o2Made: m.o2Made,
+        maxT: m.maxT,
+        firstGasp: m.firstGasp,
+        firstFarmHot: m.firstFarmHot,
+        missed: m.missedMeals,
+        deepen: m.deepen,
+        prioChanges: m.prioChanges,
+        spill: m.spillTicks,
+        sNoWater: st2.noWater ?? 0,
+        sNoPower: st2.noPower ?? 0,
+        sHot: st2.hot ?? 0,
+        sPressure: st2.pressure ?? 0,
+        sDirty: st2.dirtyFull ?? 0,
+        sNoWorker: st2.noWorker ?? 0,
+        sNoPipe: st2.noPipe ?? 0,
+        nO2: m.built.o2 ?? 0,
+        nGen: (m.built.gen ?? 0) + 1,
+        nFarm: (m.built.farm ?? 0) + 1,
+        nCool: m.built.cool ?? 0,
+        nPuri: m.built.puri ?? 0,
+        nScrub: m.built.scrub ?? 0,
+        wGen: m.workTicks.gen ?? 0,
+        admitPaid: m.admitPaid,
+        vented: m.vented,
+        nVent: m.built.vent ?? 0,
+        wTend: m.workTicks.tend ?? 0,
+        wBuild: m.workTicks.build ?? 0,
+        endTop: s.est.tiers[0]?.t ?? 0,
+        endBottom: s.est.tiers[TIERS - 1]?.t ?? 0,
+        endCo2: s.est.tiers[TIERS - 1]?.co2 ?? 0
+      }
+    };
+    applyPreset(preset);
+    return res;
+  }
+  var avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
+  var se = (xs) => {
+    if (xs.length < 2) return 0;
+    const m = avg(xs);
+    return Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / (xs.length - 1) / xs.length);
+  };
+  var r2 = (v) => Math.round(v * 100) / 100;
+  var r3 = (v) => Math.round(v * 1e3) / 1e3;
+  function summarize(rs) {
+    const f = (k) => avg(rs.map((r) => Number(r[k])));
+    const keys = Object.keys(rs[0]?.extra ?? {});
+    const ex = {};
+    for (const k of keys) {
+      if (k === "firstGasp" || k === "firstFarmHot") {
+        const v = rs.map((r) => r.extra[k]).filter((q) => q >= 0);
+        ex[k] = r2(avg(v) / 10);
+        ex[k + "Share"] = r3(v.length / rs.length);
+      } else ex[k] = r2(avg(rs.map((r) => r.extra[k])));
+    }
+    return {
+      n: rs.length,
+      score: r2(f("score")),
+      scoreSe: r2(se(rs.map((r) => r.score))),
+      won: r3(avg(rs.map((r) => r.won ? 1 : 0))),
+      alive: r2(f("alive")),
+      deaths: r2(f("deaths")),
+      peakPop: r2(f("peakPop")),
+      accepted: r2(f("accepted")),
+      days: r2(f("days")),
+      zeroDeath: r3(avg(rs.map((r) => r.deaths === 0 && r.days >= 12 ? 1 : 0))),
+      ...ex
+    };
+  }
+  function pairDiff(a, b) {
+    const ds = a.map((r, i) => r.score - b[i].score);
+    return { diff: r2(avg(ds)), se: r2(se(ds)), win: ds.filter((d) => d > 1e-3).length, lose: ds.filter((d) => d < -1e-3).length };
+  }
+  function parseKV(s) {
+    const o = {};
+    for (const kv of (s ?? "").split(",").filter(Boolean)) {
+      const [k, v] = kv.split("=");
+      o[k] = Number(v);
+    }
+    return o;
+  }
+  function main(argv) {
+    const arg = (k, d) => {
+      const i = argv.indexOf("--" + k);
+      return i >= 0 ? argv[i + 1] : d;
+    };
+    const preset = arg("preset");
+    const [a, b] = arg("seeds", "1-20").split("-").map(Number);
+    const seeds = [];
+    for (let i = a; i <= (b ?? a); i++) seeds.push(i);
+    const strats = arg("strategies", STRATEGIES.join(",")).split(",");
+    const tune = parseKV(arg("tune"));
+    const bot = parseKV(arg("bot"));
+    const vs = arg("vs");
+    const out = { seeds: `${a}-${b ?? a}`, tune, bot };
+    const res = {};
+    for (const st of strats) res[st] = seeds.map((sd) => runOne(sd, st, tune, bot, preset));
+    out.results = Object.fromEntries(strats.map((st) => [st, summarize(res[st])]));
+    const base = strats[0];
+    out.pairs = Object.fromEntries(strats.slice(1).map((st) => [`${base}-${st}`, pairDiff(res[base], res[st])]));
+    if (vs) {
+      const t2 = { ...tune, ...parseKV(vs) };
+      const r2s = {};
+      for (const st of strats) {
+        const alt = seeds.map((sd) => runOne(sd, st, t2, bot, preset));
+        r2s[st] = { alt: summarize(alt), diff: pairDiff(res[st], alt) };
+      }
+      out.vs = { tune: t2, byStrat: r2s };
+    }
+    console.log(JSON.stringify(out, null, 1));
+  }
+  if (typeof process !== "undefined" && process?.argv && /simulate/.test(process.argv[1] ?? "")) main(process.argv.slice(2));
+  return __toCommonJS(simulate_exports);
+})();
+
+</script>
+<script>
+(() => {
+  const CFG = {"name":"068-building-fumewarren","title":"Fumewarren (068)","version":"0.3.0","strategies":["hint","p01","p02","noprio","nocool","flat","closed","random"],"maxTicks":7300,"actions":[{"label":"受け入れる","key":"y","show":"!!s.offer","when":"s.mats >= s.est.admitCost","text":"'Y 受け入れる ' + s.offer.name + '（' + s.offer.trait + '・資材 ' + s.est.admitCost + '／今 ' + Math.floor(s.mats) + '・狭さ ×' + s.est.crowd.toFixed(2) + '→×' + s.est.crowdNext.toFixed(2) + '）'"},{"label":"断る","key":"n","show":"!!s.offer","text":"'N 断る（' + Math.max(0, Math.ceil((s.offer.until - s.tick) / 10)) + ' 秒で自動で断る）'"},{"label":"酸素機","key":"1","text":"'1 酸素機（熱が出る）'"},{"label":"踏み車","key":"2","text":"'2 踏み車（電気・熱）'"},{"label":"菜園","key":"3","text":"'3 菜園（食料・水）'"},{"label":"冷却器","key":"4","text":"'4 冷却器（熱→汚水）'"},{"label":"浄水器","key":"5","text":"'5 浄水器（汚水→水・熱）'"},{"label":"吸い取り機","key":"6","text":"'6 吸い取り機（CO2）'"},{"label":"管","key":"7","text":"'7 管（資材 1）'"},{"label":"換気口","key":"8","text":"'8 換気口（資材 10）'"},{"label":"外す","key":"x","text":"'X 外す（半分返る）'"},{"label":"置く","key":" ","text":"'置く（カーソルのマス）'"},{"label":"優先度+","key":"+","text":"'優先度 +1'"},{"label":"優先度-","key":"-","text":"'優先度 −1'"},{"label":"止める","key":"0","text":"'0 止める／戻す'"},{"label":"掘り下げ","key":"g","when":"s.mats >= s.est.deepenCost","text":"'G 湧き水を掘り下げ（資材 ' + s.est.deepenCost + '）'"},{"label":"重ね表示","key":"Tab","text":"'重ね表示（酸素・CO2・温度）'"}],"shop":[],"help":"横から見た地中の居住区（24×17、4 段を 2 本の縦穴の梯子がつなぐ）。マスごとに酸素・CO2・温度があり、CO2 は下へ溜まり、熱は上へ昇る。住民は直接動かさない。設備（酸素機・踏み車・菜園・冷却器・浄水器・吸い取り機・換気口）を置き、湧き水から管でつなぎ、優先度 0〜9 を付けると、住民が「優先度×100 − 道のり」で仕事を拾う。酸素を作ると熱が出て、冷却器が汲んだ熱は汚水が持ち、浄水器で戻すとそこに出る（熱は消えない）。1 日 60 秒×12 日。朝ごとに入りたい人が来る（受け入れるたびに入居の資材が上がり、8 人を越えると 1 人あたりの息と食事が +15%/人＝狭さ）。点＝夕方ごとに住民×10＋終わりに×30−倒れた×30。操作: 道具のボタンを選んで盤面のマスをタップで置く（管はなぞると続けて引ける）、十字でカーソルを動かして「置く」でも同じ。設備にカーソルを合わせて「優先度 ±1」「0 止める」。入りたい人が来たら「受け入れる／断る」。観戦: hint はおすすめ（10 人まで・熱を出す物は上の段・菜園は下の段・足りない物の仕事を 1 つだけ 7）、p01 は野望型（全部受け入れる・湧き水の近くに寄せる）、p02 は慎重型（6 人まで）、noprio は優先度を動かさない、nocool は冷却器なし、flat は段を見ない、closed は誰も受け入れない、random は対照。","hud":["(() => { const t = Math.floor(s.tick / 600) + 1; const sec = Math.floor((s.tick % 600) / 10); const alive = s.residents.filter((r) => r.alive).length; if (s.over) return (s.won ? '12 日を越えた！ ' : '全滅… ') + '点 ' + Math.round(s.metrics.score) + '（住民 ' + alive + '・倒れた ' + s.metrics.deaths + '）'; return (t > 12 ? 12 : t) + ' 日目 ' + sec + ' 秒' + (s.night ? '（夜）' : '') + '　住民 ' + alive + ' 人（狭さ ×' + s.est.crowd.toFixed(2) + '）　点 ' + Math.round(s.metrics.score) + '　倒れた ' + s.metrics.deaths; })()","(() => { const e = s.est; return '酸素 +' + e.o2Make.toFixed(2) + '／息 −' + e.o2Breath.toFixed(2) + '　食料 ' + Math.floor(s.food) + '（1 日 +' + e.foodMake.toFixed(0) + '／−' + e.foodNeed.toFixed(0) + '）　電池 ' + Math.floor(s.power.bat) + '/' + s.power.cap + '　資材 ' + Math.floor(s.mats); })()","(() => { const n = s.net; return '水 ' + Math.floor(n.fresh) + '/' + n.cap + '　汚水 ' + Math.floor(n.dirty) + '/' + n.cap + '　汚水の熱 ' + Math.floor(n.heat) + '　段の温度 ' + s.est.tiers.map((q, i) => (i + 1) + ':' + Math.round(q.t) + '℃').join(' '); })()","(() => { const j = s.est.jobs; const names = { gen: '踏み車', tend: '世話', build: '建てる', deepen: '掘る', idle: '暇', flee: '逃げる', sleep: '眠る' }; const job = Object.keys(j).filter((k) => j[k] > 0).map((k) => (names[k] || k) + ' ' + j[k]).join('・'); const st = s.est.stalls; const sn = { noPipe: '管なし', noWater: '水不足', noPower: '電気不足', hot: '暑すぎる', pressure: '空気いっぱい', dirtyFull: '汚水いっぱい', noWorker: '人が来ない' }; const stall = Object.keys(sn).filter((k) => st[k] > 0).map((k) => sn[k] + ' ' + st[k]).join('・'); return '仕事: ' + (job || 'なし') + '　詰まり: ' + (stall || 'なし'); })()"],"stick":false,"boardTouch":true,"padKeys":{"up":"ArrowUp","left":"ArrowLeft","down":"ArrowDown","right":"ArrowRight"},"wide":true,"hasBot":true,"botSeed":false,"botShadow":false,"preReset":""};
+  const $ = (id) => document.getElementById(id);
+  // 055: 数字キーは code（Digit1 など）も付ける（e.code で数字を読むゲームがある）
+  const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, code: /^[0-9]$/.test(k) ? 'Digit' + k : k === ' ' ? 'Space' : k === 'Enter' ? 'Enter' : '', bubbles: true }));
+  let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null, realRate = 0;
+
+  function aip() { return window.__AIP__; }
+  const preResetFn = CFG.preReset ? (() => { try { return new Function('st', 'B', 'mode', 'return (' + CFG.preReset + ');'); } catch { return null; } })() : null;
+  const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
+  const actFns = CFG.actions.map((a) => {
+    const mk = (e) => { if (!e) return null; try { return new Function('s', 'return (' + e + ');'); } catch { return null; } };
+    return { when: mk(a.when), text: mk(a.text), show: mk(a.show) };
+  });
+  const actBtns = [];
+  function acts(s) {
+    actBtns.forEach((b, i) => {
+      const f = actFns[i];
+      if (!f) return;
+      if (f.show) { let v = true; try { v = !!f.show(s); } catch { v = true; } if (b.hidden === v) b.hidden = !v; }
+      if (f.when) { let on = false; try { on = !!f.when(s); } catch { on = false; } b.classList.toggle('off', !on); b.classList.toggle('on', on); }
+      if (f.text) { let t = CFG.actions[i].label; try { t = String(f.text(s) ?? t); } catch { /* 字はそのまま */ } if (b.textContent !== t) b.textContent = t; }
+    });
+  }
+  function hud(s) {
+    if (!hudFns.length) return;
+    const box = $('hud');
+    box.hidden = false;
+    while (box.children.length < hudFns.length) box.appendChild(document.createElement('div'));
+    hudFns.forEach((f, i) => { let t = ''; try { t = String(f(s) ?? ''); } catch { t = ''; } if (box.children[i].textContent !== t) box.children[i].textContent = t; });
+  }
+  function status(s) {
+    if (!s) return;
+    hud(s);
+    acts(s);
+    const m = s.metrics || {}, p = s.player || {};
+    const parts = ['tick <b>' + s.tick + '</b>'];
+    if (m.score !== undefined) parts.push('score <b>' + Math.round(m.score) + '</b>');
+    if (p.hp !== undefined) parts.push('HP <b>' + Math.round(p.hp) + '</b>');
+    if (m.moneyEarned !== undefined) parts.push('稼ぎ <b>' + Math.round(m.moneyEarned) + '</b>');
+    if (m.rescues !== undefined) parts.push('救助 <b>' + m.rescues + '</b>');
+    if (mode === 'watch' && running) parts.push('実速 ×' + realRate.toFixed(1));
+    if (s.over) parts.push('<b>終了</b>');
+    else if (mode === 'watch' && s.tick >= CFG.maxTicks) parts.push('<b>' + CFG.maxTicks + 'tickで終了</b>');
+    $('status').innerHTML = parts.join('　');
+  }
+  function seed() { return Math.max(1, Number($('seed').value) || 1); }
+  function reset() {
+    if (preResetFn) { try { preResetFn($('strategy').value, CFG.hasBot ? __BOTLIB__ : null, mode); } catch {} }
+    state = aip().reset(seed());
+    // Bot の作り方はゲームで違う: 名前を渡す型（036など）と、PERSONAS／STRATEGIES の要素を渡す型（027〜037の戦闘・046 の採掘など）
+    // 046: PERSONAS に無い戦略（banker・prep など）は STRATEGIES の設定（BotConfig）から探す
+    // 050: STRATEGIES が名前→設定のオブジェクト（配列でない）のゲームもある。その時は名前の文字列で Bot を作る
+    const asList = (v) => (Array.isArray(v) ? v : []);
+    const pool = CFG.hasBot ? [...asList(__BOTLIB__.PERSONAS), ...asList(__BOTLIB__.STRATEGIES)] : [];
+    const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
+    // 055: botSeed=true のゲームは Bot の第2引数にシードを渡す（random の型がヘッドレスと同じ持ち込みを引く。054 final の残り#8）
+    if (CFG.hasBot && CFG.botShadow) {
+      const g = new __BOTLIB__.Game(seed());
+      const b = new __BOTLIB__.Bot(per ?? $('strategy').value, seed(), g);
+      bot = { decide: () => { const a = b.decide(g.peek()); g.step(a); return a; } };
+    } else bot = CFG.hasBot ? (CFG.botSeed ? new __BOTLIB__.Bot(per ?? $('strategy').value, seed()) : new __BOTLIB__.Bot(per ?? $('strategy').value)) : null;
+    status(state);
+  }
+  function setRunning(on) { running = on && !!bot; $('playpause').textContent = running ? '⏸ 一時停止' : '▶ 再生'; last = performance.now(); acc = 0; }
+  function frame(now) {
+    if (mode === 'watch' && running && state) {
+      acc += Math.min(250, now - last) / 100 * speed;
+      const t0 = performance.now();
+      // 049: 1フレームの step は 7ms まで（×16 でも描画の 60fps を保つ。追いつけない分は捨て、実際の速さを出す）
+      let n = 0;
+      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide(state)); acc -= 1; n++; }
+      realRate = realRate * 0.95 + (n / Math.max(1, now - last) * 100) * 0.05;
+      if (acc > 2 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
+      if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
+      status(state);
+    } else if (mode === 'play') {
+      status(aip().getState());
+    }
+    last = now;
+    requestAnimationFrame(frame);
+  }
+  function setMode(m) {
+    mode = m;
+    $('tabWatch').setAttribute('aria-pressed', String(m === 'watch'));
+    $('tabPlay').setAttribute('aria-pressed', String(m === 'play'));
+    $('watch').hidden = m !== 'watch';
+    $('play').hidden = m !== 'play';
+    document.body.classList.toggle('padspace', m === 'play' && CFG.stick);
+    if (m === 'watch') { aip().takeControl(); } else { setRunning(false); aip().release(); }
+  }
+  function holdButton(btn, k) {
+    const down = (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; btn.classList.add('down'); key('keydown', k); };
+    const up = (e) => { e.preventDefault(); if (!btn.classList.contains('down')) return; btn.classList.remove('down'); key('keyup', k); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  }
+  function tapButton(btn, k) {
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; key('keydown', k); setTimeout(() => key('keyup', k), 120); });
+  }
+  function toggleButton(btn, k) {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const on = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', String(on));
+      key(on ? 'keydown' : 'keyup', k);
+    });
+  }
+  // 仮想スティック: 中心から 14px 以上離れたら 8方向に量子化し、必要な矢印キーだけ押し続ける（離すと全部離す）
+  function setupStick() {
+    $('dpad').hidden = true;
+    $('dpad').parentElement.classList.add('float');
+    const el = $('stick'), knob = $('knob');
+    el.hidden = false;
+    const held = new Set();
+    const R = 40;
+    const set = (want) => {
+      for (const k of [...held]) if (!want.has(k)) { held.delete(k); key('keyup', k); }
+      for (const k of want) if (!held.has(k)) { held.add(k); key('keydown', k); }
+    };
+    const move = (e) => {
+      const r = el.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
+      knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      const want = new Set();
+      if (d >= 14) {
+        const oct = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+        const ux = Math.round(Math.cos(oct * Math.PI / 4)), uy = Math.round(Math.sin(oct * Math.PI / 4));
+        if (ux > 0) want.add(CFG.padKeys.right); if (ux < 0) want.add(CFG.padKeys.left);
+        if (uy > 0) want.add(CFG.padKeys.down); if (uy < 0) want.add(CFG.padKeys.up);
+      }
+      set(want);
+    };
+    const end = (e) => { e.preventDefault(); el.classList.remove('on'); knob.style.transform = ''; set(new Set()); };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); move(e); });
+    el.addEventListener('pointermove', (e) => { if (el.classList.contains('on')) { e.preventDefault(); move(e); } });
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+  function build() {
+    for (const s of CFG.strategies) { const o = document.createElement('option'); o.value = o.textContent = s; $('strategy').appendChild(o); }
+    for (const v of [1, 4, 16]) {
+      const b = document.createElement('button'); b.textContent = '×' + v; b.setAttribute('aria-pressed', String(v === speed));
+      b.onclick = () => { speed = v; for (const x of $('speeds').children) x.setAttribute('aria-pressed', String(x === b)); };
+      $('speeds').appendChild(b);
+    }
+    const PK = { ArrowUp: CFG.padKeys.up, ArrowLeft: CFG.padKeys.left, ArrowDown: CFG.padKeys.down, ArrowRight: CFG.padKeys.right };
+    for (const b of $('dpad').querySelectorAll('button')) holdButton(b, PK[b.dataset.key] ?? b.dataset.key);
+    if (CFG.wide) $('dpad').parentElement.classList.add('wide');
+    if (CFG.stick) setupStick();
+    if (CFG.boardTouch) { $('game').style.touchAction = 'none'; $('game').addEventListener('contextmenu', (e) => e.preventDefault()); }
+    for (const a of CFG.actions) {
+      const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
+      (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
+    }
+    for (const a of CFG.shop) { const b = document.createElement('button'); b.textContent = a.label; $('shop').appendChild(b); tapButton(b, a.key); }
+    $('help').textContent = CFG.help;
+    if (!CFG.hasBot) { $('tabWatch').disabled = true; }
+    $('playpause').onclick = () => setRunning(!running);
+    $('reset').onclick = () => { reset(); if (mode === 'watch') setRunning(false); };
+    $('strategy').onchange = () => { reset(); setRunning(false); };
+    $('tabWatch').onclick = () => setMode('watch');
+    $('tabPlay').onclick = () => { setMode('play'); reset(); };
+  }
+  function start() {
+    if (!window.__AIP__) return setTimeout(start, 30);
+    build();
+    setMode(CFG.hasBot ? 'watch' : 'play');
+    reset();
+    requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
+  }
+  start();
+})();
+</script>

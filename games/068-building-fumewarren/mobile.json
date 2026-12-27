@@ -1,0 +1,34 @@
+{
+  "strategies": ["hint", "p01", "p02", "noprio", "nocool", "flat", "closed", "random"],
+  "maxTicks": 7300,
+  "wide": true,
+  "boardTouch": true,
+  "actions": [
+    { "label": "受け入れる", "key": "y", "show": "!!s.offer", "when": "s.mats >= s.est.admitCost", "text": "'Y 受け入れる ' + s.offer.name + '（' + s.offer.trait + '・資材 ' + s.est.admitCost + '／今 ' + Math.floor(s.mats) + '・狭さ ×' + s.est.crowd.toFixed(2) + '→×' + s.est.crowdNext.toFixed(2) + '）'" },
+    { "label": "断る", "key": "n", "show": "!!s.offer", "text": "'N 断る（' + Math.max(0, Math.ceil((s.offer.until - s.tick) / 10)) + ' 秒で自動で断る）'" },
+    { "label": "酸素機", "key": "1", "text": "'1 酸素機（熱が出る）'" },
+    { "label": "踏み車", "key": "2", "text": "'2 踏み車（電気・熱）'" },
+    { "label": "菜園", "key": "3", "text": "'3 菜園（食料・水）'" },
+    { "label": "冷却器", "key": "4", "text": "'4 冷却器（熱→汚水）'" },
+    { "label": "浄水器", "key": "5", "text": "'5 浄水器（汚水→水・熱）'" },
+    { "label": "吸い取り機", "key": "6", "text": "'6 吸い取り機（CO2）'" },
+    { "label": "管", "key": "7", "text": "'7 管（資材 1）'" },
+    { "label": "換気口", "key": "8", "text": "'8 換気口（資材 10）'" },
+    { "label": "外す", "key": "x", "text": "'X 外す（半分返る）'" },
+    { "label": "置く", "key": " ", "text": "'置く（カーソルのマス）'" },
+    { "label": "優先度+", "key": "+", "text": "'優先度 +1'" },
+    { "label": "優先度-", "key": "-", "text": "'優先度 −1'" },
+    { "label": "止める", "key": "0", "text": "'0 止める／戻す'" },
+    { "label": "掘り下げ", "key": "g", "when": "s.mats >= s.est.deepenCost", "text": "'G 湧き水を掘り下げ（資材 ' + s.est.deepenCost + '）'" },
+    { "label": "重ね表示", "key": "Tab", "text": "'重ね表示（酸素・CO2・温度）'" }
+  ],
+  "shop": [],
+  "help": "横から見た地中の居住区（24×17、4 段を 2 本の縦穴の梯子がつなぐ）。マスごとに酸素・CO2・温度があり、CO2 は下へ溜まり、熱は上へ昇る。住民は直接動かさない。設備（酸素機・踏み車・菜園・冷却器・浄水器・吸い取り機・換気口）を置き、湧き水から管でつなぎ、優先度 0〜9 を付けると、住民が「優先度×100 − 道のり」で仕事を拾う。酸素を作ると熱が出て、冷却器が汲んだ熱は汚水が持ち、浄水器で戻すとそこに出る（熱は消えない）。1 日 60 秒×12 日。朝ごとに入りたい人が来る（受け入れるたびに入居の資材が上がり、8 人を越えると 1 人あたりの息と食事が +15%/人＝狭さ）。点＝夕方ごとに住民×10＋終わりに×30−倒れた×30。操作: 道具のボタンを選んで盤面のマスをタップで置く（管はなぞると続けて引ける）、十字でカーソルを動かして「置く」でも同じ。設備にカーソルを合わせて「優先度 ±1」「0 止める」。入りたい人が来たら「受け入れる／断る」。観戦: hint はおすすめ（10 人まで・熱を出す物は上の段・菜園は下の段・足りない物の仕事を 1 つだけ 7）、p01 は野望型（全部受け入れる・湧き水の近くに寄せる）、p02 は慎重型（6 人まで）、noprio は優先度を動かさない、nocool は冷却器なし、flat は段を見ない、closed は誰も受け入れない、random は対照。",
+  "hud": [
+    "(() => { const t = Math.floor(s.tick / 600) + 1; const sec = Math.floor((s.tick % 600) / 10); const alive = s.residents.filter((r) => r.alive).length; if (s.over) return (s.won ? '12 日を越えた！ ' : '全滅… ') + '点 ' + Math.round(s.metrics.score) + '（住民 ' + alive + '・倒れた ' + s.metrics.deaths + '）'; return (t > 12 ? 12 : t) + ' 日目 ' + sec + ' 秒' + (s.night ? '（夜）' : '') + '　住民 ' + alive + ' 人（狭さ ×' + s.est.crowd.toFixed(2) + '）　点 ' + Math.round(s.metrics.score) + '　倒れた ' + s.metrics.deaths; })()",
+    "(() => { const e = s.est; return '酸素 +' + e.o2Make.toFixed(2) + '／息 −' + e.o2Breath.toFixed(2) + '　食料 ' + Math.floor(s.food) + '（1 日 +' + e.foodMake.toFixed(0) + '／−' + e.foodNeed.toFixed(0) + '）　電池 ' + Math.floor(s.power.bat) + '/' + s.power.cap + '　資材 ' + Math.floor(s.mats); })()",
+    "(() => { const n = s.net; return '水 ' + Math.floor(n.fresh) + '/' + n.cap + '　汚水 ' + Math.floor(n.dirty) + '/' + n.cap + '　汚水の熱 ' + Math.floor(n.heat) + '　段の温度 ' + s.est.tiers.map((q, i) => (i + 1) + ':' + Math.round(q.t) + '℃').join(' '); })()",
+    "(() => { const j = s.est.jobs; const names = { gen: '踏み車', tend: '世話', build: '建てる', deepen: '掘る', idle: '暇', flee: '逃げる', sleep: '眠る' }; const job = Object.keys(j).filter((k) => j[k] > 0).map((k) => (names[k] || k) + ' ' + j[k]).join('・'); const st = s.est.stalls; const sn = { noPipe: '管なし', noWater: '水不足', noPower: '電気不足', hot: '暑すぎる', pressure: '空気いっぱい', dirtyFull: '汚水いっぱい', noWorker: '人が来ない' }; const stall = Object.keys(sn).filter((k) => st[k] > 0).map((k) => sn[k] + ' ' + st[k]).join('・'); return '仕事: ' + (job || 'なし') + '　詰まり: ' + (stall || 'なし'); })()"
+  ],
+  "search": "横から見た地中の居住区で、酸素を作ると熱が出る副産物の連鎖を、設備の置き場所と優先度だけで 12 日越える建築のプロトタイプ。住民は直接動かさず、酸素機・踏み車・菜園・冷却器・浄水器・吸い取り機・換気口を置き、管でつなぎ、優先度で仕事を拾わせる。朝ごとに入りたい人を受け入れるか決める（入居の資材と狭さ）。検証ボットの観戦（×1〜×16）か、盤面のマスをタップして置くタッチ操作で遊べる。人の形の住民・設備の絵・岩と土のタイル・気体と熱の色・凡例と、大きな字の HUD。"
+}
