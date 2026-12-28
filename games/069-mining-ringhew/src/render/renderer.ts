@@ -1,5 +1,5 @@
 import type { GameEvents, GameState } from '../core/types';
-import { MAX_RING, RING_NAME, TUNE, oreYen, skillNeed, wallHp } from '../core/game';
+import { MAX_RING, RING_NAME, TUNE, hitsFor, oreYen, skillNeed, wallHp } from '../core/game';
 import {
   ORE_COLOR,
   RING_ROCK,
@@ -47,6 +47,14 @@ export class Renderer {
   private hitsDrop = -1e9;
   /** F・O が効かなかった時の短い字（HUD の横） */
   private denied: { text: string; at: number } | null = null;
+  /** v0.3.0: 段 4 を鍛えた瞬間（見えている黒岩の札を一斉に「弾く → n」へ） */
+  private armorBreak = -1e9;
+  private armorFrom = 0;
+  private armorFromOre = 0;
+  /** ゲームの時刻（ms、tick×100）。帯の古さはこれで測る（早送りの後に古い帯が出ない） */
+  private gameMs = 0;
+  /** 最後に掘った鉱石の輪（「今の輪」。割の札はこれと比べる） */
+  private lastOreRing = 0;
 
   constructor(private canvas: HTMLCanvasElement) {
     canvas.width = VIEW_W * S;
@@ -55,6 +63,7 @@ export class Renderer {
   }
 
   reset(): void {
+    this.lastOreRing = 0;
     this.parts.clear();
     this.floats.clear();
     this.banners.clear();
@@ -67,10 +76,16 @@ export class Renderer {
     return { x: (px + this.cam.x) / S - 0.5, y: (py - HUD_H + this.cam.y) / S - 0.5 };
   }
 
+  private push_(text: string, color: string, key: string, now: number): void {
+    this.banners.push(text, color, key, now, this.gameMs);
+  }
+
   /** 1 tick の出来事を演出にする */
   consume(s: GameState, ev: GameEvents): void {
     const now = this.now || performance.now();
+    this.gameMs = s.tick * 100;
     for (const h of ev.hits) {
+      if (h.ore && h.broke) this.lastOreRing = h.ring;
       const wx = h.x * S + S / 2;
       const wy = h.y * S + S / 2;
       this.lastSwing = now;
@@ -108,28 +123,33 @@ export class Renderer {
           this.hitsDrop = now;
           break;
         }
-      this.banners.push(msg, '#7dff9a', 'skill', now);
+      this.push_(msg, '#7dff9a', 'skill', now);
       this.floats.add(s.player.x * S + S / 2, s.player.y * S - 18, `腕前 Lv${ev.skillUp.skill}`, '#7dff9a', 16, 1.2);
     }
     if (ev.forged) {
       const f = ev.forged;
       const changes: string[] = [];
-      for (let r = 1; r <= 4; r++) if (f.hitsAfter[r] < f.hitsBefore[r]) changes.push(`${RING_NAME[r]} ${f.hitsBefore[r]}→${f.hitsAfter[r]}`);
-      this.banners.push(`道具を鍛えた 段${f.tier}（−¥${f.cost}）　${changes.slice(-2).join('　')}打`, TIER_COLOR[f.tier], 'forge' + f.tier, now);
+      for (let r = 1; r <= MAX_RING; r++) if (f.hitsAfter[r] < f.hitsBefore[r]) changes.push(`${RING_NAME[r]} ${f.hitsBefore[r]}→${f.hitsAfter[r]}`);
+      this.push_(`道具を鍛えた 段${f.tier}（−¥${f.cost}）　${changes.slice(-2).join('　')}打`, TIER_COLOR[f.tier], 'forge' + f.tier, now);
       this.shake.add(0.5);
       this.forgePulse = now;
+      if (f.tier === 4) {
+        this.armorBreak = now;
+        this.armorFrom = f.hitsBefore[5];
+        this.armorFromOre = hitsFor(5, true, 3, s.player.skill);
+      }
       this.hitsDrop = now;
       this.parts.emit(s.cx * S + S / 2, (s.cy - 0.55) * S + S / 2, { count: 40, colors: [TIER_COLOR[f.tier], '#fff6d0', '#ff9a3c'], shape: 'spark', speed: [90, 280], life: [0.4, 1], size: [2, 4] });
     }
     if (ev.placed) {
-      this.banners.push(`出張所を置いた（−¥${ev.placed.cost}）　ここで預けられる`, '#ffb070', 'out' + ev.placed.x, now);
+      this.push_(`出張所を置いた（−¥${ev.placed.cost}）　ここで預けられる`, '#ffb070', 'out' + ev.placed.x, now);
       this.parts.emit(ev.placed.x * S + S / 2, ev.placed.y * S + S / 2, { count: 26, colors: ['#9a6a36', '#e25b4a', '#ffdc7a'], speed: [60, 180], life: [0.4, 0.8], size: [2, 4], drag: 3 });
       this.shake.add(0.25);
     }
-    if (ev.enteredRing) this.banners.push(`第${ev.enteredRing}の輪「${RING_NAME[ev.enteredRing]}」へ　鉱石 ¥${oreYen(ev.enteredRing)}`, '#9ad8ff', 'ring' + ev.enteredRing, now);
+    if (ev.enteredRing) this.push_(`第${ev.enteredRing}の輪「${RING_NAME[ev.enteredRing]}」へ　鉱石 ¥${oreYen(ev.enteredRing)}`, '#9ad8ff', 'ring' + ev.enteredRing, now);
     if (ev.bagFull) this.floats.addMerge(s.player.x * S + S / 2, s.player.y * S - 24, '袋がいっぱい！', '#ffb070', 13, 0.9, 50);
     if (ev.lowStamina) {
-      this.banners.push('帰り分の体力ぎりぎり！ 今すぐ帰る', '#ff6b6b', 'low', now);
+      this.push_('帰り分の体力ぎりぎり！ 今すぐ帰る', '#ff6b6b', 'low', now);
       this.lastHurt = now;
     }
     if (ev.denied) {
@@ -142,11 +162,11 @@ export class Renderer {
     }
     if (ev.ringDone) {
       const next = Math.min(MAX_RING, ev.ringDone + 1);
-      this.banners.push(`「${RING_NAME[ev.ringDone]}」の鉱石を掘り尽くした → 次は第${next}の輪「${RING_NAME[next]}」（¥${oreYen(next)}）`, '#ffcf6a', 'done' + ev.ringDone, now);
+      this.push_(`「${RING_NAME[ev.ringDone]}」の鉱石を掘り尽くした → 次は第${next}の輪「${RING_NAME[next]}」（¥${oreYen(next)}）`, '#ffcf6a', 'done' + ev.ringDone, now);
     }
     if (ev.ended) {
       const m = s.metrics;
-      this.banners.push(`終わり　点 ¥${Math.round(m.score)}` + (ev.ended.lost ? `（袋の ¥${ev.ended.lost} は失った）` : ''), '#ffe066', 'end', now);
+      this.push_(`終わり　点 ¥${Math.round(m.score)}` + (ev.ended.lost ? `（袋の ¥${ev.ended.lost} は失った）` : ''), '#ffe066', 'end', now);
     }
   }
 
@@ -229,17 +249,54 @@ export class Renderer {
       if (next > MAX_RING || rs[k] >= (next === 5 ? TUNE.r5 : 99)) continue;
       const R = rs[k] * S - S * 0.5;
       const lab = `第${next}の輪 ${RING_NAME[next]} ¥${oreYen(next)}` + (next === 5 ? '（段4から）' : '');
-      for (const [ax, ay] of [
-        [0, -1],
-        [0, 1],
-        [-1, 0],
-        [1, 0],
-      ])
-        drawRingLabel(ctx, ccx + ax * R, ccy + ay * R, lab, rc[k + 1]);
+      // v0.3.0: 隣り合う輪の札が左右の端で重ならないよう、1 つおきに 45° ずらす（上下左右 ↔ 斜め 4 つ）
+      const off = k % 2 ? Math.PI / 4 : 0;
+      for (let q = 0; q < 4; q++) {
+        const ang = off + (q * Math.PI) / 2;
+        drawRingLabel(ctx, ccx + Math.cos(ang) * R, ccy + Math.sin(ang) * R, lab, rc[k + 1]);
+      }
     }
     // 拠点・出張所
     drawRingCore(ctx, s.cx * S + S / 2, s.cy * S + S / 2, S, p.tier, now, Math.max(0, 1 - (now - this.forgePulse) / 600));
     for (const o of s.outposts) drawOutpost(ctx, o.x * S, o.y * S, S, now, Math.min(1, o.got / 300), this.flash.level('out' + o.x + ',' + o.y, now, 200));
+    // v0.3.0: 段 4 を鍛えた瞬間、見えている黒岩（床に面した壁・鉱石）の札を一斉に「弾く → n」へ光らせる（1.8 秒）
+    const ab = (now - this.armorBreak) / 1800;
+    if (ab >= 0 && ab < 1) {
+      for (let y = y0; y <= y1; y++)
+        for (let x = x0; x <= x1; x++) {
+          const i = y * s.w + x;
+          const c = s.cell[i];
+          if ((c !== 1 && c !== 2) || s.ring[i] !== 5) continue;
+          let open = false;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const j = (y + dy) * s.w + x + dx;
+            if (j >= 0 && j < s.cell.length && s.cell[j] === 0) open = true;
+          }
+          if (!open) continue;
+          // 内から外へ波のように（拠点からの距離で少し遅らせる）
+          const dly = Math.min(0.35, (Math.sqrt((x - s.cx) ** 2 + (y - s.cy) ** 2) - TUNE.r4) * 0.04);
+          const k = (ab - dly) / (1 - dly);
+          if (k < 0) continue;
+          const X = x * S + S / 2;
+          const Y = y * S + S / 2;
+          const a = k > 0.8 ? (1 - k) / 0.2 : 1;
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, a);
+          if (k < 0.3) {
+            ctx.fillStyle = `rgba(217,160,255,${0.5 * (1 - k / 0.3)})`;
+            ctx.fillRect(X - S / 2, Y - S / 2, S, S);
+            drawHitTag(ctx, X, Y, c === 2 ? this.armorFromOre : this.armorFrom, false, { text: '弾く', color: '#d9a0ff' });
+          } else {
+            const pop = k < 0.4 ? easeOutBack((k - 0.3) / 0.1) : 1;
+            ctx.fillStyle = `rgba(255,255,255,${0.35 * Math.max(0, 1 - (k - 0.3) / 0.3)})`;
+            ctx.fillRect(X - S / 2, Y - S / 2, S, S);
+            ctx.translate(X, Y);
+            ctx.scale(pop, pop);
+            drawHitTag(ctx, 0, 0, c === 2 ? s.hitsOre[5] : s.hitsWall[5], true, { text: '効く！', color: '#7dff9a' });
+          }
+          ctx.restore();
+        }
+    }
     // 隣の壁の打数の札
     for (const [dx, dy] of [
       [1, 0],
@@ -309,7 +366,7 @@ export class Renderer {
     this.drawHud(s, now);
     this.drawLegend(s);
     // 帯の文字
-    const bn = this.banners.get(now, 2400, 6000);
+    const bn = this.banners.get(now, 2400, 6000, s.tick * 100);
     if (bn) {
       const k = bn.k;
       const a = k < 0.15 ? easeOutBack(k / 0.15) : k > 0.8 ? (1 - k) / 0.2 : 1;
@@ -362,6 +419,9 @@ export class Renderer {
     const ctx = this.ctx;
     const k = 2.4;
     const mw = s.w * k;
+    // v0.3.0: 段 4 を鍛えた直後は、地図の黒岩の輪が緑に光る（盤面に黒岩が見えていない拠点でも「効く」が分かる）
+    const ab0 = (this.now - this.armorBreak) / 2400;
+    const ab = ab0 >= 0 && ab0 < 1 ? (1 - ab0) * (0.6 + 0.4 * Math.sin(ab0 * 30)) : 0;
     const X = this.canvas.width - mw - 8;
     const Y = HUD_H + 8;
     ctx.save();
@@ -375,6 +435,10 @@ export class Renderer {
         if (c === 3) continue;
         ctx.fillStyle = c === 0 ? '#d8c7a0' : c === 4 ? '#ff9a3c' : c === 2 ? ORE_COLOR[ORE_OF_RING[s.ring[i]]] : RING_ROCK[s.ring[i]];
         ctx.fillRect(X + x * k, Y + y * k, k, k);
+        if (ab > 0 && s.ring[i] === 5 && c !== 0) {
+          ctx.fillStyle = `rgba(125,255,154,${0.8 * ab})`;
+          ctx.fillRect(X + x * k, Y + y * k, k, k);
+        }
       }
     for (const o of s.outposts) {
       ctx.fillStyle = '#e25b4a';
@@ -450,8 +514,12 @@ export class Renderer {
     let x = 10;
     ctx.fillStyle = '#ccc';
     ctx.fillText('壁/鉱石', x, 64);
-    if (p.tier < 4) ctx.fillText(`段${p.tier + 1}なら`, x, 86);
+    ctx.fillText(p.tier < 4 ? `段${p.tier + 1}/割` : '割', x, 86);
     x += 62;
+    // v0.3.0: 割（体力 100 あたりの ¥）が一番良い輪に ★。今掘っている輪より外が良くなったら「→ 外へ」
+    let best = 0;
+    for (let r = 1; r <= MAX_RING; r++) if (s.rate[r] > (s.rate[best] ?? 0)) best = r;
+    const hereRing = this.lastOreRing;
     for (let r = 1; r <= MAX_RING; r++) {
       if (r === 5 && TUNE.r5 <= TUNE.r4) continue;
       const left = s.oreLeft[r];
@@ -466,16 +534,37 @@ export class Renderer {
       ctx.fillStyle = left === 0 ? '#ff8a6a' : '#999';
       ctx.font = '11px sans-serif';
       ctx.fillText(left === 0 ? '尽きた' : `残${left}`, x + 20 + tw, 64);
+      let rx = x + 16;
       if (p.tier < 4) {
         const a = s.hitsWallNext[r];
         const b = s.hitsOreNext[r];
         const better = b < s.hitsOre[r];
         ctx.font = 'bold 12px sans-serif';
         ctx.fillStyle = better ? '#ffd34a' : '#777';
-        ctx.fillText(`→ ${a}/${b}`, x + 16, 86);
+        const t = `→${a}/${b}`;
+        ctx.fillText(t, rx, 86);
+        rx += ctx.measureText(t).width + 6;
       }
+      const rate = Math.round(s.rate[r]);
+      ctx.font = r === best ? 'bold 13px sans-serif' : '12px sans-serif';
+      ctx.fillStyle = rate === 0 ? '#666' : r === best ? '#ffe066' : '#9fb0c0';
+      ctx.fillText(`${r === best ? '★' : ''}割${rate}`, rx, 86);
       ctx.font = 'bold 13px sans-serif';
       x += r === 4 ? 140 : r === 3 ? 140 : 132;
+    }
+    if (hereRing >= 1 && best > hereRing && !s.over && s.rate[best] > s.rate[hereRing] * 1.15) {
+      // 盤面の左下の札（HUD の列・帯の文字とは重ねない）
+      const t = `★ 外の「${RING_NAME[best]}」の方が割が良い（割${Math.round(s.rate[best])} ＞ 今の「${RING_NAME[hereRing]}」${Math.round(s.rate[hereRing])}）`;
+      ctx.font = 'bold 13px sans-serif';
+      const tw = ctx.measureText(t).width + 14;
+      const ty = HUD_H + VIEW_H * S - 30;
+      ctx.fillStyle = 'rgba(10,10,16,0.8)';
+      ctx.fillRect(6, ty, tw, 22);
+      ctx.strokeStyle = `rgba(255,224,102,${0.6 + 0.4 * Math.sin(now / 200)})`;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(6.5, ty + 0.5, tw - 1, 21);
+      ctx.fillStyle = '#ffe066';
+      ctx.fillText(t, 13, ty + 11);
     }
   }
 

@@ -41,7 +41,8 @@ export const TUNE = {
   forge1: 20,
   forge2: 60,
   forge3: 180,
-  forge4: 500,
+  /** v0.3.0: 段 4 は ¥900（¥500 では「払って黒岩」が一択。¥900 だと残りの体力が少ない時に買うと損＝買う時の山） */
+  forge4: 900,
   /** 腕前: 段 m に要る打数＝skillBase × m(m+1)/2、1 段ごとに強さ +skillBonus */
   skillBase: 18,
   skillBonus: 0.05,
@@ -67,11 +68,12 @@ export const TUNE = {
 export type Tune = typeof TUNE;
 const TUNE0 = { ...TUNE };
 
-/** ?preset=… の昔の版（今は v0.1.0 だけ） */
+/** ?preset=… の昔の版（v010・v020） */
 export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, TUNE0);
   if (!name) return;
-  if (name === 'v010') Object.assign(TUNE, { size: 49, r5: 23, carry: 0 });
+  if (name === 'v010') Object.assign(TUNE, { size: 49, r5: 23, carry: 0, forge4: 500 });
+  if (name === 'v020') Object.assign(TUNE, { forge4: 500 });
   if (name === 'noarmor') Object.assign(TUNE, { armor5: 0 });
 }
 
@@ -114,6 +116,29 @@ export function hitDmg(tier: number, skill: number, ring = 0): number {
 export function hitsFor(ring: number, ore: boolean, tier: number, skill: number): number {
   const hp = wallHp(ring) * (ore ? TUNE.oreHp : 1);
   return Math.max(1, Math.ceil(hp / hitDmg(tier, skill, ring) - 1e-9));
+}
+
+/** 輪の真ん中の半径 */
+export function ringMid(ring: number): number {
+  const rs = [0, TUNE.r0, TUNE.r1, TUNE.r2, TUNE.r3, TUNE.r4, TUNE.r5];
+  return (rs[ring] + rs[ring + 1]) / 2;
+}
+/** 鉱石 1 つに割る壁のめやす（掘り進む道の分） */
+const WALLS_PER_ORE = 1.5;
+
+/**
+ * v0.3.0: 輪 ring の「割」＝体力 100 あたりの ¥ のめやす（鉱石 1 つの ¥ ÷（鉱石の打数＋道の壁の打数＋往復の歩きの体力 ÷ 袋））。
+ * 往復は一番近い預け場（拠点・出張所）の半径から輪の真ん中まで、袋は半分の重さで数える。鉱石が尽きた輪は 0。
+ * 慎重な人へ「尽きた時」でなく「割が下がった時」に外へ出る合図（HUD と p02 のボット）。
+ */
+export function ringRate(ring: number, tier: number, skill: number, depotR: number[], oreLeft: number): number {
+  if (oreLeft <= 0) return 0;
+  const mid = ringMid(ring);
+  let d = Infinity;
+  for (const r of depotR) d = Math.min(d, Math.abs(mid - r));
+  const walk = 2 * d * (1 + TUNE.carry * TUNE.bag * 0.5);
+  const cost = hitsFor(ring, true, tier, skill) + WALLS_PER_ORE * hitsFor(ring, false, tier, skill) + walk / TUNE.bag;
+  return (100 * oreYen(ring)) / cost;
 }
 
 function emptyEv(): GameEvents {
@@ -477,6 +502,12 @@ export class Game {
     this.m.score = this.m.banked - this.m.spent;
   }
 
+  /** 輪ごとの割（[0] は 0） */
+  rates(tier: number): number[] {
+    const dr = [0, ...this.outposts.map((o) => Math.sqrt((o.x - this.cx) ** 2 + (o.y - this.cy) ** 2))];
+    return [0, 1, 2, 3, 4, 5].map((r) => (r === 0 || (r === 5 && TUNE.r5 <= TUNE.r4) ? 0 : ringRate(r, tier, this.player.skill, dr, this.oreLeft[r])));
+  }
+
   /** 描画・ボット用の軽い参照（コピーしない。書き換えないこと） */
   peek(): GameState {
     const p = this.player;
@@ -505,6 +536,8 @@ export class Game {
       nextOutpostCost: outpostCost(this.outposts.length),
       nextForgeCost: p.tier >= 4 ? 0 : forgeCost(p.tier),
       homeDist: this.home[this.idx(p.x, p.y)],
+      rate: this.rates(p.tier),
+      rateNext: p.tier >= 4 ? this.rates(p.tier) : this.rates(p.tier + 1),
       metrics: this.m,
       ev: this.ev,
     };

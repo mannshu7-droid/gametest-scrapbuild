@@ -30,6 +30,8 @@ export interface BotOpts {
   outAfterTier: number;
   /** 行ける鉱石が無くなったら一番外の輪を 1 つ広げる（HUD の「尽きた → 次は」の案内に従う） */
   extend: boolean;
+  /** v0.3.0: HUD の「割」（体力 100 あたりの ¥）で次の輪が今の一番外の輪より良くなったら広げる */
+  rateExtend: boolean;
   /** 黒岩（第 5 の輪）の鉱石は道具がこの段になってから狙う（札の「段 4 から」の案内） */
   deepTier: number;
   /** 袋の額で次の段が払えるなら（段 3 まで）袋が満ちる前に帰る */
@@ -43,12 +45,19 @@ export const BOTS: Record<string, Partial<BotOpts>> = {
   hint: {},
   /** 野望型: すぐ鍛える・一番外が好き・出張所 3・帰りの余裕が薄い */
   p01: { forgeK: 0, forgeK4: 0, deepTier: 0, bias: 1.6, outMax: 3, outRing: 2, outDist: 7, outMinSta: 0, margin: 2, outAfterTier: 0 },
-  /** あき型: 粘土まで・段 2 まで・出張所なし・袋 4 で帰る・余裕を厚く */
-  p02: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8, extend: true },
+  /** あき型: 石まで・段 3 まで・出張所なし・袋 4 で帰る・余裕を厚く。v0.3.0: HUD の割に従って外へ（割が下がったら次の輪） */
+  p02: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8, extend: true, rateExtend: true },
+  /** p02 で割を見ない（v0.2.0 の p02） */
+  p02v2: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8, extend: true },
   /** p02 で案内に従わない（v0.1.0 と同じ動き） */
   p02stay: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8 },
   noforge: { maxTier: 0 },
+  k40: { forgeK4: 0 },
+  k4e: { forgeK4: 0.2 },
   k4a: { forgeK4: 0.4 },
+  k4f: { forgeK4: 0.6 },
+  /** v0.2.0 の hint の買い方 */
+  k4g: { forgeK4: 0.8 },
   k4b: { forgeK4: 1.2 },
   k4c: { forgeK4: 1.6 },
   k4d: { forgeK4: 2.5 },
@@ -79,7 +88,7 @@ export const BOTS: Record<string, Partial<BotOpts>> = {
 
 const DEF: BotOpts = {
   forgeK: 2.5,
-  forgeK4: 0.8,
+  forgeK4: 0.4,
   maxTier: 4,
   capRing: 5,
   outMax: 2,
@@ -91,6 +100,7 @@ const DEF: BotOpts = {
   bias: 1,
   outAfterTier: 3,
   extend: false,
+  rateExtend: false,
   deepTier: 4,
   forgeReturn: true,
   random: false,
@@ -286,6 +296,10 @@ export class Bot {
       }
       return { type: 'wait' };
     };
+    if (o.rateExtend && this.capRing < MAX_RING && s.rate[this.capRing + 1] > s.rate[this.capRing]) {
+      this.capRing++;
+      this.planKey = '';
+    }
     if (p.bag.length >= Math.min(o.bagReturn, TUNE.bag)) return goHome();
     if (o.forgeReturn && p.tier < Math.min(3, o.maxTier) && s.nextForgeCost && free < s.nextForgeCost && free + p.bag.reduce((a, r) => a + oreYen(r), 0) >= s.nextForgeCost) return goHome();
     if (p.bag.length && hd >= 0 && p.stamina - hd * s.stepCost <= o.margin) return goHome();
