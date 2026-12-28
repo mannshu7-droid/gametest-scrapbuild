@@ -1,0 +1,20 @@
+{
+  "strategies": ["hint", "p01", "p02", "p02v2", "tier3", "k4g", "noout", "deep0", "noforge", "random"],
+  "maxTicks": 12000,
+  "botSeed": true,
+  "boardTouch": true,
+  "actions": [
+    { "label": "鍛える", "key": "f", "when": "s.nextForgeCost > 0 && s.metrics.score >= s.nextForgeCost", "text": "s.nextForgeCost > 0 ? 'F 鍛える 段' + (s.player.tier + 1) + '（¥' + s.nextForgeCost + '／今 ¥' + Math.round(s.metrics.score) + '・拠点の隣で）' : 'F 段4（最高）'" },
+    { "label": "出張所", "key": "o", "when": "s.nextOutpostCost > 0 && s.metrics.score >= s.nextOutpostCost", "text": "s.nextOutpostCost > 0 ? 'O 出張所（¥' + s.nextOutpostCost + '・置いた ' + s.outposts.length + '/3・拠点から 6 マス以上）' : 'O 出張所（もう置けない）'" },
+    { "label": "終える", "key": "q", "text": "'Q ここで終える（袋は預け場の隣でないと失う）'" }
+  ],
+  "shop": [],
+  "help": "真上から見た岩盤の同心円（57×57、真ん中に拠点）。外の輪ほど硬く、鉱石が高い: 第1の輪 土 ¥3・第2 粘土 ¥8・第3 石 ¥20・第4 硬岩 ¥50・第5 黒岩 ¥150（黒岩は 1 打の強さから 10 を引く＝段 4 から）。壁に向かって押すと 1 打、隣の壁に「あと n 打」の札。打つほど腕前が上がり（+5%/段）、拠点の隣で F を押すと道具を鍛える（¥20/60/180/900、強さ 1→2→4→8→16）。時計は無く、体力 1800 が締め切り（1 打＝1、1 歩＝1＋0.35×袋の鉱石の数）。袋 6 は拠点か出張所（O、¥20/60/180）の隣で預けないと失う。点＝預けた − 使った。HUD の「割」は体力 100 あたりの ¥ のめやすで、一番良い輪に ★。操作: 十字で歩く・掘る（押しっぱなしで打ち続ける）、盤面のマスをタップするとその向きへ 1 歩か 1 打。観戦: hint はおすすめ（払える額が袋に入ったら鍛えに帰る・段 4 は残り体力 ≥ ¥900×0.4 の時だけ・黒岩は段 4 から・出張所 2）、p01 は野望型（一番外が好き・すぐ鍛える・黒岩は段 0 からでも・出張所 3）、p02 は慎重型（段 3・出張所なし・袋 4・割に従って外へ）、p02v2 は v0.2.0 の慎重型（石で止まる）、tier3 は段 3 で硬岩まで、k4g は段 4 を早く買う（残り体力 ≥ ¥900×0.8）、noout は出張所なし、deep0 は段 4 の前に黒岩へ、noforge は鍛えない、random は対照。",
+  "hud": [
+    "(() => { const m = s.metrics; const t = (k) => Math.floor(k / 600) + ':' + String(Math.floor(k / 10) % 60).padStart(2, '0'); if (s.over) return '終わり ' + t(s.tick) + '　点 ¥' + Math.round(m.score) + '（預けた ¥' + Math.round(m.banked) + '・使った ¥' + Math.round(m.spent) + '・失った ¥' + Math.round(m.lostBag) + '）'; return t(s.tick) + '　体力 ' + Math.round(s.player.stamina) + '/1800　点（手持ち）¥' + Math.round(m.score) + '　段 ' + s.player.tier + '　腕前 ' + s.player.skill; })()",
+    "(() => { const yen = [0, 3, 8, 20, 50, 150]; const b = s.player.bag; const v = b.reduce((a, r) => a + yen[r], 0); return '袋 ' + b.length + '/6（¥' + v + '）　1 歩 ' + s.stepCost.toFixed(2) + '　帰り ' + Math.ceil(s.homeCost) + '（' + s.homeDist + ' 歩）' + (s.player.stamina - s.homeCost < 30 ? '　帰れ！' : ''); })()",
+    "(() => { const n = ['', '土', '粘土', '石', '硬岩', '黒岩']; return '打数（壁/鉱石）: ' + [1, 2, 3, 4, 5].map((r) => n[r] + ' ' + s.hitsWall[r] + '/' + s.hitsOre[r] + (s.hitsOreNext[r] < s.hitsOre[r] ? '→' + s.hitsOreNext[r] : '')).join('　'); })()",
+    "(() => { const n = ['', '土', '粘土', '石', '硬岩', '黒岩']; let best = 1; for (let r = 1; r <= 5; r++) if (s.rate[r] > s.rate[best]) best = r; return '割（体力100あたり¥）: ' + [1, 2, 3, 4, 5].map((r) => n[r] + ' ' + (s.oreLeft[r] > 0 ? Math.round(s.rate[r]) : '尽きた') + (r === best ? '★' : '')).join('　'); })()"
+  ],
+  "search": "真上から見た岩盤の同心円を、真ん中の拠点から外へ掘り広げる採掘のプロトタイプ。外の輪ほど硬く鉱石が高い。打つほど腕前が上がり、拠点で道具を鍛えると同じ壁の打数が目に見えて減る（黒岩の壁 1,200 打が 10 打に）。時計は無く体力が締め切りで、重い袋の帰り道を出張所で縮める。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の採掘者・5 つの輪の岩と鉱石のタイル・打数の札・輪の名前の札・凡例と、大きな字の HUD。"
+}
