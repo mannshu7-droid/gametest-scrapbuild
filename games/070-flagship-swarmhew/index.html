@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Swarmhew (070)</title>
+    <style>
+      body { margin: 0; background: #0c0a08; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #432; max-width: 100%; touch-action: none; }
+      .help { max-width: 820px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>スウォームヒュー（070-flagship-swarmhew v0.1.0）</b>: 真上から見た岩盤の同心円（069 リングヒューの採掘が土台）。真ん中の<b>拠点</b>から外へ掘り広げる。外の輪ほど壁が硬く鉱石が高い（土 ¥3・粘土 ¥8・石 ¥20・硬岩 ¥50・黒岩 ¥150、黒岩は刃を弾く＝段 4 から）。
+      打つほど<b>腕前</b>が上がり、拠点の隣で <b>F</b> を押すと<b>道具を鍛える</b>（¥20/¥60/¥180/¥900）＝同じ壁の打数が目に見えて減る。<br />
+      <b>晶</b>（青白い結晶の岩、真ん中に中身が透けて見える）を割ると<b>拾い物</b>が重なる: <b>火薬の実</b>（虫を倒すと爆ぜる。重なるほど広く強く、爆ぜで倒れた虫も爆ぜる＝連鎖）・<b>研ぎ石</b>（1 打 +15%、壁にも虫にも）・<b>吸い牙</b>（倒すたび噛まれた体力を取り返す）。拾い物は袋に入らず失わない。<br />
+      時計は無い。<b>体力</b>（1 打＝1・1 歩＝1＋袋の重さ 0.35×個数、1800）が尽きた時に<b>預けた額 − 使った額</b>が点。<b>体力が半分を切ると群れの予告</b>: 12 秒後から 11 秒ごとに、一番外の岩盤の<b>割れ目</b>（どこから来るかは HUD と縁の矢印）から虫の波が来て、壁を掘り進んで自分へ向かう。隣に来ると噛む（体力 −2）。虫のマスへ押すと 1 打、倒すとその場で手持ちに ¥。<br />
+      袋（6 個）は拠点か<b>出張所</b>（O、¥20/¥60/¥180）の隣で預けないと失う。<br />
+      WASD/矢印: 歩く・掘る・叩く ｜ F: 鍛える（拠点の隣）｜ O: 出張所 ｜ Q: ここで終える ｜ Enter: もう一度（終わった後）。?seed=N&tune=k=v&preset=nohorde|nogeo
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
