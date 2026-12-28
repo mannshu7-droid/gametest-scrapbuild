@@ -66,6 +66,9 @@ const config = {
   // 065: リセットの前に評価する式（st＝選んだ戦略の名前、B＝__BOTLIB__、mode＝'watch'|'play'）。
   // ボットの型ごとにラン前の設定（危険度など）が違うゲームで、ページの盤をヘッドレスの runOne と同じ設定で始めるため
   preReset: typeof cfg.preReset === 'string' ? cfg.preReset : '',
+  // 070（見た目の持ち越し (1)、054〜069 で 8 回指摘）: 縦画面では盤面を上に固定（sticky、高さは画面の半分まで）し、
+  // 「自分で操作」の間は十字とボタンを画面の下に固定する。既定で入。false で昔の並び（盤面・HUD・パッドが縦に流れる）
+  portrait: cfg.portrait !== false,
 };
 // </script> がコードの中に出ると壊れるので逃がす
 const safe = (s) => s.replace(/<\/script/gi, '<\\/script');
@@ -122,6 +125,13 @@ input[type=number] { width: 6.5em; font-family: var(--mono); }
 .pad.float .stick .knob { left: 35px; top: 35px; }
 .pad.float .acts button { min-height: 36px; padding: 6px 10px; }
 body.padspace { padding-bottom: 180px; }
+/* 070: 縦画面（portrait）— 盤面を上に固定、操作の間はパッドを下に固定（十字が最初の画面の外に出ない） */
+body.portrait #stage { position: sticky; top: 0; z-index: 5; background: var(--ground); padding-bottom: 4px; }
+body.portrait #game { width: auto; max-width: 100%; max-height: 48vh; margin: 0 auto; }
+body.portrait.playing .pad { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); grid-template-columns: auto 1fr; }
+body.portrait.playing .pad .dpad { grid-template-columns: repeat(3, 52px); grid-template-rows: repeat(3, 52px); }
+body.portrait.playing .pad .acts button { min-height: 40px; padding: 6px 8px; font-size: 13px; }
+body.portrait .hud { font-size: 14px; }
 .acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
 .acts button { min-width: 64px; }
 .pad.wide { grid-template-columns: 1fr; }
@@ -267,7 +277,17 @@ ${safe(botCode)}
     $('play').hidden = m !== 'play';
     document.body.classList.toggle('padspace', m === 'play' && CFG.stick);
     if (m === 'watch') { aip().takeControl(); } else { setRunning(false); aip().release(); }
+    layout();
   }
+  // 070: 縦画面の並び（盤面を上・パッドを下）。画面の向きが変わるたびに引き直す
+  function layout() {
+    const on = CFG.portrait && window.innerHeight > window.innerWidth;
+    document.body.classList.toggle('portrait', on);
+    document.body.classList.toggle('playing', on && mode === 'play');
+    const pad = $('dpad').parentElement;
+    document.body.style.paddingBottom = on && mode === 'play' && !CFG.stick ? (pad.offsetHeight + 12) + 'px' : '';
+  }
+  window.addEventListener('resize', () => layout());
   function holdButton(btn, k) {
     const down = (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; btn.classList.add('down'); key('keydown', k); };
     const up = (e) => { e.preventDefault(); if (!btn.classList.contains('down')) return; btn.classList.remove('down'); key('keyup', k); };

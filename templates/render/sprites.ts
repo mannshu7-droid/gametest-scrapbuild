@@ -5155,3 +5155,174 @@ export function drawRingLabel(ctx: CanvasRenderingContext2D, x: number, y: numbe
   ctx.fillText(text, x, y + 0.5);
   ctx.restore();
 }
+
+// ───────────── 2026-12-28（070-flagship-swarmhew）: 晶・岩盤の割れ目・掘り進む虫・爆ぜ ─────────────
+
+/** 拾い物の id（070 の 0 火薬の実・1 研ぎ石・2 吸い牙）→ drawItemIcon の id と晶の光の色 */
+export const GEO_ITEM = ['powder', 'whet', 'fang'];
+export const GEO_GLOW = ['#ff8a3c', '#b8d4ff', '#ff5a7a'];
+
+/**
+ * 晶（070）: 岩の上に青白い結晶の房、真ん中の泡に中身の拾い物が透けて見える（割る前に中身が分かる）。
+ * item は GEO_ITEM の番号、dmg（0〜1）でひびが増える。t はきらめきの時刻（秒）
+ */
+export function drawGeode(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, item: number, t = 0, dmg = 0): void {
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  const u = s / 10;
+  const glow = GEO_GLOW[item] ?? '#9ad8ff';
+  const pulse = 0.5 + 0.5 * Math.sin(t * 3 + x * 0.07 + y * 0.05);
+  ctx.save();
+  // 結晶の房（6 本の柱、外向き）
+  ctx.lineJoin = 'round';
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * Math.PI * 2 + 0.4;
+    const L = u * (3.6 + (k % 2) * 0.8);
+    const bx = cx + Math.cos(a) * u * 1.6;
+    const by = cy + Math.sin(a) * u * 1.6;
+    const tx = cx + Math.cos(a) * L;
+    const ty = cy + Math.sin(a) * L;
+    const nx = -Math.sin(a) * u * 0.9;
+    const ny = Math.cos(a) * u * 0.9;
+    ctx.fillStyle = k % 2 ? '#8fd8ff' : '#c8f0ff';
+    ctx.strokeStyle = '#2a5a78';
+    ctx.lineWidth = Math.max(1, u * 0.4);
+    ctx.beginPath();
+    ctx.moveTo(bx + nx, by + ny);
+    ctx.lineTo(tx, ty);
+    ctx.lineTo(bx - nx, by - ny);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  // 中身の泡（拾い物の色で光る）
+  ctx.shadowColor = glow;
+  ctx.shadowBlur = 6 + 8 * pulse;
+  ctx.fillStyle = 'rgba(16,24,36,0.92)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, u * 2.9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = glow;
+  ctx.lineWidth = Math.max(1.2, u * 0.5);
+  ctx.stroke();
+  ctx.restore();
+  // 中身のアイコン（縁なしで小さく）
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, u * 2.7, 0, Math.PI * 2);
+  ctx.clip();
+  drawItemIcon(ctx, cx - u * 3.2, cy - u * 3.2, u * 6.4, GEO_ITEM[item] ?? 'powder');
+  ctx.restore();
+  // ひび
+  if (dmg > 0.05) {
+    ctx.save();
+    ctx.strokeStyle = `rgba(255,255,255,${0.4 + 0.5 * dmg})`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    const n = 1 + Math.floor(dmg * 4);
+    for (let k = 0; k < n; k++) {
+      const a = k * 2.1 + 0.3;
+      ctx.moveTo(cx + Math.cos(a) * u, cy + Math.sin(a) * u);
+      ctx.lineTo(cx + Math.cos(a + 0.3) * u * 3.4, cy + Math.sin(a + 0.3) * u * 3.4);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  // きらめき
+  if (pulse > 0.85) {
+    ctx.save();
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = (pulse - 0.85) / 0.15;
+    const sx = cx + u * 2.8;
+    const sy = cy - u * 3;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - u * 1.4);
+    ctx.lineTo(sx + u * 0.4, sy);
+    ctx.lineTo(sx, sy + u * 1.4);
+    ctx.lineTo(sx - u * 0.4, sy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+/**
+ * 岩盤の割れ目（070）: 黒い岩盤に紫の稲妻形の裂け目。warn（0〜1）で赤く脈打ち、次の波が出る割れ目だと分かる。
+ * open（0〜1）は虫が出た直後の開き具合
+ */
+export function drawBedrockCrack(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, warn = 0, t = 0, open = 0): void {
+  ctx.fillStyle = '#0f0f14';
+  ctx.fillRect(x, y, s, s);
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  const u = s / 10;
+  const pulse = 0.5 + 0.5 * Math.sin(t / 160);
+  const col = warn > 0 ? `rgba(255,${Math.round(90 - 60 * warn * pulse)},${Math.round(120 - 80 * warn * pulse)},1)` : '#a070ff';
+  ctx.save();
+  ctx.shadowColor = col;
+  ctx.shadowBlur = 6 + 10 * (warn * pulse + open);
+  ctx.strokeStyle = col;
+  ctx.lineWidth = u * (1.6 + open * 1.2);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - u * 1, cy - u * 4.4);
+  ctx.lineTo(cx + u * 1.2, cy - u * 1.6);
+  ctx.lineTo(cx - u * 1.4, cy + u * 0.6);
+  ctx.lineTo(cx + u * 0.8, cy + u * 4.4);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#05030a';
+  ctx.lineWidth = u * 0.6;
+  ctx.stroke();
+  // 赤い目（予告の間）
+  if (warn > 0) {
+    ctx.fillStyle = `rgba(255,60,60,${0.5 + 0.5 * pulse})`;
+    for (const dy of [-1.8, 1.4]) {
+      ctx.beginPath();
+      ctx.arc(cx + u * 0.2, cy + dy * u, u * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+/** 壁の中を掘り進む虫の土の盛り上がり（070）: 岩のマスの上に土の山とひび、k は位相（0〜1） */
+export function drawBurrowMound(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, k = 0): void {
+  const u = s / 10;
+  ctx.save();
+  ctx.fillStyle = 'rgba(60,40,24,0.85)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + u, u * 3.6, u * 2.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#7a5a36';
+  for (let q = 0; q < 4; q++) {
+    const a = q * 1.7 + k * 6;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(a) * u * 2.4, cy + u * 0.6 + Math.sin(a) * u * 1.2, u * 0.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** 爆ぜの輪（070）: 火薬の実の爆ぜ。k は 0→1 の経過、r は半径（px） */
+export function drawBlastRing(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, k: number): void {
+  if (k < 0 || k >= 1) return;
+  ctx.save();
+  const rr = r * (0.35 + 0.65 * Math.sqrt(k));
+  const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rr);
+  g.addColorStop(0, `rgba(255,240,180,${0.75 * (1 - k)})`);
+  g.addColorStop(0.55, `rgba(255,140,50,${0.55 * (1 - k)})`);
+  g.addColorStop(1, 'rgba(255,80,20,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(255,200,90,${0.9 * (1 - k)})`;
+  ctx.lineWidth = 2 + 3 * (1 - k);
+  ctx.beginPath();
+  ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
