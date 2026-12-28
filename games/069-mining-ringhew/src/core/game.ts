@@ -4,18 +4,23 @@ import type { Action, Cell, GameEvents, GameState, Metrics, Outpost, Player } fr
 /** 調整のつまみ（?tune=k=v,... と simulate の --tune で上書きできる） */
 export const TUNE = {
   /** 盤面の一辺（奇数）。真ん中が拠点 */
-  size: 49,
+  size: 57,
   /** 輪の外側の半径（0 拠点の庭・1 土・2 粘土・3 石・4 硬岩、その外は岩盤） */
   r0: 3.6,
   r1: 9,
   r2: 14,
   r3: 18.5,
   r4: 23,
+  /** v0.2.0: 硬岩の外の第 5 の輪「黒岩」（深く行くなら段 4） */
+  r5: 27.5,
   /** 輪ごとの壁の硬さ */
   hp1: 3,
   hp2: 9,
   hp3: 27,
   hp4: 80,
+  hp5: 120,
+  /** v0.2.0: 黒岩の「刃を弾く」硬さ。1 打の強さからこれを引く（段 3 の 12 では 2、段 4 の 24 では 14） */
+  armor5: 10,
   /** 鉱石の硬さ＝壁 × これ */
   oreHp: 1.6,
   /** 輪ごとの鉱石の値段 */
@@ -23,6 +28,7 @@ export const TUNE = {
   yen2: 8,
   yen3: 20,
   yen4: 50,
+  yen5: 150,
   /** 鉱石の多さ（マスの割合のめやす） */
   oreRate: 0.085,
   /** 道具の段ごとの 1 打の強さ */
@@ -42,6 +48,8 @@ export const TUNE = {
   skillMax: 20,
   /** 体力（1 打＝1・1 歩＝1） */
   stamina: 1800,
+  /** v0.2.0: 袋の重さ。1 歩の体力＝1 + carry × 袋の鉱石の数（重いほど往復が締め切りになる） */
+  carry: 0.35,
   /** 袋に入る鉱石の数 */
   bag: 6,
   /** 出張所の値段（増やすほど高い）と数・拠点からの距離 */
@@ -63,9 +71,14 @@ const TUNE0 = { ...TUNE };
 export function applyPreset(name: string | null | undefined): void {
   Object.assign(TUNE, TUNE0);
   if (!name) return;
+  if (name === 'v010') Object.assign(TUNE, { size: 49, r5: 23, carry: 0 });
+  if (name === 'noarmor') Object.assign(TUNE, { armor5: 0 });
 }
 
-export const RING_NAME = ['拠点', '土', '粘土', '石', '硬岩', '岩盤'];
+export const RING_NAME = ['拠点', '土', '粘土', '石', '硬岩', '黒岩', '岩盤'];
+/** 掘れる一番外の輪・岩盤の番号 */
+export const MAX_RING = 5;
+export const BEDROCK = 6;
 
 export function forgeCost(tier: number): number {
   return [TUNE.forge1, TUNE.forge2, TUNE.forge3, TUNE.forge4][tier] ?? 0;
@@ -77,10 +90,10 @@ export function toolPow(tier: number): number {
   return [TUNE.pow0, TUNE.pow1, TUNE.pow2, TUNE.pow3, TUNE.pow4][tier];
 }
 export function wallHp(ring: number): number {
-  return [0, TUNE.hp1, TUNE.hp2, TUNE.hp3, TUNE.hp4][ring] ?? 0;
+  return [0, TUNE.hp1, TUNE.hp2, TUNE.hp3, TUNE.hp4, TUNE.hp5][ring] ?? 0;
 }
 export function oreYen(ring: number): number {
-  return [0, TUNE.yen1, TUNE.yen2, TUNE.yen3, TUNE.yen4][ring] ?? 0;
+  return [0, TUNE.yen1, TUNE.yen2, TUNE.yen3, TUNE.yen4, TUNE.yen5][ring] ?? 0;
 }
 /** 段 m に要る打数の合計 */
 export function skillNeed(m: number): number {
@@ -91,18 +104,20 @@ export function skillOf(xp: number): number {
   while (m < TUNE.skillMax && xp >= skillNeed(m + 1)) m++;
   return m;
 }
-/** 1 打の強さ */
-export function hitDmg(tier: number, skill: number): number {
-  return toolPow(tier) * (1 + TUNE.skillBonus * skill);
+/** 1 打の強さ（ring を渡すとその輪の「刃を弾く」硬さを引いた、効く強さ。弾かれても 1 割は効く） */
+export function hitDmg(tier: number, skill: number, ring = 0): number {
+  const d = toolPow(tier) * (1 + TUNE.skillBonus * skill);
+  const armor = ring === 5 ? TUNE.armor5 : 0;
+  return Math.max(d * 0.1, d - armor);
 }
 /** 輪 ring の壁（ore なら鉱石）を割る打数 */
 export function hitsFor(ring: number, ore: boolean, tier: number, skill: number): number {
   const hp = wallHp(ring) * (ore ? TUNE.oreHp : 1);
-  return Math.max(1, Math.ceil(hp / hitDmg(tier, skill) - 1e-9));
+  return Math.max(1, Math.ceil(hp / hitDmg(tier, skill, ring) - 1e-9));
 }
 
 function emptyEv(): GameEvents {
-  return { hits: [], deposits: [], skillUp: null, forged: null, placed: null, bagFull: false, enteredRing: 0, ended: null, lowStamina: false };
+  return { hits: [], deposits: [], skillUp: null, forged: null, placed: null, bagFull: false, enteredRing: 0, ended: null, lowStamina: false, denied: null, ringDone: 0 };
 }
 
 export class Game {
@@ -124,6 +139,8 @@ export class Game {
   /** 預け場までの歩数（床だけ）。-1 は届かない */
   home: Int32Array;
   private lowWarned = false;
+  /** 輪ごとの残りの鉱石の数 */
+  oreLeft: number[] = [0, 0, 0, 0, 0, 0];
   private tripSum = 0;
   private tripMax = 0;
 
@@ -137,7 +154,7 @@ export class Game {
     this.cy = (n - 1) / 2;
     this.cell = new Array(n * n).fill(1);
     this.hp = new Array(n * n).fill(0);
-    this.ring = new Array(n * n).fill(5);
+    this.ring = new Array(n * n).fill(BEDROCK);
     this.home = new Int32Array(n * n).fill(-1);
     this.generate();
     this.player = {
@@ -161,10 +178,10 @@ export class Game {
       lostBag: 0,
       hits: 0,
       steps: 0,
-      oreByRing: [0, 0, 0, 0, 0],
-      yenByRing: [0, 0, 0, 0, 0],
-      hitsByRing: [0, 0, 0, 0, 0],
-      wallsByRing: [0, 0, 0, 0, 0],
+      oreByRing: [0, 0, 0, 0, 0, 0],
+      yenByRing: [0, 0, 0, 0, 0, 0],
+      hitsByRing: [0, 0, 0, 0, 0, 0],
+      wallsByRing: [0, 0, 0, 0, 0, 0],
       maxRing: 0,
       tier: 0,
       skill: 0,
@@ -173,7 +190,7 @@ export class Game {
       outpostYen: 0,
       tripLen: 0,
       forgeAt: [0, 0, 0, 0, 0],
-      ringAt: [0, 0, 0, 0, 0],
+      ringAt: [0, 0, 0, 0, 0, 0],
       endTick: 0,
     };
     this.recalcHome();
@@ -192,7 +209,8 @@ export class Game {
     if (d < TUNE.r2) return 2;
     if (d < TUNE.r3) return 3;
     if (d < TUNE.r4) return 4;
-    return 5;
+    if (d < TUNE.r5) return 5;
+    return BEDROCK;
   }
 
   private generate(): void {
@@ -203,14 +221,14 @@ export class Game {
         const r = this.ringAt(x, y);
         this.ring[i] = r;
         if (r === 0) this.cell[i] = Math.abs(x - this.cx) <= 1 && Math.abs(y - this.cy) <= 1 ? 4 : 0;
-        else if (r === 5) this.cell[i] = 3;
+        else if (r === BEDROCK) this.cell[i] = 3;
         else {
           this.cell[i] = 1;
           this.hp[i] = wallHp(r);
         }
       }
     // 鉱脈: 輪ごとに面積 × oreRate 個の鉱石を、3〜6 個の塊にして撒く（隣の輪へははみ出さない）
-    for (let r = 1; r <= 4; r++) {
+    for (let r = 1; r <= MAX_RING; r++) {
       const cells: number[] = [];
       for (let i = 0; i < w * h; i++) if (this.ring[i] === r) cells.push(i);
       let want = Math.round(cells.length * TUNE.oreRate);
@@ -223,6 +241,7 @@ export class Game {
           if (this.cell[c] === 1 && this.ring[c] === r) {
             this.cell[c] = 2;
             this.hp[c] = wallHp(r) * TUNE.oreHp;
+            this.oreLeft[r]++;
             want--;
           }
           const d = Math.floor(this.rng() * 4);
@@ -291,7 +310,16 @@ export class Game {
 
   hitsTable(ore: boolean): number[] {
     const p = this.player;
-    return [0, 1, 2, 3, 4].map((r) => (r === 0 ? 0 : hitsFor(r, ore, p.tier, p.skill)));
+    return this.hitsTableAt(ore, p.tier);
+  }
+  hitsTableAt(ore: boolean, tier: number): number[] {
+    const p = this.player;
+    return [0, 1, 2, 3, 4, 5].map((r) => (r === 0 ? 0 : hitsFor(r, ore, tier, p.skill)));
+  }
+
+  /** 1 歩の体力（袋が重いほど増える） */
+  stepCost(): number {
+    return 1 + TUNE.carry * this.player.bag.length;
   }
 
   private deposit(): void {
@@ -333,7 +361,7 @@ export class Game {
     }
     this.deposit();
     const hd = this.home[this.idx(p.x, p.y)];
-    if (!this.lowWarned && p.bag.length && hd >= 0 && p.stamina - hd <= 15) {
+    if (!this.lowWarned && p.bag.length && hd >= 0 && p.stamina - hd * this.stepCost() <= 15) {
       this.lowWarned = true;
       this.ev.lowStamina = true;
     }
@@ -353,7 +381,7 @@ export class Game {
       p.x = nx;
       p.y = ny;
       p.cd = TUNE.stepTicks;
-      p.stamina--;
+      p.stamina -= this.stepCost();
       p.target = null;
       this.m.steps++;
       this.tripMax = Math.max(this.tripMax, this.home[i]);
@@ -372,7 +400,7 @@ export class Game {
       return;
     }
     const r = this.ring[i];
-    const dmg = hitDmg(p.tier, p.skill);
+    const dmg = hitDmg(p.tier, p.skill, r);
     this.hp[i] -= dmg;
     p.cd = TUNE.swingTicks;
     p.stamina--;
@@ -391,6 +419,8 @@ export class Game {
       if (ore) {
         p.bag.push(r);
         this.m.oreByRing[r]++;
+        this.oreLeft[r]--;
+        if (this.oreLeft[r] === 0) this.ev.ringDone = r;
         if (p.bag.length >= TUNE.bag) this.ev.bagFull = true;
       }
       this.recalcHome();
@@ -406,9 +436,10 @@ export class Game {
 
   private forge(): void {
     const p = this.player;
-    if (p.tier >= 4 || this.atDepot(p.x, p.y) !== 'core') return;
+    if (p.tier >= 4) return void (this.ev.denied = { what: 'forge', why: 'max', need: 0 });
+    if (this.atDepot(p.x, p.y) !== 'core') return void (this.ev.denied = { what: 'forge', why: 'far', need: 0 });
     const cost = forgeCost(p.tier);
-    if (this.m.banked - this.m.spent < cost) return;
+    if (this.m.banked - this.m.spent < cost) return void (this.ev.denied = { what: 'forge', why: 'money', need: cost - (this.m.banked - this.m.spent) });
     const before = this.hitsTable(false);
     this.m.spent += cost;
     this.m.forgeSpent += cost;
@@ -421,10 +452,10 @@ export class Game {
   private placeOutpost(): void {
     const p = this.player;
     const cost = outpostCost(this.outposts.length);
-    if (!cost) return;
-    if (this.m.banked - this.m.spent < cost) return;
-    if (Math.hypot(p.x - this.cx, p.y - this.cy) < TUNE.outMinDist) return;
-    if (this.outposts.some((o) => Math.abs(o.x - p.x) + Math.abs(o.y - p.y) < 3)) return;
+    if (!cost) return void (this.ev.denied = { what: 'outpost', why: 'max', need: 0 });
+    if (this.m.banked - this.m.spent < cost) return void (this.ev.denied = { what: 'outpost', why: 'money', need: cost - (this.m.banked - this.m.spent) });
+    if (Math.hypot(p.x - this.cx, p.y - this.cy) < TUNE.outMinDist) return void (this.ev.denied = { what: 'outpost', why: 'near', need: 0 });
+    if (this.outposts.some((o) => Math.abs(o.x - p.x) + Math.abs(o.y - p.y) < 3)) return void (this.ev.denied = { what: 'outpost', why: 'close', need: 0 });
     this.m.spent += cost;
     this.m.outpostSpent += cost;
     this.outposts.push({ id: this.outposts.length + 1, x: p.x, y: p.y, got: 0 });
@@ -466,6 +497,11 @@ export class Game {
       outposts: this.outposts,
       hitsWall: this.hitsTable(false),
       hitsOre: this.hitsTable(true),
+      hitsWallNext: p.tier >= 4 ? this.hitsTable(false) : this.hitsTableAt(false, p.tier + 1),
+      hitsOreNext: p.tier >= 4 ? this.hitsTable(true) : this.hitsTableAt(true, p.tier + 1),
+      oreLeft: this.oreLeft,
+      stepCost: this.stepCost(),
+      homeCost: this.home[this.idx(p.x, p.y)] * this.stepCost(),
       nextOutpostCost: outpostCost(this.outposts.length),
       nextForgeCost: p.tier >= 4 ? 0 : forgeCost(p.tier),
       homeDist: this.home[this.idx(p.x, p.y)],

@@ -1,5 +1,5 @@
 import type { GameEvents, GameState } from '../core/types';
-import { RING_NAME, TUNE, oreYen, skillNeed } from '../core/game';
+import { MAX_RING, RING_NAME, TUNE, oreYen, skillNeed, wallHp } from '../core/game';
 import {
   ORE_COLOR,
   RING_ROCK,
@@ -10,6 +10,7 @@ import {
   drawPickIcon,
   drawPlayer,
   drawRingCore,
+  drawRingLabel,
   drawShadow,
   oreOverlay,
   tileRingFloor,
@@ -21,10 +22,10 @@ import { BannerQueue, Flash, Floaters, Interp, Light, Particles, Shake, SmoothVa
 const S = 32;
 const VIEW_W = 25;
 const VIEW_H = 17;
-const HUD_H = 78;
+const HUD_H = 100;
 const LEG_H = 58;
 /** 輪の番号 → 鉱石の絵（oreOverlay の 1 銅・2 銀・3 金・4 宝石） */
-const ORE_OF_RING = [0, 1, 2, 3, 4];
+const ORE_OF_RING = [0, 1, 2, 3, 4, 5];
 
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
@@ -44,6 +45,8 @@ export class Renderer {
   private cam = { x: 0, y: 0 };
   /** 打数が減った知らせ（強調の残り時間） */
   private hitsDrop = -1e9;
+  /** F・O が効かなかった時の短い字（HUD の横） */
+  private denied: { text: string; at: number } | null = null;
 
   constructor(private canvas: HTMLCanvasElement) {
     canvas.width = VIEW_W * S;
@@ -129,6 +132,18 @@ export class Renderer {
       this.banners.push('帰り分の体力ぎりぎり！ 今すぐ帰る', '#ff6b6b', 'low', now);
       this.lastHurt = now;
     }
+    if (ev.denied) {
+      const d = ev.denied;
+      const what = d.what === 'forge' ? '鍛える' : '出張所';
+      const why =
+        d.why === 'far' ? '拠点（炉）の隣で' : d.why === 'money' ? `¥${d.need} 足りない` : d.why === 'max' ? 'もう上がない' : d.why === 'near' ? `拠点から ${TUNE.outMinDist} マス以上で` : '出張所どうしは 3 マス離す';
+      this.denied = { text: `${what}: ${why}`, at: now };
+      this.floats.addMerge(s.player.x * S + S / 2, s.player.y * S - 26, why, '#ff9a8a', 13, 1, 60);
+    }
+    if (ev.ringDone) {
+      const next = Math.min(MAX_RING, ev.ringDone + 1);
+      this.banners.push(`「${RING_NAME[ev.ringDone]}」の鉱石を掘り尽くした → 次は第${next}の輪「${RING_NAME[next]}」（¥${oreYen(next)}）`, '#ffcf6a', 'done' + ev.ringDone, now);
+    }
     if (ev.ended) {
       const m = s.metrics;
       this.banners.push(`終わり　点 ¥${Math.round(m.score)}` + (ev.ended.lost ? `（袋の ¥${ev.ended.lost} は失った）` : ''), '#ffe066', 'end', now);
@@ -167,14 +182,14 @@ export class Renderer {
         const r = s.ring[i];
         const X = x * S;
         const Y = y * S;
-        if (c === 0 || c === 4) tileRingFloor(ctx, X, Y, S, x, y, Math.min(4, r));
+        if (c === 0 || c === 4) tileRingFloor(ctx, X, Y, S, x, y, Math.min(5, r));
         else if (c === 3) {
           ctx.fillStyle = '#0f0f14';
           ctx.fillRect(X, Y, S, S);
           ctx.fillStyle = '#1c1c26';
           ctx.fillRect(X + 3, Y + 3, S - 6, S - 6);
         } else {
-          const max = (c === 2 ? TUNE.oreHp : 1) * [0, TUNE.hp1, TUNE.hp2, TUNE.hp3, TUNE.hp4][r];
+          const max = (c === 2 ? TUNE.oreHp : 1) * wallHp(r);
           const dmg = max > 0 ? 1 - s.hp[i] / max : 0;
           tileRingRock(ctx, X, Y, S, x, y, r, dmg);
           if (c === 2) oreOverlay(ctx, X, Y, S, x, y, ORE_OF_RING[r], now / 1000);
@@ -185,19 +200,43 @@ export class Renderer {
           }
         }
       }
-    // 輪の境目（点線の円）
+    // 輪の境目（v0.2.0: 太い二重の円と、上下左右に「第n の輪 名前 ¥」の札。次の輪の色で描く）
     ctx.save();
-    ctx.setLineDash([6, 8]);
-    ctx.lineWidth = 2;
     const rs = [TUNE.r1, TUNE.r2, TUNE.r3, TUNE.r4];
-    const rc = ['#c99a5e', '#d07a5a', '#a8b0bb', '#7a9aff'];
-    for (let k = 0; k < 4; k++) {
-      ctx.strokeStyle = rc[k] + '88';
+    const rc = ['#d0a060', '#e08a6a', '#b8c0cc', '#8aa8ff', '#c98aff'];
+    const ccx = s.cx * S + S / 2;
+    const ccy = s.cy * S + S / 2;
+    for (let k = 0; k < rs.length; k++) {
+      const next = k + 2;
+      if (next > MAX_RING || rs[k] >= (next === 5 ? TUNE.r5 : 99)) continue;
+      const R = rs[k] * S - S * 0.5;
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+      ctx.lineWidth = 6;
+      ctx.setLineDash([]);
       ctx.beginPath();
-      ctx.arc(s.cx * S + S / 2, s.cy * S + S / 2, rs[k] * S - S * 0.5, 0, Math.PI * 2);
+      ctx.arc(ccx, ccy, R, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = rc[k + 1] + 'cc';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 6]);
+      ctx.beginPath();
+      ctx.arc(ccx, ccy, R, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.restore();
+    for (let k = 0; k < rs.length; k++) {
+      const next = k + 2;
+      if (next > MAX_RING || rs[k] >= (next === 5 ? TUNE.r5 : 99)) continue;
+      const R = rs[k] * S - S * 0.5;
+      const lab = `第${next}の輪 ${RING_NAME[next]} ¥${oreYen(next)}` + (next === 5 ? '（段4から）' : '');
+      for (const [ax, ay] of [
+        [0, -1],
+        [0, 1],
+        [-1, 0],
+        [1, 0],
+      ])
+        drawRingLabel(ctx, ccx + ax * R, ccy + ay * R, lab, rc[k + 1]);
+    }
     // 拠点・出張所
     drawRingCore(ctx, s.cx * S + S / 2, s.cy * S + S / 2, S, p.tier, now, Math.max(0, 1 - (now - this.forgePulse) / 600));
     for (const o of s.outposts) drawOutpost(ctx, o.x * S, o.y * S, S, now, Math.min(1, o.got / 300), this.flash.level('out' + o.x + ',' + o.y, now, 200));
@@ -215,10 +254,16 @@ export class Renderer {
       const c = s.cell[i];
       if (c !== 1 && c !== 2) continue;
       const full = c === 2 ? s.hitsOre[s.ring[i]] : s.hitsWall[s.ring[i]];
-      const max = (c === 2 ? TUNE.oreHp : 1) * [0, TUNE.hp1, TUNE.hp2, TUNE.hp3, TUNE.hp4][s.ring[i]];
+      const max = (c === 2 ? TUNE.oreHp : 1) * wallHp(s.ring[i]);
       const left = Math.max(1, Math.round((full * s.hp[i]) / max));
       const facing = p.face.dx === dx && p.face.dy === dy;
-      drawHitTag(ctx, nx * S + S / 2, ny * S + S / 2, left, facing);
+      // v0.2.0: 鍛えれば何打になるかを札の下に（黒岩は「段4から」）。打数が半分以下になる時だけ
+      const nextFull = c === 2 ? s.hitsOreNext[s.ring[i]] : s.hitsWallNext[s.ring[i]];
+      const nextLeft = Math.max(1, Math.round((nextFull * s.hp[i]) / max));
+      let sub: { text: string; color: string } | null = null;
+      if (s.ring[i] === 5 && p.tier < 4) sub = { text: '弾く 段4から', color: '#d9a0ff' };
+      else if (p.tier < 4 && left >= 6 && nextLeft * 2 <= left) sub = { text: `鍛えれば ${nextLeft}`, color: '#ffd34a' };
+      drawHitTag(ctx, nx * S + S / 2, ny * S + S / 2, left, facing, facing ? sub : null);
     }
     // 自分
     const swingK = Math.max(0, 1 - (now - this.lastSwing) / 260);
@@ -286,7 +331,7 @@ export class Renderer {
       ctx.restore();
     }
     // 帰り分ぎりぎりの縁
-    const lowK = !s.over && p.bag.length && s.homeDist >= 0 && p.stamina - s.homeDist < 25 ? 0.5 + 0.5 * Math.sin(now / 140) : Math.max(0, 1 - (now - this.lastHurt) / 800);
+    const lowK = !s.over && p.bag.length && s.homeDist >= 0 && p.stamina - s.homeCost < 25 ? 0.5 + 0.5 * Math.sin(now / 140) : Math.max(0, 1 - (now - this.lastHurt) / 800);
     if (lowK > 0) {
       ctx.save();
       ctx.strokeStyle = `rgba(255,70,70,${0.55 * lowK})`;
@@ -307,7 +352,7 @@ export class Renderer {
       ctx.fillStyle = '#e8e8e8';
       const m = s.metrics;
       ctx.fillText(`預けた ¥${m.banked} − 使った ¥${m.spent}（炉 ¥${m.forgeSpent}・出張所 ¥${m.outpostSpent}）${m.lostBag ? `　袋で失った ¥${m.lostBag}` : ''}`, W / 2, HUD_H + VIEW_H * S * 0.42 + 34);
-      ctx.fillText(`輪ごと ¥: 土 ${m.yenByRing[1]}・粘土 ${m.yenByRing[2]}・石 ${m.yenByRing[3]}・硬岩 ${m.yenByRing[4]}　道具 段${m.tier}・腕前 Lv${m.skill}`, W / 2, HUD_H + VIEW_H * S * 0.42 + 60);
+      ctx.fillText(`輪ごと ¥: 土 ${m.yenByRing[1]}・粘土 ${m.yenByRing[2]}・石 ${m.yenByRing[3]}・硬岩 ${m.yenByRing[4]}・黒岩 ${m.yenByRing[5]}　道具 段${m.tier}・腕前 Lv${m.skill}`, W / 2, HUD_H + VIEW_H * S * 0.42 + 60);
       ctx.fillText('Enter でもう一度（次のシード）', W / 2, HUD_H + VIEW_H * S * 0.42 + 90);
       ctx.restore();
     }
@@ -360,17 +405,17 @@ export class Renderer {
     ctx.fillRect(10, 8, bw * k, 16);
     if (s.homeDist > 0) {
       ctx.fillStyle = 'rgba(255,80,80,0.75)';
-      ctx.fillRect(10, 8, Math.min(bw, (bw * s.homeDist) / TUNE.stamina), 16);
+      ctx.fillRect(10, 8, Math.min(bw, (bw * s.homeCost) / TUNE.stamina), 16);
     }
     ctx.fillStyle = '#fff';
-    ctx.fillText(`体力 ${p.stamina}　帰り ${Math.max(0, s.homeDist)} 歩`, 16, 17);
+    ctx.fillText(`体力 ${Math.floor(p.stamina)}　帰り ${Math.max(0, Math.ceil(s.homeCost))}（${Math.max(0, s.homeDist)}歩×${s.stepCost.toFixed(2)}）`, 16, 17);
     // 点と袋
     ctx.fillStyle = '#ffe066';
     const free = m.banked - m.spent;
-    ctx.fillText(`手持ち ¥${free}（預けた ¥${m.banked}）`, 285, 17);
+    ctx.fillText(`手持ち ¥${free}（預けた ¥${m.banked}）`, 330, 17);
     const bagYen = p.bag.reduce((a, r) => a + oreYen(r), 0);
     ctx.fillStyle = '#ffd0a0';
-    ctx.fillText(`袋 ${p.bag.length}/${TUNE.bag} ¥${bagYen}`, 530, 17);
+    ctx.fillText(`袋 ${p.bag.length}/${TUNE.bag} ¥${bagYen}　重さ 1歩 ${s.stepCost.toFixed(2)}`, 560, 17);
     // 2 行目: 道具・腕前
     drawPickIcon(ctx, 8, 30, 22, p.tier);
     ctx.fillStyle = TIER_COLOR[p.tier];
@@ -392,21 +437,45 @@ export class Renderer {
     ctx.fillText(s.nextOutpostCost ? `O 出張所 ¥${s.nextOutpostCost}（${s.outposts.length}/${TUNE.outMax}）` : '出張所 3/3', 340, 42);
     ctx.fillStyle = '#bbb';
     ctx.font = '13px sans-serif';
-    ctx.fillText(`歩 ${m.steps}・打 ${m.hits}`, 540, 42);
-    // 3 行目: 打数の表（輪ごとの壁/鉱石、減った直後は光る）
+    if (this.denied && now - this.denied.at < 1800) {
+      // 効かなかった理由は「歩・打」の場所に 1.8 秒だけ出す
+      ctx.fillStyle = `rgba(255,140,120,${1 - (now - this.denied.at) / 1800})`;
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText(this.denied.text, 560, 42);
+    } else ctx.fillText(`歩 ${m.steps}・打 ${m.hits}`, 560, 42);
+    // 3 行目: 打数の表（輪ごとの壁/鉱石・値段・残りの鉱石。減った直後は光る）
+    // 4 行目（v0.2.0）: 次の段に鍛えたら何打になるか
     const glow = Math.max(0, 1 - (now - this.hitsDrop) / 1500);
-    ctx.font = 'bold 14px sans-serif';
+    ctx.font = 'bold 13px sans-serif';
     let x = 10;
     ctx.fillStyle = '#ccc';
-    ctx.fillText('打数（壁/鉱石・¥）', x, 64);
-    x += 132;
-    for (let r = 1; r <= 4; r++) {
+    ctx.fillText('壁/鉱石', x, 64);
+    if (p.tier < 4) ctx.fillText(`段${p.tier + 1}なら`, x, 86);
+    x += 62;
+    for (let r = 1; r <= MAX_RING; r++) {
+      if (r === 5 && TUNE.r5 <= TUNE.r4) continue;
+      const left = s.oreLeft[r];
       const txt = `${RING_NAME[r]} ${s.hitsWall[r]}/${s.hitsOre[r]}・¥${oreYen(r)}`;
       ctx.fillStyle = RING_ROCK[r];
-      ctx.fillRect(x, 56, 14, 14);
+      ctx.fillRect(x, 57, 12, 12);
+      ctx.strokeStyle = '#888';
+      ctx.strokeRect(x + 0.5, 57.5, 11, 11);
       ctx.fillStyle = glow > 0 ? `rgb(${125 + 130 * glow},255,${154 - 50 * glow})` : '#e8e8e8';
-      ctx.fillText(txt, x + 18, 64);
-      x += ctx.measureText(txt).width + 34;
+      ctx.fillText(txt, x + 16, 64);
+      const tw = ctx.measureText(txt).width;
+      ctx.fillStyle = left === 0 ? '#ff8a6a' : '#999';
+      ctx.font = '11px sans-serif';
+      ctx.fillText(left === 0 ? '尽きた' : `残${left}`, x + 20 + tw, 64);
+      if (p.tier < 4) {
+        const a = s.hitsWallNext[r];
+        const b = s.hitsOreNext[r];
+        const better = b < s.hitsOre[r];
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillStyle = better ? '#ffd34a' : '#777';
+        ctx.fillText(`→ ${a}/${b}`, x + 16, 86);
+      }
+      ctx.font = 'bold 13px sans-serif';
+      x += r === 4 ? 140 : r === 3 ? 140 : 132;
     }
   }
 
@@ -421,6 +490,7 @@ export class Renderer {
       { label: '粘土', draw: (c, x, yy, s) => tileRingRock(c, x, yy, s, 2, 1, 2) },
       { label: '石', draw: (c, x, yy, s) => tileRingRock(c, x, yy, s, 3, 1, 3) },
       { label: '硬岩', draw: (c, x, yy, s) => tileRingRock(c, x, yy, s, 4, 1, 4) },
+      { label: '黒岩（段4から）', draw: (c, x, yy, s) => tileRingRock(c, x, yy, s, 5, 1, 5) },
       {
         label: '鉱石（外ほど高い）',
         draw: (c, x, yy, s) => {
