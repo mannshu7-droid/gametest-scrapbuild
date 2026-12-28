@@ -131,6 +131,9 @@ export interface GameState {
   nextForgeCost: number;
   /** 一番近い預け場までの歩数（床だけを通って）。帰り分の見積もり */
   homeDist: number;
+  /** v0.3.0: 輪ごとの割＝体力 100 あたりの ¥ のめやす（今の段・次の段。尽きた輪は 0、[0] は使わない） */
+  rate: number[];
+  rateNext: number[];
   metrics: Metrics;
   ev: GameEvents;
 }
@@ -151,7 +154,7 @@ export interface ActionSpecEntry {
 export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'wait', description: '何もしない（体力は減らない）' },
   { type: 'move', params: { dx: '-1|0|1', dy: '-1|0|1（斜めは不可）' }, description: '隣へ歩く（体力 1 + 0.35×袋の数、2 tick）。壁・鉱石に向かうと 1 打（体力 1、3 tick）。割れると床になり、鉱石は袋へ（袋がいっぱいなら割れない）。拠点・出張所の隣に立つと袋を預ける' },
-  { type: 'forge', description: '拠点の隣で道具の段を上げる（預けた額から払う。¥20/¥60/¥180/¥500）' },
+  { type: 'forge', description: '拠点の隣で道具の段を上げる（預けた額から払う。¥20/¥60/¥180/¥900）' },
   { type: 'outpost', description: '今いる床に出張所を置く（¥20/¥60/¥180、3 つまで。拠点から 6 マス以上）。隣に立つと預けられる' },
   { type: 'finish', description: '今ここでランを終える（袋の中身は拠点・出張所の隣でなければ失う）' },
 ];
