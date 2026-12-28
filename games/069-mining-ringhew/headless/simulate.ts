@@ -3,12 +3,14 @@
  * 使い方: tsx headless/simulate.ts [--bots hint,p01,…] [--seeds 81-240] [--tune k=v,…] [--rows]
  *   --rows で 1 シード 1 行（JSON）を出す（同じシードの対の差を外で数える）
  */
-import { Game, TUNE, applyPreset, hitsFor, oreYen, outpostCost, forgeCost } from '../src/core/game';
+import { Game, TUNE, MAX_RING, applyPreset, hitsFor, oreYen, outpostCost, forgeCost, wallHp } from '../src/core/game';
 import type { Action, GameState } from '../src/core/types';
 
 export interface BotOpts {
   /** 段を上げるのは、残りの体力 ≥ 値段 × forgeK の時だけ */
   forgeK: number;
+  /** 段 4（¥500）だけは残りの体力 ≥ 値段 × forgeK4 で（黒岩へ行く鍵） */
+  forgeK4: number;
   /** 上げる段の上限 */
   maxTier: number;
   /** 掘りに行く一番外の輪 */
@@ -26,6 +28,12 @@ export interface BotOpts {
   bias: number;
   /** 出張所は道具がこの段になってから（鍛えるのを先に） */
   outAfterTier: number;
+  /** 行ける鉱石が無くなったら一番外の輪を 1 つ広げる（HUD の「尽きた → 次は」の案内に従う） */
+  extend: boolean;
+  /** 黒岩（第 5 の輪）の鉱石は道具がこの段になってから狙う（札の「段 4 から」の案内） */
+  deepTier: number;
+  /** 袋の額で次の段が払えるなら（段 3 まで）袋が満ちる前に帰る */
+  forgeReturn: boolean;
   /** でたらめ */
   random: boolean;
 }
@@ -34,34 +42,46 @@ export const BOTS: Record<string, Partial<BotOpts>> = {
   /** おすすめ: 打数と値段で鉱石を選び、払い戻せる時だけ鍛え、遠い輪に出張所を 2 つ */
   hint: {},
   /** 野望型: すぐ鍛える・一番外が好き・出張所 3・帰りの余裕が薄い */
-  p01: { forgeK: 0, bias: 1.6, outMax: 3, outRing: 2, outDist: 7, outMinSta: 0, margin: 2, outAfterTier: 0 },
+  p01: { forgeK: 0, forgeK4: 0, deepTier: 0, bias: 1.6, outMax: 3, outRing: 2, outDist: 7, outMinSta: 0, margin: 2, outAfterTier: 0 },
   /** あき型: 粘土まで・段 2 まで・出張所なし・袋 4 で帰る・余裕を厚く */
-  p02: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8 },
+  p02: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8, extend: true },
+  /** p02 で案内に従わない（v0.1.0 と同じ動き） */
+  p02stay: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8 },
   noforge: { maxTier: 0 },
+  k4a: { forgeK4: 0.4 },
+  k4b: { forgeK4: 1.2 },
+  k4c: { forgeK4: 1.6 },
+  k4d: { forgeK4: 2.5 },
   tier1: { maxTier: 1 },
   tier2: { maxTier: 2 },
   tier3: { maxTier: 3 },
   cap1: { capRing: 1 },
   cap2: { capRing: 2 },
   cap3: { capRing: 3 },
+  cap4: { capRing: 4 },
   noout: { outMax: 0 },
   out1: { outMax: 1 },
   out3: { outMax: 3 },
   outfirst: { outAfterTier: 0 },
-  rushforge: { forgeK: 0 },
+  rushforge: { forgeK: 0, forgeK4: 0 },
   fk1: { forgeK: 1 },
   fk15: { forgeK: 1.5 },
   fk4: { forgeK: 4 },
   lateforge: { forgeK: 6 },
   outer: { bias: 1.6 },
+  nofr: { forgeReturn: false },
+  deep0: { deepTier: 0 },
+  deep3: { deepTier: 3 },
+  p02out: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 1, outRing: 3, outDist: 9, margin: 50, bagReturn: 4, bias: 0.8, extend: true },
   p02far: { forgeK: 5, maxTier: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8 },
   random: { random: true },
 };
 
 const DEF: BotOpts = {
   forgeK: 2.5,
+  forgeK4: 0.8,
   maxTier: 4,
-  capRing: 4,
+  capRing: 5,
   outMax: 2,
   outRing: 3,
   outDist: 11,
@@ -70,6 +90,9 @@ const DEF: BotOpts = {
   bagReturn: 6,
   bias: 1,
   outAfterTier: 3,
+  extend: false,
+  deepTier: 4,
+  forgeReturn: true,
   random: false,
 };
 
@@ -137,6 +160,7 @@ export class Bot {
   private r: number;
   constructor(public name = 'hint', seed = 1) {
     this.o = botOpts(name);
+    this.capRing = this.o.capRing;
     this.r = (seed * 9301 + 49297) % 233280;
   }
   private rand(): number {
@@ -180,6 +204,37 @@ export class Bot {
     return home;
   }
 
+  /** 拠点（炉）の隣までの床の歩数 */
+  private coreDist(s: GameState): Int32Array {
+    const { w, h } = s;
+    const d = new Int32Array(w * h).fill(-1);
+    const q: number[] = [];
+    for (let i = 0; i < w * h; i++) {
+      if (s.cell[i] !== 0) continue;
+      const x = i % w;
+      const y = (i - x) / w;
+      if (Math.abs(x - s.cx) <= 2 && Math.abs(y - s.cy) <= 2 && DIRS.some(([dx, dy]) => s.cell[(y + dy) * w + x + dx] === 4)) {
+        d[i] = 0;
+        q.push(i);
+      }
+    }
+    for (let qi = 0; qi < q.length; qi++) {
+      const i = q[qi];
+      const x = i % w;
+      const y = (i - x) / w;
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx;
+        if (s.cell[j] !== 0 || d[j] >= 0) continue;
+        d[j] = d[i] + 1;
+        q.push(j);
+      }
+    }
+    return d;
+  }
+
   act(s: GameState): Action {
     const p = s.player;
     if (s.over || p.cd > 0) return { type: 'wait' };
@@ -194,10 +249,21 @@ export class Bot {
     const home = this.home(s);
     const hd = home[here];
     const free = s.metrics.banked - s.metrics.spent;
-    // 拠点で鍛える
-    if (hd === 0 && p.tier < o.maxTier && s.nextForgeCost && free >= s.nextForgeCost && p.stamina >= s.nextForgeCost * o.forgeK) {
+    // 拠点で鍛える（出張所で預けていても、払えるようになったら袋を空にして炉へ戻る）
+    const wantForge = p.tier < o.maxTier && s.nextForgeCost && free >= s.nextForgeCost && p.stamina >= s.nextForgeCost * (p.tier === 3 ? o.forgeK4 : o.forgeK);
+    if (wantForge) {
       const nearCore = Math.abs(p.x - s.cx) <= 2 && Math.abs(p.y - s.cy) <= 2;
-      if (nearCore) return { type: 'forge' };
+      if (hd === 0 && nearCore) return { type: 'forge' };
+      if (!p.bag.length) {
+        const cd = this.coreDist(s);
+        const ch = cd[here];
+        if (ch > 0) {
+          for (const [dx, dy] of DIRS) {
+            const j = (p.y + dy) * w + p.x + dx;
+            if (cd[j] === ch - 1 && s.cell[j] === 0) return { type: 'move', dx, dy };
+          }
+        }
+      }
     }
     // 出張所を置く
     if (
@@ -221,7 +287,8 @@ export class Bot {
       return { type: 'wait' };
     };
     if (p.bag.length >= Math.min(o.bagReturn, TUNE.bag)) return goHome();
-    if (p.bag.length && hd >= 0 && p.stamina - hd <= o.margin) return goHome();
+    if (o.forgeReturn && p.tier < Math.min(3, o.maxTier) && s.nextForgeCost && free < s.nextForgeCost && free + p.bag.reduce((a, r) => a + oreYen(r), 0) >= s.nextForgeCost) return goHome();
+    if (p.bag.length && hd >= 0 && p.stamina - hd * s.stepCost <= o.margin) return goHome();
     // 鉱石を選ぶ（打数＋歩数の道のり、帰りの見積もり、値段）。盤面が変わらない間は前の道を使う
     const key = `${s.metrics.wallsByRing.join(',')}|${s.outposts.length}|${p.tier}|${p.skill}|${p.bag.length}`;
     if (key === this.planKey && this.target >= 0 && s.cell[this.target] === 2 && this.sinceplan++ < 40) {
@@ -234,6 +301,11 @@ export class Bot {
     this.sinceplan = 0;
     if (t < 0) {
       if (p.bag.length) return goHome();
+      if (o.extend && this.capRing < MAX_RING) {
+        this.capRing++;
+        this.planKey = '';
+        return { type: 'wait' };
+      }
       // 預けた後で、行ける鉱石が無い: 鍛えればまだ行けるかもしれないので拠点へ、もう無理なら終える
       if (hd === 0) return { type: 'finish' };
       return goHome();
@@ -242,6 +314,8 @@ export class Bot {
   }
 
   private planKey = '';
+  /** 掘りに行く一番外の輪（extend で広がる） */
+  private capRing = 5;
   private target = -1;
   private sinceplan = 0;
   private dist: Float64Array | null = null;
@@ -265,13 +339,13 @@ export class Bot {
     hp.push(0, start);
     const dmgOf = (i: number): number => {
       const c = s.cell[i];
-      if (c === 0) return 1;
+      if (c === 0) return s.stepCost;
       if (c === 3 || c === 4) return Infinity;
       const r = s.ring[i];
-      if (r > this.o.capRing) return Infinity;
+      if (r > this.capRing) return Infinity;
       const full = hitsFor(r, c === 2, p.tier, p.skill);
       const hpFull = s.hp[i];
-      const hpMax = (c === 2 ? TUNE.oreHp : 1) * [0, TUNE.hp1, TUNE.hp2, TUNE.hp3, TUNE.hp4][r];
+      const hpMax = (c === 2 ? TUNE.oreHp : 1) * wallHp(r);
       const left = Math.max(1, Math.round((full * hpFull) / hpMax));
       return left + 1;
     };
@@ -315,13 +389,16 @@ export class Bot {
       const d = dist[i];
       if (d === Infinity) continue;
       const r = s.ring[i];
-      if (r > o.capRing) continue;
+      if (r > this.capRing) continue;
+      if (r === 5 && p.tier < o.deepTier) continue;
       const x = i % w;
       const y = (i - x) / w;
       let he = Infinity;
       for (const [dx, dy] of depots) he = Math.min(he, Math.abs(x - dx) + Math.abs(y - dy));
-      // 帰りは掘った道を通る（来た道を引き返す）: 今の場所の帰りの歩数＋行きの道のり（掘る分を除く）を上限に
-      const back = Math.min(he * 1.25 + 2, (home[p.y * w + p.x] >= 0 ? home[p.y * w + p.x] : he) + d);
+      // 帰りは掘った道を通る（来た道を引き返す）: 今の場所の帰りの歩数＋行きの道のり（掘る分を除く）を上限に。
+      // 帰りの 1 歩は鉱石を 1 つ足した袋の重さ
+      const backSteps = Math.min(he * 1.25 + 2, (home[p.y * w + p.x] >= 0 ? home[p.y * w + p.x] : he) + d / s.stepCost);
+      const back = backSteps * (1 + TUNE.carry * (p.bag.length + 1));
       if (p.stamina - d - back - o.margin < 0) continue;
       const v = Math.pow(oreYen(r), o.bias) / (d + back / Math.max(1, bagLeft) + 0.5);
       if (v > bestV) {
@@ -382,8 +459,11 @@ export function summary(st: GameState): Record<string, number> {
     y2: m.yenByRing[2],
     y3: m.yenByRing[3],
     y4: m.yenByRing[4],
+    y5: m.yenByRing[5],
     ring3At: m.ringAt[3],
     ring4At: m.ringAt[4],
+    ring5At: m.ringAt[5],
+    outYen: m.outpostYen,
     endTick: m.endTick,
   };
 }

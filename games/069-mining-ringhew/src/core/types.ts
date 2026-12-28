@@ -4,7 +4,7 @@
  * 時計は無い。体力（1打＝1、1歩＝1）が尽きた時に拠点か出張所に預けた額が点（袋の中身は失う）。
  */
 
-/** マスの種類: 0 床（掘った跡）・1 壁（輪の硬さ）・2 鉱石（輪の値段）・3 岩盤（掘れない外周）・4 拠点 */
+/** マスの種類: 0 床（掘った跡）・1 壁（輪の硬さ）・2 鉱石（輪の値段）・3 岩盤（掘れない外周）・4 拠点。輪は 1 土〜5 黒岩、6 岩盤 */
 export type Cell = 0 | 1 | 2 | 3 | 4;
 
 export interface Outpost {
@@ -54,6 +54,10 @@ export interface GameEvents {
   ended: { lost: number } | null;
   /** 帰り分の体力を切った（はじめの1回） */
   lowStamina: boolean;
+  /** F・O が効かなかった（理由: far 拠点の隣でない・money 足りない・max もう無い・near 拠点に近すぎ・close 出張所に近すぎ） */
+  denied: { what: 'forge' | 'outpost'; why: 'far' | 'money' | 'max' | 'near' | 'close'; need: number } | null;
+  /** その輪の鉱石を掘り尽くした（輪の番号、0 は無し） */
+  ringDone: number;
 }
 
 export interface Metrics {
@@ -105,13 +109,22 @@ export interface GameState {
   cell: Cell[];
   /** 残りの硬さ（壁・鉱石のみ意味がある） */
   hp: number[];
-  /** 輪の番号（0 拠点の庭・1〜4・5 岩盤） */
+  /** 輪の番号（0 拠点の庭・1〜5・6 岩盤） */
   ring: number[];
   player: Player;
   outposts: Outpost[];
   /** 輪ごとの壁・鉱石の今の打数（見せる用、[0] は使わない） */
   hitsWall: number[];
   hitsOre: number[];
+  /** 次の段に鍛えた時の打数（最高段なら今と同じ） */
+  hitsWallNext: number[];
+  hitsOreNext: number[];
+  /** 輪ごとの残りの鉱石の数 */
+  oreLeft: number[];
+  /** 今の 1 歩の体力（1 + carry × 袋の数） */
+  stepCost: number;
+  /** 一番近い預け場までの体力（歩数 × 今の 1 歩） */
+  homeCost: number;
   /** 次の出張所の値段（もう置けない時は 0） */
   nextOutpostCost: number;
   /** 次の段の値段（最高段なら 0） */
@@ -137,7 +150,7 @@ export interface ActionSpecEntry {
 
 export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'wait', description: '何もしない（体力は減らない）' },
-  { type: 'move', params: { dx: '-1|0|1', dy: '-1|0|1（斜めは不可）' }, description: '隣へ歩く（体力 1、2 tick）。壁・鉱石に向かうと 1 打（体力 1、3 tick）。割れると床になり、鉱石は袋へ（袋がいっぱいなら割れない）。拠点・出張所の隣に立つと袋を預ける' },
+  { type: 'move', params: { dx: '-1|0|1', dy: '-1|0|1（斜めは不可）' }, description: '隣へ歩く（体力 1 + 0.35×袋の数、2 tick）。壁・鉱石に向かうと 1 打（体力 1、3 tick）。割れると床になり、鉱石は袋へ（袋がいっぱいなら割れない）。拠点・出張所の隣に立つと袋を預ける' },
   { type: 'forge', description: '拠点の隣で道具の段を上げる（預けた額から払う。¥20/¥60/¥180/¥500）' },
   { type: 'outpost', description: '今いる床に出張所を置く（¥20/¥60/¥180、3 つまで。拠点から 6 マス以上）。隣に立つと預けられる' },
   { type: 'finish', description: '今ここでランを終える（袋の中身は拠点・出張所の隣でなければ失う）' },

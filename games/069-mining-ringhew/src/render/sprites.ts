@@ -2773,7 +2773,7 @@ export function drawGuideArrow(ctx: CanvasRenderingContext2D, x: number, y: numb
 // ───────────── 2026-12-15（057-mining-lastbreath）: 横から見た海中の岩場 ─────────────
 
 /** 鉱石の色（1 銅・2 銀・3 金・4 宝石） */
-export const ORE_COLOR: Record<number, string> = { 1: '#d9824a', 2: '#dfe6f0', 3: '#ffd34a', 4: '#5ef0ff' };
+export const ORE_COLOR: Record<number, string> = { 1: '#d9824a', 2: '#dfe6f0', 3: '#ffd34a', 4: '#5ef0ff', 5: '#d07aff' };
 
 /**
  * 岩の上に鉱石の粒を重ねる（層の地の色はそのまま）。ore 1 銅（丸い粒）・2 銀（細い筋）・3 金（大きな塊）・4 宝石（光る結晶）。
@@ -2784,12 +2784,12 @@ export function oreOverlay(ctx: CanvasRenderingContext2D, x: number, y: number, 
   ctx.save();
   if (ore >= 3) {
     const g = ctx.createRadialGradient(x + s / 2, y + s / 2, 1, x + s / 2, y + s / 2, s * 0.6);
-    g.addColorStop(0, ore === 4 ? 'rgba(94,240,255,0.45)' : 'rgba(255,211,74,0.35)');
+    g.addColorStop(0, ore === 5 ? 'rgba(208,122,255,0.5)' : ore === 4 ? 'rgba(94,240,255,0.45)' : 'rgba(255,211,74,0.35)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(x, y, s, s);
   }
-  const n = ore === 1 ? 5 : ore === 2 ? 3 : ore === 3 ? 3 : 2;
+  const n = ore === 1 ? 5 : ore === 2 ? 3 : ore === 3 || ore === 5 ? 3 : 2;
   for (let i = 0; i < n; i++) {
     const cx = x + s * (0.2 + 0.6 * hash01(tx, ty, i + 30));
     const cy = y + s * (0.2 + 0.6 * hash01(tx, ty, i + 40));
@@ -4892,13 +4892,13 @@ export function drawWorkerCount(ctx: CanvasRenderingContext2D, x: number, y: num
 
 // ───────────── 2026-12-27（069-mining-ringhew）: 同心円の岩盤・炉の拠点・出張所・道具の段・打数の札 ─────────────
 
-/** 輪ごとの岩の色（1 土・2 粘土・3 石・4 硬岩） */
-export const RING_ROCK: Record<number, string> = { 1: '#7a5634', 2: '#9a5a3e', 3: '#6e7277', 4: '#3e4a66' };
+/** 輪ごとの岩の色（1 土・2 粘土・3 石・4 硬岩・5 黒岩） */
+export const RING_ROCK: Record<number, string> = { 1: '#7a5634', 2: '#9a5a3e', 3: '#6e7277', 4: '#3e4a66', 5: '#2b2236' };
 /** 輪ごとの床（掘った跡）の色 */
-export const RING_FLOOR: Record<number, string> = { 0: '#2b2722', 1: '#2a2018', 2: '#2c1c16', 3: '#22252a', 4: '#1a1f2c' };
+export const RING_FLOOR: Record<number, string> = { 0: '#2b2722', 1: '#2a2018', 2: '#2c1c16', 3: '#22252a', 4: '#1a1f2c', 5: '#1b1522' };
 
 /**
- * 輪の岩（真上から）: 1 土は粒の多い柔らかい塊、2 粘土は横縞、3 石は石積み、4 硬岩は角ばった面と青い筋。
+ * 輪の岩（真上から）: 1 土は粒の多い柔らかい塊、2 粘土は横縞、3 石は石積み、4 硬岩は角ばった面と青い筋、5 黒岩は黒い面に紫の筋 2 本と光る粒。
  * dmg（0〜1）でひびを重ねる
  */
 export function tileRingRock(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, tx: number, ty: number, ring: number, dmg = 0): void {
@@ -4943,13 +4943,23 @@ export function tileRingRock(ctx: CanvasRenderingContext2D, x: number, y: number
     ctx.lineTo(mx, my);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = 'rgba(120,170,255,0.45)';
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = ring === 5 ? 'rgba(200,120,255,0.55)' : 'rgba(120,170,255,0.45)';
+    ctx.lineWidth = ring === 5 ? 1.5 : 1;
     ctx.beginPath();
     ctx.moveTo(x + s * hash01(tx, ty, 8), y);
     ctx.lineTo(mx, my);
     ctx.lineTo(x + s, y + s * hash01(tx, ty, 9));
     ctx.stroke();
+    if (ring === 5) {
+      // 黒岩: ガラスのような黒い面に、紫の二本目の筋と鋲のような粒（刃を弾く硬さ）
+      ctx.beginPath();
+      ctx.moveTo(x, y + s * hash01(tx, ty, 10));
+      ctx.lineTo(mx, my);
+      ctx.lineTo(x + s * hash01(tx, ty, 11), y + s);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      for (let i = 0; i < 3; i++) ctx.fillRect(x + s * (0.15 + 0.7 * hash01(tx, ty, 20 + i)), y + s * (0.15 + 0.7 * hash01(tx, ty, 25 + i)), 2, 2);
+    }
     ctx.strokeStyle = 'rgba(0,0,0,0.5)';
     ctx.strokeRect(x + 0.5, y + 0.5, s - 1, s - 1);
   }
@@ -5107,8 +5117,41 @@ export function drawPickIcon(ctx: CanvasRenderingContext2D, x: number, y: number
   ctx.restore();
 }
 
-/** 打数の札: 壁の上に「あと n 打」。少ないほど緑、多いほど赤。big で大きく */
-export function drawHitTag(ctx: CanvasRenderingContext2D, cx: number, cy: number, n: number, big = false): void {
+/**
+ * 打数の札: 壁の上に「あと n 打」。少ないほど緑、多いほど赤。big で大きく。
+ * sub（2026-12-28）を渡すと札の下に小さな字（例「鍛えれば 40」「段4から」）を添える。
+ */
+export function drawHitTag(ctx: CanvasRenderingContext2D, cx: number, cy: number, n: number, big = false, sub?: { text: string; color: string } | null): void {
   const col = n <= 2 ? '#3fbf6a' : n <= 5 ? '#d8a531' : n <= 12 ? '#d8642f' : '#b8323a';
   drawStatusBadge(ctx, cx, cy, big ? 12 : 9, String(n), col);
+  if (sub) {
+    ctx.save();
+    ctx.font = `bold ${big ? 11 : 10}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(sub.text).width + 8;
+    const yy = cy + (big ? 19 : 15);
+    ctx.fillStyle = 'rgba(8,8,12,0.85)';
+    ctx.fillRect(cx - tw / 2, yy - 7, tw, 14);
+    ctx.fillStyle = sub.color;
+    ctx.fillText(sub.text, cx, yy + 0.5);
+    ctx.restore();
+  }
+}
+
+/** 輪の境目の名前の札（2026-12-28）: 円の上に「第4の輪 硬岩 ¥50」を色つきの縁で */
+export function drawRingLabel(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, color: string): void {
+  ctx.save();
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const tw = ctx.measureText(text).width + 12;
+  ctx.fillStyle = 'rgba(8,8,12,0.78)';
+  ctx.fillRect(x - tw / 2, y - 9, tw, 18);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x - tw / 2, y - 9, tw, 18);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y + 0.5);
+  ctx.restore();
 }
