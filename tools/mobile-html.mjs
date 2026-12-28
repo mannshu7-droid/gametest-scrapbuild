@@ -237,7 +237,7 @@ ${safe(botCode)}
     if (CFG.hasBot && CFG.botShadow) {
       const g = new __BOTLIB__.Game(seed());
       const b = new __BOTLIB__.Bot(per ?? $('strategy').value, seed(), g);
-      bot = { decide: () => { const a = b.decide(g.peek()); g.step(a); return a; } };
+      bot = { decide: () => { const a = (b.decide ? b.decide(g.peek()) : b.act(g.peek())); g.step(a); return a; } };
     } else bot = CFG.hasBot ? (CFG.botSeed ? new __BOTLIB__.Bot(per ?? $('strategy').value, seed()) : new __BOTLIB__.Bot(per ?? $('strategy').value)) : null;
     status(state);
   }
@@ -248,7 +248,7 @@ ${safe(botCode)}
       const t0 = performance.now();
       // 049: 1フレームの step は 7ms まで（×16 でも描画の 60fps を保つ。追いつけない分は捨て、実際の速さを出す）
       let n = 0;
-      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide(state)); acc -= 1; n++; }
+      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide ? bot.decide(state) : bot.act(state)); acc -= 1; n++; } // 069: Bot が act(s) の型にも
       realRate = realRate * 0.95 + (n / Math.max(1, now - last) * 100) * 0.05;
       if (acc > 2 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
       if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
