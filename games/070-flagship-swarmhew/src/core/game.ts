@@ -121,6 +121,10 @@ export const TUNE = {
   brewStep: 60,
   /** 甲殻は爆ぜを ×shellBlast しか受けない（手で叩く強さはそのまま）。v0.1.0 は 1 */
   shellBlast: 0.35,
+  /** v0.3.0: 甲殻を手で 1 打すると殻が割れ、その後の爆ぜは ×shellCrack（0 で無し＝割れない、v0.2.0 は 0） */
+  shellCrack: 0.7,
+  /** v0.3.0: 殻を割る 1 打だけ ×crackHit（火薬の少ない・手で叩く人の受け皿。v0.2.0 は 1） */
+  crackHit: 3,
   /** 甲殻の数: 波 k（0 始まり）が bigFrom 以上で ⌊(k+1)/bigEvery⌋ 体。v0.1.0 は 3・4 */
   bigFrom: 3,
   bigEvery: 2,
@@ -141,7 +145,9 @@ export function applyPreset(name: string | null | undefined): void {
   if (name === 'nohorde') Object.assign(TUNE, { hordeFrac: 0 });
   if (name === 'nogeo') Object.assign(TUNE, { geo1: 0, geo2: 0, geo3: 0, geo4: 0, geo5: 0 });
   // 070 v0.1.0 の規則
-  if (name === 'v1') Object.assign(TUNE, { geoFirst: 0, brew1: 0, shellBlast: 1, bigFrom: 3, bigEvery: 4, biteGrow: 0 });
+  if (name === 'v1') Object.assign(TUNE, { geoFirst: 0, brew1: 0, shellBlast: 1, bigFrom: 3, bigEvery: 4, biteGrow: 0, shellCrack: 0, crackHit: 1 });
+  // 070 v0.2.0 の規則（殻割りが無い）
+  if (name === 'v2') Object.assign(TUNE, { shellCrack: 0, crackHit: 1 });
   // v0.2.0 の対照: 練れない・土の晶が運
   if (name === 'nobrew') Object.assign(TUNE, { brew1: 0 });
   if (name === 'nofirst') Object.assign(TUNE, { geoFirst: 0 });
@@ -691,14 +697,16 @@ export class Game {
 
   private hitBug(b: Bug): void {
     const p = this.player;
-    const dmg = this.bugDmg();
+    const crack = b.kind === 1 && TUNE.shellCrack > 0 && !b.cracked;
+    const dmg = this.bugDmg() * (crack ? TUNE.crackHit : 1);
     b.hp -= dmg;
+    if (crack) b.cracked = true;
     p.cd = TUNE.swingTicks;
     p.stamina--;
     p.target = null;
     this.m.hits++;
     p.xp++;
-    this.ev.bugHits.push({ x: b.x, y: b.y, left: Math.max(0, b.hp), dmg });
+    this.ev.bugHits.push({ x: b.x, y: b.y, left: Math.max(0, b.hp), dmg, crack });
     if (b.hp <= 1e-9) this.kill(b, 'hit');
     this.skillCheck();
   }
@@ -826,7 +834,7 @@ export class Game {
       this.ev.blasts.push({ x: o.x, y: o.y, r: bl.r });
       const hit = this.bugs.filter((b) => (b.x - o.x) ** 2 + (b.y - o.y) ** 2 <= bl.r * bl.r);
       for (const b of hit) {
-        b.hp -= bl.dmg * (b.kind ? TUNE.shellBlast : 1);
+        b.hp -= bl.dmg * (b.kind ? (b.cracked ? TUNE.shellCrack : TUNE.shellBlast) : 1);
         if (b.hp <= 1e-9) this.kill(b, 'blast');
       }
     }
