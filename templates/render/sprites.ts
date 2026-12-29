@@ -5326,3 +5326,368 @@ export function drawBlastRing(ctx: CanvasRenderingContext2D, cx: number, cy: num
   ctx.stroke();
   ctx.restore();
 }
+
+// ───────────── 2026-12-29（071-building-terravale）: 谷を緑にする設備（横から見た地表に立つ） ─────────────
+// どれも (cx = 置き場の中心, foot = 地面の y, s = 置き場の幅) で描く。t は時刻（ms）、on は動いているか（0〜1）
+
+/** 型の札（右上の小さな数字の盾）。型が上がるほど色が金→紫に */
+export function drawTierBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number, tier: number): void {
+  const cols = ['#8a96a8', '#7fbf6a', '#4fa3e0', '#e0b040', '#e07a40', '#d04a8a', '#9a5ae0', '#5ae0d0', '#ffffff'];
+  const c = cols[Math.min(cols.length - 1, tier - 1)];
+  ctx.save();
+  ctx.fillStyle = '#111a';
+  ctx.beginPath();
+  ctx.moveTo(cx - 8, cy - 8);
+  ctx.lineTo(cx + 8, cy - 8);
+  ctx.lineTo(cx + 8, cy + 3);
+  ctx.lineTo(cx, cy + 9);
+  ctx.lineTo(cx - 8, cy + 3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = c;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = c;
+  ctx.font = 'bold 11px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(tier), cx, cy - 1);
+  ctx.restore();
+}
+
+function footing(ctx: CanvasRenderingContext2D, cx: number, foot: number, s: number, col = '#4b4f58'): void {
+  ctx.fillStyle = shade(col, -0.25);
+  ctx.fillRect(cx - s * 0.42, foot - 5, s * 0.84, 6);
+  ctx.fillStyle = col;
+  ctx.fillRect(cx - s * 0.38, foot - 8, s * 0.76, 4);
+}
+
+/** 発熱器: 赤い炉。窓の火が揺れ、上に陽炎 */
+export function drawHeater(ctx: CanvasRenderingContext2D, cx: number, foot: number, s: number, tier: number, on: number, t = 0): void {
+  const h = s * (0.78 + Math.min(tier, 8) * 0.04);
+  footing(ctx, cx, foot, s);
+  const w = s * 0.62;
+  const x = cx - w / 2;
+  const y = foot - 8 - h * 0.7;
+  ctx.fillStyle = '#7a2e22';
+  ctx.fillRect(x, y, w, h * 0.7);
+  ctx.fillStyle = '#9c3d2c';
+  ctx.fillRect(x + 2, y + 2, w - 4, 6);
+  // 煙突
+  ctx.fillStyle = '#5a5f68';
+  ctx.fillRect(cx + w * 0.12, y - h * 0.28, w * 0.22, h * 0.3);
+  // 火の窓
+  const fl = 0.6 + 0.4 * Math.sin(t / 90 + cx) * on;
+  const g = ctx.createRadialGradient(cx - w * 0.1, y + h * 0.42, 1, cx - w * 0.1, y + h * 0.42, w * 0.32);
+  g.addColorStop(0, on > 0 ? `rgba(255,240,150,${0.9 * fl})` : '#333');
+  g.addColorStop(1, on > 0 ? 'rgba(255,90,20,0.9)' : '#222');
+  ctx.fillStyle = g;
+  ctx.fillRect(x + w * 0.15, y + h * 0.25, w * 0.45, h * 0.3);
+  ctx.strokeStyle = '#2a120c';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x, y, w, h * 0.7);
+  if (on > 0) {
+    // 陽炎
+    ctx.strokeStyle = `rgba(255,170,90,${0.35 * on})`;
+    ctx.lineWidth = 2;
+    for (let k = 0; k < 2; k++) {
+      ctx.beginPath();
+      const bx = cx + w * 0.23 + (k - 0.5) * 6;
+      for (let j = 0; j <= 6; j++) {
+        const yy = y - h * 0.3 - j * 4;
+        const xx = bx + Math.sin(t / 160 + j + k * 2) * 3;
+        if (j === 0) ctx.moveTo(xx, yy);
+        else ctx.lineTo(xx, yy);
+      }
+      ctx.stroke();
+    }
+  }
+}
+
+/** 空気塔: 細い白い塔に青い輪。上から泡（空気） */
+export function drawAirTower(ctx: CanvasRenderingContext2D, cx: number, foot: number, s: number, tier: number, on: number, t = 0): void {
+  const h = s * (1.05 + Math.min(tier, 8) * 0.06);
+  footing(ctx, cx, foot, s);
+  const w = s * 0.26;
+  ctx.fillStyle = '#d8e2ea';
+  ctx.beginPath();
+  ctx.moveTo(cx - w * 0.9, foot - 8);
+  ctx.lineTo(cx - w * 0.5, foot - 8 - h);
+  ctx.lineTo(cx + w * 0.5, foot - 8 - h);
+  ctx.lineTo(cx + w * 0.9, foot - 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#6c7a88';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  for (let k = 0; k < 3; k++) {
+    const yy = foot - 8 - h * (0.3 + k * 0.25);
+    ctx.fillStyle = on > 0 ? '#5ec8ff' : '#56606c';
+    ctx.fillRect(cx - w * 0.8, yy - 2, w * 1.6, 4);
+  }
+  // 上の吹き出し口
+  ctx.fillStyle = '#9fb0c0';
+  ctx.beginPath();
+  ctx.arc(cx, foot - 8 - h, w * 0.75, Math.PI, 0);
+  ctx.fill();
+  if (on > 0) {
+    for (let k = 0; k < 3; k++) {
+      const ph = (t / 900 + k / 3) % 1;
+      ctx.globalAlpha = (1 - ph) * 0.8 * on;
+      ctx.strokeStyle = '#bfeaff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx + Math.sin(ph * 6 + k) * 6, foot - 12 - h - ph * 26, 2 + ph * 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+/** 氷掘り: 三脚の櫓に回るドリル、横の桶に水が溜まる */
+export function drawIceDrill(ctx: CanvasRenderingContext2D, cx: number, foot: number, s: number, tier: number, on: number, t = 0): void {
+  const h = s * (0.85 + Math.min(tier, 8) * 0.04);
+  footing(ctx, cx, foot, s, '#45505e');
+  ctx.strokeStyle = '#8a6a3a';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.32, foot - 6);
+  ctx.lineTo(cx, foot - 8 - h);
+  ctx.lineTo(cx + s * 0.32, foot - 6);
+  ctx.stroke();
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.2, foot - 8 - h * 0.4);
+  ctx.lineTo(cx + s * 0.2, foot - 8 - h * 0.4);
+  ctx.stroke();
+  // ドリルの軸（回る縞）
+  const spin = on > 0 ? (t / 60) % 6 : 0;
+  ctx.fillStyle = '#b8c2cc';
+  ctx.fillRect(cx - 3, foot - 8 - h * 0.85, 6, h * 0.85 + 6);
+  ctx.fillStyle = '#5a6470';
+  for (let k = 0; k < 6; k++) {
+    const yy = foot - 8 - h * 0.85 + ((k * 7 + spin * 1.2) % (h * 0.85));
+    ctx.fillRect(cx - 3, yy, 6, 2);
+  }
+  // 桶
+  ctx.fillStyle = '#3a4656';
+  ctx.fillRect(cx + s * 0.12, foot - 18, s * 0.3, 12);
+  ctx.fillStyle = on > 0 ? '#4fb4ff' : '#2a3442';
+  ctx.fillRect(cx + s * 0.14, foot - 15 + Math.sin(t / 300) * 1, s * 0.26, 7);
+  // 氷のかけら
+  ctx.fillStyle = '#d8f4ff';
+  ctx.beginPath();
+  ctx.moveTo(cx - s * 0.36, foot - 8);
+  ctx.lineTo(cx - s * 0.28, foot - 20);
+  ctx.lineTo(cx - s * 0.2, foot - 8);
+  ctx.fill();
+}
+
+/** 太陽板: 斜めの青い板、日が当たるときらめく */
+export function drawSolar(ctx: CanvasRenderingContext2D, cx: number, foot: number, s: number, tier: number, t = 0): void {
+  footing(ctx, cx, foot, s);
+  ctx.fillStyle = '#6a7380';
+  ctx.fillRect(cx - 2, foot - 8 - s * 0.38, 4, s * 0.38);
+  const w = s * (0.7 + Math.min(tier, 8) * 0.02);
+  const y = foot - 8 - s * 0.42;
+  ctx.save();
+  ctx.translate(cx, y);
+  ctx.rotate(-0.35);
+  ctx.fillStyle = '#1e3c78';
+  ctx.fillRect(-w / 2, -s * 0.12, w, s * 0.24);
+  ctx.strokeStyle = '#a8c4f0';
+  ctx.lineWidth = 1;
+  for (let k = 1; k < 4; k++) {
+    ctx.beginPath();
+    ctx.moveTo(-w / 2 + (w * k) / 4, -s * 0.12);
+    ctx.lineTo(-w / 2 + (w * k) / 4, s * 0.12);
+    ctx.stroke();
+  }
+  ctx.strokeRect(-w / 2, -s * 0.12, w, s * 0.24);
+  const sh = ((t / 1600 + cx * 0.01) % 1) * w * 1.6 - w * 0.8;
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.fillRect(sh - 3, -s * 0.12, 6, s * 0.24);
+  ctx.restore();
+}
+
+/** 風車: 白い柱に 3 枚の羽が回る */
+export function drawWindmill(ctx: CanvasRenderingContext2D, cx: number, foot: number, s: number, tier: number, t = 0): void {
+  const h = s * (1.4 + Math.min(tier, 8) * 0.05);
+  footing(ctx, cx, foot, s);
+  ctx.fillStyle = '#e6ebf0';
+  ctx.beginPath();
+  ctx.moveTo(cx - 5, foot - 8);
+  ctx.lineTo(cx - 2, foot - 8 - h);
+  ctx.lineTo(cx + 2, foot - 8 - h);
+  ctx.lineTo(cx + 5, foot - 8);
+  ctx.fill();
+  const hy = foot - 8 - h;
+  const a0 = t / 260;
+  ctx.fillStyle = '#f4f6f8';
+  ctx.strokeStyle = '#8894a0';
+  ctx.lineWidth = 1;
+  for (let k = 0; k < 3; k++) {
+    const a = a0 + (k * Math.PI * 2) / 3;
+    ctx.save();
+    ctx.translate(cx, hy);
+    ctx.rotate(a);
+    ctx.beginPath();
+    ctx.moveTo(0, -2);
+    ctx.lineTo(s * 0.55, -4);
+    ctx.lineTo(s * 0.55, 2);
+    ctx.lineTo(0, 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.fillStyle = '#c0392b';
+  ctx.beginPath();
+  ctx.arc(cx, hy, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** 増幅塔: 紫の結晶の柱。両隣へ光の弧を出す（on > 0 の時） */
+export function drawAmp(ctx: CanvasRenderingContext2D, cx: number, foot: number, s: number, on: number, t = 0): void {
+  footing(ctx, cx, foot, s, '#3c3550');
+  const h = s * 0.95;
+  ctx.fillStyle = '#4a3a6a';
+  ctx.fillRect(cx - s * 0.16, foot - 8 - h * 0.6, s * 0.32, h * 0.6);
+  const pul = 0.6 + 0.4 * Math.sin(t / 200);
+  ctx.fillStyle = on > 0 ? `rgba(200,140,255,${0.6 + 0.4 * pul})` : '#6a5a80';
+  ctx.beginPath();
+  ctx.moveTo(cx, foot - 8 - h * 1.05);
+  ctx.lineTo(cx + s * 0.16, foot - 8 - h * 0.65);
+  ctx.lineTo(cx, foot - 8 - h * 0.5);
+  ctx.lineTo(cx - s * 0.16, foot - 8 - h * 0.65);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#2a1e40';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  if (on > 0) {
+    ctx.strokeStyle = `rgba(210,160,255,${0.5 * pul * on})`;
+    ctx.lineWidth = 2;
+    for (const d of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx, foot - 8 - h * 0.8);
+      ctx.quadraticCurveTo(cx + d * s * 0.5, foot - 8 - h * 1.1, cx + d * s * 0.95, foot - 8 - h * 0.55);
+      ctx.stroke();
+    }
+  }
+}
+
+/** 大樹: grow（0〜1）で苗から大木へ。実が光る */
+export function drawGrove(ctx: CanvasRenderingContext2D, cx: number, foot: number, s: number, grow: number, t = 0): void {
+  const g = Math.max(0.15, grow);
+  const h = s * (0.5 + 1.3 * g);
+  ctx.fillStyle = '#6b4a2a';
+  ctx.beginPath();
+  ctx.moveTo(cx - 4 - 4 * g, foot);
+  ctx.lineTo(cx - 2, foot - h * 0.6);
+  ctx.lineTo(cx + 2, foot - h * 0.6);
+  ctx.lineTo(cx + 4 + 4 * g, foot);
+  ctx.fill();
+  const sway = Math.sin(t / 700 + cx) * 2 * g;
+  const r = s * (0.22 + 0.42 * g);
+  const leaf = ['#2f7a3a', '#3f9a48', '#58b85a'];
+  for (let k = 0; k < 3; k++) {
+    ctx.fillStyle = leaf[k];
+    ctx.beginPath();
+    ctx.arc(cx + sway + (k - 1) * r * 0.55, foot - h * 0.62 - r * 0.5 - (k === 1 ? r * 0.35 : 0), r * (k === 1 ? 0.85 : 0.7), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (g > 0.6) {
+    for (let k = 0; k < 4; k++) {
+      ctx.fillStyle = `rgba(255,230,120,${0.6 + 0.4 * Math.sin(t / 300 + k)})`;
+      ctx.beginPath();
+      ctx.arc(cx + sway + Math.cos(k * 1.9) * r * 0.7, foot - h * 0.62 - r * 0.5 + Math.sin(k * 2.3) * r * 0.5, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/** 核融合炉: 丸い屋根の炉。真ん中の輪が青白く脈打つ */
+export function drawFusion(ctx: CanvasRenderingContext2D, cx: number, foot: number, s: number, t = 0): void {
+  footing(ctx, cx, foot, s * 1.1, '#3a4250');
+  const w = s * 0.9;
+  ctx.fillStyle = '#9aa6b4';
+  ctx.beginPath();
+  ctx.moveTo(cx - w / 2, foot - 8);
+  ctx.lineTo(cx - w / 2, foot - 8 - s * 0.45);
+  ctx.arc(cx, foot - 8 - s * 0.45, w / 2, Math.PI, 0);
+  ctx.lineTo(cx + w / 2, foot - 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#4a5462';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  const p = 0.5 + 0.5 * Math.sin(t / 150);
+  const g = ctx.createRadialGradient(cx, foot - 8 - s * 0.5, 2, cx, foot - 8 - s * 0.5, s * 0.3);
+  g.addColorStop(0, `rgba(230,250,255,${0.8 + 0.2 * p})`);
+  g.addColorStop(0.6, `rgba(90,200,255,${0.5 + 0.3 * p})`);
+  g.addColorStop(1, 'rgba(40,90,200,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(cx, foot - 8 - s * 0.5, s * 0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(160,230,255,${0.7})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(cx, foot - 8 - s * 0.5, s * 0.22, s * 0.08, (t / 400) % Math.PI, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+/** 電気の届かない印（赤い差し込みに斜線） */
+export function drawNoPower(ctx: CanvasRenderingContext2D, cx: number, cy: number, t = 0): void {
+  ctx.save();
+  ctx.globalAlpha = 0.65 + 0.35 * Math.sin(t / 180);
+  ctx.fillStyle = '#2a0d0d';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#ff5050';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#ffd040';
+  ctx.beginPath();
+  ctx.moveTo(cx + 1, cy - 6);
+  ctx.lineTo(cx - 4, cy + 1);
+  ctx.lineTo(cx, cy + 1);
+  ctx.lineTo(cx - 1, cy + 6);
+  ctx.lineTo(cx + 4, cy - 1);
+  ctx.lineTo(cx, cy - 1);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#ff5050';
+  ctx.beginPath();
+  ctx.moveTo(cx - 7, cy - 7);
+  ctx.lineTo(cx + 7, cy + 7);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 電線（たるんだ線）。k は電気の足り具合（0〜1、足りないと赤く） */
+export function drawWire(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, k: number, t = 0): void {
+  ctx.save();
+  ctx.strokeStyle = k >= 0.999 ? 'rgba(255,220,90,0.55)' : `rgba(255,${Math.round(80 + 120 * k)},60,0.7)`;
+  ctx.lineWidth = 1.5;
+  const mx = (x0 + x1) / 2;
+  const my = Math.max(y0, y1) + 10;
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.quadraticCurveTo(mx, my, x1, y1);
+  ctx.stroke();
+  // 流れる光の粒
+  if (k > 0) {
+    const ph = (t / 700 + x0 * 0.003) % 1;
+    const u = ph;
+    const px = (1 - u) * (1 - u) * x0 + 2 * (1 - u) * u * mx + u * u * x1;
+    const py = (1 - u) * (1 - u) * y0 + 2 * (1 - u) * u * my + u * u * y1;
+    ctx.fillStyle = 'rgba(255,240,160,0.9)';
+    ctx.beginPath();
+    ctx.arc(px, py, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
