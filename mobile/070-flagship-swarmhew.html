@@ -1,0 +1,1783 @@
+<title>Swarmhew (070)</title>
+<meta name="claude:search" content="真上から見た岩盤の同心円を掘り広げる採掘に、体力の後半で一番外の割れ目から来る虫の群れを足したプロトタイプ。打つほど・鍛えるほど打数が目に見えて減り、晶を割って拾った火薬の実を重ねると群れがまとめて爆ぜて溶ける。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の採掘者・5 つの輪の岩と鉱石・晶・割れ目・虫・爆ぜの輪と、大きな字の HUD。">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+[hidden] { display: none !important; }
+/* 1画面のアプリ: 上に盤面（横幅いっぱい）、下に観戦／操作の切り替えパネル。ゲーム画面に合わせて暗い1色の世界にする */
+:root {
+  --ground: #0e1116; --panel: #171c24; --line: #2a3340; --ink: #e3e7ee; --muted: #8b96a8;
+  --accent: #5fc4d6; --warn: #e0a84a;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--sans); -webkit-tap-highlight-color: transparent;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 8px;
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bar h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+.ver { color: var(--muted); font: 12px var(--mono); }
+#stage { width: 100%; max-width: 960px; align-self: center; }
+#game { display: block; width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; background: #000; }
+.status { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.status b { color: var(--ink); font-weight: 600; }
+.hud { font: 600 16px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.hud div { min-height: 1.5em; overflow-wrap: anywhere; }
+.acts button.off { opacity: 0.4; filter: grayscale(0.8); }
+.acts button.on { border-color: #6fb6ff; box-shadow: 0 0 0 2px rgba(111,182,255,0.45); }
+.tabs { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
+.tabs button { border: 0; border-radius: 0; background: transparent; }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: #062026; }
+button, select, input { font: 14px var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 40px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+input[type=number] { width: 6.5em; font-family: var(--mono); }
+.panel { display: flex; flex-direction: column; gap: 10px; }
+.pad { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 4px; }
+.dpad button { padding: 0; font-size: 20px; min-height: 0; }
+.dpad .c { visibility: hidden; }
+.stick { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--line); background: radial-gradient(circle, var(--panel) 0 55%, transparent 56%); position: relative; touch-action: none; }
+.stick .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); opacity: .85; transition: transform 60ms ease-out; pointer-events: none; }
+.stick.on .knob { transition: none; }
+/* 052: スティック型は操作パッドを画面の下に固定する（縦画面で盤面とスティックを同時に見る） */
+.pad.float { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); }
+.pad.float .stick { width: 120px; height: 120px; }
+.pad.float .stick .knob { left: 35px; top: 35px; }
+.pad.float .acts button { min-height: 36px; padding: 6px 10px; }
+body.padspace { padding-bottom: 180px; }
+/* 070: 縦画面（portrait）— 盤面を上に固定、操作の間はパッドを下に固定（十字が最初の画面の外に出ない） */
+body.portrait #stage { position: sticky; top: 0; z-index: 5; background: var(--ground); padding-bottom: 4px; }
+body.portrait #game { width: auto; max-width: 100%; max-height: 48vh; margin: 0 auto; }
+body.portrait.playing .pad { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); grid-template-columns: auto 1fr; }
+body.portrait.playing .pad .dpad { grid-template-columns: repeat(3, 52px); grid-template-rows: repeat(3, 52px); }
+body.portrait.playing .pad .acts button { min-height: 40px; padding: 6px 8px; font-size: 13px; }
+body.portrait .hud { font-size: 14px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
+.acts button { min-width: 64px; }
+.pad.wide { grid-template-columns: 1fr; }
+.pad.wide .dpad { justify-self: center; }
+.pad.wide .acts { display: grid; grid-template-columns: repeat(3, 1fr); }
+.pad.wide .acts button { min-width: 0; padding: 8px 4px; font-size: 14px; }
+.shop { display: flex; flex-wrap: wrap; gap: 6px; }
+.shop button { padding: 6px 10px; min-height: 36px; font-size: 13px; }
+.down { background: var(--accent) !important; color: #062026 !important; }
+.help { color: var(--muted); font-size: 12px; line-height: 1.6; max-width: 65ch; }
+.note { color: var(--warn); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<div class="bar"><h1>Swarmhew (070)</h1><span class="ver">v0.3.0</span></div>
+<div id="stage"><canvas id="game"></canvas></div>
+<div class="hud" id="hud" hidden></div>
+<div class="status" id="status">読み込み中…</div>
+<div class="bar">
+  <div class="tabs" role="group" aria-label="モード">
+    <button id="tabWatch" aria-pressed="true">ボット観戦</button>
+    <button id="tabPlay" aria-pressed="false">自分で操作</button>
+  </div>
+  <label class="ver" for="seed">シード</label><input id="seed" type="number" min="1" value="501">
+  <button id="reset">最初から</button>
+</div>
+<section class="panel" id="watch">
+  <div class="bar">
+    <label class="ver" for="strategy">戦略</label><select id="strategy"></select>
+    <button id="playpause">▶ 再生</button>
+    <span class="ver">速度</span>
+    <span class="bar" id="speeds"></span>
+  </div>
+  <p class="help">検証ボットが遊ぶ様子を見ます。p01＝野望型、p02＝あき型のペルソナを真似たボットです。同じシードと戦略なら毎回同じ展開になります（ヘッドレスの simulate と一致）。</p>
+</section>
+<section class="panel" id="play" hidden>
+  <div class="pad">
+    <div class="dpad" id="dpad">
+      <span class="c"></span><button data-key="ArrowUp" aria-label="上">▲</button><span class="c"></span>
+      <button data-key="ArrowLeft" aria-label="左">◀</button><span class="c"></span><button data-key="ArrowRight" aria-label="右">▶</button>
+      <span class="c"></span><button data-key="ArrowDown" aria-label="下">▼</button><span class="c"></span>
+    </div>
+    <div class="stick" id="stick" hidden aria-label="仮想スティック"><div class="knob" id="knob"></div></div>
+    <div class="acts" id="acts"></div>
+  </div>
+  <div class="shop" id="shop"></div>
+  <p class="help" id="help"></p>
+  <p class="note">タッチ操作は動作確認用の仮のボタンです（キーボードがあればそのままキーでも遊べます）。</p>
+</section>
+<script type="module">
+(function(){const t=document.createElement("link").relList;if(t&&t.supports&&t.supports("modulepreload"))return;for(const i of document.querySelectorAll('link[rel="modulepreload"]'))s(i);new MutationObserver(i=>{for(const o of i)if(o.type==="childList")for(const l of o.addedNodes)l.tagName==="LINK"&&l.rel==="modulepreload"&&s(l)}).observe(document,{childList:!0,subtree:!0});function a(i){const o={};return i.integrity&&(o.integrity=i.integrity),i.referrerPolicy&&(o.referrerPolicy=i.referrerPolicy),i.crossOrigin==="use-credentials"?o.credentials="include":i.crossOrigin==="anonymous"?o.credentials="omit":o.credentials="same-origin",o}function s(i){if(i.ep)return;i.ep=!0;const o=a(i);fetch(i.href,o)}})();function Ue(e){let t=e>>>0;return function(){t|=0,t=t+1831565813|0;let a=Math.imul(t^t>>>15,1|t);return a=a+Math.imul(a^a>>>7,61|a)^a,((a^a>>>14)>>>0)/4294967296}}const c={size:57,r0:3.6,r1:9,r2:14,r3:18.5,r4:23,r5:27.5,hp1:3,hp2:9,hp3:27,hp4:80,hp5:120,armor5:10,oreHp:1.6,yen1:3,yen2:8,yen3:20,yen4:50,yen5:150,oreRate:.085,pow0:1,pow1:2,pow2:4,pow3:8,pow4:16,forge1:20,forge2:60,forge3:180,forge4:900,skillBase:18,skillBonus:.05,skillMax:20,stamina:1800,carry:.35,bag:6,out1:20,out2:60,out3:180,outMax:3,outMinDist:6,stepTicks:2,swingTicks:3,maxTicks:4e4,hordeFrac:.5,warnTicks:120,waveGap:110,waveBase:4,waveGrow:2,waveCracks:2,cracks:6,maxBugs:90,bugHp:3,bugGrow:.25,bigHp:6,bigYen:5,bugStep:3,bugBurrow:9,biteDmg:2,biteTicks:10,bugYen:1,bugYenStep:8,geo1:1,geo2:2,geo3:3,geo4:3,geo5:3,geoHp:1.6,blastR0:1.3,blastRk:.3,blastK:.7,blastMax:30,whetK:.15,fangK:.6,geoFirst:1,brew1:60,brewStep:60,shellBlast:.35,shellCrack:.7,crackHit:3,bigFrom:3,bigEvery:2,biteGrow:0},Xe={...c};function Je(e){Object.assign(c,Xe),e&&(e==="v010"&&Object.assign(c,{size:49,r5:23,carry:0,forge4:500}),e==="v020"&&Object.assign(c,{forge4:500}),e==="noarmor"&&Object.assign(c,{armor5:0}),e==="nohorde"&&Object.assign(c,{hordeFrac:0}),e==="nogeo"&&Object.assign(c,{geo1:0,geo2:0,geo3:0,geo4:0,geo5:0}),e==="v1"&&Object.assign(c,{geoFirst:0,brew1:0,shellBlast:1,bigFrom:3,bigEvery:4,biteGrow:0,shellCrack:0,crackHit:1}),e==="v2"&&Object.assign(c,{shellCrack:0,crackHit:1}),e==="nobrew"&&Object.assign(c,{brew1:0}),e==="nofirst"&&Object.assign(c,{geoFirst:0}))}const N=["拠点","土","粘土","石","硬岩","黒岩","岩盤"],Q=5,ge=6,Qe=["火薬の実","研ぎ石","吸い牙"],Ve=["東","南東","南","南西","西","北西","北","北東"];function Be(e){return[c.forge1,c.forge2,c.forge3,c.forge4][e]??0}function Ae(e){return e>=c.outMax?0:[c.out1,c.out2,c.out3][e]??c.out3*3**(e-2)}function Ze(e){return[c.pow0,c.pow1,c.pow2,c.pow3,c.pow4][e]}function V(e){return[0,c.hp1,c.hp2,c.hp3,c.hp4,c.hp5][e]??0}function K(e){return[0,c.yen1,c.yen2,c.yen3,c.yen4,c.yen5][e]??0}function ke(e){return c.skillBase*e*(e+1)/2}function xe(e){let t=0;for(;t<c.skillMax&&e>=ke(t+1);)t++;return t}function Me(e,t,a=0){const s=Ze(e)*(1+c.skillBonus*t),i=a===5?c.armor5:0;return Math.max(s*.1,s-i)}function we(e){return 1+c.whetK*e}function le(e,t,a,s,i=0){const o=V(e)*(t?c.oreHp:1);return Math.max(1,Math.ceil(o/(Me(a,s,e)*we(i))-1e-9))}function et(e){return[0,c.geo1,c.geo2,c.geo3,c.geo4,c.geo5][e]??0}function pe(e,t){return e<=0?{r:0,dmg:0}:{r:c.blastR0+c.blastRk*Math.sqrt(e),dmg:t*c.blastK*Math.sqrt(e)}}function Oe(e){return c.brew1>0?c.brew1+c.brewStep*e:0}function Fe(e){return Math.round(c.biteDmg*(1+c.biteGrow*e))}function Se(e){return e>=c.bigFrom?Math.floor((e+1)/c.bigEvery):0}function be(e){return c.waveBase+c.waveGrow*e}function tt(e,t){return c.bugHp*(1+c.bugGrow*e)*(t?c.bigHp:1)}function it(e){const t=[0,c.r0,c.r1,c.r2,c.r3,c.r4,c.r5];return(t[e]+t[e+1])/2}const st=1.5;function at(e,t,a,s,i,o=0){if(i<=0)return 0;const l=it(e);let n=1/0;for(const d of s)n=Math.min(n,Math.abs(l-d));const r=2*n*(1+c.carry*c.bag*.5),f=le(e,!0,t,a,o)+st*le(e,!1,t,a,o)+r/c.bag;return 100*K(e)/f}function He(){return{hits:[],deposits:[],skillUp:null,forged:null,placed:null,bagFull:!1,enteredRing:0,ended:null,lowStamina:!1,denied:null,ringDone:0,hordeWarn:null,wave:null,kills:[],blasts:[],bugHits:[],bitten:0,healed:0,item:null,biters:[]}}class Re{constructor(t){this.tick=0,this.over=!1,this.outposts=[],this.ev=He(),this.lowWarned=!1,this.oreLeft=[0,0,0,0,0,0],this.tripSum=0,this.tripMax=0,this.bugs=[],this.cracks=[],this.items=[0,0,0],this.hordeWarnTick=0,this.nextWaveTick=0,this.nextWaveCracks=[],this.wave=0,this.bugSeq=0,this.fieldKey="",this.blastQ=[],this.seed=t,this.rng=Ue(t*2654435761+7);const a=c.size|1;this.w=a,this.h=a,this.cx=(a-1)/2,this.cy=(a-1)/2,this.cell=new Array(a*a).fill(1),this.hp=new Array(a*a).fill(0),this.ring=new Array(a*a).fill(ge),this.home=new Int32Array(a*a).fill(-1),this.geode=new Array(a*a).fill(-1),this.field=new Int32Array(a*a).fill(-1),this.hordeAt=c.stamina*c.hordeFrac,this.generate(),this.player={x:this.cx,y:this.cy+2,cd:0,face:{dx:0,dy:1},bag:[],stamina:c.stamina,tier:0,xp:0,skill:0,target:null},this.m={score:0,banked:0,spent:0,forgeSpent:0,outpostSpent:0,lostBag:0,hits:0,steps:0,oreByRing:[0,0,0,0,0,0],yenByRing:[0,0,0,0,0,0],hitsByRing:[0,0,0,0,0,0],wallsByRing:[0,0,0,0,0,0],maxRing:0,tier:0,skill:0,outposts:0,deposits:0,outpostYen:0,tripLen:0,forgeAt:[0,0,0,0,0],ringAt:[0,0,0,0,0,0],endTick:0,kills:0,killsHit:0,killsBlast:0,maxChain:0,bounty:0,bitten:0,healed:0,items:this.items,waves:0,hordeTick:0,lateYen:0,bigChains:0,brewed:0,brewSpent:0},this.recalcHome()}idx(t,a){return a*this.w+t}inside(t,a){return t>=0&&a>=0&&t<this.w&&a<this.h}ringAt(t,a){const s=Math.hypot(t-this.cx,a-this.cy);return s<c.r0?0:s<c.r1?1:s<c.r2?2:s<c.r3?3:s<c.r4?4:s<c.r5?5:ge}generate(){const{w:t,h:a}=this;for(let o=0;o<a;o++)for(let l=0;l<t;l++){const n=this.idx(l,o),r=this.ringAt(l,o);this.ring[n]=r,r===0?this.cell[n]=Math.abs(l-this.cx)<=1&&Math.abs(o-this.cy)<=1?4:0:r===ge?this.cell[n]=3:(this.cell[n]=1,this.hp[n]=V(r))}for(let o=1;o<=Q;o++){const l=[];for(let d=0;d<t*a;d++)this.ring[d]===o&&l.push(d);let n=Math.round(l.length*c.oreRate),r=0;for(;n>0&&r++<5e3;){let d=l[Math.floor(this.rng()*l.length)];if(this.cell[d]!==1)continue;const u=3+Math.floor(this.rng()*4);for(let p=0;p<u&&n>0;p++){this.cell[d]===1&&this.ring[d]===o&&(this.cell[d]=2,this.hp[d]=V(o)*c.oreHp,this.oreLeft[o]++,n--);const b=Math.floor(this.rng()*4),m=d%t+[1,-1,0,0][b],y=Math.floor(d/t)+[0,0,1,-1][b];this.inside(m,y)&&this.ring[this.idx(m,y)]===o&&(d=this.idx(m,y))}}let f=et(o);for(r=0;f>0&&r++<5e3;){const d=l[Math.floor(this.rng()*l.length)];if(this.cell[d]!==1)continue;const u=d%t,p=(d-u)/t;let b=!1;for(let y=0;y<t*a&&!b;y++)this.cell[y]===5&&Math.abs(y%t-u)+Math.abs(Math.floor(y/t)-p)<4&&(b=!0);if(b)continue;const m=this.rng();this.cell[d]=5,this.hp[d]=V(o)*c.geoHp,this.geode[d]=o===1&&c.geoFirst||m<.5?0:m<.75?1:2,f--}}const s=this.rng()*Math.PI*2,i=c.r5+.6;for(let o=0;o<c.cracks;o++){const l=s+o*Math.PI*2/c.cracks;let n=-1,r=-1;for(let d=i-2;d<i+4&&n<0;d+=.25){const u=Math.round(this.cx+Math.cos(l)*d),p=Math.round(this.cy+Math.sin(l)*d);if(!this.inside(u,p)||this.cell[this.idx(u,p)]!==3)continue;[[1,0],[-1,0],[0,1],[0,-1]].some(([m,y])=>this.inside(u+m,p+y)&&this.ring[this.idx(u+m,p+y)]<=Q)&&(n=u,r=p)}if(n<0)continue;this.cell[this.idx(n,r)]=6;const f=(Math.round(Math.atan2(r-this.cy,n-this.cx)/(Math.PI/4))%8+8)%8;this.cracks.push({x:n,y:r,dir:Ve[f]})}}atDepot(t,a){for(const[s,i]of[[0,0],[1,0],[-1,0],[0,1],[0,-1]]){const o=t+s,l=a+i;if(this.inside(o,l)&&this.cell[this.idx(o,l)]===4)return"core"}for(const s of this.outposts)if(Math.abs(s.x-t)+Math.abs(s.y-a)<=1)return s;return null}recalcHome(){const{w:t,h:a}=this;this.home.fill(-1);const s=[];for(let i=0;i<a;i++)for(let o=0;o<t;o++){const l=this.idx(o,i);this.cell[l]===0&&this.atDepot(o,i)&&(this.home[l]=0,s.push(l))}for(let i=0;i<s.length;i++){const o=s[i],l=o%t,n=(o-l)/t;for(const[r,f]of[[1,0],[-1,0],[0,1],[0,-1]]){const d=l+r,u=n+f;if(!this.inside(d,u))continue;const p=this.idx(d,u);this.cell[p]!==0||this.home[p]>=0||(this.home[p]=this.home[o]+1,s.push(p))}}}bagYen(){return this.player.bag.reduce((t,a)=>t+K(a),0)}hitsTable(t){const a=this.player;return this.hitsTableAt(t,a.tier)}hitsTableAt(t,a){const s=this.player;return[0,1,2,3,4,5].map(i=>i===0?0:le(i,t,a,s.skill,this.items[1]))}stepCost(){return 1+c.carry*this.player.bag.length}deposit(){const t=this.player;if(!t.bag.length)return;const a=this.atDepot(t.x,t.y);if(!a)return;const s=this.bagYen();for(const i of t.bag)this.m.yenByRing[i]+=K(i);this.m.banked+=s,this.wave>0&&(this.m.lateYen+=s),this.m.deposits++,a!=="core"&&(a.got+=s,this.m.outpostYen+=s),this.ev.deposits.push({x:a==="core"?this.cx:a.x,y:a==="core"?this.cy:a.y,yen:s,n:t.bag.length,outpost:a!=="core"}),this.tripSum+=this.tripMax,this.tripMax=0,t.bag=[],this.lowWarned=!1}step(t){if(this.ev=He(),this.over)return;this.tick++;const a=this.player;if(a.cd>0&&a.cd--,t.type==="finish"){this.end();return}if(t.type==="forge")this.forge();else if(t.type==="brew")this.brew();else if(t.type==="outpost")this.placeOutpost();else if(t.type==="move"&&a.cd<=0){const i=Math.sign(t.dx),o=i?0:Math.sign(t.dy);(i||o)&&this.moveOrHit(i,o)}this.deposit(),this.horde();const s=this.home[this.idx(a.x,a.y)];!this.lowWarned&&a.bag.length&&s>=0&&a.stamina-s*this.stepCost()<=15&&(this.lowWarned=!0,this.ev.lowStamina=!0),(a.stamina<=0||this.tick>=c.maxTicks)&&this.end()}moveOrHit(t,a){const s=this.player;s.face={dx:t,dy:a};const i=s.x+t,o=s.y+a;if(!this.inside(i,o))return;const l=this.idx(i,o),n=this.cell[l],r=this.bugAt(i,o);if(r){this.hitBug(r);return}if(n===3||n===4||n===6)return;if(n===0){s.x=i,s.y=o,s.cd=c.stepTicks,s.stamina-=this.stepCost(),s.target=null,this.m.steps++,this.tripMax=Math.max(this.tripMax,this.home[l]);const y=this.ring[l];y>this.m.maxRing&&(this.m.maxRing=y,this.m.ringAt[y]=c.stamina-s.stamina,this.ev.enteredRing=y);return}const f=n===2,d=n===5;if(f&&s.bag.length>=c.bag){this.ev.bagFull=!0;return}const u=this.ring[l],p=Me(s.tier,s.skill,u)*we(this.items[1]);this.hp[l]-=p,s.cd=c.swingTicks,s.stamina--,s.target={x:i,y:o},this.m.hits++,this.m.hitsByRing[u]++,s.xp++;const b=this.hp[l]<=1e-9,m=b?0:Math.ceil(this.hp[l]/p-1e-9);if(this.ev.hits.push({x:i,y:o,left:m,broke:b,ring:u,ore:f||d,dmg:p}),b){if(this.cell[l]=0,this.hp[l]=0,s.target=null,this.m.wallsByRing[u]++,d){const y=this.geode[l];this.geode[l]=-1,this.items[y]++,this.ev.item={id:y,n:this.items[y],x:i,y:o}}f&&(s.bag.push(u),this.m.oreByRing[u]++,this.oreLeft[u]--,this.oreLeft[u]===0&&(this.ev.ringDone=u),s.bag.length>=c.bag&&(this.ev.bagFull=!0)),this.recalcHome()}this.skillCheck()}skillCheck(){const t=this.player,a=xe(t.xp);if(a!==t.skill){const s=this.hitsTable(!1);t.skill=a,this.m.skill=a,this.ev.skillUp={skill:a,hitsBefore:s,hitsAfter:this.hitsTable(!1)}}}bugAt(t,a){let s=null;for(const i of this.bugs)i.x===t&&i.y===a&&(!s||i.hp<s.hp)&&(s=i);return s}bugDmg(){const t=this.player;return Me(t.tier,t.skill,0)*we(this.items[1])}hitBug(t){const a=this.player,s=t.kind===1&&c.shellCrack>0&&!t.cracked,i=this.bugDmg()*(s?c.crackHit:1);t.hp-=i,s&&(t.cracked=!0),a.cd=c.swingTicks,a.stamina--,a.target=null,this.m.hits++,a.xp++,this.ev.bugHits.push({x:t.x,y:t.y,left:Math.max(0,t.hp),dmg:i,crack:s}),t.hp<=1e-9&&this.kill(t,"hit"),this.skillCheck()}kill(t,a){if(t.hp>1e-9&&a==="hit")return;const s=this.bugs.indexOf(t);if(s<0)return;this.bugs.splice(s,1);const i=(c.bugYen+Math.floor(t.wave/c.bugYenStep))*(t.kind?c.bigYen:1);this.m.banked+=i,this.m.bounty+=i,this.m.kills++,a==="hit"?this.m.killsHit++:this.m.killsBlast++,this.ev.kills.push({x:t.x,y:t.y,yen:i,by:a,kind:t.kind});const o=this.player;if(this.items[2]>0){const l=Math.min(c.stamina-o.stamina,c.fangK*this.items[2],this.m.bitten-this.m.healed);l>0&&(o.stamina+=l,this.m.healed+=l,this.ev.healed+=l)}this.items[0]>0&&this.blastQ.push({x:t.x,y:t.y})}planWave(){const t=this.cracks.length,a=[];for(;a.length<Math.min(c.waveCracks,t);){const s=Math.floor(this.rng()*t);a.includes(s)||a.push(s)}a.sort((s,i)=>s-i),this.nextWaveCracks=a}horde(){const t=this.player;if(c.hordeFrac<=0||!this.cracks.length)return;if(!this.hordeWarnTick){if(t.stamina>this.hordeAt)return;this.hordeWarnTick=this.tick,this.m.hordeTick=this.tick,this.nextWaveTick=this.tick+c.warnTicks,this.planWave(),this.ev.hordeWarn={inTicks:c.warnTicks,cracks:this.nextWaveCracks,n:be(0)}}if(this.tick>=this.nextWaveTick){const i=this.wave,o=be(i);let l=0;for(let n=0;n<o&&this.bugs.length<c.maxBugs;n++){const r=this.cracks[this.nextWaveCracks[n%this.nextWaveCracks.length]],f=n<Se(i)?1:0,d=tt(i,f);this.bugs.push({id:++this.bugSeq,x:r.x,y:r.y,hp:d,maxHp:d,kind:f,cd:2+(n>>1)*2,burrow:!1,wave:i}),l++}this.ev.wave={k:i+1,n:l,cracks:this.nextWaveCracks},this.wave++,this.m.waves=this.wave,this.nextWaveTick=this.tick+c.waveGap,this.planWave()}if(!this.bugs.length&&!this.blastQ.length)return;this.calcField();for(const i of this.bugs){if(i.cd>0){i.cd--;continue}if(Math.abs(i.x-t.x)+Math.abs(i.y-t.y)<=1){const u=Fe(i.wave);t.stamina-=u,this.m.bitten+=u,this.ev.bitten+=u,this.ev.biters.push({x:i.x,y:i.y}),i.cd=c.biteTicks;continue}const l=this.field[this.idx(i.x,i.y)];let n=-1,r=-1,f=l<0?1e9:l;for(const[u,p]of[[1,0],[-1,0],[0,1],[0,-1]]){const b=i.x+u,m=i.y+p;if(!this.inside(b,m)||b===t.x&&m===t.y)continue;const y=this.field[this.idx(b,m)];y>=0&&y<f&&(f=y,n=b,r=m)}if(n<0){i.cd=2;continue}i.x=n,i.y=r;const d=this.cell[this.idx(n,r)];i.burrow=d!==0&&d!==6,i.cd=i.burrow?c.bugBurrow:c.bugStep}let a=0;for(;this.blastQ.length&&a<c.blastMax;){const i=this.blastQ.shift();a++;const o=pe(this.items[0],this.bugDmg());this.ev.blasts.push({x:i.x,y:i.y,r:o.r});const l=this.bugs.filter(n=>(n.x-i.x)**2+(n.y-i.y)**2<=o.r*o.r);for(const n of l)n.hp-=o.dmg*(n.kind?n.cracked?c.shellCrack:c.shellBlast:1),n.hp<=1e-9&&this.kill(n,"blast")}const s=this.ev.kills.length;s>this.m.maxChain&&(this.m.maxChain=s),s>=10&&this.m.bigChains++}calcField(){const t=this.player,a=`${t.x},${t.y},${this.m.wallsByRing.join(",")}`;if(a===this.fieldKey)return;this.fieldKey=a;const{w:s,h:i}=this,o=this.field;o.fill(-1);const l=c.bugBurrow/c.bugStep,n=Math.max(1,Math.round(l)),r=[[]],f=this.idx(t.x,t.y);o[f]=0,r[0].push(f);for(let d=0;d<r.length;d++){const u=r[d];if(u)for(let p=0;p<u.length;p++){const b=u[p];if(o[b]!==d)continue;const m=b%s,y=(b-m)/s;for(const[M,B]of[[1,0],[-1,0],[0,1],[0,-1]]){const k=m+M,$=y+B;if(k<0||$<0||k>=s||$>=i)continue;const C=$*s+k,A=this.cell[C];if(A===3||A===4)continue;const O=d+(A===0||A===6?1:n);o[C]>=0&&o[C]<=O||(o[C]=O,(r[O]??(r[O]=[])).push(C))}}}}forge(){const t=this.player;if(t.tier>=4)return void(this.ev.denied={what:"forge",why:"max",need:0});if(this.atDepot(t.x,t.y)!=="core")return void(this.ev.denied={what:"forge",why:"far",need:0});const a=Be(t.tier);if(this.m.banked-this.m.spent<a)return void(this.ev.denied={what:"forge",why:"money",need:a-(this.m.banked-this.m.spent)});const s=this.hitsTable(!1);this.m.spent+=a,this.m.forgeSpent+=a,t.tier++,this.m.tier=t.tier,this.m.forgeAt[t.tier]=t.stamina,this.ev.forged={tier:t.tier,cost:a,hitsBefore:s,hitsAfter:this.hitsTable(!1)}}brew(){const t=this.player,a=Oe(this.m.brewed);if(!a)return void(this.ev.denied={what:"brew",why:"max",need:0});if(this.atDepot(t.x,t.y)!=="core")return void(this.ev.denied={what:"brew",why:"far",need:0});if(this.m.banked-this.m.spent<a)return void(this.ev.denied={what:"brew",why:"money",need:a-(this.m.banked-this.m.spent)});this.m.spent+=a,this.m.brewSpent+=a,this.m.brewed++,this.items[0]++,this.ev.item={id:0,n:this.items[0],x:this.cx,y:this.cy,brewed:a}}placeOutpost(){const t=this.player,a=Ae(this.outposts.length);if(!a)return void(this.ev.denied={what:"outpost",why:"max",need:0});if(this.m.banked-this.m.spent<a)return void(this.ev.denied={what:"outpost",why:"money",need:a-(this.m.banked-this.m.spent)});if(Math.hypot(t.x-this.cx,t.y-this.cy)<c.outMinDist)return void(this.ev.denied={what:"outpost",why:"near",need:0});if(this.outposts.some(s=>Math.abs(s.x-t.x)+Math.abs(s.y-t.y)<3))return void(this.ev.denied={what:"outpost",why:"close",need:0});this.m.spent+=a,this.m.outpostSpent+=a,this.outposts.push({id:this.outposts.length+1,x:t.x,y:t.y,got:0}),this.m.outposts=this.outposts.length,this.ev.placed={x:t.x,y:t.y,cost:a},this.recalcHome()}end(){if(this.over)return;const t=this.player;this.deposit();const a=this.bagYen();this.m.lostBag=a,t.bag=[],this.over=!0,this.m.endTick=this.tick,this.ev.ended={lost:a},this.m.score=this.m.banked-this.m.spent}rates(t){const a=[0,...this.outposts.map(s=>Math.sqrt((s.x-this.cx)**2+(s.y-this.cy)**2))];return[0,1,2,3,4,5].map(s=>s===0||s===5&&c.r5<=c.r4?0:at(s,t,this.player.skill,a,this.oreLeft[s],this.items[1]))}peek(){const t=this.player;return this.m.score=this.m.banked-this.m.spent,this.m.tripLen=this.m.deposits?this.tripSum/this.m.deposits:0,{seed:this.seed,tick:this.tick,over:this.over,w:this.w,h:this.h,cx:this.cx,cy:this.cy,cell:this.cell,hp:this.hp,ring:this.ring,player:t,outposts:this.outposts,hitsWall:this.hitsTable(!1),hitsOre:this.hitsTable(!0),hitsWallNext:t.tier>=4?this.hitsTable(!1):this.hitsTableAt(!1,t.tier+1),hitsOreNext:t.tier>=4?this.hitsTable(!0):this.hitsTableAt(!0,t.tier+1),oreLeft:this.oreLeft,stepCost:this.stepCost(),homeCost:this.home[this.idx(t.x,t.y)]*this.stepCost(),nextOutpostCost:Ae(this.outposts.length),nextForgeCost:t.tier>=4?0:Be(t.tier),homeDist:this.home[this.idx(t.x,t.y)],bugs:this.bugs,cracks:this.cracks,geode:this.geode,items:this.items,hordeAt:this.hordeAt,hordeWarnTick:this.hordeWarnTick,nextWaveTick:this.nextWaveTick,nextWaveCracks:this.nextWaveCracks,nextWaveN:be(this.wave),nextWaveShells:Se(this.wave),nextBite:Fe(this.wave),nextBrewCost:Oe(this.m.brewed),wave:this.wave,blastR:pe(this.items[0],this.bugDmg()).r,blastDmg:pe(this.items[0],this.bugDmg()).dmg,bugDmg:this.bugDmg(),rate:this.rates(t.tier),rateNext:t.tier>=4?this.rates(t.tier):this.rates(t.tier+1),metrics:this.m,ev:this.ev}}getState(){return JSON.parse(JSON.stringify(this.peek()))}}function D(e,t,a=0){let s=e*374761393+t*668265263+a*1442695041|0;return s=Math.imul(s^s>>>13,1274126177),s^=s>>>16,(s>>>0)/4294967296}function E(e,t){const a=parseInt(e.slice(1),16),s=i=>Math.max(0,Math.min(255,Math.round(t>=0?i+(255-i)*t:i*(1+t))));return`rgb(${s(a>>16&255)},${s(a>>8&255)},${s(a&255)})`}function ie(e,t){return t>0?E(e,Math.min(1,t)):e}function ve(e,t,a,s,i=.35){e.save(),e.fillStyle=`rgba(0,0,0,${i})`,e.beginPath(),e.ellipse(t,a,s/2,s/7,0,0,Math.PI*2),e.fill(),e.restore()}function lt(e,t,a,s,i,o){e.fillStyle="#6b4a2f",e.fillRect(t,a,s,s);for(let l=0;l<7;l++){const n=t+D(i,o,l)*(s-3),r=a+D(i,o,l+20)*(s-3);e.fillStyle=l%2?"#553821":"#85603e",e.fillRect(n,r,2+(l%3===0?1:0),2)}e.fillStyle="rgba(255,220,170,0.10)",e.fillRect(t,a,s,2),e.strokeStyle="rgba(0,0,0,0.35)",e.strokeRect(t+.5,a+.5,s-1,s-1)}function ot(e,t,a,s,i,o,l="#707070"){e.fillStyle=l,e.fillRect(t,a,s,s),e.strokeStyle=E(l,-.45),e.lineWidth=1;const n=s/2,r=(o+i)%2?s*.5:s*.25;if(e.beginPath(),e.moveTo(t,a+n+.5),e.lineTo(t+s,a+n+.5),e.moveTo(t+r+.5,a),e.lineTo(t+r+.5,a+n),e.moveTo(t+(r+s*.5)%s+.5,a+n),e.lineTo(t+(r+s*.5)%s+.5,a+s),e.stroke(),e.fillStyle=E(l,.25),e.fillRect(t,a,s,1.5),e.fillRect(t,a,1.5,s),e.fillStyle=E(l,-.5),e.fillRect(t,a+s-1.5,s,1.5),e.fillRect(t+s-1.5,a,1.5,s),D(i,o,77)<.4){e.strokeStyle=E(l,-.55),e.beginPath();const f=t+s*(.3+.4*D(i,o,5));e.moveTo(f,a+3),e.lineTo(f+s*.12,a+s*.3),e.lineTo(f-s*.05,a+s*.42),e.stroke()}}function Le(e,t,a,s,i={}){const o=i.face??1,l=s/10,n=i.walk??0,r=n*Math.PI*2,f=n>0?Math.sin(r):0,d=n>0?-Math.abs(Math.sin(r))*l*.9:i.idle!==void 0?Math.sin(i.idle/420)*l*.25:0,u=(i.squash??0)+(i.idle!==void 0&&n===0?Math.sin(i.idle/420)*.02:0),p=i.flash??0;e.save(),i.glow&&(e.fillStyle=i.glow,e.beginPath(),e.arc(t,a,s*.62,0,Math.PI*2),e.fill());const b=a+l*4.6;e.translate(t,b+d),e.scale(1-u*.5,1+u),e.translate(-t,-b),e.lineJoin="round",e.lineCap="round";const m=i.swing??0,y=m>0?m<.35?-(m/.35)*1.1:-1.1+(m-.35)/.65*2.3:n>0?f*.15:0;if(e.save(),e.translate(t+o*l*1.6,a+l*.2),e.rotate(o*y),e.translate(-(t+o*l*1.6),-(a+l*.2)),i.tool!=="none"&&(e.strokeStyle="#8a5a2b",e.lineWidth=Math.max(1.5,l*.8),e.beginPath(),e.moveTo(t+o*l*2,a+l*1.5),e.lineTo(t+o*l*4.2,a-l*2.5),e.stroke()),i.tool!=="none")if((i.tool??"pick")==="pick")e.strokeStyle=ie("#d8dde3",p),e.lineWidth=Math.max(1.5,l*.9),e.beginPath(),e.moveTo(t+o*l*2.6,a-l*3.6),e.quadraticCurveTo(t+o*l*4.4,a-l*3.4,t+o*l*5.6,a-l*1.6),e.stroke();else if(i.tool==="gun"){const M=m>0?(1-m)*l*.8:0;e.fillStyle="#2a2f36",e.strokeStyle="#c9d2dc",e.lineWidth=1,e.beginPath(),e.rect(Math.min(t+o*l*2.4,t+o*(l*7-M)),a-l*3.2-M*.4,Math.abs(l*4.6-M),l*1.3),e.fill(),e.stroke(),e.fillStyle="#5a4630",e.fillRect(Math.min(t+o*l*1.2,t+o*l*2.6),a-l*2.6,l*1.4,l*1.6)}else e.strokeStyle="#e8eef5",e.lineWidth=Math.max(1.5,l*.9),e.beginPath(),e.moveTo(t+o*l*4.2,a-l*2.5),e.lineTo(t+o*l*5.4,a-l*5),e.stroke();if(m>.35&&m<.9&&(e.strokeStyle="rgba(255,255,255,0.35)",e.lineWidth=l*1.2,e.beginPath(),e.arc(t+o*l*1.6,a+l*.2,l*5.2,o>0?-1.9:Math.PI+1.9-1.4,o>0?-1.9+1.4:Math.PI+1.9),e.stroke()),e.restore(),e.strokeStyle="#2b2f3a",e.lineWidth=Math.max(1.5,l*1.1),e.beginPath(),e.moveTo(t-l*1,a+l*2),e.lineTo(t-l*1.3+f*l*1.4,a+l*4.6-Math.max(0,f)*l*.6),e.moveTo(t+l*1,a+l*2),e.lineTo(t+l*1.3-f*l*1.4,a+l*4.6-Math.max(0,-f)*l*.6),e.stroke(),e.fillStyle=ie(i.body??"#2f7fd8",p),e.strokeStyle="#ffffff",e.lineWidth=Math.max(1,l*.5),e.beginPath(),e.moveTo(t-l*2.2,a+l*2.4),e.lineTo(t-l*1.8,a-l*1.2),e.lineTo(t+l*1.8,a-l*1.2),e.lineTo(t+l*2.2,a+l*2.4),e.closePath(),e.fill(),e.stroke(),e.fillStyle=ie("#f2c9a0",p),e.beginPath(),e.arc(t,a-l*2.8,l*1.9,0,Math.PI*2),e.fill(),e.stroke(),e.fillStyle=ie("#f1c40f",p),e.beginPath(),e.arc(t,a-l*3.1,l*2.05,Math.PI,0),e.closePath(),e.fill(),(i.lamp??!0)&&(e.fillStyle="#fffbe0",e.beginPath(),e.arc(t+o*l*1.2,a-l*4.1,l*.6,0,Math.PI*2),e.fill()),e.fillStyle="#1a1a1a",p>.3){e.strokeStyle="#1a1a1a",e.lineWidth=Math.max(1,l*.4);for(const M of[t+o*l*.4,t+o*l*1.3])e.beginPath(),e.moveTo(M-l*.35,a-l*2.8),e.lineTo(M+l*.35,a-l*2.4),e.moveTo(M-l*.35,a-l*2),e.lineTo(M+l*.35,a-l*2.4),e.stroke()}else{const B=i.idle!==void 0&&i.idle%3100<110?l*.15:l*.8;e.fillRect(t+o*l*.4-l*.35,a-l*2.7+(l*.8-B)/2,l*.7,B),e.fillRect(t+o*l*1.3-l*.35,a-l*2.7+(l*.8-B)/2,l*.7,B)}e.restore()}function nt(e,t,a,s,i,o=1/0){e.save();const l=`${Math.max(10,Math.round(s*.62))}px sans-serif`;let n=t,r=a;for(const f of i){e.font=l,e.textBaseline="middle";const d=s+4+e.measureText(f.label).width+10;n+d-t>o&&n>t&&(n=t,r+=s+4),e.save(),f.draw(e,n,r,s),e.restore(),e.font=l,e.textBaseline="middle",e.fillStyle="#cfd6e0",e.fillText(f.label,n+s+4,r+s/2),n+=d}return e.restore(),r+s-a}function rt(e,t,a,s,i,o,l="#9ad8ff",n=0){const r=Math.min(1,n/20),f=.5+.5*Math.sin(o/(220-r*120)),d=i*(.85+.25*r+.1*f),u=Math.sin(o/300)*3;e.save(),e.translate(t,a+u),e.rotate(s),e.shadowColor=l,e.shadowBlur=8+8*f,e.fillStyle=l,e.strokeStyle="rgba(10,20,40,0.85)",e.lineWidth=2,e.beginPath(),e.moveTo(d*.6,0),e.lineTo(-d*.2,-d*.42),e.lineTo(-d*.05,0),e.lineTo(-d*.2,d*.42),e.closePath(),e.fill(),e.shadowBlur=0,e.stroke(),e.restore()}const de={1:"#d9824a",2:"#dfe6f0",3:"#ffd34a",4:"#5ef0ff",5:"#d07aff"};function De(e,t,a,s,i,o,l,n=0){const r=de[l]??"#fff";if(e.save(),l>=3){const d=e.createRadialGradient(t+s/2,a+s/2,1,t+s/2,a+s/2,s*.6);d.addColorStop(0,l===5?"rgba(208,122,255,0.5)":l===4?"rgba(94,240,255,0.45)":"rgba(255,211,74,0.35)"),d.addColorStop(1,"rgba(0,0,0,0)"),e.fillStyle=d,e.fillRect(t,a,s,s)}const f=l===1?5:l===2||l===3||l===5?3:2;for(let d=0;d<f;d++){const u=t+s*(.2+.6*D(i,o,d+30)),p=a+s*(.2+.6*D(i,o,d+40)),b=s*(l===1?.08:l===2?.1:l===3?.15:.2)*(.8+.4*D(i,o,d+50));e.fillStyle=r,e.strokeStyle=E(r,-.55),e.lineWidth=1,e.beginPath(),l===1?e.arc(u,p,b,0,Math.PI*2):l===2?(e.moveTo(u-b*1.6,p+b*.5),e.lineTo(u+b*1.4,p-b*.7),e.lineTo(u+b*1.6,p-b*.1),e.lineTo(u-b*1.3,p+b*1),e.closePath()):l===3?(e.moveTo(u-b,p),e.lineTo(u-b*.4,p-b*.9),e.lineTo(u+b*.8,p-b*.6),e.lineTo(u+b,p+b*.4),e.lineTo(u,p+b*.9),e.closePath()):(e.moveTo(u,p-b*1.3),e.lineTo(u+b*.7,p),e.lineTo(u,p+b*1.1),e.lineTo(u-b*.7,p),e.closePath()),e.fill(),e.stroke();const m=.5+.5*Math.sin(n/300+D(i,o,d)*6.28);e.fillStyle=`rgba(255,255,255,${(l>=3?.5:.3)+.5*m})`,e.fillRect(u-1,p-b*.5,2,2)}e.restore()}function ht(e,t,a,s,i,o,l){if(i<=0)return;e.save(),e.strokeStyle=`rgba(0,0,0,${.5+.4*i})`,e.lineWidth=1+i*1.5;const n=1+Math.round(i*4);for(let r=0;r<n;r++){const f=D(o,l,r+90)*Math.PI*2;let d=t+s/2,u=a+s/2;e.beginPath(),e.moveTo(d,u);for(let p=0;p<3;p++){const b=f+(D(o,l,r*7+p)-.5)*1.2;d+=Math.cos(b)*s*.16*(.5+i),u+=Math.sin(b)*s*.16*(.5+i),e.lineTo(d,u)}e.stroke()}e.restore(),e.lineWidth=1}function me(e,t,a,s,i,o=1,l={}){const n=s/10,r=(l.walk??0)*Math.PI*2,f=l.cling??"floor";e.save(),e.translate(t,a);const d=f==="ceil"?Math.PI:f==="left"?Math.PI/2:f==="right"?-Math.PI/2:0;e.rotate(d),e.translate(0,n*1.6),e.scale(f==="ceil"?-o:o,1),e.lineCap="round",e.lineJoin="round";const u=i==="mite"?"#8a6a34":i==="charger"?"#6a2f2a":"#2e3550",p=l.flash?ie(u,l.flash):u,b=E(u,-.6),m=Math.abs(Math.sin(r))*n*.5;if(l.swarm){const k=.5+.5*Math.sin((l.t??0)*7);e.fillStyle=`rgba(255,60,90,${.18+.2*k})`,e.beginPath(),e.ellipse(0,n*1.2,n*4.6,n*1.1,0,0,Math.PI*2),e.fill()}e.strokeStyle=b,e.lineWidth=Math.max(1,n*(i==="charger"?.75:.55));const y=i==="lurk"?4:3;for(let k=0;k<y;k++){const $=(k-(y-1)/2)*n*(i==="lurk"?1.6:1.5),C=Math.max(0,Math.sin(r+k*2.1))*n*.9;e.beginPath(),e.moveTo($,-n*1-m),e.lineTo($+n*.9,-n*1.9-C-m),e.lineTo($+n*1.5+Math.sin(r+k)*n*.4,n*1.2-C*.6),e.stroke()}if(e.fillStyle=p,e.strokeStyle=b,e.lineWidth=Math.max(1,n*.45),i==="lurk"){e.beginPath(),e.ellipse(-n*.6,-n*1.4-m,n*3.6,n*1.2,.05,0,Math.PI*2),e.fill(),e.stroke();const k=.5+.5*Math.sin((l.t??0)*5);e.fillStyle=`rgba(150,220,255,${.5+.5*k})`,e.beginPath(),e.arc(-n*4.2,-n*1.8-m,n*.7,0,Math.PI*2),e.fill()}else{const k=i==="charger"?4:3,$=i==="charger"?3:2.3;e.beginPath(),e.ellipse(-n*.5,-n*1-m,n*k,n*$,0,Math.PI,0),e.closePath(),e.fill(),e.stroke(),e.strokeStyle=E(u,.35),e.lineWidth=Math.max(1,n*.35),e.beginPath(),e.moveTo(-n*.5,-n*(1+$)-m),e.lineTo(-n*.5,-n*1-m),e.stroke(),e.fillStyle="rgba(255,255,255,0.25)",e.beginPath(),e.ellipse(-n*1.6,-n*(1+$*.65)-m,n*.9,n*.45,-.3,0,Math.PI*2),e.fill()}const M=i==="lurk"?n*3.2:i==="charger"?n*3.8:n*2.8,B=l.bite??0;e.fillStyle=E(u,-.25),e.beginPath(),e.arc(M,-n*1.3-m,n*(i==="charger"?1.5:1.1),0,Math.PI*2),e.fill(),e.strokeStyle="#e8d8b0",e.lineWidth=Math.max(1,n*.45),e.beginPath(),e.moveTo(M+n*.8,-n*1.7-m),e.lineTo(M+n*2,-n*(1.9+B*.9)-m),e.moveTo(M+n*.8,-n*.9-m),e.lineTo(M+n*2,-n*(.7-B*.9)-m),e.stroke(),i==="charger"&&(e.strokeStyle="#d8c8a0",e.lineWidth=Math.max(1.5,n*.7),e.beginPath(),e.moveTo(M,-n*2.4-m),e.quadraticCurveTo(M+n*1.6,-n*4.4-m,M+n*2.6,-n*3.6-m),e.stroke()),e.strokeStyle=b,e.lineWidth=Math.max(1,n*.3),e.beginPath(),e.moveTo(M,-n*2.2-m),e.quadraticCurveTo(M+n*1.2,-n*(3.6+Math.sin(r)*.4)-m,M+n*2.4,-n*3.3-m),e.stroke(),e.restore()}function Te(e,t,a,s,i,o=0){const l=t+s/2,n=a+s/2,r=s/10,f=i==="fork"||i==="sand";e.save(),e.fillStyle=f?"#2e1f3f":"#1f2a33",e.strokeStyle=f?"#b87cff":"#6f8796",e.lineWidth=1.5,e.beginPath(),e.roundRect(t+.5,a+.5,s-1,s-1,r*1.6),e.fill(),e.stroke(),e.lineJoin="round",e.lineCap="round",e.strokeStyle="#111",e.lineWidth=Math.max(1,r*.6);const d=(u,p)=>{e.fillStyle=p,e.beginPath(),e.moveTo(l+u[0]*r,n+u[1]*r);for(let b=2;b<u.length;b+=2)e.lineTo(l+u[b]*r,n+u[b+1]*r);e.closePath(),e.fill(),e.stroke()};switch(i){case"powder":e.fillStyle="#e0612c",e.beginPath(),e.arc(l,n+r*.8,r*3,0,Math.PI*2),e.fill(),e.stroke(),e.strokeStyle="#6b4b23",e.beginPath(),e.moveTo(l+r*1.5,n-r*1.8),e.quadraticCurveTo(l+r*2.5,n-r*3.5,l+r*3.6,n-r*3.2),e.stroke(),e.fillStyle="#ffd24a",e.beginPath(),e.arc(l+r*3.6,n-r*3.2,r*.9,0,Math.PI*2),e.fill(),e.fillStyle="rgba(255,255,255,0.5)",e.beginPath(),e.arc(l-r,n-r*.4,r*.9,0,Math.PI*2),e.fill();break;case"whet":d([-4,1.5,-2.5,-1.5,4,-1.5,2.5,1.5],"#9aa4ad"),e.strokeStyle="#eef3f7",e.beginPath(),e.moveTo(l-r*1.5,n-r*3.5),e.lineTo(l+r*2.5,n-r*3.5),e.stroke();break;case"feather":e.fillStyle="#7fd3ff",e.beginPath(),e.moveTo(l-r*3.5,n+r*3.5),e.quadraticCurveTo(l-r*2,n-r*3,l+r*3.5,n-r*3.8),e.quadraticCurveTo(l+r*1.5,n+r*1.5,l-r*3.5,n+r*3.5),e.fill(),e.stroke(),e.strokeStyle="#1d5d80",e.beginPath(),e.moveTo(l-r*3.5,n+r*3.5),e.lineTo(l+r*2.2,n-r*2.2),e.stroke();break;case"bell":e.fillStyle="#f2d24a",e.beginPath(),e.moveTo(l-r*3,n+r*2),e.quadraticCurveTo(l-r*3,n-r*3.5,l,n-r*3.5),e.quadraticCurveTo(l+r*3,n-r*3.5,l+r*3,n+r*2),e.closePath(),e.fill(),e.stroke(),e.strokeStyle="#3aa0ff",e.lineWidth=Math.max(1,r*.7),e.beginPath(),e.moveTo(l+r*1,n-r*2.5),e.lineTo(l-r*.6,n-r*.4),e.lineTo(l+r*.8,n-r*.2),e.lineTo(l-r*.8,n+r*3.6),e.stroke();break;case"fang":e.fillStyle="#f4efe2",e.beginPath(),e.moveTo(l-r*2.6,n-r*3),e.lineTo(l+r*2.6,n-r*3),e.quadraticCurveTo(l+r*1,n+r*1,l,n+r*4),e.quadraticCurveTo(l-r*1,n+r*1,l-r*2.6,n-r*3),e.fill(),e.stroke(),e.fillStyle="#d0263a",e.beginPath(),e.arc(l+r*.2,n+r*3.6,r*.9,0,Math.PI*2),e.fill();break;case"shell":d([0,-4,3.4,-2.4,2.8,2,0,4,-2.8,2,-3.4,-2.4],"#8c98a6"),e.fillStyle="#d04a4a",e.fillRect(l-r*.5,n-r*2,r,r*4),e.fillRect(l-r*2,n-r*.5,r*4,r);break;case"pierce":e.strokeStyle="#d7dde3",e.lineWidth=Math.max(1,r*.8),e.beginPath(),e.moveTo(l-r*4,n+r*4),e.lineTo(l+r*2,n-r*2),e.stroke(),e.strokeStyle="#111",e.lineWidth=Math.max(1,r*.5),d([4,-4,.6,-2.8,2.8,-.6],"#c7ccd1"),e.strokeStyle="#ff8a5a",e.beginPath(),e.arc(l-r*.6,n+r*.6,r*1.6,0,Math.PI*2),e.stroke();break;case"boots":d([-2,-4,.8,-4,.8,1,3.8,2,3.8,3.6,-2,3.6],"#7a5235"),e.strokeStyle="#bff2d0",e.lineWidth=Math.max(1,r*.6);for(let u=0;u<3;u++)e.beginPath(),e.moveTo(l-r*4.2,n-r*2+u*r*2),e.lineTo(l-r*2.6,n-r*2+u*r*2),e.stroke();break;case"fork":e.strokeStyle="#a27142",e.lineWidth=Math.max(1,r*.9),e.beginPath(),e.arc(l-r*2.5,n,r*4,-Math.PI/2.6,Math.PI/2.6),e.stroke(),e.strokeStyle="#e8e2cc",e.lineWidth=Math.max(1,r*.5),e.beginPath(),e.moveTo(l-r*1,n),e.lineTo(l+r*4,n-r*2.5),e.moveTo(l-r*1,n),e.lineTo(l+r*4,n+r*2.5),e.stroke();break;case"sand":d([-3,-4,3,-4,0,0,3,4,-3,4,0,0],"rgba(200,230,255,0.35)"),e.fillStyle="#e8c56a",e.beginPath(),e.moveTo(l-r*2,n+r*3.6),e.lineTo(l+r*2,n+r*3.6),e.lineTo(l,n+r*1.2),e.closePath(),e.fill(),e.fillRect(l-r*.3,n-r*.5,r*.6,r*1.6);break}o>1&&(e.font=`bold ${Math.round(s*.36)}px sans-serif`,e.textAlign="right",e.textBaseline="bottom",e.lineWidth=3,e.strokeStyle="#000",e.strokeText(`×${o}`,t+s-1,a+s+1),e.fillStyle="#fff",e.fillText(`×${o}`,t+s-1,a+s+1)),e.restore()}function ft(e,t,a,s,i,o){e.fillStyle=o,e.strokeStyle="#111",e.lineWidth=2,e.beginPath(),e.arc(t,a,s,0,Math.PI*2),e.fill(),e.stroke(),e.fillStyle="#fff",e.font=`bold ${Math.round(s*1.25)}px sans-serif`,e.textAlign="center",e.textBaseline="middle",e.fillText(i,t,a+1),e.textAlign="start",e.textBaseline="alphabetic"}const ce={1:"#7a5634",2:"#9a5a3e",3:"#6e7277",4:"#3e4a66",5:"#2b2236"},dt={0:"#2b2722",1:"#2a2018",2:"#2c1c16",3:"#22252a",4:"#1a1f2c",5:"#1b1522"};function J(e,t,a,s,i,o,l,n=0){const r=ce[l]??"#666";if(l===1)lt(e,t,a,s,i,o);else if(l===2){e.fillStyle=r,e.fillRect(t,a,s,s),e.strokeStyle=E(r,-.35),e.lineWidth=1.5;for(let f=1;f<4;f++){const d=a+s*f/4+(D(i,o,f)-.5)*3;e.beginPath(),e.moveTo(t,d),e.quadraticCurveTo(t+s/2,d+(D(i,o,f+5)-.5)*5,t+s,d),e.stroke()}e.fillStyle=E(r,.25),e.fillRect(t,a,s,1.5),e.fillStyle=E(r,-.5),e.fillRect(t,a+s-1.5,s,1.5)}else if(l===3)ot(e,t,a,s,i,o,r);else{e.fillStyle=r,e.fillRect(t,a,s,s);const f=t+s*(.3+.4*D(i,o,3)),d=a+s*(.3+.4*D(i,o,4));if(e.fillStyle=E(r,.22),e.beginPath(),e.moveTo(t,a),e.lineTo(t+s,a),e.lineTo(f,d),e.closePath(),e.fill(),e.fillStyle=E(r,-.3),e.beginPath(),e.moveTo(t,a+s),e.lineTo(t+s,a+s),e.lineTo(f,d),e.closePath(),e.fill(),e.strokeStyle=l===5?"rgba(200,120,255,0.55)":"rgba(120,170,255,0.45)",e.lineWidth=l===5?1.5:1,e.beginPath(),e.moveTo(t+s*D(i,o,8),a),e.lineTo(f,d),e.lineTo(t+s,a+s*D(i,o,9)),e.stroke(),l===5){e.beginPath(),e.moveTo(t,a+s*D(i,o,10)),e.lineTo(f,d),e.lineTo(t+s*D(i,o,11),a+s),e.stroke(),e.fillStyle="rgba(255,255,255,0.22)";for(let u=0;u<3;u++)e.fillRect(t+s*(.15+.7*D(i,o,20+u)),a+s*(.15+.7*D(i,o,25+u)),2,2)}e.strokeStyle="rgba(0,0,0,0.5)",e.strokeRect(t+.5,a+.5,s-1,s-1)}n>0&&ht(e,t,a,s,n,i,o)}function ct(e,t,a,s,i,o,l){const n=dt[l]??"#222";e.fillStyle=n,e.fillRect(t,a,s,s),e.fillStyle=E(n,.35);for(let r=0;r<4;r++){const f=t+D(i,o,r)*(s-3),d=a+D(i,o,r+9)*(s-3);e.fillRect(f,d,2,2)}}function _e(e,t,a,s,i,o=0,l=0){e.save();const n=s*3;e.fillStyle="#4d4a46",e.strokeStyle="#1b1a19",e.lineWidth=2,e.beginPath(),e.roundRect(t-n/2+2,a-n/2+2,n-4,n-4,s*.3),e.fill(),e.stroke(),e.strokeStyle="rgba(0,0,0,0.35)",e.lineWidth=1;for(let p=1;p<3;p++)e.beginPath(),e.moveTo(t-n/2+4,a-n/2+n*p/3),e.lineTo(t+n/2-4,a-n/2+n*p/3),e.stroke();const r=["#ff9a3c","#ffb347","#ffd84a","#9ae6ff","#e0a0ff"][Math.max(0,Math.min(4,i))],f=a-s*.55;e.fillStyle="#6a625a",e.beginPath(),e.arc(t,f,s*.7,0,Math.PI*2),e.fill(),e.strokeStyle="#2a2622",e.lineWidth=2,e.stroke();const d=.8+.2*Math.sin(o/90)+l*.6,u=e.createRadialGradient(t,f,1,t,f,s*.55*d);u.addColorStop(0,"#fff6d0"),u.addColorStop(.45,r),u.addColorStop(1,"rgba(0,0,0,0)"),e.fillStyle=u,e.beginPath(),e.arc(t,f,s*.55,0,Math.PI*2),e.fill(),e.fillStyle="#9aa3ad",e.strokeStyle="#2b2f35",e.lineWidth=1.5,e.beginPath(),e.moveTo(t-s*1.05,a+s*.45),e.lineTo(t-s*.25,a+s*.45),e.lineTo(t-s*.4,a+s*.65),e.lineTo(t-s*.55,a+s*.65),e.lineTo(t-s*.55,a+s*.95),e.lineTo(t-s*.8,a+s*.95),e.lineTo(t-s*.8,a+s*.65),e.lineTo(t-s*1.05,a+s*.6),e.closePath(),e.fill(),e.stroke(),e.fillStyle="#8a5a2b",e.strokeStyle="#3a2410",e.beginPath(),e.rect(t+s*.2,a+s*.35,s*.85,s*.6),e.fill(),e.stroke(),e.fillStyle="#ffd34a",e.beginPath(),e.arc(t+s*.62,a+s*.43,s*.13,0,Math.PI*2),e.fill(),e.restore()}function Ee(e,t,a,s,i=0,o=0,l=0){e.save();const n=t+s/2,r=a+s/2;if(ve(e,n,r+s*.38,s*.8,.4),e.fillStyle=l>0?"#ffe9b0":"#9a6a36",e.strokeStyle="#3a2410",e.lineWidth=2,e.beginPath(),e.rect(t+s*.14,a+s*.3,s*.72,s*.55),e.fill(),e.stroke(),e.strokeStyle="rgba(58,36,16,0.6)",e.lineWidth=1,e.beginPath(),e.moveTo(t+s*.14,a+s*.57),e.lineTo(t+s*.86,a+s*.57),e.stroke(),o>0)for(let d=0;d<3;d++)e.fillStyle=["#ffd34a","#5ef0ff","#dfe6f0"][d],e.beginPath(),e.arc(t+s*(.3+.2*d),a+s*.3,s*.08*Math.min(1,o*3),0,Math.PI*2),e.fill();e.strokeStyle="#2a2a2a",e.lineWidth=2,e.beginPath(),e.moveTo(t+s*.8,a+s*.32),e.lineTo(t+s*.8,a-s*.15),e.stroke();const f=Math.sin(i/160)*s*.05;e.fillStyle="#e25b4a",e.beginPath(),e.moveTo(t+s*.8,a-s*.15),e.lineTo(t+s*.4,a-s*.05+f),e.lineTo(t+s*.8,a+s*.07),e.closePath(),e.fill(),e.fillStyle="#ffdc7a",e.beginPath(),e.arc(t+s*.22,a+s*.22,s*.09,0,Math.PI*2),e.fill(),e.restore()}const se=["#a07850","#d9824a","#c9d2dc","#ffd34a","#7ae8ff"];function ut(e,t,a,s,i){e.save(),e.strokeStyle="#6b4a2f",e.lineWidth=Math.max(2,s*.12),e.lineCap="round",e.beginPath(),e.moveTo(t+s*.25,a+s*.85),e.lineTo(t+s*.7,a+s*.3),e.stroke(),e.strokeStyle=se[Math.max(0,Math.min(4,i))],e.lineWidth=Math.max(3,s*.16),e.beginPath(),e.arc(t+s*.62,a+s*.42,s*.36,-Math.PI*.95,-Math.PI*.05),e.stroke(),e.restore()}function ne(e,t,a,s,i=!1,o){const l=s<=2?"#3fbf6a":s<=5?"#d8a531":s<=12?"#d8642f":"#b8323a";if(ft(e,t,a,i?12:9,String(s),l),o){e.save(),e.font=`bold ${i?11:10}px sans-serif`,e.textAlign="center",e.textBaseline="middle";const n=e.measureText(o.text).width+8,r=a+(i?19:15);e.fillStyle="rgba(8,8,12,0.85)",e.fillRect(t-n/2,r-7,n,14),e.fillStyle=o.color,e.fillText(o.text,t,r+.5),e.restore()}}function Ge(e,t,a,s,i){e.save(),e.font="bold 13px sans-serif",e.textAlign="center",e.textBaseline="middle";const o=e.measureText(s).width+12;e.fillStyle="rgba(8,8,12,0.78)",e.fillRect(t-o/2,a-9,o,18),e.strokeStyle=i,e.lineWidth=1.5,e.strokeRect(t-o/2,a-9,o,18),e.fillStyle=i,e.fillText(s,t,a+.5),e.restore()}const Pe=["powder","whet","fang"],x=["#ff8a3c","#b8d4ff","#ff5a7a"];function qe(e,t,a,s,i,o=0,l=0){const n=t+s/2,r=a+s/2,f=s/10,d=x[i]??"#9ad8ff",u=.5+.5*Math.sin(o*3+t*.07+a*.05);e.save(),e.lineJoin="round";for(let p=0;p<6;p++){const b=p/6*Math.PI*2+.4,m=f*(4.4+p%2*.9),y=n+Math.cos(b)*f*1.6,M=r+Math.sin(b)*f*1.6,B=n+Math.cos(b)*m,k=r+Math.sin(b)*m,$=-Math.sin(b)*f*1.1,C=Math.cos(b)*f*1.1;e.fillStyle=p%2?"#8fd8ff":"#c8f0ff",e.strokeStyle="#2a5a78",e.lineWidth=Math.max(1,f*.4),e.beginPath(),e.moveTo(y+$,M+C),e.lineTo(B,k),e.lineTo(y-$,M-C),e.closePath(),e.fill(),e.stroke()}if(e.shadowColor=d,e.shadowBlur=6+8*u,e.fillStyle="rgba(16,24,36,0.92)",e.beginPath(),e.arc(n,r,f*2.9,0,Math.PI*2),e.fill(),e.shadowBlur=0,e.strokeStyle=d,e.lineWidth=Math.max(1.2,f*.5),e.stroke(),e.restore(),e.save(),e.beginPath(),e.arc(n,r,f*2.7,0,Math.PI*2),e.clip(),Te(e,n-f*3.2,r-f*3.2,f*6.4,Pe[i]??"powder"),e.restore(),l>.05){e.save(),e.strokeStyle=`rgba(255,255,255,${.4+.5*l})`,e.lineWidth=1.2,e.beginPath();const p=1+Math.floor(l*4);for(let b=0;b<p;b++){const m=b*2.1+.3;e.moveTo(n+Math.cos(m)*f,r+Math.sin(m)*f),e.lineTo(n+Math.cos(m+.3)*f*3.4,r+Math.sin(m+.3)*f*3.4)}e.stroke(),e.restore()}if(u>.85){e.save(),e.fillStyle="#ffffff",e.globalAlpha=(u-.85)/.15;const p=n+f*2.8,b=r-f*3;e.beginPath(),e.moveTo(p,b-f*1.4),e.lineTo(p+f*.4,b),e.lineTo(p,b+f*1.4),e.lineTo(p-f*.4,b),e.closePath(),e.fill(),e.restore()}}function ze(e,t,a,s,i=0,o=0,l=0){e.fillStyle="#0f0f14",e.fillRect(t,a,s,s);const n=t+s/2,r=a+s/2,f=s/10,d=.5+.5*Math.sin(o/160),u=i>0?`rgba(255,${Math.round(90-60*i*d)},${Math.round(120-80*i*d)},1)`:"#a070ff";if(e.save(),e.shadowColor=u,e.shadowBlur=6+10*(i*d+l),e.strokeStyle=u,e.lineWidth=f*(1.6+l*1.2),e.lineCap="round",e.lineJoin="round",e.beginPath(),e.moveTo(n-f*1,r-f*4.4),e.lineTo(n+f*1.2,r-f*1.6),e.lineTo(n-f*1.4,r+f*.6),e.lineTo(n+f*.8,r+f*4.4),e.stroke(),e.shadowBlur=0,e.strokeStyle="#05030a",e.lineWidth=f*.6,e.stroke(),i>0){e.fillStyle=`rgba(255,60,60,${.5+.5*d})`;for(const p of[-1.8,1.4])e.beginPath(),e.arc(n+f*.2,r+p*f,f*.55,0,Math.PI*2),e.fill()}e.restore()}function gt(e,t,a,s,i=0){const o=s/10;e.save(),e.fillStyle="rgba(60,40,24,0.85)",e.beginPath(),e.ellipse(t,a+o,o*3.6,o*2.2,0,0,Math.PI*2),e.fill(),e.fillStyle="#7a5a36";for(let l=0;l<4;l++){const n=l*1.7+i*6;e.beginPath(),e.arc(t+Math.cos(n)*o*2.4,a+o*.6+Math.sin(n)*o*1.2,o*.8,0,Math.PI*2),e.fill()}e.restore()}function pt(e,t,a,s,i){if(i<0||i>=1)return;e.save();const o=s*(.35+.65*Math.sqrt(i)),l=e.createRadialGradient(t,a,0,t,a,o);l.addColorStop(0,`rgba(255,240,180,${.75*(1-i)})`),l.addColorStop(.55,`rgba(255,140,50,${.55*(1-i)})`),l.addColorStop(1,"rgba(255,80,20,0)"),e.fillStyle=l,e.beginPath(),e.arc(t,a,o,0,Math.PI*2),e.fill(),e.strokeStyle=`rgba(255,200,90,${.9*(1-i)})`,e.lineWidth=2+3*(1-i),e.beginPath(),e.arc(t,a,o,0,Math.PI*2),e.stroke(),e.restore()}const ee=e=>e<0?0:e>1?1:e,re=(e,t,a)=>e+(t-e)*a,bt=e=>1-Math.pow(1-ee(e),3),mt=e=>-(Math.cos(Math.PI*ee(e))-1)/2,ue=e=>{const s=ee(e);return 1+2.70158*Math.pow(s-1,3)+1.70158*Math.pow(s-1,2)};let ye=1234567;function Ye(){return ye=ye*1664525+1013904223>>>0,ye/4294967296}const Y=(e,t)=>e+(t-e)*Ye();class Ne{constructor(t=100,a=2.5){this.dur=t,this.jump=a,this.m=new Map}get(t,a,s,i){let o=this.m.get(t);if(o||(o={fx:a,fy:s,tx:a,ty:s,t0:i,moving:-1e9,face:1},this.m.set(t,o)),o.tx!==a||o.ty!==s){const r=ee((i-o.t0)/this.dur),f=re(o.fx,o.tx,r),d=re(o.fy,o.ty,r),u=Math.abs(a-f)>this.jump||Math.abs(s-d)>this.jump;a!==o.tx&&(o.face=a>o.tx?1:-1),o.fx=u?a:f,o.fy=u?s:d,o.tx=a,o.ty=s,o.t0=i,o.moving=i}const l=mt((i-o.t0)/this.dur),n=i-o.moving<this.dur*1.6;return{x:re(o.fx,o.tx,l),y:re(o.fy,o.ty,l),walk:n?(i-o.moving)/(this.dur*2)%1:0,moving:n,face:o.face}}keep(t){const a=new Set(t);for(const s of this.m.keys())a.has(s)||this.m.delete(s)}}class je{constructor(t=10,a=6){this.rate=t,this.snap=a,this.v=null}update(t,a){return this.v===null||Math.abs(t-this.v)>this.snap?this.v=t:this.v+=(t-this.v)*(1-Math.exp(-this.rate*a)),this.v}}class yt{constructor(t=900){this.cap=t,this.ps=[]}clear(){this.ps=[]}emit(t,a,s={}){const i=s.count??8,o=s.colors??["#ffffff"];for(let l=0;l<i;l++){this.ps.length>=this.cap&&this.ps.shift();const n=s.angle!==void 0?s.angle+Y(-(s.spread??Math.PI),s.spread??Math.PI):Y(0,Math.PI*2),r=Y(...s.speed??[40,160]),f=Y(...s.life??[.3,.7]),d=s.jitter??0;this.ps.push({x:t+Y(-d,d),y:a+Y(-d,d),vx:Math.cos(n)*r,vy:Math.sin(n)*r,life:f,max:f,size:Y(...s.size??[2,4]),color:o[Math.floor(Ye()*o.length)],shape:s.shape??"square",g:s.gravity??420,drag:s.drag??1.5,spin:Y(-8,8),rot:Y(0,Math.PI),floor:s.floor??null})}}update(t){for(const a of this.ps){a.life-=t,a.vy+=a.g*t;const s=Math.exp(-a.drag*t);a.vx*=s,a.vy*=s,a.x+=a.vx*t,a.y+=a.vy*t,a.rot+=a.spin*t,a.floor!==null&&a.y>a.floor&&(a.y=a.floor,a.vy*=-.35,a.vx*=.6,a.spin*=.5)}this.ps=this.ps.filter(a=>a.life>0)}draw(t,a,s=0){t.save();for(const i of this.ps){const o=ee(i.life/i.max),l=i.x-a,n=i.y-s;switch(t.globalAlpha=i.shape==="smoke"?o*.45:Math.min(1,o*1.6),t.fillStyle=i.color,t.strokeStyle=i.color,i.shape){case"circle":t.beginPath(),t.arc(l,n,i.size*(.5+.5*o),0,Math.PI*2),t.fill();break;case"smoke":t.beginPath(),t.arc(l,n,i.size*(1.8-o),0,Math.PI*2),t.fill();break;case"ring":t.lineWidth=Math.max(1,i.size*.4*o),t.beginPath(),t.arc(l,n,i.size*(1+(1-o)*4),0,Math.PI*2),t.stroke();break;case"spark":{t.lineWidth=Math.max(1,i.size*.5),t.lineCap="round",t.beginPath(),t.moveTo(l,n),t.lineTo(l-i.vx*.04,n-i.vy*.04),t.stroke();break}case"drop":t.lineWidth=1.2,t.beginPath(),t.moveTo(l,n),t.lineTo(l-i.vx*.025,n-i.vy*.025),t.stroke();break;default:t.translate(l,n),t.rotate(i.rot),t.fillRect(-i.size/2,-i.size/2,i.size,i.size),t.setTransform(1,0,0,1,0,0)}}t.restore()}get count(){return this.ps.length}}class kt{constructor(){this.fs=[],this.avoid=null}clear(){this.fs=[]}add(t,a,s,i="#fff",o=14,l=.9){const n=this.fs.filter(r=>Math.abs(r.x-t)<20&&r.t<.3).length;this.fs.push({x:t+n*6,y:a-n*10,text:s,color:i,t:0,max:l,size:o}),this.fs.length>60&&this.fs.shift()}addMerge(t,a,s,i="#fff",o=14,l=.9,n=70){const r=this.fs.find(f=>f.base===s&&f.t<f.max*.6&&Math.abs(f.x-t)<n&&Math.abs(f.y-a)<n);if(!r){this.add(t,a,s,i,o,l);const f=this.fs[this.fs.length-1];f.base=s,f.n=1;return}r.n=(r.n??1)+1,r.text=`${s} ×${r.n}`,r.size=Math.min(o*1.8,o+r.n*.6),r.t=Math.min(r.t,r.max*.2)}addSum(t,a,s,i,o="#fff",l=12,n=.7,r=60,f=d=>`${Math.round(d)}`){const d="sum:"+s,u=this.fs.find(p=>p.base===d&&p.t<p.max*.6&&Math.abs(p.x-t)<r&&Math.abs(p.y-a)<r);if(!u){this.add(t,a,f(i),o,l,n);const p=this.fs[this.fs.length-1];p.base=d,p.sum=i,p.n=1,p.fmt=f;return}u.sum=(u.sum??0)+i,u.n=(u.n??1)+1,u.text=(u.fmt??f)(u.sum),u.size=Math.min(l*1.9,l+Math.sqrt(u.n)*1.2),u.t=Math.min(u.t,u.max*.2)}update(t){for(const a of this.fs)a.t+=t;this.fs=this.fs.filter(a=>a.t<a.max)}draw(t,a,s=0){t.save(),t.textAlign="center";let i=0;const o=[];for(const l of this.fs){const n=l.t/l.max,r=n<.18?ue(n/.18):1,f=bt(n)*26;let d=l.y-s-f;const u=this.avoid;u&&d>u.y0-l.size*.4&&d-l.size<u.y1&&(d=u.y1+l.size+2+i,i+=l.size+4),t.font=`bold ${Math.round(l.size*(.6+.4*r))}px sans-serif`;const p=t.measureText(l.text).width/2+2,b=l.x-a;for(let m=0;m<5;m++){const y=o.find(M=>b+p>M.x0&&b-p<M.x1&&d>M.y0&&d-l.size<M.y1);if(!y)break;d=y.y0-1}u&&d>u.y0-l.size*.4&&d-l.size<u.y1&&(d=u.y1+l.size+2+i,i+=l.size+4),o.push({x0:b-p,x1:b+p,y0:d-l.size,y1:d+1}),t.globalAlpha=n>.7?1-(n-.7)/.3:1,t.lineWidth=3,t.strokeStyle="rgba(0,0,0,0.8)",t.strokeText(l.text,l.x-a,d),t.fillStyle=l.color,t.fillText(l.text,l.x-a,d)}t.restore()}}class Mt{constructor(){this.trauma=0}add(t){this.trauma=Math.min(1,this.trauma+t)}update(t){this.trauma=Math.max(0,this.trauma-t*1.6)}offset(t,a=10){const s=this.trauma*this.trauma*a;return{x:s*Math.sin(t*.061+1.3)*Math.cos(t*.023),y:s*Math.sin(t*.047+.4)*Math.cos(t*.031+2)}}}class wt{constructor(){this.m=new Map}hit(t,a,s=120){this.m.set(t,a+s)}level(t,a,s=120){const i=this.m.get(t);if(i===void 0)return 0;const o=i-a;return o<=0?(this.m.delete(t),0):ee(o/s)}}class St{constructor(t=.5){this.scale=t,this.cv=null}draw(t,a,s,i,o,l,n,r,f){if(l<=.01)return;const d=this.scale,u=Math.max(1,Math.round(i*d)),p=Math.max(1,Math.round(o*d));(!this.cv||this.cv.width!==u||this.cv.height!==p)&&(this.cv=Object.assign(document.createElement("canvas"),{width:u,height:p}));const b=this.cv.getContext("2d");b.globalCompositeOperation="source-over",b.clearRect(0,0,u,p),b.fillStyle=n,b.globalAlpha=l,b.fillRect(0,0,u,p),b.globalAlpha=1,b.globalCompositeOperation="destination-out";for(const m of r){const y=m.flicker?1+Math.sin(f*.013+m.x)*m.flicker*.5+Math.sin(f*.031+m.y)*m.flicker*.5:1,M=m.r*y*d,B=m.x*d,k=m.y*d;if(!Number.isFinite(B)||!Number.isFinite(k)||!Number.isFinite(M)||M<=0)continue;const $=b.createRadialGradient(B,k,M*.15,B,k,M);$.addColorStop(0,`rgba(0,0,0,${m.power??1})`),$.addColorStop(1,"rgba(0,0,0,0)"),b.fillStyle=$,b.fillRect(B-M,k-M,M*2,M*2)}b.globalCompositeOperation="source-over",t.drawImage(this.cv,a,s,i,o)}}function vt(e){let t=performance.now(),a=0;const s=i=>{var l;const o=Math.min(.1,(i-t)/1e3);if(t=i,!((l=e.paused)!=null&&l.call(e))){a+=o*1e3;let n=0;for(;a>=e.tickMs&&n<(e.maxCatchUp??5);)e.step(),a-=e.tickMs,n++;n>=(e.maxCatchUp??5)&&(a=0)}e.draw(o,i),requestAnimationFrame(s)};requestAnimationFrame(s)}function Tt(e,t,a,s,i,o="#ffd84a"){e.save();const l=e.createRadialGradient(t,a-s*.45,2,t,a-s*.45,s*.9);l.addColorStop(0,"rgba(255,240,200,0.35)"),l.addColorStop(1,"rgba(255,240,200,0)"),e.fillStyle=l,e.fillRect(t-s,a-s*1.4,s*2,s*1.6),e.strokeStyle="rgba(255,230,150,0.85)",e.lineWidth=2,e.beginPath(),e.ellipse(t,a-1,s*.42,s*.13,0,0,Math.PI*2),e.stroke();const n=a-s-14+Math.sin(i/180)*2;e.fillStyle=o,e.strokeStyle="#000",e.lineWidth=1.5,e.beginPath(),e.moveTo(t-6,n-7),e.lineTo(t+6,n-7),e.lineTo(t,n),e.closePath(),e.fill(),e.stroke(),e.restore()}class Pt{constructor(){this.cur=null,this.wait=[]}push(t,a,s=t,i=0,o=i){if(this.cur&&this.cur.key===s&&s!==t){this.cur.n++,this.cur.text=t,this.cur.t0=Math.max(this.cur.t0,i-300);return}const l=this.wait.find(n=>n.key===s&&s!==t);if(l){l.n++,l.text=t,l.at=o;return}this.wait.push({text:t,color:a,key:s,n:1,t0:0,at:o}),this.wait.length>6&&this.wait.shift()}get(t,a=2200,s=0,i=t){if(s>0&&this.wait.length>1){const l=this.wait[this.wait.length-1];this.wait=this.wait.filter(n=>n===l||n.key==="end"||i-(n.at??i)<=s)}const o=l=>this.wait.length>2&&!l.urgent?a*.55:a;return this.cur&&t-this.cur.t0>=o(this.cur)&&(this.cur=null),!this.cur&&this.wait.length&&(this.cur=this.wait.shift(),this.cur.t0=t),this.cur?{b:this.cur,k:(t-this.cur.t0)/o(this.cur)}:null}pushUrgent(t,a,s=t,i=0,o=i){this.wait=this.wait.filter(r=>r.key!==s);const l={text:t,color:a,key:s,n:1,t0:0,at:o,urgent:!0};this.cur&&!this.cur.urgent&&(this.wait.unshift(this.cur),this.cur.t0=0,this.cur=null);const n=this.wait.findIndex(r=>!r.urgent);n<0?this.wait.push(l):this.wait.splice(n,0,l)}drop(t){this.cur&&this.cur.key===t&&(this.cur=null),this.wait=this.wait.filter(a=>a.key!==t)}clear(){this.cur=null,this.wait=[]}}const h=32,he=25,_=17,H=128,$t=58,fe=[0,1,2,3,4,5];class Rt{constructor(t){this.canvas=t,this.interp=new Ne(170),this.camX=new je(8),this.camY=new je(8),this.parts=new yt(700),this.floats=new kt,this.shake=new Mt,this.flash=new wt,this.light=new St(.5),this.banners=new Pt,this.lastSwing=-1e9,this.lastHurt=-1e9,this.forgePulse=-1e9,this.now=0,this.cam={x:0,y:0},this.hitsDrop=-1e9,this.denied=null,this.armorBreak=-1e9,this.armorFrom=0,this.armorFromOre=0,this.gameMs=0,this.lastOreRing=0,this.bugInterp=new Ne(280),this.blasts=[],this.crackOpen=new Map,this.biters=new Map,this.chainPop=null,t.width=he*h,t.height=_*h+H+$t,this.ctx=t.getContext("2d")}reset(){this.lastOreRing=0,this.blasts=[],this.crackOpen.clear(),this.biters.clear(),this.chainPop=null,this.parts.clear(),this.floats.clear(),this.banners.clear(),this.camX.v=null,this.camY.v=null}toWorld(t,a){return{x:(t+this.cam.x)/h-.5,y:(a-H+this.cam.y)/h-.5}}push_(t,a,s,i,o=!1){o?this.banners.pushUrgent(t,a,s,i,this.gameMs):this.banners.push(t,a,s,i,this.gameMs)}consume(t,a){const s=this.now||performance.now();this.gameMs=t.tick*100;for(const i of a.hits){i.ore&&i.broke&&(this.lastOreRing=i.ring);const o=i.x*h+h/2,l=i.y*h+h/2;this.lastSwing=s,this.flash.hit(`t${i.x},${i.y}`,s,110);const n=ce[i.ring]??"#777";if(i.broke){if(this.parts.emit(o,l,{count:i.ore?22:14,colors:[n,"#cbb79a","#3a3029"],speed:[60,190],life:[.35,.8],size:[2,5],drag:3}),this.parts.emit(o,l,{count:6,colors:["rgba(200,180,150,0.5)"],shape:"smoke",speed:[10,40],life:[.5,1],size:[8,14]}),this.shake.add(i.ore?.22:.1+i.ring*.03),i.ore){const r=de[fe[i.ring]]??"#fff";this.parts.emit(o,l,{count:14,colors:[r,"#ffffff"],shape:"spark",speed:[80,220],life:[.3,.7],size:[2,4]}),this.floats.add(o,l-10,`+${N[i.ring]}の鉱石 ¥${K(i.ring)}`,r,14,1.1)}}else this.parts.emit(o-(i.x-t.player.x)*10,l-(i.y-t.player.y)*10,{count:5,colors:[n,"#d8c8a8"],speed:[40,120],life:[.2,.45],size:[2,3],drag:4}),this.floats.addMerge(o,l-14,`あと${i.left}`,i.left<=2?"#7dff9a":"#ffd08a",12,.5,30)}for(const i of a.deposits){const o=i.x*h+h/2,l=i.y*h+h/2;this.floats.add(o,l-22,`+¥${i.yen}`,"#ffe066",22,1.4),this.parts.emit(o,l,{count:10+i.n*3,colors:["#ffd34a","#fff1a0"],shape:"circle",speed:[60,160],life:[.5,.9],size:[2,4],gravity:240,angle:-Math.PI/2,spread:1.6}),this.shake.add(Math.min(.35,.08+i.yen/900)),i.outpost&&this.flash.hit("out"+i.x+","+i.y,s,200)}if(a.skillUp){const i=a.skillUp.hitsBefore,o=a.skillUp.hitsAfter;let l=`腕前 Lv${a.skillUp.skill}`;for(let n=4;n>=1;n--)if(o[n]<i[n]){l+=`　${N[n]}の壁 ${i[n]}打→${o[n]}打`,this.hitsDrop=s;break}this.push_(l,"#7dff9a","skill",s),this.floats.add(t.player.x*h+h/2,t.player.y*h-18,`腕前 Lv${a.skillUp.skill}`,"#7dff9a",16,1.2)}if(a.forged){const i=a.forged,o=[];for(let l=1;l<=Q;l++)i.hitsAfter[l]<i.hitsBefore[l]&&o.push(`${N[l]} ${i.hitsBefore[l]}→${i.hitsAfter[l]}`);this.push_(`道具を鍛えた 段${i.tier}（−¥${i.cost}）　${o.slice(-2).join("　")}打`,se[i.tier],"forge"+i.tier,s),this.shake.add(.5),this.forgePulse=s,i.tier===4&&(this.armorBreak=s,this.armorFrom=i.hitsBefore[5],this.armorFromOre=le(5,!0,3,t.player.skill)),this.hitsDrop=s,this.parts.emit(t.cx*h+h/2,(t.cy-.55)*h+h/2,{count:40,colors:[se[i.tier],"#fff6d0","#ff9a3c"],shape:"spark",speed:[90,280],life:[.4,1],size:[2,4]})}if(a.placed&&(this.push_(`出張所を置いた（−¥${a.placed.cost}）　ここで預けられる`,"#ffb070","out"+a.placed.x,s),this.parts.emit(a.placed.x*h+h/2,a.placed.y*h+h/2,{count:26,colors:["#9a6a36","#e25b4a","#ffdc7a"],speed:[60,180],life:[.4,.8],size:[2,4],drag:3}),this.shake.add(.25)),a.enteredRing&&this.push_(`第${a.enteredRing}の輪「${N[a.enteredRing]}」へ　鉱石 ¥${K(a.enteredRing)}`,"#9ad8ff","ring"+a.enteredRing,s),a.bagFull&&this.floats.addMerge(t.player.x*h+h/2,t.player.y*h-24,"袋がいっぱい！","#ffb070",13,.9,50),a.lowStamina&&(this.push_("帰り分の体力ぎりぎり！ 今すぐ帰る","#ff6b6b","low",s),this.lastHurt=s),a.denied){const i=a.denied,o=i.what==="forge"?"鍛える":i.what==="brew"?"火薬を練る":"出張所",l=i.why==="far"?"拠点（炉）の隣で":i.why==="money"?`¥${i.need} 足りない`:i.why==="max"?"もう上がない":i.why==="near"?`拠点から ${c.outMinDist} マス以上で`:"出張所どうしは 3 マス離す";this.denied={text:`${o}: ${l}`,at:s},this.floats.addMerge(t.player.x*h+h/2,t.player.y*h-26,l,"#ff9a8a",13,1,60)}if(a.ringDone){const i=Math.min(Q,a.ringDone+1);this.push_(`「${N[a.ringDone]}」の鉱石を掘り尽くした → 次は第${i}の輪「${N[i]}」（¥${K(i)}）`,"#ffcf6a","done"+a.ringDone,s)}if(a.hordeWarn){a.hordeWarn.cracks.map(o=>{var l;return((l=t.cracks[o])==null?void 0:l.dir)??"?"}).join("・");const i=t.items[0]?`火薬 ×${t.items[0]}`:"火薬 0";this.push_(`群れの予告！ ${Math.round(a.hordeWarn.inTicks/10)} 秒後 ${a.hordeWarn.n} 体　${i}`,"#ff6b6b","hwarn",s,!0),this.shake.add(.4)}if(a.wave){const i=a.wave.cracks.map(l=>{var n;return((n=t.cracks[l])==null?void 0:n.dir)??"?"}).join("・"),o=Se(a.wave.k-1);this.push_(`第${a.wave.k}波 ${a.wave.n} 体${o?`（甲殻 ${o}・爆ぜが効きにくい）`:""}　${i} から`,"#ff8a6a","wave",s,!0);for(const l of a.wave.cracks){this.crackOpen.set(l,s);const n=t.cracks[l];n&&this.parts.emit(n.x*h+h/2,n.y*h+h/2,{count:18,colors:["#a070ff","#ff6b6b","#2a1a22"],speed:[40,150],life:[.4,.9],size:[2,4],drag:3})}}for(const i of a.bugHits){const o=i.x*h+h/2,l=i.y*h+h/2;this.lastSwing=s,this.flash.hit(`bc${i.x},${i.y}`,s,140),this.parts.emit(o,l,{count:6,colors:["#fff6c0","#c8f07a"],shape:"spark",speed:[60,160],life:[.15,.35],size:[2,3]}),this.floats.addSum(o,l-12,"bh"+i.x+","+i.y,i.dmg,"#ffffff",12,.5,30,n=>`${n.toFixed(0)}`),i.crack&&(this.parts.emit(o,l,{count:16,colors:["#8a6a4a","#d9b98a","#3a2a1a"],speed:[70,200],life:[.3,.7],size:[2,4],drag:2}),this.floats.addMerge(o,l-30,"殻割り！ 爆ぜが効く","#ffd9a0",13,1,60),this.shake.add(.25))}for(const i of a.blasts){const o=i.x*h+h/2,l=i.y*h+h/2;this.blasts.push({x:o,y:l,r:i.r*h,t0:s}),this.blasts.length>60&&this.blasts.shift(),this.parts.emit(o,l,{count:8,colors:["#ffd24a","#ff7a2a","#fff1c0"],shape:"spark",speed:[80,240],life:[.25,.55],size:[2,4]})}if(a.kills.length){let i=0;for(const l of a.kills){i+=l.yen;const n=l.x*h+h/2,r=l.y*h+h/2;this.parts.emit(n,r,{count:l.kind?18:8,colors:["#a07a3c","#5a3a1c","#d8c070"],speed:[40,160],life:[.3,.7],size:[2,4],drag:3}),this.floats.addSum(n,r-18,"kill",l.yen,"#ffe066",13,.8,90,f=>`+¥${Math.round(f)}`)}const o=a.kills.length;this.shake.add(Math.min(.6,.04*o)),o>=10&&(this.chainPop={n:o,yen:i,at:s},this.push_(`${o} 体まとめて溶けた！ +¥${i}`,"#ffb040","chain",s))}for(const i of a.biters)this.biters.set(`${i.x},${i.y}`,{x:i.x,y:i.y,at:s});if(a.bitten>0&&(this.lastHurt=s,this.shake.add(.12),this.floats.addSum(t.player.x*h+h/2,t.player.y*h-8,"bite",-a.bitten,"#ff6b6b",13,.7,40,i=>`体力${Math.round(i)}`)),a.healed>0&&this.floats.addSum(t.player.x*h+h/2+14,t.player.y*h-20,"heal",a.healed,"#7dff9a",12,.8,40,i=>`+${i.toFixed(1)}`),a.item){const i=a.item,o=i.id===0?`　爆ぜ 半径 ${t.blastR.toFixed(1)}・強さ ${t.blastDmg.toFixed(0)}`:i.id===1?`　1 打 ×${(1+c.whetK*i.n).toFixed(2)}`:`　倒すたび 噛まれた体力を +${(c.fangK*i.n).toFixed(1)}`;this.push_(`${i.brewed?`炉で練った（−¥${i.brewed}）`:"晶から"}「${Qe[i.id]}」×${i.n}${o}`,x[i.id],"item"+i.id,s),this.parts.emit(i.x*h+h/2,i.y*h+h/2,{count:30,colors:[x[i.id],"#c8f0ff","#ffffff"],shape:"spark",speed:[80,260],life:[.4,1],size:[2,4]}),this.shake.add(.3)}if(a.ended){const i=t.metrics;this.push_(`終わり　点 ¥${Math.round(i.score)}`+(a.ended.lost?`（袋の ¥${a.ended.lost} は失った）`:""),"#ffe066","end",s)}}draw(t,a,s){this.now=a;const i=this.ctx,o=this.canvas.width;this.parts.update(s),this.floats.update(s),this.shake.update(s);const l=t.player,n=this.interp.get("p",l.x,l.y,a),r=this.camX.update(n.x*h+h/2-he*h/2,s),f=this.camY.update(n.y*h+h/2-_*h/2,s),d=this.shake.offset(a,8);this.cam={x:r,y:f},i.fillStyle="#0b0a09",i.fillRect(0,0,o,this.canvas.height),i.save(),i.beginPath(),i.rect(0,H,o,_*h),i.clip(),i.translate(-r+d.x,H-f+d.y);const u=Math.max(0,Math.floor(r/h)-1),p=Math.max(0,Math.floor(f/h)-1),b=Math.min(t.w-1,u+he+2),m=Math.min(t.h-1,p+_+2);for(let g=p;g<=m;g++)for(let w=u;w<=b;w++){const v=g*t.w+w,S=t.cell[v],T=t.ring[v],R=w*h,P=g*h;if(S===0||S===4)ct(i,R,P,h,w,g,Math.min(5,T));else if(S===6){const I=t.cracks.findIndex(L=>L.x===w&&L.y===g),W=t.hordeWarnTick>0&&t.nextWaveCracks.includes(I)?Math.max(0,1-(t.nextWaveTick-t.tick)/80):0,F=Math.max(0,1-(a-(this.crackOpen.get(I)??-1e9))/700);ze(i,R,P,h,W,a,F)}else if(S===5){const I=c.geoHp*V(T);J(i,R,P,h,w,g,T,0),qe(i,R,P,h,t.geode[v],a/1e3,I>0?1-t.hp[v]/I:0);const W=this.flash.level(`t${w},${g}`,a,110);W>0&&(i.fillStyle=`rgba(255,255,255,${.45*W})`,i.fillRect(R,P,h,h))}else if(S===3)i.fillStyle="#0f0f14",i.fillRect(R,P,h,h),i.fillStyle="#1c1c26",i.fillRect(R+3,P+3,h-6,h-6);else{const I=(S===2?c.oreHp:1)*V(T),W=I>0?1-t.hp[v]/I:0;J(i,R,P,h,w,g,T,W),S===2&&De(i,R,P,h,w,g,fe[T],a/1e3);const F=this.flash.level(`t${w},${g}`,a,110);F>0&&(i.fillStyle=`rgba(255,255,255,${.45*F})`,i.fillRect(R,P,h,h))}}i.save();const y=[c.r1,c.r2,c.r3,c.r4],M=["#d0a060","#e08a6a","#b8c0cc","#8aa8ff","#c98aff"],B=t.cx*h+h/2,k=t.cy*h+h/2;for(let g=0;g<y.length;g++){const w=g+2;if(w>Q||y[g]>=(w===5?c.r5:99))continue;const v=y[g]*h-h*.5;i.strokeStyle="rgba(0,0,0,0.55)",i.lineWidth=6,i.setLineDash([]),i.beginPath(),i.arc(B,k,v,0,Math.PI*2),i.stroke(),i.strokeStyle=M[g+1]+"cc",i.lineWidth=3,i.setLineDash([10,6]),i.beginPath(),i.arc(B,k,v,0,Math.PI*2),i.stroke()}i.restore();for(let g=0;g<y.length;g++){const w=g+2;if(w>Q||y[g]>=(w===5?c.r5:99))continue;const v=y[g]*h-h*.5,S=`第${w}の輪 ${N[w]} ¥${K(w)}`+(w===5?"（段4から）":""),T=g%2?Math.PI/4:0;for(let R=0;R<4;R++){const P=T+R*Math.PI/2;Ge(i,B+Math.cos(P)*v,k+Math.sin(P)*v,S,M[g+1])}}if(_e(i,t.cx*h+h/2,t.cy*h+h/2,h,l.tier,a,Math.max(0,1-(a-this.forgePulse)/600)),!t.items[0]&&t.hordeAt&&!t.over){const g=t.nextBrewCost?`火薬 0 → 隣で B ¥${t.nextBrewCost}`:"火薬 0 → 晶を割る",w=.75+.25*Math.sin(a/160);i.save(),i.globalAlpha=w,Ge(i,t.cx*h+h/2,t.cy*h-h*1.15,g,"#ff8a6a"),i.restore()}for(const g of t.outposts)Ee(i,g.x*h,g.y*h,h,a,Math.min(1,g.got/300),this.flash.level("out"+g.x+","+g.y,a,200));const $=(a-this.armorBreak)/1800;if($>=0&&$<1)for(let g=p;g<=m;g++)for(let w=u;w<=b;w++){const v=g*t.w+w,S=t.cell[v];if(S!==1&&S!==2||t.ring[v]!==5)continue;let T=!1;for(const[L,X]of[[1,0],[-1,0],[0,1],[0,-1]]){const G=(g+X)*t.w+w+L;G>=0&&G<t.cell.length&&t.cell[G]===0&&(T=!0)}if(!T)continue;const R=Math.min(.35,(Math.sqrt((w-t.cx)**2+(g-t.cy)**2)-c.r4)*.04),P=($-R)/(1-R);if(P<0)continue;const I=w*h+h/2,W=g*h+h/2,F=P>.8?(1-P)/.2:1;if(i.save(),i.globalAlpha=Math.max(0,F),P<.3)i.fillStyle=`rgba(217,160,255,${.5*(1-P/.3)})`,i.fillRect(I-h/2,W-h/2,h,h),ne(i,I,W,S===2?this.armorFromOre:this.armorFrom,!1,{text:"弾く",color:"#d9a0ff"});else{const L=P<.4?ue((P-.3)/.1):1;i.fillStyle=`rgba(255,255,255,${.35*Math.max(0,1-(P-.3)/.3)})`,i.fillRect(I-h/2,W-h/2,h,h),i.translate(I,W),i.scale(L,L),ne(i,0,0,S===2?t.hitsOre[5]:t.hitsWall[5],!0,{text:"効く！",color:"#7dff9a"})}i.restore()}for(const[g,w]of[[1,0],[-1,0],[0,1],[0,-1]]){const v=l.x+g,S=l.y+w;if(v<0||S<0||v>=t.w||S>=t.h)continue;const T=S*t.w+v,R=t.cell[T];if(R!==1&&R!==2&&R!==5||t.bugs.some(te=>te.x===v&&te.y===S))continue;const P=R===2||R===5,I=P?le(t.ring[T],!0,l.tier,l.skill,t.items[1]):t.hitsWall[t.ring[T]],W=(R===2?c.oreHp:R===5?c.geoHp:1)*V(t.ring[T]),F=Math.max(1,Math.round(I*t.hp[T]/W)),L=l.face.dx===g&&l.face.dy===w,X=P?t.hitsOreNext[t.ring[T]]:t.hitsWallNext[t.ring[T]],G=Math.max(1,Math.round(X*t.hp[T]/W));let Z=null;t.ring[T]===5&&l.tier<4?Z={text:"弾く 段4から",color:"#d9a0ff"}:l.tier<4&&F>=6&&G*2<=F&&(Z={text:`鍛えれば ${G}`,color:"#ffd34a"}),ne(i,v*h+h/2,S*h+h/2,F,L,L?Z:null)}const C=[];for(const g of t.bugs){if(C.push(g.id),g.x<u-1||g.x>b+1||g.y<p-1||g.y>m+1)continue;const w=this.bugInterp.get(g.id,g.x,g.y,a),v=w.x*h+h/2,S=w.y*h+h/2,T=g.kind?h*1.6:h*1.25,R=this.flash.level(`bc${g.x},${g.y}`,a,140),P=Math.abs(g.x-l.x)+Math.abs(g.y-l.y)<=1;if(g.burrow&&gt(i,v,S,h,(a/400+g.id*.13)%1),i.save(),i.strokeStyle=`rgba(255,70,70,${P?.9:.55})`,i.lineWidth=P?2.5:1.5,i.beginPath(),i.ellipse(v,S+h*.18,h*(g.kind?.46:.36),h*(g.kind?.26:.2),0,0,Math.PI*2),i.stroke(),i.restore(),i.save(),g.burrow?i.globalAlpha=.55:ve(i,v,S+T*.4,T*.6),me(i,v,S,T,g.kind?"charger":"mite",g.x<l.x?1:-1,{walk:w.walk,flash:R,t:a,bite:P?.5+.5*Math.sin(a/80+g.id):0}),i.restore(),g.kind||g.hp<g.maxHp){const I=Math.max(0,g.hp/g.maxHp);if(i.fillStyle="rgba(0,0,0,0.7)",i.fillRect(v-h*.35,S-T*.62,h*.7,4),i.fillStyle=I>.5?"#9be05a":"#ff8a4a",i.fillRect(v-h*.35,S-T*.62,h*.7*I,4),g.kind){const W=S-T*.62+2,F=v-h*.35-6;i.save(),i.fillStyle=g.cracked?"#6a5040":"#c9a46a",i.strokeStyle="#2a1a0a",i.lineWidth=1,i.beginPath(),i.arc(F,W,4.5,Math.PI,0),i.lineTo(F+4.5,W+2),i.lineTo(F-4.5,W+2),i.closePath(),i.fill(),i.stroke(),g.cracked&&(i.strokeStyle="#ffd9a0",i.beginPath(),i.moveTo(F-1,W-4),i.lineTo(F+1,W-1),i.lineTo(F-1,W+2),i.stroke());const L=Math.round((g.cracked?c.shellCrack:c.shellBlast)*100);i.font="bold 9px sans-serif",i.textAlign="center";const X=g.cracked?`割れ 爆ぜ${L}%`:`殻 爆ぜ${L}%`,G=i.measureText(X).width+6;i.fillStyle="rgba(20,12,6,0.85)",i.fillRect(v-G/2,W-14,G,12),i.strokeStyle=g.cracked?"#ffd9a0":"#c9a46a",i.lineWidth=1,i.strokeRect(v-G/2+.5,W-13.5,G-1,11),i.fillStyle=g.cracked?"#ffd9a0":"#e8c890",i.fillText(X,v,W-5),i.restore()}}}t.tick%20===0&&this.bugInterp.keep(C),this.blasts=this.blasts.filter(g=>a-g.t0<380);for(const g of this.blasts)pt(i,g.x,g.y,g.r,(a-g.t0)/380);const A=Math.max(0,1-(a-this.lastSwing)/260),O=l.face.dx!==0?l.face.dx:n.face;ve(i,n.x*h+h/2,n.y*h+h*.92,h*.6),Le(i,n.x*h+h/2,n.y*h+h/2,h*1.05,{face:O,tool:"pick",lamp:!0,walk:n.walk,swing:A>0?1-A:0,squash:A>.6?-.08:0,idle:a,glow:l.bag.length>=c.bag?"#ffb070":null,body:se[l.tier]});for(let g=0;g<l.bag.length;g++)i.fillStyle=de[fe[l.bag[g]]]??"#fff",i.beginPath(),i.arc(n.x*h+h/2-(l.bag.length-1)*5/2+g*5,n.y*h-6,2.6,0,Math.PI*2),i.fill();for(const[g,w]of this.biters){const v=a-w.at;if(v>900||t.over){this.biters.delete(g);continue}const S=w.x-l.x,T=w.y-l.y;if(Math.abs(S)+Math.abs(T)!==1||!t.bugs.some(Ie=>Ie.x===w.x&&Ie.y===w.y))continue;const R=1-v/900,P=n.x*h+h/2,I=n.y*h+h/2,W=Math.sin(a/70)*2,F=P+S*(h*.62+W),L=I+T*(h*.62+W);i.save(),i.globalAlpha=R,i.fillStyle="#ff4a4a",i.strokeStyle="#2a0808",i.lineWidth=2,i.beginPath(),i.moveTo(F+S*h*.2,L+T*h*.2),i.lineTo(F-T*h*.16,L+S*h*.16),i.lineTo(F+T*h*.16,L-S*h*.16),i.closePath(),i.fill(),i.stroke(),i.font="bold 11px sans-serif",i.textAlign="center",i.lineWidth=3;const X=F+S*h*.2,G=L+T*h*.2,Z=X+(T?h*.62:S*2),te=G+(S?h*.5:4);i.strokeText("叩く",Z,te),i.fillStyle="#ffd0d0",i.fillText("叩く",Z,te),i.restore()}this.parts.draw(i,0,0),i.restore();const j=[{x:n.x*h+h/2-r,y:n.y*h+h/2-f+H,r:h*5.2,power:1,flicker:.05},{x:t.cx*h+h/2-r,y:t.cy*h+h/2-f+H,r:h*5,power:1,flicker:.08},...t.outposts.map(g=>({x:g.x*h+h/2-r,y:g.y*h+h/2-f+H,r:h*3,power:.9,flicker:.1})),...this.blasts.slice(-12).map(g=>({x:g.x-r,y:g.y-f+H,r:g.r*1.6+h,power:1,flicker:0}))];i.save(),i.beginPath(),i.rect(0,H,o,_*h),i.clip(),this.light.draw(i,0,0,o,this.canvas.height,.58,"#05060c",j,a),i.translate(-r+d.x,H-f+d.y);{const g=Math.floor(r/h)-1,w=Math.floor(f/h)-1;for(let v=Math.max(0,w);v<Math.min(t.h,w+_+3);v++)for(let S=Math.max(0,g);S<Math.min(t.w,g+he+3);S++){const T=v*t.w+S;if(t.cell[T]!==5)continue;const R=x[t.geode[T]]??"#9ad8ff",P=S*h+h/2,I=v*h+h/2,W=.5+.5*Math.sin(a/330+S*.7+v*.3),F=i.createRadialGradient(P,I,0,P,I,h*.95);F.addColorStop(0,R+"aa"),F.addColorStop(1,R+"00"),i.globalAlpha=.35+.3*W,i.fillStyle=F,i.fillRect(P-h,I-h,h*2,h*2),i.globalAlpha=.75+.25*W,Te(i,P-h*.22,I-h*.22,h*.44,Pe[t.geode[T]]??"powder"),i.strokeStyle="#ffffff",i.lineWidth=1.2;const L=h*(.28+.16*W);i.beginPath(),i.moveTo(P+h*.3,I-h*.3-L*.5),i.lineTo(P+h*.3,I-h*.3+L*.5),i.moveTo(P+h*.3-L*.5,I-h*.3),i.lineTo(P+h*.3+L*.5,I-h*.3),i.stroke(),i.globalAlpha=1}}if(this.floats.draw(i,0,0),i.restore(),this.drawEdgeArrows(t,a,r,f),this.chainPop&&a-this.chainPop.at<1300&&!t.over){const g=(a-this.chainPop.at)/1300,w=g<.15?ue(g/.15):1;i.save(),i.globalAlpha=g>.7?(1-g)/.3:1,i.translate(o/2,H+_*h*.68),i.scale(w,w),i.font="bold 44px sans-serif",i.textAlign="center",i.textBaseline="middle",i.lineWidth=6,i.strokeStyle="rgba(40,10,0,0.85)";const v=`${this.chainPop.n} 体！`;i.strokeText(v,0,0),i.fillStyle="#ffb040",i.fillText(v,0,0),i.font="bold 20px sans-serif",i.strokeText(`+¥${this.chainPop.yen}`,0,34),i.fillStyle="#ffe066",i.fillText(`+¥${this.chainPop.yen}`,0,34),i.restore()}this.drawMinimap(t),this.drawHud(t,a),this.drawLegend(t);const z=this.banners.get(a,2400,6e3,t.tick*100);if(z){const g=z.k,w=g<.15?ue(g/.15):g>.8?(1-g)/.2:1;i.save(),i.globalAlpha=Math.max(0,Math.min(1,w)),i.font="bold 22px sans-serif";const v=z.b.text+(z.b.n>1?` ×${z.b.n}`:""),S=i.measureText(v).width+40,T=H+40;i.fillStyle="rgba(10,10,16,0.82)",i.fillRect(o/2-S/2,T-22,S,44),i.strokeStyle=z.b.color,i.lineWidth=2,i.strokeRect(o/2-S/2,T-22,S,44),i.fillStyle=z.b.color,i.textAlign="center",i.textBaseline="middle",i.fillText(v,o/2,T+1),i.restore()}const U=!t.over&&l.bag.length&&t.homeDist>=0&&l.stamina-t.homeCost<25?.5+.5*Math.sin(a/140):Math.max(0,1-(a-this.lastHurt)/800);if(U>0&&(i.save(),i.strokeStyle=`rgba(255,70,70,${.55*U})`,i.lineWidth=10,i.strokeRect(5,H+5,o-10,_*h-10),i.restore()),t.over||Tt(i,n.x*h+h/2-r+d.x,n.y*h+h-f+H+d.y,h,a),t.over){i.save(),i.fillStyle="rgba(0,0,0,0.55)",i.fillRect(0,H,o,_*h),i.fillStyle="#ffe066",i.font="bold 34px sans-serif",i.textAlign="center",i.fillText(`点 ¥${Math.round(t.metrics.score)}`,o/2,H+_*h*.42),i.font="17px sans-serif",i.fillStyle="#e8e8e8";const g=t.metrics;i.fillText(`預けた ¥${g.banked} − 使った ¥${g.spent}（炉 ¥${g.forgeSpent}・出張所 ¥${g.outpostSpent}）${g.lostBag?`　袋で失った ¥${g.lostBag}`:""}`,o/2,H+_*h*.42+34),i.fillText(`輪ごと ¥: 土 ${g.yenByRing[1]}・粘土 ${g.yenByRing[2]}・石 ${g.yenByRing[3]}・硬岩 ${g.yenByRing[4]}・黒岩 ${g.yenByRing[5]}　道具 段${g.tier}・腕前 Lv${g.skill}`,o/2,H+_*h*.42+60),i.fillStyle="#ffcf9a",i.fillText(`群れの戦績: 第${g.waves}波まで・倒した ${g.kills} 体（打って ${g.killsHit}・爆ぜで ${g.killsBlast}）・1 瞬の最多 ${g.maxChain} 体・+¥${g.bounty}`,o/2,H+_*h*.42+86),i.fillText(`噛まれた 体力 −${g.bitten}・吸い牙で +${g.healed.toFixed(0)}　拾い物: 火薬の実 ${g.items[0]}・研ぎ石 ${g.items[1]}・吸い牙 ${g.items[2]}`,o/2,H+_*h*.42+110),i.fillStyle="#e8e8e8",i.fillText("Enter でもう一度（次のシード）",o/2,H+_*h*.42+140),i.restore()}}drawEdgeArrows(t,a,s,i){if(!t.hordeWarnTick||t.over)return;const o=this.ctx,l=this.canvas.width,n=t.nextWaveTick-t.tick,r=n<80?20:4;for(const f of t.nextWaveCracks){const d=t.cracks[f];if(!d)continue;const u=d.x*h+h/2-s,p=d.y*h+h/2-i;if(u>0&&u<l&&p>0&&p<_*h)continue;const b=l/2,m=_*h/2,y=Math.atan2(p-m,u-b),M=26,B=Math.cos(y)>0?(l-M-b)/Math.cos(y):(M-b)/Math.cos(y),k=Math.sin(y)>0?(_*h-M-m)/Math.sin(y):(M-m)/Math.sin(y),$=Math.min(Math.abs(B),Math.abs(k)),C=b+Math.cos(y)*$,A=H+m+Math.sin(y)*$;rt(o,C,A,y,26,a,n<80?"#ff5a5a":"#ff9a8a",r),o.save(),o.font="bold 12px sans-serif",o.textAlign="center",o.fillStyle="#ffd0d0",o.fillText(`${d.dir}の割れ目`,C-Math.cos(y)*30,A-Math.sin(y)*22),o.restore()}}drawMinimap(t){const a=this.ctx,s=2.4,i=t.w*s,o=(this.now-this.armorBreak)/2400,l=o>=0&&o<1?(1-o)*(.6+.4*Math.sin(o*30)):0,n=this.canvas.width-i-8,r=H+8;a.save(),a.globalAlpha=.85,a.fillStyle="#000",a.fillRect(n-3,r-3,i+6,i+6);for(let f=0;f<t.h;f++)for(let d=0;d<t.w;d++){const u=f*t.w+d,p=t.cell[u];p!==3&&(a.fillStyle=p===0?"#d8c7a0":p===4?"#ff9a3c":p===2?de[fe[t.ring[u]]]:ce[t.ring[u]],a.fillRect(n+d*s,r+f*s,s,s),l>0&&t.ring[u]===5&&p!==0&&(a.fillStyle=`rgba(125,255,154,${.8*l})`,a.fillRect(n+d*s,r+f*s,s,s)))}for(const f of t.outposts)a.fillStyle="#e25b4a",a.fillRect(n+f.x*s-1.5,r+f.y*s-1.5,s+3,s+3);for(let f=0;f<t.cell.length;f++)t.cell[f]===5&&(a.fillStyle=x[t.geode[f]]??"#9ad8ff",a.fillRect(n+f%t.w*s-1,r+Math.floor(f/t.w)*s-1,s+2,s+2));t.cracks.forEach((f,d)=>{const u=t.hordeWarnTick>0&&t.nextWaveCracks.includes(d);a.fillStyle=u&&Math.sin(this.now/150)>0?"#ff4040":"#a070ff",a.fillRect(n+f.x*s-2,r+f.y*s-2,s+4,s+4)}),a.fillStyle="#ff5a5a";for(const f of t.bugs)a.fillRect(n+f.x*s,r+f.y*s,s,s);a.fillStyle="#fff",a.beginPath(),a.arc(n+t.player.x*s+s/2,r+t.player.y*s+s/2,3,0,Math.PI*2),a.fill(),a.restore()}drawHud(t,a){const s=this.ctx,i=this.canvas.width,o=t.player,l=t.metrics;s.fillStyle="#15130f",s.fillRect(0,0,i,H),s.font="bold 16px sans-serif",s.textBaseline="middle";const n=260;s.fillStyle="#333",s.fillRect(10,8,n,16);const r=o.stamina/c.stamina;if(s.fillStyle=r>.3?"#5fd17a":r>.12?"#e0b040":"#e05050",s.fillRect(10,8,n*r,16),t.homeDist>0&&(s.fillStyle="rgba(255,80,80,0.75)",s.fillRect(10,8,Math.min(n,n*t.homeCost/c.stamina),16)),t.hordeAt>0){const k=10+n*t.hordeAt/c.stamina;s.fillStyle=t.hordeWarnTick?"#ff5a5a":"#ffb0b0",s.fillRect(k-1,4,3,24)}s.fillStyle="#fff",s.fillText(`体力 ${Math.floor(o.stamina)}　帰り ${Math.max(0,Math.ceil(t.homeCost))}（${Math.max(0,t.homeDist)}歩×${t.stepCost.toFixed(2)}）`,16,17),s.fillStyle="#ffe066";const f=l.banked-l.spent;s.fillText(`手持ち ¥${f}（預けた ¥${l.banked}）`,330,17);const d=o.bag.reduce((k,$)=>k+K($),0);s.fillStyle="#ffd0a0",s.fillText(`袋 ${o.bag.length}/${c.bag} ¥${d}　重さ 1歩 ${t.stepCost.toFixed(2)}`,560,17),ut(s,8,30,22,o.tier),s.fillStyle=se[o.tier],s.fillText(`段${o.tier}`,34,42);const u=ke(o.skill),p=ke(o.skill+1),b=o.skill>=c.skillMax?1:(o.xp-u)/(p-u);s.fillStyle="#333",s.fillRect(80,35,120,12),s.fillStyle="#7dff9a",s.fillRect(80,35,120*b,12),s.fillStyle="#fff",s.font="bold 13px sans-serif",s.fillText(`腕前 Lv${o.skill}`,84,42),s.font="bold 15px sans-serif",s.fillStyle=t.nextForgeCost&&f>=t.nextForgeCost?"#ffd34a":"#999",s.fillText(t.nextForgeCost?`F 鍛える ¥${t.nextForgeCost}`:"最高段",212,42),s.fillStyle=t.nextOutpostCost&&f>=t.nextOutpostCost?"#ffb070":"#999",s.fillText(t.nextOutpostCost?`O 出張所 ¥${t.nextOutpostCost}（${t.outposts.length}/${c.outMax}）`:"出張所 3/3",340,42),s.fillStyle="#bbb",s.font="13px sans-serif",this.denied&&a-this.denied.at<1800?(s.fillStyle=`rgba(255,140,120,${1-(a-this.denied.at)/1800})`,s.font="bold 14px sans-serif",s.fillText(this.denied.text,560,42)):s.fillText(`歩 ${l.steps}・打 ${l.hits}`,560,42);const m=Math.max(0,1-(a-this.hitsDrop)/1500);s.font="bold 13px sans-serif";let y=10;s.fillStyle="#ccc",s.fillText("壁/鉱石",y,64),s.fillText(o.tier<4?`段${o.tier+1}/割`:"割",y,86),y+=62;let M=0;for(let k=1;k<=Q;k++)t.rate[k]>(t.rate[M]??0)&&(M=k);const B=this.lastOreRing;for(let k=1;k<=Q;k++){if(k===5&&c.r5<=c.r4)continue;const $=t.oreLeft[k],C=`${N[k]} ${t.hitsWall[k]}/${t.hitsOre[k]}・¥${K(k)}`;s.fillStyle=ce[k],s.fillRect(y,57,12,12),s.strokeStyle="#888",s.strokeRect(y+.5,57.5,11,11),s.fillStyle=m>0?`rgb(${125+130*m},255,${154-50*m})`:"#e8e8e8",s.fillText(C,y+16,64);const A=s.measureText(C).width;s.fillStyle=$===0?"#ff8a6a":"#999",s.font="11px sans-serif",s.fillText($===0?"尽きた":`残${$}`,y+20+A,64);let O=y+16;if(o.tier<4){const z=t.hitsWallNext[k],U=t.hitsOreNext[k],g=U<t.hitsOre[k];s.font="bold 12px sans-serif",s.fillStyle=g?"#ffd34a":"#777";const w=`→${z}/${U}`;s.fillText(w,O,86),O+=s.measureText(w).width+6}const j=Math.round(t.rate[k]);s.font=k===M?"bold 13px sans-serif":"12px sans-serif",s.fillStyle=j===0?"#666":k===M?"#ffe066":"#9fb0c0",s.fillText(`${k===M?"★":""}割${j}`,O,86),s.font="bold 13px sans-serif",y+=k===4||k===3?140:132}{let k=10;const $=114;s.font="bold 14px sans-serif";for(let A=0;A<3;A++){const O=t.items[A];s.globalAlpha=O?1:.35,Te(s,k,$-10,20,Pe[A],O),s.globalAlpha=1,s.fillStyle=O?x[A]:"#777";const j=A===0?O?`×${O} 爆ぜ 半径${t.blastR.toFixed(1)}・強さ${t.blastDmg.toFixed(0)}`:"火薬の実 0":A===1?`×${O} 打 ×${(1+c.whetK*O).toFixed(2)}`:`×${O} 倒すと+${(c.fangK*O).toFixed(1)}`;s.fillText(j,k+24,$),k+=24+s.measureText(j).width+14}if(!t.items[0]&&t.hordeAt&&!t.over){const A=.6+.4*Math.sin(a/160);s.fillStyle=`rgba(255,120,90,${A})`;const O=t.nextBrewCost?`火薬 0！ 晶を割るか炉の隣で B（¥${t.nextBrewCost}）`:"火薬 0！ 晶を割る";s.fillText(O,k,$),k+=s.measureText(O).width+14}s.fillStyle="#ffb0b0";let C;if(!t.hordeAt)C="群れ なし";else if(!t.hordeWarnTick)C=`群れまで 体力あと ${Math.max(0,Math.ceil(o.stamina-t.hordeAt))}（半分で予告）`;else{const A=Math.max(0,Math.ceil((t.nextWaveTick-t.tick)/10)),O=t.nextWaveCracks.map(z=>{var U;return((U=t.cracks[z])==null?void 0:U.dir)??"?"}).join("・"),j=t.nextWaveShells?`・甲殻${t.nextWaveShells}`:"";C=`${t.wave?`第${t.wave}波・虫 ${t.bugs.length}`:"予告"}　次 ${A}秒 ${t.nextWaveN}体${j}（${O}）　虫へ1打 ${t.bugDmg.toFixed(0)}`,s.fillStyle=A<=3?"#ff6b6b":"#ffb0b0"}s.fillText(C,Math.max(k,470),$)}if(B>=1&&M>B&&!t.over&&t.rate[M]>t.rate[B]*1.15){const k=`★ 外の「${N[M]}」の方が割が良い（割${Math.round(t.rate[M])} ＞ 今の「${N[B]}」${Math.round(t.rate[B])}）`;s.font="bold 13px sans-serif";const $=s.measureText(k).width+14,C=H+_*h-30;s.fillStyle="rgba(10,10,16,0.8)",s.fillRect(6,C,$,22),s.strokeStyle=`rgba(255,224,102,${.6+.4*Math.sin(a/200)})`,s.lineWidth=1.5,s.strokeRect(6.5,C+.5,$-1,21),s.fillStyle="#ffe066",s.fillText(k,13,C+11)}}drawLegend(t){const a=this.ctx,s=H+_*h+6;nt(a,8,s,20,[{label:"自分",draw:(o,l,n,r)=>Le(o,l+r/2,n+r/2,r,{tool:"pick",lamp:!0})},{label:"拠点（炉・預け場）",draw:(o,l,n,r)=>_e(o,l+r/2,n+r/2,r/3,0)},{label:"出張所",draw:(o,l,n,r)=>Ee(o,l,n+2,r-2)},{label:"土",draw:(o,l,n,r)=>J(o,l,n,r,1,1,1)},{label:"粘土",draw:(o,l,n,r)=>J(o,l,n,r,2,1,2)},{label:"石",draw:(o,l,n,r)=>J(o,l,n,r,3,1,3)},{label:"硬岩",draw:(o,l,n,r)=>J(o,l,n,r,4,1,4)},{label:"黒岩（段4から）",draw:(o,l,n,r)=>J(o,l,n,r,5,1,5)},{label:"鉱石（外ほど高い）",draw:(o,l,n,r)=>{J(o,l,n,r,5,1,3),De(o,l,n,r,5,1,3,0)}},{label:"晶（中身が見える）",draw:(o,l,n,r)=>qe(o,l,n,r,0,0)},{label:"割れ目（群れの出口）",draw:(o,l,n,r)=>ze(o,l,n,r,0,0)},{label:"小虫",draw:(o,l,n,r)=>me(o,l+r/2,n+r/2,r*.9,"mite",1)},{label:"甲殻",draw:(o,l,n,r)=>me(o,l+r/2,n+r/2,r,"charger",1)},{label:"打数の札",draw:(o,l,n,r)=>ne(o,l+r/2,n+r/2,3)}],this.canvas.width-16)}}class Wt{constructor(){this.pressed=new Set,this.tapped=new Set,this.edge=[],this.queued=[],window.addEventListener("keydown",t=>{const a=t.key.toLowerCase();!t.repeat&&["f","o","q","b"].includes(a)&&this.edge.push(a),this.pressed.add(a),this.tapped.add(a),["arrowup","arrowdown","arrowleft","arrowright"," "].includes(a)&&t.preventDefault()}),window.addEventListener("keyup",t=>this.pressed.delete(t.key.toLowerCase())),window.addEventListener("blur",()=>this.pressed.clear())}push(t){this.queued.push(t)}poll(t){const a=n=>n.some(r=>this.pressed.has(r)||this.tapped.has(r)),s=(a(["d","arrowright"])?1:0)-(a(["a","arrowleft"])?1:0),i=(a(["s","arrowdown"])?1:0)-(a(["w","arrowup"])?1:0),o=this.edge.shift();if(o==="f")return{type:"forge"};if(o==="o")return{type:"outpost"};if(o==="b")return{type:"brew"};if(o==="q")return{type:"finish"};if(t.player.cd>0)return{type:"wait"};const l=this.queued.shift();return l||(this.tapped.clear(),s||i?{type:"move",dx:s,dy:s?0:i}:{type:"wait"})}}const Ct=[{type:"wait",description:"何もしない（体力は減らない）"},{type:"move",params:{dx:"-1|0|1",dy:"-1|0|1（斜めは不可）"},description:"隣へ歩く（体力 1 + 0.35×袋の数、2 tick）。壁・鉱石・晶に向かうと 1 打（体力 1、3 tick）。虫が居るマスに向かうと虫を 1 打（甲殻の 1 打目は殻割り ×3、割れた後は爆ぜが 70% 効く）。割れると床になり、鉱石は袋へ（袋がいっぱいなら割れない）、晶の中身は拾い物（重なる・失わない）。拠点・出張所の隣に立つと袋を預ける"},{type:"forge",description:"拠点の隣で道具の段を上げる（預けた額から払う。¥20/¥60/¥180/¥900）"},{type:"brew",description:"拠点の隣で火薬の実を 1 つ練る（預けた額から払う。¥60・¥120・¥180…と練るほど高い）"},{type:"outpost",description:"今いる床に出張所を置く（¥20/¥60/¥180、3 つまで。拠点から 6 マス以上）。隣に立つと預けられる"},{type:"finish",description:"今ここでランを終える（袋の中身は拠点・出張所の隣でなければ失う）"}];function It(e){return{version:1,takeControl:()=>e.setAiControlled(!0),release:()=>e.setAiControlled(!1),reset(t){return e.setGame(new Re(t)),e.getGame().getState()},getState:()=>e.getGame().getState(),step(t){return e.getGame().step(t??{type:"wait"}),e.afterStep(),e.getGame().getState()},run(t){const a=e.getGame();for(const s of t)if(a.step(s),e.afterStep(),a.over)break;return a.getState()},getActionSpec:()=>Ct}}const Bt=100,We=new URLSearchParams(location.search);Je(We.get("preset"));for(const e of(We.get("tune")??"").split(",").filter(Boolean)){const[t,a]=e.split("=");t in c&&(c[t]=Number(a))}const ae=document.getElementById("game"),oe=new Rt(ae),$e=new Wt;let q=new Re(Number(We.get("seed")??1)),Ce=!1;const Ke=()=>oe.consume(q.peek(),q.ev);window.__AIP__=It({getGame:()=>q,setGame:e=>{q=e,oe.reset()},afterStep:Ke,setAiControlled:e=>Ce=e});window.addEventListener("keydown",e=>{e.key==="Enter"&&q.over&&!Ce&&(q=new Re(q.seed+1),oe.reset())});ae.addEventListener("pointerdown",e=>{const t=ae.getBoundingClientRect(),a=(e.clientX-t.left)/t.width*ae.width,s=(e.clientY-t.top)/t.height*ae.height,i=oe.toWorld(a,s),o=q.peek().player,l=Math.round(i.x)-o.x,n=Math.round(i.y)-o.y;!l&&!n||(Math.abs(l)>=Math.abs(n)?$e.push({type:"move",dx:Math.sign(l),dy:0}):$e.push({type:"move",dx:0,dy:Math.sign(n)}))});vt({tickMs:Bt,paused:()=>Ce||q.over,step:()=>{q.step($e.poll(q.peek())),Ke()},draw:(e,t)=>oe.draw(q.peek(),t,e)});
+
+</script>
+<script>
+"use strict";
+var __BOTLIB__ = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // headless/simulate.ts
+  var simulate_exports = {};
+  __export(simulate_exports, {
+    BOTS: () => BOTS,
+    Bot: () => Bot,
+    Game: () => Game,
+    botOpts: () => botOpts,
+    runOne: () => runOne,
+    summary: () => summary
+  });
+
+  // src/core/rng.ts
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = a + 1831565813 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  // src/core/game.ts
+  var TUNE = {
+    /** 盤面の一辺（奇数）。真ん中が拠点 */
+    size: 57,
+    /** 輪の外側の半径（0 拠点の庭・1 土・2 粘土・3 石・4 硬岩、その外は岩盤） */
+    r0: 3.6,
+    r1: 9,
+    r2: 14,
+    r3: 18.5,
+    r4: 23,
+    /** v0.2.0: 硬岩の外の第 5 の輪「黒岩」（深く行くなら段 4） */
+    r5: 27.5,
+    /** 輪ごとの壁の硬さ */
+    hp1: 3,
+    hp2: 9,
+    hp3: 27,
+    hp4: 80,
+    hp5: 120,
+    /** v0.2.0: 黒岩の「刃を弾く」硬さ。1 打の強さからこれを引く（段 3 の 12 では 2、段 4 の 24 では 14） */
+    armor5: 10,
+    /** 鉱石の硬さ＝壁 × これ */
+    oreHp: 1.6,
+    /** 輪ごとの鉱石の値段 */
+    yen1: 3,
+    yen2: 8,
+    yen3: 20,
+    yen4: 50,
+    yen5: 150,
+    /** 鉱石の多さ（マスの割合のめやす） */
+    oreRate: 0.085,
+    /** 道具の段ごとの 1 打の強さ */
+    pow0: 1,
+    pow1: 2,
+    pow2: 4,
+    pow3: 8,
+    pow4: 16,
+    /** 段を上げる値段 */
+    forge1: 20,
+    forge2: 60,
+    forge3: 180,
+    /** v0.3.0: 段 4 は ¥900（¥500 では「払って黒岩」が一択。¥900 だと残りの体力が少ない時に買うと損＝買う時の山） */
+    forge4: 900,
+    /** 腕前: 段 m に要る打数＝skillBase × m(m+1)/2、1 段ごとに強さ +skillBonus */
+    skillBase: 18,
+    skillBonus: 0.05,
+    skillMax: 20,
+    /** 体力（1 打＝1・1 歩＝1） */
+    stamina: 1800,
+    /** v0.2.0: 袋の重さ。1 歩の体力＝1 + carry × 袋の鉱石の数（重いほど往復が締め切りになる） */
+    carry: 0.35,
+    /** 袋に入る鉱石の数 */
+    bag: 6,
+    /** 出張所の値段（増やすほど高い）と数・拠点からの距離 */
+    out1: 20,
+    out2: 60,
+    out3: 180,
+    outMax: 3,
+    outMinDist: 6,
+    /** 歩き・振りの tick */
+    stepTicks: 2,
+    swingTicks: 3,
+    /** 安全の上限 */
+    maxTicks: 4e4,
+    // ── 群れ（070） ──
+    /** 群れの予告＝体力がこれ（割合）を切った時 */
+    hordeFrac: 0.5,
+    /** 予告から最初の波までの tick */
+    warnTicks: 120,
+    /** 波の間の tick */
+    waveGap: 110,
+    /** 波 k の数＝waveBase + waveGrow × k */
+    waveBase: 4,
+    waveGrow: 2,
+    /** 1 つの波が出る割れ目の数 */
+    waveCracks: 2,
+    /** 割れ目の数 */
+    cracks: 6,
+    /** 同時に居る虫の上限 */
+    maxBugs: 90,
+    /** 小虫の HP＝bugHp ×（1 + bugGrow × k） */
+    bugHp: 3,
+    bugGrow: 0.25,
+    /** 甲殻（4 波目から、4 波ごとに 1 体＋）の HP ×、¥ × */
+    bigHp: 6,
+    bigYen: 5,
+    /** 床を歩く・壁の中を掘り進む tick */
+    bugStep: 3,
+    bugBurrow: 9,
+    /** 噛む（隣にいる時）: 体力 biteDmg、biteTicks ごと */
+    biteDmg: 2,
+    biteTicks: 10,
+    /** 倒した ¥＝bugYen + ⌊k / bugYenStep⌋ */
+    bugYen: 1,
+    bugYenStep: 8,
+    // ── 晶と重なる拾い物 ──
+    /** 輪ごとの晶の数（1〜5 の輪） */
+    geo1: 1,
+    geo2: 2,
+    geo3: 3,
+    geo4: 3,
+    geo5: 3,
+    /** 晶の硬さ＝壁 × これ */
+    geoHp: 1.6,
+    /** 火薬の実: 半径 blastR0 + blastRk × √n、強さ＝虫への 1 打 × blastK × √n。1 tick に blastMax 発まで（残りは次の tick） */
+    blastR0: 1.3,
+    blastRk: 0.3,
+    blastK: 0.7,
+    blastMax: 30,
+    /** 研ぎ石: 1 打の強さ ×（1 + whetK × n）（壁にも虫にも） */
+    whetK: 0.15,
+    /** 吸い牙: 倒すたび体力 + fangK × n（最大の体力まで） */
+    fangK: 0.6,
+    // ── v0.2.0 ──
+    /** 一番内の輪（土）の晶は必ず火薬の実（1 で入）。v0.1.0 は中身が運だけで p01 の 29% が火薬 0 */
+    geoFirst: 1,
+    /** 炉で火薬の実を練る（拠点の隣、¥brew1 + brewStep × 練った数。0 で無し）。段 4 の後の ¥ の使い道 */
+    brew1: 60,
+    brewStep: 60,
+    /** 甲殻は爆ぜを ×shellBlast しか受けない（手で叩く強さはそのまま）。v0.1.0 は 1 */
+    shellBlast: 0.35,
+    /** v0.3.0: 甲殻を手で 1 打すると殻が割れ、その後の爆ぜは ×shellCrack（0 で無し＝割れない、v0.2.0 は 0） */
+    shellCrack: 0.7,
+    /** v0.3.0: 殻を割る 1 打だけ ×crackHit（火薬の少ない・手で叩く人の受け皿。v0.2.0 は 1） */
+    crackHit: 3,
+    /** 甲殻の数: 波 k（0 始まり）が bigFrom 以上で ⌊(k+1)/bigEvery⌋ 体。v0.1.0 は 3・4 */
+    bigFrom: 3,
+    bigEvery: 2,
+    /** 噛む強さ＝biteDmg ×（1 + biteGrow × 波）を丸める。v0.1.0 は 0 */
+    biteGrow: 0
+  };
+  var TUNE0 = { ...TUNE };
+  function applyPreset(name) {
+    Object.assign(TUNE, TUNE0);
+    if (!name) return;
+    if (name === "v010") Object.assign(TUNE, { size: 49, r5: 23, carry: 0, forge4: 500 });
+    if (name === "v020") Object.assign(TUNE, { forge4: 500 });
+    if (name === "noarmor") Object.assign(TUNE, { armor5: 0 });
+    if (name === "nohorde") Object.assign(TUNE, { hordeFrac: 0 });
+    if (name === "nogeo") Object.assign(TUNE, { geo1: 0, geo2: 0, geo3: 0, geo4: 0, geo5: 0 });
+    if (name === "v1") Object.assign(TUNE, { geoFirst: 0, brew1: 0, shellBlast: 1, bigFrom: 3, bigEvery: 4, biteGrow: 0, shellCrack: 0, crackHit: 1 });
+    if (name === "v2") Object.assign(TUNE, { shellCrack: 0, crackHit: 1 });
+    if (name === "nobrew") Object.assign(TUNE, { brew1: 0 });
+    if (name === "nofirst") Object.assign(TUNE, { geoFirst: 0 });
+  }
+  var MAX_RING = 5;
+  var BEDROCK = 6;
+  var DIR8 = ["\u6771", "\u5357\u6771", "\u5357", "\u5357\u897F", "\u897F", "\u5317\u897F", "\u5317", "\u5317\u6771"];
+  function forgeCost(tier) {
+    return [TUNE.forge1, TUNE.forge2, TUNE.forge3, TUNE.forge4][tier] ?? 0;
+  }
+  function outpostCost(n) {
+    return n >= TUNE.outMax ? 0 : [TUNE.out1, TUNE.out2, TUNE.out3][n] ?? TUNE.out3 * 3 ** (n - 2);
+  }
+  function toolPow(tier) {
+    return [TUNE.pow0, TUNE.pow1, TUNE.pow2, TUNE.pow3, TUNE.pow4][tier];
+  }
+  function wallHp(ring) {
+    return [0, TUNE.hp1, TUNE.hp2, TUNE.hp3, TUNE.hp4, TUNE.hp5][ring] ?? 0;
+  }
+  function oreYen(ring) {
+    return [0, TUNE.yen1, TUNE.yen2, TUNE.yen3, TUNE.yen4, TUNE.yen5][ring] ?? 0;
+  }
+  function skillNeed(m) {
+    return TUNE.skillBase * m * (m + 1) / 2;
+  }
+  function skillOf(xp) {
+    let m = 0;
+    while (m < TUNE.skillMax && xp >= skillNeed(m + 1)) m++;
+    return m;
+  }
+  function hitDmg(tier, skill, ring = 0) {
+    const d = toolPow(tier) * (1 + TUNE.skillBonus * skill);
+    const armor = ring === 5 ? TUNE.armor5 : 0;
+    return Math.max(d * 0.1, d - armor);
+  }
+  function whetMul(n) {
+    return 1 + TUNE.whetK * n;
+  }
+  function hitsFor(ring, ore, tier, skill, whet = 0) {
+    const hp = wallHp(ring) * (ore ? TUNE.oreHp : 1);
+    return Math.max(1, Math.ceil(hp / (hitDmg(tier, skill, ring) * whetMul(whet)) - 1e-9));
+  }
+  function geoCount(ring) {
+    return [0, TUNE.geo1, TUNE.geo2, TUNE.geo3, TUNE.geo4, TUNE.geo5][ring] ?? 0;
+  }
+  function blastOf(n, bugDmg) {
+    if (n <= 0) return { r: 0, dmg: 0 };
+    return { r: TUNE.blastR0 + TUNE.blastRk * Math.sqrt(n), dmg: bugDmg * TUNE.blastK * Math.sqrt(n) };
+  }
+  function brewCost(n) {
+    return TUNE.brew1 > 0 ? TUNE.brew1 + TUNE.brewStep * n : 0;
+  }
+  function biteOf(k) {
+    return Math.round(TUNE.biteDmg * (1 + TUNE.biteGrow * k));
+  }
+  function shellsOf(k) {
+    return k >= TUNE.bigFrom ? Math.floor((k + 1) / TUNE.bigEvery) : 0;
+  }
+  function waveSize(k) {
+    return TUNE.waveBase + TUNE.waveGrow * k;
+  }
+  function bugHpOf(k, kind) {
+    return TUNE.bugHp * (1 + TUNE.bugGrow * k) * (kind ? TUNE.bigHp : 1);
+  }
+  function ringMid(ring) {
+    const rs = [0, TUNE.r0, TUNE.r1, TUNE.r2, TUNE.r3, TUNE.r4, TUNE.r5];
+    return (rs[ring] + rs[ring + 1]) / 2;
+  }
+  var WALLS_PER_ORE = 1.5;
+  function ringRate(ring, tier, skill, depotR, oreLeft, whet = 0) {
+    if (oreLeft <= 0) return 0;
+    const mid = ringMid(ring);
+    let d = Infinity;
+    for (const r of depotR) d = Math.min(d, Math.abs(mid - r));
+    const walk = 2 * d * (1 + TUNE.carry * TUNE.bag * 0.5);
+    const cost = hitsFor(ring, true, tier, skill, whet) + WALLS_PER_ORE * hitsFor(ring, false, tier, skill, whet) + walk / TUNE.bag;
+    return 100 * oreYen(ring) / cost;
+  }
+  function emptyEv() {
+    return {
+      hits: [],
+      deposits: [],
+      skillUp: null,
+      forged: null,
+      placed: null,
+      bagFull: false,
+      enteredRing: 0,
+      ended: null,
+      lowStamina: false,
+      denied: null,
+      ringDone: 0,
+      hordeWarn: null,
+      wave: null,
+      kills: [],
+      blasts: [],
+      bugHits: [],
+      bitten: 0,
+      healed: 0,
+      item: null,
+      biters: []
+    };
+  }
+  var Game = class {
+    constructor(seed) {
+      this.tick = 0;
+      this.over = false;
+      this.outposts = [];
+      this.ev = emptyEv();
+      this.lowWarned = false;
+      /** 輪ごとの残りの鉱石の数 */
+      this.oreLeft = [0, 0, 0, 0, 0, 0];
+      this.tripSum = 0;
+      this.tripMax = 0;
+      // 群れ
+      this.bugs = [];
+      this.cracks = [];
+      this.items = [0, 0, 0];
+      this.hordeWarnTick = 0;
+      this.nextWaveTick = 0;
+      this.nextWaveCracks = [];
+      this.wave = 0;
+      this.bugSeq = 0;
+      this.fieldKey = "";
+      this.blastQ = [];
+      this.seed = seed;
+      this.rng = mulberry32(seed * 2654435761 + 7);
+      const n = TUNE.size | 1;
+      this.w = n;
+      this.h = n;
+      this.cx = (n - 1) / 2;
+      this.cy = (n - 1) / 2;
+      this.cell = new Array(n * n).fill(1);
+      this.hp = new Array(n * n).fill(0);
+      this.ring = new Array(n * n).fill(BEDROCK);
+      this.home = new Int32Array(n * n).fill(-1);
+      this.geode = new Array(n * n).fill(-1);
+      this.field = new Int32Array(n * n).fill(-1);
+      this.hordeAt = TUNE.stamina * TUNE.hordeFrac;
+      this.generate();
+      this.player = {
+        x: this.cx,
+        y: this.cy + 2,
+        cd: 0,
+        face: { dx: 0, dy: 1 },
+        bag: [],
+        stamina: TUNE.stamina,
+        tier: 0,
+        xp: 0,
+        skill: 0,
+        target: null
+      };
+      this.m = {
+        score: 0,
+        banked: 0,
+        spent: 0,
+        forgeSpent: 0,
+        outpostSpent: 0,
+        lostBag: 0,
+        hits: 0,
+        steps: 0,
+        oreByRing: [0, 0, 0, 0, 0, 0],
+        yenByRing: [0, 0, 0, 0, 0, 0],
+        hitsByRing: [0, 0, 0, 0, 0, 0],
+        wallsByRing: [0, 0, 0, 0, 0, 0],
+        maxRing: 0,
+        tier: 0,
+        skill: 0,
+        outposts: 0,
+        deposits: 0,
+        outpostYen: 0,
+        tripLen: 0,
+        forgeAt: [0, 0, 0, 0, 0],
+        ringAt: [0, 0, 0, 0, 0, 0],
+        endTick: 0,
+        kills: 0,
+        killsHit: 0,
+        killsBlast: 0,
+        maxChain: 0,
+        bounty: 0,
+        bitten: 0,
+        healed: 0,
+        items: this.items,
+        waves: 0,
+        hordeTick: 0,
+        lateYen: 0,
+        bigChains: 0,
+        brewed: 0,
+        brewSpent: 0
+      };
+      this.recalcHome();
+    }
+    idx(x, y) {
+      return y * this.w + x;
+    }
+    inside(x, y) {
+      return x >= 0 && y >= 0 && x < this.w && y < this.h;
+    }
+    ringAt(x, y) {
+      const d = Math.hypot(x - this.cx, y - this.cy);
+      if (d < TUNE.r0) return 0;
+      if (d < TUNE.r1) return 1;
+      if (d < TUNE.r2) return 2;
+      if (d < TUNE.r3) return 3;
+      if (d < TUNE.r4) return 4;
+      if (d < TUNE.r5) return 5;
+      return BEDROCK;
+    }
+    generate() {
+      const { w, h } = this;
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          const i = this.idx(x, y);
+          const r = this.ringAt(x, y);
+          this.ring[i] = r;
+          if (r === 0) this.cell[i] = Math.abs(x - this.cx) <= 1 && Math.abs(y - this.cy) <= 1 ? 4 : 0;
+          else if (r === BEDROCK) this.cell[i] = 3;
+          else {
+            this.cell[i] = 1;
+            this.hp[i] = wallHp(r);
+          }
+        }
+      for (let r = 1; r <= MAX_RING; r++) {
+        const cells = [];
+        for (let i = 0; i < w * h; i++) if (this.ring[i] === r) cells.push(i);
+        let want = Math.round(cells.length * TUNE.oreRate);
+        let guard = 0;
+        while (want > 0 && guard++ < 5e3) {
+          let c = cells[Math.floor(this.rng() * cells.length)];
+          if (this.cell[c] !== 1) continue;
+          const size = 3 + Math.floor(this.rng() * 4);
+          for (let k = 0; k < size && want > 0; k++) {
+            if (this.cell[c] === 1 && this.ring[c] === r) {
+              this.cell[c] = 2;
+              this.hp[c] = wallHp(r) * TUNE.oreHp;
+              this.oreLeft[r]++;
+              want--;
+            }
+            const d = Math.floor(this.rng() * 4);
+            const x = c % w + [1, -1, 0, 0][d];
+            const y = Math.floor(c / w) + [0, 0, 1, -1][d];
+            if (this.inside(x, y) && this.ring[this.idx(x, y)] === r) c = this.idx(x, y);
+          }
+        }
+        let g = geoCount(r);
+        guard = 0;
+        while (g > 0 && guard++ < 5e3) {
+          const c = cells[Math.floor(this.rng() * cells.length)];
+          if (this.cell[c] !== 1) continue;
+          const x = c % w;
+          const y = (c - x) / w;
+          let near = false;
+          for (let j = 0; j < w * h && !near; j++) if (this.cell[j] === 5 && Math.abs(j % w - x) + Math.abs(Math.floor(j / w) - y) < 4) near = true;
+          if (near) continue;
+          const u = this.rng();
+          this.cell[c] = 5;
+          this.hp[c] = wallHp(r) * TUNE.geoHp;
+          this.geode[c] = r === 1 && TUNE.geoFirst ? 0 : u < 0.5 ? 0 : u < 0.75 ? 1 : 2;
+          g--;
+        }
+      }
+      const a0 = this.rng() * Math.PI * 2;
+      const R = TUNE.r5 + 0.6;
+      for (let k = 0; k < TUNE.cracks; k++) {
+        const a = a0 + k * Math.PI * 2 / TUNE.cracks;
+        let x = -1;
+        let y = -1;
+        for (let rr = R - 2; rr < R + 4 && x < 0; rr += 0.25) {
+          const qx = Math.round(this.cx + Math.cos(a) * rr);
+          const qy = Math.round(this.cy + Math.sin(a) * rr);
+          if (!this.inside(qx, qy) || this.cell[this.idx(qx, qy)] !== 3) continue;
+          const open = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => this.inside(qx + dx, qy + dy) && this.ring[this.idx(qx + dx, qy + dy)] <= MAX_RING);
+          if (open) {
+            x = qx;
+            y = qy;
+          }
+        }
+        if (x < 0) continue;
+        this.cell[this.idx(x, y)] = 6;
+        const oct = (Math.round(Math.atan2(y - this.cy, x - this.cx) / (Math.PI / 4)) % 8 + 8) % 8;
+        this.cracks.push({ x, y, dir: DIR8[oct] });
+      }
+    }
+    /** 預け場（拠点・出張所）の隣か上にいるか */
+    atDepot(x, y) {
+      for (const [dx, dy] of [
+        [0, 0],
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1]
+      ]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (this.inside(nx, ny) && this.cell[this.idx(nx, ny)] === 4) return "core";
+      }
+      for (const o of this.outposts) if (Math.abs(o.x - x) + Math.abs(o.y - y) <= 1) return o;
+      return null;
+    }
+    /** 預け場までの歩数（床だけを通る）を引き直す */
+    recalcHome() {
+      const { w, h } = this;
+      this.home.fill(-1);
+      const q = [];
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          const i = this.idx(x, y);
+          if (this.cell[i] === 0 && this.atDepot(x, y)) {
+            this.home[i] = 0;
+            q.push(i);
+          }
+        }
+      for (let qi = 0; qi < q.length; qi++) {
+        const i = q[qi];
+        const x = i % w;
+        const y = (i - x) / w;
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1]
+        ]) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (!this.inside(nx, ny)) continue;
+          const j = this.idx(nx, ny);
+          if (this.cell[j] !== 0 || this.home[j] >= 0) continue;
+          this.home[j] = this.home[i] + 1;
+          q.push(j);
+        }
+      }
+    }
+    bagYen() {
+      return this.player.bag.reduce((a, r) => a + oreYen(r), 0);
+    }
+    hitsTable(ore) {
+      const p = this.player;
+      return this.hitsTableAt(ore, p.tier);
+    }
+    hitsTableAt(ore, tier) {
+      const p = this.player;
+      return [0, 1, 2, 3, 4, 5].map((r) => r === 0 ? 0 : hitsFor(r, ore, tier, p.skill, this.items[1]));
+    }
+    /** 1 歩の体力（袋が重いほど増える） */
+    stepCost() {
+      return 1 + TUNE.carry * this.player.bag.length;
+    }
+    deposit() {
+      const p = this.player;
+      if (!p.bag.length) return;
+      const d = this.atDepot(p.x, p.y);
+      if (!d) return;
+      const yen = this.bagYen();
+      for (const r of p.bag) this.m.yenByRing[r] += oreYen(r);
+      this.m.banked += yen;
+      if (this.wave > 0) this.m.lateYen += yen;
+      this.m.deposits++;
+      if (d !== "core") {
+        d.got += yen;
+        this.m.outpostYen += yen;
+      }
+      this.ev.deposits.push({ x: d === "core" ? this.cx : d.x, y: d === "core" ? this.cy : d.y, yen, n: p.bag.length, outpost: d !== "core" });
+      this.tripSum += this.tripMax;
+      this.tripMax = 0;
+      p.bag = [];
+      this.lowWarned = false;
+    }
+    step(a) {
+      this.ev = emptyEv();
+      if (this.over) return;
+      this.tick++;
+      const p = this.player;
+      if (p.cd > 0) p.cd--;
+      if (a.type === "finish") {
+        this.end();
+        return;
+      }
+      if (a.type === "forge") this.forge();
+      else if (a.type === "brew") this.brew();
+      else if (a.type === "outpost") this.placeOutpost();
+      else if (a.type === "move" && p.cd <= 0) {
+        const dx = Math.sign(a.dx);
+        const dy = dx ? 0 : Math.sign(a.dy);
+        if (dx || dy) this.moveOrHit(dx, dy);
+      }
+      this.deposit();
+      this.horde();
+      const hd = this.home[this.idx(p.x, p.y)];
+      if (!this.lowWarned && p.bag.length && hd >= 0 && p.stamina - hd * this.stepCost() <= 15) {
+        this.lowWarned = true;
+        this.ev.lowStamina = true;
+      }
+      if (p.stamina <= 0 || this.tick >= TUNE.maxTicks) this.end();
+    }
+    moveOrHit(dx, dy) {
+      const p = this.player;
+      p.face = { dx, dy };
+      const nx = p.x + dx;
+      const ny = p.y + dy;
+      if (!this.inside(nx, ny)) return;
+      const i = this.idx(nx, ny);
+      const c = this.cell[i];
+      const bug = this.bugAt(nx, ny);
+      if (bug) {
+        this.hitBug(bug);
+        return;
+      }
+      if (c === 3 || c === 4 || c === 6) return;
+      if (c === 0) {
+        p.x = nx;
+        p.y = ny;
+        p.cd = TUNE.stepTicks;
+        p.stamina -= this.stepCost();
+        p.target = null;
+        this.m.steps++;
+        this.tripMax = Math.max(this.tripMax, this.home[i]);
+        const r2 = this.ring[i];
+        if (r2 > this.m.maxRing) {
+          this.m.maxRing = r2;
+          this.m.ringAt[r2] = TUNE.stamina - p.stamina;
+          this.ev.enteredRing = r2;
+        }
+        return;
+      }
+      const ore = c === 2;
+      const geo = c === 5;
+      if (ore && p.bag.length >= TUNE.bag) {
+        this.ev.bagFull = true;
+        return;
+      }
+      const r = this.ring[i];
+      const dmg = hitDmg(p.tier, p.skill, r) * whetMul(this.items[1]);
+      this.hp[i] -= dmg;
+      p.cd = TUNE.swingTicks;
+      p.stamina--;
+      p.target = { x: nx, y: ny };
+      this.m.hits++;
+      this.m.hitsByRing[r]++;
+      p.xp++;
+      const broke = this.hp[i] <= 1e-9;
+      const left = broke ? 0 : Math.ceil(this.hp[i] / dmg - 1e-9);
+      this.ev.hits.push({ x: nx, y: ny, left, broke, ring: r, ore: ore || geo, dmg });
+      if (broke) {
+        this.cell[i] = 0;
+        this.hp[i] = 0;
+        p.target = null;
+        this.m.wallsByRing[r]++;
+        if (geo) {
+          const id = this.geode[i];
+          this.geode[i] = -1;
+          this.items[id]++;
+          this.ev.item = { id, n: this.items[id], x: nx, y: ny };
+        }
+        if (ore) {
+          p.bag.push(r);
+          this.m.oreByRing[r]++;
+          this.oreLeft[r]--;
+          if (this.oreLeft[r] === 0) this.ev.ringDone = r;
+          if (p.bag.length >= TUNE.bag) this.ev.bagFull = true;
+        }
+        this.recalcHome();
+      }
+      this.skillCheck();
+    }
+    skillCheck() {
+      const p = this.player;
+      const ns = skillOf(p.xp);
+      if (ns !== p.skill) {
+        const before = this.hitsTable(false);
+        p.skill = ns;
+        this.m.skill = ns;
+        this.ev.skillUp = { skill: ns, hitsBefore: before, hitsAfter: this.hitsTable(false) };
+      }
+    }
+    bugAt(x, y) {
+      let best = null;
+      for (const b of this.bugs) if (b.x === x && b.y === y && (!best || b.hp < best.hp)) best = b;
+      return best;
+    }
+    /** 虫への 1 打の強さ（弾く硬さは無い、研ぎ石は効く） */
+    bugDmg() {
+      const p = this.player;
+      return hitDmg(p.tier, p.skill, 0) * whetMul(this.items[1]);
+    }
+    hitBug(b) {
+      const p = this.player;
+      const crack = b.kind === 1 && TUNE.shellCrack > 0 && !b.cracked;
+      const dmg = this.bugDmg() * (crack ? TUNE.crackHit : 1);
+      b.hp -= dmg;
+      if (crack) b.cracked = true;
+      p.cd = TUNE.swingTicks;
+      p.stamina--;
+      p.target = null;
+      this.m.hits++;
+      p.xp++;
+      this.ev.bugHits.push({ x: b.x, y: b.y, left: Math.max(0, b.hp), dmg, crack });
+      if (b.hp <= 1e-9) this.kill(b, "hit");
+      this.skillCheck();
+    }
+    kill(b, by) {
+      if (b.hp > 1e-9 && by === "hit") return;
+      const i = this.bugs.indexOf(b);
+      if (i < 0) return;
+      this.bugs.splice(i, 1);
+      const yen = (TUNE.bugYen + Math.floor(b.wave / TUNE.bugYenStep)) * (b.kind ? TUNE.bigYen : 1);
+      this.m.banked += yen;
+      this.m.bounty += yen;
+      this.m.kills++;
+      if (by === "hit") this.m.killsHit++;
+      else this.m.killsBlast++;
+      this.ev.kills.push({ x: b.x, y: b.y, yen, by, kind: b.kind });
+      const p = this.player;
+      if (this.items[2] > 0) {
+        const h = Math.min(TUNE.stamina - p.stamina, TUNE.fangK * this.items[2], this.m.bitten - this.m.healed);
+        if (h > 0) {
+          p.stamina += h;
+          this.m.healed += h;
+          this.ev.healed += h;
+        }
+      }
+      if (this.items[0] > 0) this.blastQ.push({ x: b.x, y: b.y });
+    }
+    /** 次の波の割れ目と数を決める（予告に出す） */
+    planWave() {
+      const n = this.cracks.length;
+      const pick = [];
+      while (pick.length < Math.min(TUNE.waveCracks, n)) {
+        const k = Math.floor(this.rng() * n);
+        if (!pick.includes(k)) pick.push(k);
+      }
+      pick.sort((a, b) => a - b);
+      this.nextWaveCracks = pick;
+    }
+    /** 群れ: 予告 → 波 → 虫が自分へ向かう・噛む → 爆ぜの連鎖 */
+    horde() {
+      const p = this.player;
+      if (TUNE.hordeFrac <= 0 || !this.cracks.length) return;
+      if (!this.hordeWarnTick) {
+        if (p.stamina > this.hordeAt) return;
+        this.hordeWarnTick = this.tick;
+        this.m.hordeTick = this.tick;
+        this.nextWaveTick = this.tick + TUNE.warnTicks;
+        this.planWave();
+        this.ev.hordeWarn = { inTicks: TUNE.warnTicks, cracks: this.nextWaveCracks, n: waveSize(0) };
+      }
+      if (this.tick >= this.nextWaveTick) {
+        const k = this.wave;
+        const n = waveSize(k);
+        let made = 0;
+        for (let q = 0; q < n && this.bugs.length < TUNE.maxBugs; q++) {
+          const c = this.cracks[this.nextWaveCracks[q % this.nextWaveCracks.length]];
+          const kind = q < shellsOf(k) ? 1 : 0;
+          const hp = bugHpOf(k, kind);
+          this.bugs.push({ id: ++this.bugSeq, x: c.x, y: c.y, hp, maxHp: hp, kind, cd: 2 + (q >> 1) * 2, burrow: false, wave: k });
+          made++;
+        }
+        this.ev.wave = { k: k + 1, n: made, cracks: this.nextWaveCracks };
+        this.wave++;
+        this.m.waves = this.wave;
+        this.nextWaveTick = this.tick + TUNE.waveGap;
+        this.planWave();
+      }
+      if (!this.bugs.length && !this.blastQ.length) return;
+      this.calcField();
+      for (const b of this.bugs) {
+        if (b.cd > 0) {
+          b.cd--;
+          continue;
+        }
+        const d = Math.abs(b.x - p.x) + Math.abs(b.y - p.y);
+        if (d <= 1) {
+          const bd = biteOf(b.wave);
+          p.stamina -= bd;
+          this.m.bitten += bd;
+          this.ev.bitten += bd;
+          this.ev.biters.push({ x: b.x, y: b.y });
+          b.cd = TUNE.biteTicks;
+          continue;
+        }
+        const here = this.field[this.idx(b.x, b.y)];
+        let bx = -1;
+        let by = -1;
+        let bv = here < 0 ? 1e9 : here;
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1]
+        ]) {
+          const nx = b.x + dx;
+          const ny = b.y + dy;
+          if (!this.inside(nx, ny) || nx === p.x && ny === p.y) continue;
+          const v = this.field[this.idx(nx, ny)];
+          if (v >= 0 && v < bv) {
+            bv = v;
+            bx = nx;
+            by = ny;
+          }
+        }
+        if (bx < 0) {
+          b.cd = 2;
+          continue;
+        }
+        b.x = bx;
+        b.y = by;
+        const c = this.cell[this.idx(bx, by)];
+        b.burrow = c !== 0 && c !== 6;
+        b.cd = b.burrow ? TUNE.bugBurrow : TUNE.bugStep;
+      }
+      let shots = 0;
+      while (this.blastQ.length && shots < TUNE.blastMax) {
+        const o = this.blastQ.shift();
+        shots++;
+        const bl = blastOf(this.items[0], this.bugDmg());
+        this.ev.blasts.push({ x: o.x, y: o.y, r: bl.r });
+        const hit = this.bugs.filter((b) => (b.x - o.x) ** 2 + (b.y - o.y) ** 2 <= bl.r * bl.r);
+        for (const b of hit) {
+          b.hp -= bl.dmg * (b.kind ? b.cracked ? TUNE.shellCrack : TUNE.shellBlast : 1);
+          if (b.hp <= 1e-9) this.kill(b, "blast");
+        }
+      }
+      const chain = this.ev.kills.length;
+      if (chain > this.m.maxChain) this.m.maxChain = chain;
+      if (chain >= 10) this.m.bigChains++;
+    }
+    /** 虫の道しるべ: 自分からの重み付きの距離（床・割れ目 1、壁・鉱石・晶 3、岩盤・拠点は通れない）。自分か盤面が変わった時だけ引き直す */
+    calcField() {
+      const p = this.player;
+      const key = `${p.x},${p.y},${this.m.wallsByRing.join(",")}`;
+      if (key === this.fieldKey) return;
+      this.fieldKey = key;
+      const { w, h } = this;
+      const f = this.field;
+      f.fill(-1);
+      const wallCost = TUNE.bugBurrow / TUNE.bugStep;
+      const W = Math.max(1, Math.round(wallCost));
+      const buckets = [[]];
+      const start = this.idx(p.x, p.y);
+      f[start] = 0;
+      buckets[0].push(start);
+      for (let d = 0; d < buckets.length; d++) {
+        const bk = buckets[d];
+        if (!bk) continue;
+        for (let qi = 0; qi < bk.length; qi++) {
+          const i = bk[qi];
+          if (f[i] !== d) continue;
+          const x = i % w;
+          const y = (i - x) / w;
+          for (const [dx, dy] of [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1]
+          ]) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+            const j = ny * w + nx;
+            const c = this.cell[j];
+            if (c === 3 || c === 4) continue;
+            const nd = d + (c === 0 || c === 6 ? 1 : W);
+            if (f[j] >= 0 && f[j] <= nd) continue;
+            f[j] = nd;
+            (buckets[nd] ??= []).push(j);
+          }
+        }
+      }
+    }
+    forge() {
+      const p = this.player;
+      if (p.tier >= 4) return void (this.ev.denied = { what: "forge", why: "max", need: 0 });
+      if (this.atDepot(p.x, p.y) !== "core") return void (this.ev.denied = { what: "forge", why: "far", need: 0 });
+      const cost = forgeCost(p.tier);
+      if (this.m.banked - this.m.spent < cost) return void (this.ev.denied = { what: "forge", why: "money", need: cost - (this.m.banked - this.m.spent) });
+      const before = this.hitsTable(false);
+      this.m.spent += cost;
+      this.m.forgeSpent += cost;
+      p.tier++;
+      this.m.tier = p.tier;
+      this.m.forgeAt[p.tier] = p.stamina;
+      this.ev.forged = { tier: p.tier, cost, hitsBefore: before, hitsAfter: this.hitsTable(false) };
+    }
+    /** 炉で火薬の実を練る（拠点の隣） */
+    brew() {
+      const p = this.player;
+      const cost = brewCost(this.m.brewed);
+      if (!cost) return void (this.ev.denied = { what: "brew", why: "max", need: 0 });
+      if (this.atDepot(p.x, p.y) !== "core") return void (this.ev.denied = { what: "brew", why: "far", need: 0 });
+      if (this.m.banked - this.m.spent < cost) return void (this.ev.denied = { what: "brew", why: "money", need: cost - (this.m.banked - this.m.spent) });
+      this.m.spent += cost;
+      this.m.brewSpent += cost;
+      this.m.brewed++;
+      this.items[0]++;
+      this.ev.item = { id: 0, n: this.items[0], x: this.cx, y: this.cy, brewed: cost };
+    }
+    placeOutpost() {
+      const p = this.player;
+      const cost = outpostCost(this.outposts.length);
+      if (!cost) return void (this.ev.denied = { what: "outpost", why: "max", need: 0 });
+      if (this.m.banked - this.m.spent < cost) return void (this.ev.denied = { what: "outpost", why: "money", need: cost - (this.m.banked - this.m.spent) });
+      if (Math.hypot(p.x - this.cx, p.y - this.cy) < TUNE.outMinDist) return void (this.ev.denied = { what: "outpost", why: "near", need: 0 });
+      if (this.outposts.some((o) => Math.abs(o.x - p.x) + Math.abs(o.y - p.y) < 3)) return void (this.ev.denied = { what: "outpost", why: "close", need: 0 });
+      this.m.spent += cost;
+      this.m.outpostSpent += cost;
+      this.outposts.push({ id: this.outposts.length + 1, x: p.x, y: p.y, got: 0 });
+      this.m.outposts = this.outposts.length;
+      this.ev.placed = { x: p.x, y: p.y, cost };
+      this.recalcHome();
+    }
+    end() {
+      if (this.over) return;
+      const p = this.player;
+      this.deposit();
+      const lost = this.bagYen();
+      this.m.lostBag = lost;
+      p.bag = [];
+      this.over = true;
+      this.m.endTick = this.tick;
+      this.ev.ended = { lost };
+      this.m.score = this.m.banked - this.m.spent;
+    }
+    /** 輪ごとの割（[0] は 0） */
+    rates(tier) {
+      const dr = [0, ...this.outposts.map((o) => Math.sqrt((o.x - this.cx) ** 2 + (o.y - this.cy) ** 2))];
+      return [0, 1, 2, 3, 4, 5].map((r) => r === 0 || r === 5 && TUNE.r5 <= TUNE.r4 ? 0 : ringRate(r, tier, this.player.skill, dr, this.oreLeft[r], this.items[1]));
+    }
+    /** 描画・ボット用の軽い参照（コピーしない。書き換えないこと） */
+    peek() {
+      const p = this.player;
+      this.m.score = this.m.banked - this.m.spent;
+      this.m.tripLen = this.m.deposits ? this.tripSum / this.m.deposits : 0;
+      return {
+        seed: this.seed,
+        tick: this.tick,
+        over: this.over,
+        w: this.w,
+        h: this.h,
+        cx: this.cx,
+        cy: this.cy,
+        cell: this.cell,
+        hp: this.hp,
+        ring: this.ring,
+        player: p,
+        outposts: this.outposts,
+        hitsWall: this.hitsTable(false),
+        hitsOre: this.hitsTable(true),
+        hitsWallNext: p.tier >= 4 ? this.hitsTable(false) : this.hitsTableAt(false, p.tier + 1),
+        hitsOreNext: p.tier >= 4 ? this.hitsTable(true) : this.hitsTableAt(true, p.tier + 1),
+        oreLeft: this.oreLeft,
+        stepCost: this.stepCost(),
+        homeCost: this.home[this.idx(p.x, p.y)] * this.stepCost(),
+        nextOutpostCost: outpostCost(this.outposts.length),
+        nextForgeCost: p.tier >= 4 ? 0 : forgeCost(p.tier),
+        homeDist: this.home[this.idx(p.x, p.y)],
+        bugs: this.bugs,
+        cracks: this.cracks,
+        geode: this.geode,
+        items: this.items,
+        hordeAt: this.hordeAt,
+        hordeWarnTick: this.hordeWarnTick,
+        nextWaveTick: this.nextWaveTick,
+        nextWaveCracks: this.nextWaveCracks,
+        nextWaveN: waveSize(this.wave),
+        nextWaveShells: shellsOf(this.wave),
+        nextBite: biteOf(this.wave),
+        nextBrewCost: brewCost(this.m.brewed),
+        wave: this.wave,
+        blastR: blastOf(this.items[0], this.bugDmg()).r,
+        blastDmg: blastOf(this.items[0], this.bugDmg()).dmg,
+        bugDmg: this.bugDmg(),
+        rate: this.rates(p.tier),
+        rateNext: p.tier >= 4 ? this.rates(p.tier) : this.rates(p.tier + 1),
+        metrics: this.m,
+        ev: this.ev
+      };
+    }
+    getState() {
+      return JSON.parse(JSON.stringify(this.peek()));
+    }
+  };
+
+  // headless/simulate.ts
+  var BOTS = {
+    /** おすすめ: 打数と値段で鉱石を選び、払い戻せる時だけ鍛え、遠い輪に出張所を 2 つ、晶は ¥40 と見る */
+    hint: {},
+    /** 柱の対照: 晶を狙わない（拾い物が重ならない） */
+    nogeo: { geoVal: 0 },
+    geo20: { geoVal: 20 },
+    geo80: { geoVal: 80 },
+    geo160: { geoVal: 160 },
+    /** 虫を叩かない（逃げも戦いもしない） */
+    nofight: { fight: false },
+    /** 野望型: すぐ鍛える・一番外が好き・出張所 3・帰りの余裕が薄い */
+    p01: { forgeK: 0, forgeK4: 0, deepTier: 0, bias: 1.6, outMax: 3, outRing: 2, outDist: 7, outMinSta: 0, margin: 2, outAfterTier: 0, geoVal: 100 },
+    /** あき型: 石まで・段 3 まで・出張所なし・袋 4 で帰る・余裕を厚く。v0.3.0: HUD の割に従って外へ（割が下がったら次の輪） */
+    p02: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8, extend: true, rateExtend: true, geoVal: 25 },
+    /** p02 で割を見ない（v0.2.0 の p02） */
+    p02v2: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8, extend: true },
+    /** p02 で案内に従わない（v0.1.0 と同じ動き） */
+    p02stay: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8 },
+    noforge: { maxTier: 0 },
+    k40: { forgeK4: 0 },
+    k4e: { forgeK4: 0.2 },
+    k4a: { forgeK4: 0.4 },
+    k4f: { forgeK4: 0.6 },
+    /** v0.2.0 の hint の買い方 */
+    k4g: { forgeK4: 0.8 },
+    k4b: { forgeK4: 1.2 },
+    k4c: { forgeK4: 1.6 },
+    k4d: { forgeK4: 2.5 },
+    tier1: { maxTier: 1 },
+    tier2: { maxTier: 2 },
+    tier3: { maxTier: 3 },
+    cap1: { capRing: 1 },
+    cap2: { capRing: 2 },
+    cap3: { capRing: 3 },
+    cap4: { capRing: 4 },
+    noout: { outMax: 0 },
+    out1: { outMax: 1 },
+    out3: { outMax: 3 },
+    outfirst: { outAfterTier: 0 },
+    rushforge: { forgeK: 0, forgeK4: 0 },
+    fk1: { forgeK: 1 },
+    fk15: { forgeK: 1.5 },
+    fk4: { forgeK: 4 },
+    lateforge: { forgeK: 6 },
+    outer: { bias: 1.6 },
+    nofr: { forgeReturn: false },
+    deep0: { deepTier: 0 },
+    deep3: { deepTier: 3 },
+    p02out: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 1, outRing: 3, outDist: 9, margin: 50, bagReturn: 4, bias: 0.8, extend: true },
+    p02far: { forgeK: 5, maxTier: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8 },
+    random: { random: true },
+    /** v0.2.0: 練る数の山 */
+    brew0: { brewTo: 0 },
+    brew2: { brewTo: 2 },
+    brew3: { brewTo: 3 },
+    brew5: { brewTo: 5 },
+    brew8: { brewTo: 8 },
+    nogeoBrew0: { geoVal: 0, brewTo: 0 },
+    p01brew0: { forgeK: 0, forgeK4: 0, deepTier: 0, bias: 1.6, outMax: 3, outRing: 2, outDist: 7, outMinSta: 0, margin: 2, outAfterTier: 0, geoVal: 100, brewTo: 0 },
+    p02brew0: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8, extend: true, rateExtend: true, geoVal: 25, brewTo: 0 }
+  };
+  var DEF = {
+    forgeK: 2.5,
+    forgeK4: 0.4,
+    maxTier: 4,
+    capRing: 5,
+    outMax: 2,
+    outRing: 3,
+    outDist: 11,
+    outMinSta: 350,
+    margin: 8,
+    bagReturn: 6,
+    bias: 1,
+    outAfterTier: 3,
+    extend: false,
+    rateExtend: false,
+    deepTier: 4,
+    forgeReturn: true,
+    random: false,
+    geoVal: 40,
+    fight: true,
+    brewTo: 1,
+    brewLead: 150
+  };
+  function botOpts(name) {
+    return { ...DEF, ...BOTS[name] ?? {} };
+  }
+  var DIRS = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1]
+  ];
+  var Heap = class {
+    constructor() {
+      this.k = [];
+      this.v = [];
+    }
+    push(key, val) {
+      const k = this.k;
+      const v = this.v;
+      let i = k.length;
+      k.push(key);
+      v.push(val);
+      while (i > 0) {
+        const p = i - 1 >> 1;
+        if (k[p] <= key) break;
+        k[i] = k[p];
+        v[i] = v[p];
+        i = p;
+      }
+      k[i] = key;
+      v[i] = val;
+    }
+    pop() {
+      const k = this.k;
+      const v = this.v;
+      const top = v[0];
+      const lk = k.pop();
+      const lv = v.pop();
+      const n = k.length;
+      if (n) {
+        let i = 0;
+        for (; ; ) {
+          let c = 2 * i + 1;
+          if (c >= n) break;
+          if (c + 1 < n && k[c + 1] < k[c]) c++;
+          if (k[c] >= lk) break;
+          k[i] = k[c];
+          v[i] = v[c];
+          i = c;
+        }
+        k[i] = lk;
+        v[i] = lv;
+      }
+      return top;
+    }
+    get size() {
+      return this.k.length;
+    }
+  };
+  var Bot = class {
+    constructor(name = "hint", seed = 1) {
+      this.name = name;
+      this.planKey = "";
+      /** 掘りに行く一番外の輪（extend で広がる） */
+      this.capRing = 5;
+      this.target = -1;
+      this.sinceplan = 0;
+      this.dist = null;
+      this.prev = null;
+      this.o = botOpts(name);
+      this.capRing = this.o.capRing;
+      this.r = (seed * 9301 + 49297) % 233280;
+    }
+    rand() {
+      this.r = (this.r * 9301 + 49297) % 233280;
+      return this.r / 233280;
+    }
+    /** 預け場への床の歩数 */
+    home(s) {
+      const { w, h } = s;
+      const home = new Int32Array(w * h).fill(-1);
+      const q = [];
+      const depot = (x, y) => {
+        for (const [dx, dy] of [[0, 0], ...DIRS]) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx >= 0 && ny >= 0 && nx < w && ny < h && s.cell[ny * w + nx] === 4) return true;
+        }
+        return s.outposts.some((o) => Math.abs(o.x - x) + Math.abs(o.y - y) <= 1);
+      };
+      for (let i = 0; i < w * h; i++) {
+        if (s.cell[i] === 0 && depot(i % w, Math.floor(i / w))) {
+          home[i] = 0;
+          q.push(i);
+        }
+      }
+      for (let qi = 0; qi < q.length; qi++) {
+        const i = q[qi];
+        const x = i % w;
+        const y = (i - x) / w;
+        for (const [dx, dy] of DIRS) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const j = ny * w + nx;
+          if (s.cell[j] !== 0 || home[j] >= 0) continue;
+          home[j] = home[i] + 1;
+          q.push(j);
+        }
+      }
+      return home;
+    }
+    /** 拠点（炉）の隣までの床の歩数 */
+    coreDist(s) {
+      const { w, h } = s;
+      const d = new Int32Array(w * h).fill(-1);
+      const q = [];
+      for (let i = 0; i < w * h; i++) {
+        if (s.cell[i] !== 0) continue;
+        const x = i % w;
+        const y = (i - x) / w;
+        if (Math.abs(x - s.cx) <= 2 && Math.abs(y - s.cy) <= 2 && DIRS.some(([dx, dy]) => s.cell[(y + dy) * w + x + dx] === 4)) {
+          d[i] = 0;
+          q.push(i);
+        }
+      }
+      for (let qi = 0; qi < q.length; qi++) {
+        const i = q[qi];
+        const x = i % w;
+        const y = (i - x) / w;
+        for (const [dx, dy] of DIRS) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const j = ny * w + nx;
+          if (s.cell[j] !== 0 || d[j] >= 0) continue;
+          d[j] = d[i] + 1;
+          q.push(j);
+        }
+      }
+      return d;
+    }
+    act(s) {
+      const p = s.player;
+      if (s.over || p.cd > 0) return { type: "wait" };
+      const o = this.o;
+      if (o.random) {
+        const d = DIRS[Math.floor(this.rand() * 4)];
+        if (this.rand() < 0.01) return { type: "forge" };
+        return { type: "move", dx: d[0], dy: d[1] };
+      }
+      const { w } = s;
+      if (o.fight && s.bugs.length) {
+        let bd = null;
+        let bn = 0;
+        let bh = Infinity;
+        for (const [dx, dy] of DIRS) {
+          let n = 0;
+          let hp = Infinity;
+          for (const b of s.bugs)
+            if (b.x === p.x + dx && b.y === p.y + dy) {
+              n++;
+              hp = Math.min(hp, b.hp);
+            }
+          if (n > bn || n === bn && n > 0 && hp < bh) {
+            bn = n;
+            bh = hp;
+            bd = [dx, dy];
+          }
+        }
+        if (bd) return { type: "move", dx: bd[0], dy: bd[1] };
+      }
+      const here = p.y * w + p.x;
+      const home = this.home(s);
+      const hd = home[here];
+      const free = s.metrics.banked - s.metrics.spent;
+      const wantForge = p.tier < o.maxTier && s.nextForgeCost && free >= s.nextForgeCost && p.stamina >= s.nextForgeCost * (p.tier === 3 ? o.forgeK4 : o.forgeK);
+      if (wantForge) {
+        const nearCore = Math.abs(p.x - s.cx) <= 2 && Math.abs(p.y - s.cy) <= 2;
+        if (hd === 0 && nearCore) return { type: "forge" };
+        if (!p.bag.length) {
+          const cd = this.coreDist(s);
+          const ch = cd[here];
+          if (ch > 0) {
+            for (const [dx, dy] of DIRS) {
+              const j = (p.y + dy) * w + p.x + dx;
+              if (cd[j] === ch - 1 && s.cell[j] === 0) return { type: "move", dx, dy };
+            }
+          }
+        }
+      }
+      const wantBrew = o.brewTo > 0 && s.nextBrewCost > 0 && s.items[0] < o.brewTo && free >= s.nextBrewCost && p.stamina <= s.hordeAt + o.brewLead && s.hordeAt > 0 && !wantForge;
+      if (wantBrew) {
+        const nearCore = Math.abs(p.x - s.cx) <= 2 && Math.abs(p.y - s.cy) <= 2;
+        if (hd === 0 && nearCore) return { type: "brew" };
+        if (!p.bag.length) {
+          const cd = this.coreDist(s);
+          const ch = cd[here];
+          if (ch > 0) {
+            for (const [dx, dy] of DIRS) {
+              const j = (p.y + dy) * w + p.x + dx;
+              if (cd[j] === ch - 1 && s.cell[j] === 0) return { type: "move", dx, dy };
+            }
+          }
+        }
+      }
+      if (s.outposts.length < o.outMax && p.tier >= Math.min(o.outAfterTier, o.maxTier) && s.nextOutpostCost && free >= s.nextOutpostCost && p.stamina >= o.outMinSta && s.ring[here] >= o.outRing && hd >= o.outDist && Math.hypot(p.x - s.cx, p.y - s.cy) >= TUNE.outMinDist && !s.outposts.some((q) => Math.abs(q.x - p.x) + Math.abs(q.y - p.y) < 3))
+        return { type: "outpost" };
+      const goHome = () => {
+        if (hd <= 0) return { type: "wait" };
+        for (const [dx, dy] of DIRS) {
+          const j = (p.y + dy) * w + p.x + dx;
+          if (home[j] === hd - 1 && s.cell[j] === 0) return { type: "move", dx, dy };
+        }
+        return { type: "wait" };
+      };
+      if (o.rateExtend && this.capRing < MAX_RING && s.rate[this.capRing + 1] > s.rate[this.capRing]) {
+        this.capRing++;
+        this.planKey = "";
+      }
+      if (p.bag.length >= Math.min(o.bagReturn, TUNE.bag)) return goHome();
+      if (o.forgeReturn && p.tier < Math.min(3, o.maxTier) && s.nextForgeCost && free < s.nextForgeCost && free + p.bag.reduce((a, r) => a + oreYen(r), 0) >= s.nextForgeCost) return goHome();
+      if (p.bag.length && hd >= 0 && p.stamina - hd * s.stepCost <= o.margin) return goHome();
+      const key = `${s.metrics.wallsByRing.join(",")}|${s.outposts.length}|${p.tier}|${p.skill}|${p.bag.length}`;
+      if (key === this.planKey && this.target >= 0 && (s.cell[this.target] === 2 || s.cell[this.target] === 5) && this.sinceplan++ < 40) {
+        const a = this.stepToward(s, this.target);
+        if (a.type !== "wait") return a;
+      }
+      const t = this.pick(s, home);
+      this.planKey = key;
+      this.target = t;
+      this.sinceplan = 0;
+      if (t < 0) {
+        if (p.bag.length) return goHome();
+        if (o.extend && this.capRing < MAX_RING) {
+          this.capRing++;
+          this.planKey = "";
+          return { type: "wait" };
+        }
+        if (hd === 0) return { type: "finish" };
+        return goHome();
+      }
+      return this.stepToward(s, t);
+    }
+    dijkstra(s) {
+      const { w, h } = s;
+      const n = w * h;
+      if (!this.dist || this.dist.length !== n) {
+        this.dist = new Float64Array(n);
+        this.prev = new Int32Array(n);
+      }
+      const dist = this.dist;
+      const prev = this.prev;
+      dist.fill(Infinity);
+      prev.fill(-1);
+      const p = s.player;
+      const start = p.y * w + p.x;
+      dist[start] = 0;
+      const hp = new Heap();
+      hp.push(0, start);
+      const dmgOf = (i) => {
+        const c = s.cell[i];
+        if (c === 0) return s.stepCost;
+        if (c === 3 || c === 4 || c === 6) return Infinity;
+        const r = s.ring[i];
+        if (r > this.capRing) return Infinity;
+        const hard = c === 2 || c === 5;
+        const full = hitsFor(r, hard, p.tier, p.skill, s.items[1]);
+        const hpFull = s.hp[i];
+        const hpMax = (c === 2 ? TUNE.oreHp : c === 5 ? TUNE.geoHp : 1) * wallHp(r);
+        const left = Math.max(1, Math.round(full * hpFull / hpMax));
+        return left + 1;
+      };
+      while (hp.size) {
+        const kk = hp.k[0];
+        const i = hp.pop();
+        if (kk > dist[i]) continue;
+        const x = i % w;
+        const y = (i - x) / w;
+        if (i !== start && (s.cell[i] === 2 || s.cell[i] === 5)) continue;
+        for (const [dx, dy] of DIRS) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const j = ny * w + nx;
+          const c = dmgOf(j);
+          if (c === Infinity) continue;
+          const nd = dist[i] + c;
+          if (nd < dist[j]) {
+            dist[j] = nd;
+            prev[j] = i;
+            hp.push(nd, j);
+          }
+        }
+      }
+    }
+    pick(s, home) {
+      this.dijkstra(s);
+      const dist = this.dist;
+      const p = s.player;
+      const o = this.o;
+      const { w } = s;
+      const depots = [[s.cx, s.cy], ...s.outposts.map((q) => [q.x, q.y])];
+      const bagLeft = TUNE.bag - p.bag.length;
+      let best = -1;
+      let bestV = 0;
+      for (let i = 0; i < s.cell.length; i++) {
+        const geo = s.cell[i] === 5;
+        if (s.cell[i] !== 2 && !(geo && o.geoVal > 0)) continue;
+        if (!geo && bagLeft <= 0) continue;
+        const d = dist[i];
+        if (d === Infinity) continue;
+        const r = s.ring[i];
+        if (r > this.capRing) continue;
+        if (r === 5 && p.tier < o.deepTier) continue;
+        const x = i % w;
+        const y = (i - x) / w;
+        let he = Infinity;
+        for (const [dx, dy] of depots) he = Math.min(he, Math.abs(x - dx) + Math.abs(y - dy));
+        const backSteps = Math.min(he * 1.25 + 2, (home[p.y * w + p.x] >= 0 ? home[p.y * w + p.x] : he) + d / s.stepCost);
+        const back = backSteps * (1 + TUNE.carry * (p.bag.length + (geo ? 0 : 1)));
+        if (p.stamina - d - back - o.margin < 0) continue;
+        const v = geo ? o.geoVal / (d + 0.5) : Math.pow(oreYen(r), o.bias) / (d + back / Math.max(1, bagLeft) + 0.5);
+        if (v > bestV) {
+          bestV = v;
+          best = i;
+        }
+      }
+      return best;
+    }
+    stepToward(s, t) {
+      const prev = this.prev;
+      const p = s.player;
+      const start = p.y * s.w + p.x;
+      let c = t;
+      let guard = 0;
+      while (prev[c] !== start && prev[c] >= 0 && guard++ < 5e3) c = prev[c];
+      if (prev[c] !== start) return { type: "wait" };
+      if (c === start) return { type: "wait" };
+      const x = c % s.w;
+      const y = (c - x) / s.w;
+      return { type: "move", dx: x - p.x, dy: y - p.y };
+    }
+  };
+  function runOne(seed, bot) {
+    const g = new Game(seed);
+    const b = new Bot(bot, seed);
+    while (!g.over) g.step(b.act(g.peek()));
+    return g.getState();
+  }
+  function parseSeeds(s) {
+    const out = [];
+    for (const part of s.split(",")) {
+      const [a, b] = part.split("-").map(Number);
+      if (b === void 0) out.push(a);
+      else for (let i = a; i <= b; i++) out.push(i);
+    }
+    return out;
+  }
+  function summary(st) {
+    const m = st.metrics;
+    return {
+      score: m.score,
+      banked: m.banked,
+      spent: m.spent,
+      lost: m.lostBag,
+      tier: m.tier,
+      skill: m.skill,
+      maxRing: m.maxRing,
+      outposts: m.outposts,
+      trip: +m.tripLen.toFixed(2),
+      hits: m.hits,
+      steps: m.steps,
+      y1: m.yenByRing[1],
+      y2: m.yenByRing[2],
+      y3: m.yenByRing[3],
+      y4: m.yenByRing[4],
+      y5: m.yenByRing[5],
+      ring3At: m.ringAt[3],
+      ring4At: m.ringAt[4],
+      ring5At: m.ringAt[5],
+      outYen: m.outpostYen,
+      endTick: m.endTick,
+      kills: m.kills,
+      killsBlast: m.killsBlast,
+      maxChain: m.maxChain,
+      bigChains: m.bigChains,
+      bounty: m.bounty,
+      bitten: m.bitten,
+      healed: +m.healed.toFixed(1),
+      powder: m.items[0],
+      whet: m.items[1],
+      fang: m.items[2],
+      waves: m.waves,
+      lateYen: m.lateYen,
+      hordeTick: m.hordeTick,
+      bought: m.brewed,
+      brewSpent: m.brewSpent
+    };
+  }
+  if (typeof process !== "undefined" && process.argv[1] && /simulate\.ts$/.test(process.argv[1])) {
+    const args = process.argv.slice(2);
+    const get = (k, d) => {
+      const i = args.indexOf(k);
+      return i >= 0 ? args[i + 1] : d;
+    };
+    applyPreset(get("--preset", ""));
+    for (const kv of get("--tune", "").split(",").filter(Boolean)) {
+      const [k, v] = kv.split("=");
+      if (!(k in TUNE)) throw new Error("unknown tune " + k);
+      TUNE[k] = Number(v);
+    }
+    const bots = get("--bots", "hint,p01,p02,nogeo,noforge,noout,random").split(",");
+    const seeds = parseSeeds(get("--seeds", "1-10"));
+    const rows = args.includes("--rows");
+    const out = { seeds: `${seeds[0]}-${seeds[seeds.length - 1]}`, n: seeds.length, tune: get("--tune", ""), costs: { forge: [1, 2, 3, 4].map((t) => forgeCost(t - 1)), outpost: [0, 1, 2].map(outpostCost) } };
+    for (const b of bots) {
+      const acc = {};
+      for (const sd of seeds) {
+        const sm = summary(runOne(sd, b));
+        if (rows) console.log(JSON.stringify({ bot: b, seed: sd, ...sm }));
+        for (const [k, v] of Object.entries(sm)) (acc[k] ??= []).push(v);
+      }
+      const res = {};
+      for (const [k, vs] of Object.entries(acc)) {
+        const mean = vs.reduce((a, c) => a + c, 0) / vs.length;
+        const sd = Math.sqrt(vs.reduce((a, c) => a + (c - mean) ** 2, 0) / Math.max(1, vs.length - 1));
+        res[k] = k === "score" ? `${mean.toFixed(1)}\xB1${(sd / Math.sqrt(vs.length)).toFixed(1)}` : mean.toFixed(1);
+      }
+      out[b] = res;
+    }
+    if (!rows) console.log(JSON.stringify(out, null, 1));
+  }
+  return __toCommonJS(simulate_exports);
+})();
+
+</script>
+<script>
+(() => {
+  const CFG = {"name":"070-flagship-swarmhew","title":"Swarmhew (070)","version":"0.3.0","strategies":["hint","p01","p02","nogeo","geo160","nofight","noforge","noout","random"],"maxTicks":12000,"actions":[{"label":"鍛える","key":"f","when":"s.nextForgeCost > 0 && s.metrics.score >= s.nextForgeCost","text":"s.nextForgeCost > 0 ? 'F 鍛える 段' + (s.player.tier + 1) + '（¥' + s.nextForgeCost + '・拠点の隣で）' : 'F 段4（最高）'"},{"label":"火薬を練る","key":"b","when":"s.nextBrewCost > 0 && s.metrics.score >= s.nextBrewCost && s.items[0] < 3","text":"'B 火薬を練る（¥' + s.nextBrewCost + '・拠点の隣で・今 ×' + s.items[0] + '）'"},{"label":"出張所","key":"o","when":"s.nextOutpostCost > 0 && s.metrics.score >= s.nextOutpostCost","text":"s.nextOutpostCost > 0 ? 'O 出張所（¥' + s.nextOutpostCost + '・' + s.outposts.length + '/3）' : 'O 出張所（もう置けない）'"},{"label":"終える","key":"q","text":"'Q ここで終える'"}],"shop":[],"help":"真上から見た岩盤の同心円（57×57、真ん中に拠点）。外の輪ほど硬く、鉱石が高い（土 ¥3・粘土 ¥8・石 ¥20・硬岩 ¥50・黒岩 ¥150、黒岩は段 4 から）。壁に向かって押すと 1 打、打つほど腕前が上がり、拠点の隣で F を押すと道具を鍛える（¥20/60/180/900）。青白い晶を割ると拾い物が重なる: 火薬の実（虫を倒すと爆ぜる、重なるほど広く強く、連鎖）・研ぎ石（1 打 +15%）・吸い牙（倒すと噛まれた体力を取り返す）。一番内の土の晶は必ず火薬の実、足りなければ拠点の隣で B を押すと炉で練れる（¥60・¥120…）。体力 1800 が締め切り（1 打＝1、1 歩＝1＋0.35×袋）。体力が半分を切ると群れの予告、12 秒後から 11 秒ごとに一番外の割れ目から虫の波が来て、壁を掘り進んで向かってくる（隣で噛む −2）。第 4 波からの甲殻は爆ぜが 35% しか効かない。手で叩く 1 打目は ×3 で殻が割れ（殻割り）、割れた後は爆ぜが 70% 効く。虫へ押すと 1 打、倒すと手持ちに ¥。袋 6 は拠点か出張所（O）の隣で預ける。点＝預けた − 使った。操作: 十字で歩く・掘る・叩く、盤面のマスをタップするとその向きへ 1 歩か 1 打。観戦: hint はおすすめ（晶を ¥40 と見る）、p01 は野望型（晶が大好き・一番外へ）、p02 は慎重型、nogeo は晶を割らない（拾い物なしで群れ）、geo160 は晶を最優先、nofight は虫を叩かない、noforge は鍛えない、noout は出張所なし、random は対照。","hud":["(() => { const m = s.metrics; if (s.over) return '終わり　点 ¥' + Math.round(m.score) + '（預けた ¥' + Math.round(m.banked) + '・群れ +¥' + m.bounty + '）'; return '体力 ' + Math.round(s.player.stamina) + '/1800　手持ち ¥' + Math.round(m.score) + '　段 ' + s.player.tier + '・腕前 ' + s.player.skill; })()","(() => { const yen = [0, 3, 8, 20, 50, 150]; const b = s.player.bag; return '袋 ' + b.length + '/6（¥' + b.reduce((a, r) => a + yen[r], 0) + '）　帰り ' + Math.ceil(s.homeCost) + (s.player.stamina - s.homeCost < 30 ? '　帰れ！' : ''); })()","(s.items[0] ? '' : '火薬 0！ 晶か炉（B）で　') + '拾い物: 火薬 ×' + s.items[0] + (s.items[0] ? '（半径 ' + s.blastR.toFixed(1) + '）' : '') + '・研ぎ ×' + s.items[1] + '・吸い牙 ×' + s.items[2]","(() => { if (!s.hordeWarnTick) return '群れまで 体力あと ' + Math.max(0, Math.ceil(s.player.stamina - s.hordeAt)); const d = s.nextWaveCracks.map((k) => s.cracks[k].dir).join('・'); return (s.wave ? '第' + s.wave + '波・虫 ' + s.bugs.length : '予告') + '　次 ' + Math.max(0, Math.ceil((s.nextWaveTick - s.tick) / 10)) + '秒 ' + s.nextWaveN + '体' + (s.nextWaveShells ? '・甲殻' + s.nextWaveShells : '') + '（' + d + '）　倒した ' + s.metrics.kills + '・最多 ' + s.metrics.maxChain; })()"],"stick":false,"boardTouch":true,"padKeys":{"up":"ArrowUp","left":"ArrowLeft","down":"ArrowDown","right":"ArrowRight"},"wide":false,"hasBot":true,"botSeed":true,"botShadow":false,"preReset":"","portrait":true};
+  const $ = (id) => document.getElementById(id);
+  // 055: 数字キーは code（Digit1 など）も付ける（e.code で数字を読むゲームがある）
+  const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, code: /^[0-9]$/.test(k) ? 'Digit' + k : k === ' ' ? 'Space' : k === 'Enter' ? 'Enter' : '', bubbles: true }));
+  let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null, realRate = 0;
+
+  function aip() { return window.__AIP__; }
+  const preResetFn = CFG.preReset ? (() => { try { return new Function('st', 'B', 'mode', 'return (' + CFG.preReset + ');'); } catch { return null; } })() : null;
+  const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
+  const actFns = CFG.actions.map((a) => {
+    const mk = (e) => { if (!e) return null; try { return new Function('s', 'return (' + e + ');'); } catch { return null; } };
+    return { when: mk(a.when), text: mk(a.text), show: mk(a.show) };
+  });
+  const actBtns = [];
+  function acts(s) {
+    actBtns.forEach((b, i) => {
+      const f = actFns[i];
+      if (!f) return;
+      if (f.show) { let v = true; try { v = !!f.show(s); } catch { v = true; } if (b.hidden === v) b.hidden = !v; }
+      if (f.when) { let on = false; try { on = !!f.when(s); } catch { on = false; } b.classList.toggle('off', !on); b.classList.toggle('on', on); }
+      if (f.text) { let t = CFG.actions[i].label; try { t = String(f.text(s) ?? t); } catch { /* 字はそのまま */ } if (b.textContent !== t) b.textContent = t; }
+    });
+  }
+  function hud(s) {
+    if (!hudFns.length) return;
+    const box = $('hud');
+    box.hidden = false;
+    while (box.children.length < hudFns.length) box.appendChild(document.createElement('div'));
+    hudFns.forEach((f, i) => { let t = ''; try { t = String(f(s) ?? ''); } catch { t = ''; } if (box.children[i].textContent !== t) box.children[i].textContent = t; });
+  }
+  function status(s) {
+    if (!s) return;
+    hud(s);
+    acts(s);
+    const m = s.metrics || {}, p = s.player || {};
+    const parts = ['tick <b>' + s.tick + '</b>'];
+    if (m.score !== undefined) parts.push('score <b>' + Math.round(m.score) + '</b>');
+    if (p.hp !== undefined) parts.push('HP <b>' + Math.round(p.hp) + '</b>');
+    if (m.moneyEarned !== undefined) parts.push('稼ぎ <b>' + Math.round(m.moneyEarned) + '</b>');
+    if (m.rescues !== undefined) parts.push('救助 <b>' + m.rescues + '</b>');
+    if (mode === 'watch' && running) parts.push('実速 ×' + realRate.toFixed(1));
+    if (s.over) parts.push('<b>終了</b>');
+    else if (mode === 'watch' && s.tick >= CFG.maxTicks) parts.push('<b>' + CFG.maxTicks + 'tickで終了</b>');
+    $('status').innerHTML = parts.join('　');
+  }
+  function seed() { return Math.max(1, Number($('seed').value) || 1); }
+  function reset() {
+    if (preResetFn) { try { preResetFn($('strategy').value, CFG.hasBot ? __BOTLIB__ : null, mode); } catch {} }
+    state = aip().reset(seed());
+    // Bot の作り方はゲームで違う: 名前を渡す型（036など）と、PERSONAS／STRATEGIES の要素を渡す型（027〜037の戦闘・046 の採掘など）
+    // 046: PERSONAS に無い戦略（banker・prep など）は STRATEGIES の設定（BotConfig）から探す
+    // 050: STRATEGIES が名前→設定のオブジェクト（配列でない）のゲームもある。その時は名前の文字列で Bot を作る
+    const asList = (v) => (Array.isArray(v) ? v : []);
+    const pool = CFG.hasBot ? [...asList(__BOTLIB__.PERSONAS), ...asList(__BOTLIB__.STRATEGIES)] : [];
+    const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
+    // 055: botSeed=true のゲームは Bot の第2引数にシードを渡す（random の型がヘッドレスと同じ持ち込みを引く。054 final の残り#8）
+    if (CFG.hasBot && CFG.botShadow) {
+      const g = new __BOTLIB__.Game(seed());
+      const b = new __BOTLIB__.Bot(per ?? $('strategy').value, seed(), g);
+      bot = { decide: () => { const a = (b.decide ? b.decide(g.peek()) : b.act(g.peek())); g.step(a); return a; } };
+    } else bot = CFG.hasBot ? (CFG.botSeed ? new __BOTLIB__.Bot(per ?? $('strategy').value, seed()) : new __BOTLIB__.Bot(per ?? $('strategy').value)) : null;
+    status(state);
+  }
+  function setRunning(on) { running = on && !!bot; $('playpause').textContent = running ? '⏸ 一時停止' : '▶ 再生'; last = performance.now(); acc = 0; }
+  function frame(now) {
+    if (mode === 'watch' && running && state) {
+      acc += Math.min(250, now - last) / 100 * speed;
+      const t0 = performance.now();
+      // 049: 1フレームの step は 7ms まで（×16 でも描画の 60fps を保つ。追いつけない分は捨て、実際の速さを出す）
+      let n = 0;
+      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide ? bot.decide(state) : bot.act(state)); acc -= 1; n++; } // 069: Bot が act(s) の型にも
+      realRate = realRate * 0.95 + (n / Math.max(1, now - last) * 100) * 0.05;
+      if (acc > 2 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
+      if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
+      status(state);
+    } else if (mode === 'play') {
+      status(aip().getState());
+    }
+    last = now;
+    requestAnimationFrame(frame);
+  }
+  function setMode(m) {
+    mode = m;
+    $('tabWatch').setAttribute('aria-pressed', String(m === 'watch'));
+    $('tabPlay').setAttribute('aria-pressed', String(m === 'play'));
+    $('watch').hidden = m !== 'watch';
+    $('play').hidden = m !== 'play';
+    document.body.classList.toggle('padspace', m === 'play' && CFG.stick);
+    if (m === 'watch') { aip().takeControl(); } else { setRunning(false); aip().release(); }
+    layout();
+  }
+  // 070: 縦画面の並び（盤面を上・パッドを下）。画面の向きが変わるたびに引き直す
+  function layout() {
+    const on = CFG.portrait && window.innerHeight > window.innerWidth;
+    document.body.classList.toggle('portrait', on);
+    document.body.classList.toggle('playing', on && mode === 'play');
+    const pad = $('dpad').parentElement;
+    document.body.style.paddingBottom = on && mode === 'play' && !CFG.stick ? (pad.offsetHeight + 12) + 'px' : '';
+  }
+  window.addEventListener('resize', () => layout());
+  function holdButton(btn, k) {
+    const down = (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; btn.classList.add('down'); key('keydown', k); };
+    const up = (e) => { e.preventDefault(); if (!btn.classList.contains('down')) return; btn.classList.remove('down'); key('keyup', k); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  }
+  function tapButton(btn, k) {
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; key('keydown', k); setTimeout(() => key('keyup', k), 120); });
+  }
+  function toggleButton(btn, k) {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const on = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', String(on));
+      key(on ? 'keydown' : 'keyup', k);
+    });
+  }
+  // 仮想スティック: 中心から 14px 以上離れたら 8方向に量子化し、必要な矢印キーだけ押し続ける（離すと全部離す）
+  function setupStick() {
+    $('dpad').hidden = true;
+    $('dpad').parentElement.classList.add('float');
+    const el = $('stick'), knob = $('knob');
+    el.hidden = false;
+    const held = new Set();
+    const R = 40;
+    const set = (want) => {
+      for (const k of [...held]) if (!want.has(k)) { held.delete(k); key('keyup', k); }
+      for (const k of want) if (!held.has(k)) { held.add(k); key('keydown', k); }
+    };
+    const move = (e) => {
+      const r = el.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
+      knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      const want = new Set();
+      if (d >= 14) {
+        const oct = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+        const ux = Math.round(Math.cos(oct * Math.PI / 4)), uy = Math.round(Math.sin(oct * Math.PI / 4));
+        if (ux > 0) want.add(CFG.padKeys.right); if (ux < 0) want.add(CFG.padKeys.left);
+        if (uy > 0) want.add(CFG.padKeys.down); if (uy < 0) want.add(CFG.padKeys.up);
+      }
+      set(want);
+    };
+    const end = (e) => { e.preventDefault(); el.classList.remove('on'); knob.style.transform = ''; set(new Set()); };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); move(e); });
+    el.addEventListener('pointermove', (e) => { if (el.classList.contains('on')) { e.preventDefault(); move(e); } });
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+  function build() {
+    for (const s of CFG.strategies) { const o = document.createElement('option'); o.value = o.textContent = s; $('strategy').appendChild(o); }
+    for (const v of [1, 4, 16]) {
+      const b = document.createElement('button'); b.textContent = '×' + v; b.setAttribute('aria-pressed', String(v === speed));
+      b.onclick = () => { speed = v; for (const x of $('speeds').children) x.setAttribute('aria-pressed', String(x === b)); };
+      $('speeds').appendChild(b);
+    }
+    const PK = { ArrowUp: CFG.padKeys.up, ArrowLeft: CFG.padKeys.left, ArrowDown: CFG.padKeys.down, ArrowRight: CFG.padKeys.right };
+    for (const b of $('dpad').querySelectorAll('button')) holdButton(b, PK[b.dataset.key] ?? b.dataset.key);
+    if (CFG.wide) $('dpad').parentElement.classList.add('wide');
+    if (CFG.stick) setupStick();
+    if (CFG.boardTouch) { $('game').style.touchAction = 'none'; $('game').addEventListener('contextmenu', (e) => e.preventDefault()); }
+    for (const a of CFG.actions) {
+      const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
+      (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
+    }
+    for (const a of CFG.shop) { const b = document.createElement('button'); b.textContent = a.label; $('shop').appendChild(b); tapButton(b, a.key); }
+    $('help').textContent = CFG.help;
+    if (!CFG.hasBot) { $('tabWatch').disabled = true; }
+    $('playpause').onclick = () => setRunning(!running);
+    $('reset').onclick = () => { reset(); if (mode === 'watch') setRunning(false); };
+    $('strategy').onchange = () => { reset(); setRunning(false); };
+    $('tabWatch').onclick = () => setMode('watch');
+    $('tabPlay').onclick = () => { setMode('play'); reset(); };
+  }
+  function start() {
+    if (!window.__AIP__) return setTimeout(start, 30);
+    build();
+    setMode(CFG.hasBot ? 'watch' : 'play');
+    reset();
+    requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
+  }
+  start();
+})();
+</script>
