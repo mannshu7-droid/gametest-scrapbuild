@@ -43,6 +43,10 @@ export interface BotOpts {
   geoVal: number;
   /** 070: 隣の虫を叩く（false なら無視して掘り続ける） */
   fight: boolean;
+  /** v0.2.0: 炉で火薬の実を練って、この数まで（0 で練らない） */
+  brewTo: number;
+  /** 練るのは体力が「群れの予告 + brewLead」を切ってから（予告の前に間に合わせる） */
+  brewLead: number;
 }
 
 export const BOTS: Record<string, Partial<BotOpts>> = {
@@ -96,6 +100,15 @@ export const BOTS: Record<string, Partial<BotOpts>> = {
   p02out: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 1, outRing: 3, outDist: 9, margin: 50, bagReturn: 4, bias: 0.8, extend: true },
   p02far: { forgeK: 5, maxTier: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8 },
   random: { random: true },
+  /** v0.2.0: 練る数の山 */
+  brew0: { brewTo: 0 },
+  brew2: { brewTo: 2 },
+  brew3: { brewTo: 3 },
+  brew5: { brewTo: 5 },
+  brew8: { brewTo: 8 },
+  nogeoBrew0: { geoVal: 0, brewTo: 0 },
+  p01brew0: { forgeK: 0, forgeK4: 0, deepTier: 0, bias: 1.6, outMax: 3, outRing: 2, outDist: 7, outMinSta: 0, margin: 2, outAfterTier: 0, geoVal: 100, brewTo: 0 },
+  p02brew0: { forgeK: 5, maxTier: 3, capRing: 3, outMax: 0, margin: 50, bagReturn: 4, bias: 0.8, extend: true, rateExtend: true, geoVal: 25, brewTo: 0 },
 };
 
 const DEF: BotOpts = {
@@ -118,6 +131,8 @@ const DEF: BotOpts = {
   random: false,
   geoVal: 40,
   fight: true,
+  brewTo: 1,
+  brewLead: 150,
 };
 
 export function botOpts(name: string): BotOpts {
@@ -299,6 +314,22 @@ export class Bot {
     if (wantForge) {
       const nearCore = Math.abs(p.x - s.cx) <= 2 && Math.abs(p.y - s.cy) <= 2;
       if (hd === 0 && nearCore) return { type: 'forge' };
+      if (!p.bag.length) {
+        const cd = this.coreDist(s);
+        const ch = cd[here];
+        if (ch > 0) {
+          for (const [dx, dy] of DIRS) {
+            const j = (p.y + dy) * w + p.x + dx;
+            if (cd[j] === ch - 1 && s.cell[j] === 0) return { type: 'move', dx, dy };
+          }
+        }
+      }
+    }
+    // v0.2.0: 群れの前に炉で火薬の実を練る（火薬が足りない時だけ。袋を空にしてから炉へ）
+    const wantBrew = o.brewTo > 0 && s.nextBrewCost > 0 && s.items[0] < o.brewTo && free >= s.nextBrewCost && p.stamina <= s.hordeAt + o.brewLead && s.hordeAt > 0 && !wantForge;
+    if (wantBrew) {
+      const nearCore = Math.abs(p.x - s.cx) <= 2 && Math.abs(p.y - s.cy) <= 2;
+      if (hd === 0 && nearCore) return { type: 'brew' };
       if (!p.bag.length) {
         const cd = this.coreDist(s);
         const ch = cd[here];
@@ -530,6 +561,8 @@ export function summary(st: GameState): Record<string, number> {
     waves: m.waves,
     lateYen: m.lateYen,
     hordeTick: m.hordeTick,
+    bought: m.brewed,
+    brewSpent: m.brewSpent,
   };
 }
 

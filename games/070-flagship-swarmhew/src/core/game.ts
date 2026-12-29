@@ -113,6 +113,19 @@ export const TUNE = {
   whetK: 0.15,
   /** 吸い牙: 倒すたび体力 + fangK × n（最大の体力まで） */
   fangK: 0.6,
+  // ── v0.2.0 ──
+  /** 一番内の輪（土）の晶は必ず火薬の実（1 で入）。v0.1.0 は中身が運だけで p01 の 29% が火薬 0 */
+  geoFirst: 1,
+  /** 炉で火薬の実を練る（拠点の隣、¥brew1 + brewStep × 練った数。0 で無し）。段 4 の後の ¥ の使い道 */
+  brew1: 60,
+  brewStep: 60,
+  /** 甲殻は爆ぜを ×shellBlast しか受けない（手で叩く強さはそのまま）。v0.1.0 は 1 */
+  shellBlast: 0.35,
+  /** 甲殻の数: 波 k（0 始まり）が bigFrom 以上で ⌊(k+1)/bigEvery⌋ 体。v0.1.0 は 3・4 */
+  bigFrom: 3,
+  bigEvery: 2,
+  /** 噛む強さ＝biteDmg ×（1 + biteGrow × 波）を丸める。v0.1.0 は 0 */
+  biteGrow: 0,
 };
 export type Tune = typeof TUNE;
 const TUNE0 = { ...TUNE };
@@ -127,6 +140,11 @@ export function applyPreset(name: string | null | undefined): void {
   // 対照: 群れが来ない（069 と同じ）・晶が無い
   if (name === 'nohorde') Object.assign(TUNE, { hordeFrac: 0 });
   if (name === 'nogeo') Object.assign(TUNE, { geo1: 0, geo2: 0, geo3: 0, geo4: 0, geo5: 0 });
+  // 070 v0.1.0 の規則
+  if (name === 'v1') Object.assign(TUNE, { geoFirst: 0, brew1: 0, shellBlast: 1, bigFrom: 3, bigEvery: 4, biteGrow: 0 });
+  // v0.2.0 の対照: 練れない・土の晶が運
+  if (name === 'nobrew') Object.assign(TUNE, { brew1: 0 });
+  if (name === 'nofirst') Object.assign(TUNE, { geoFirst: 0 });
 }
 
 export const RING_NAME = ['拠点', '土', '粘土', '石', '硬岩', '黒岩', '岩盤'];
@@ -184,6 +202,18 @@ export function blastOf(n: number, bugDmg: number): { r: number; dmg: number } {
   if (n <= 0) return { r: 0, dmg: 0 };
   return { r: TUNE.blastR0 + TUNE.blastRk * Math.sqrt(n), dmg: bugDmg * TUNE.blastK * Math.sqrt(n) };
 }
+/** 炉で練る火薬の実の値段（練った数 n の次。0 は練れない） */
+export function brewCost(n: number): number {
+  return TUNE.brew1 > 0 ? TUNE.brew1 + TUNE.brewStep * n : 0;
+}
+/** 波 k の虫の噛む強さ */
+export function biteOf(k: number): number {
+  return Math.round(TUNE.biteDmg * (1 + TUNE.biteGrow * k));
+}
+/** 波 k の甲殻の数 */
+export function shellsOf(k: number): number {
+  return k >= TUNE.bigFrom ? Math.floor((k + 1) / TUNE.bigEvery) : 0;
+}
 export function waveSize(k: number): number {
   return TUNE.waveBase + TUNE.waveGrow * k;
 }
@@ -235,6 +265,7 @@ function emptyEv(): GameEvents {
     bitten: 0,
     healed: 0,
     item: null,
+    biters: [],
   };
 }
 
@@ -340,6 +371,8 @@ export class Game {
       hordeTick: 0,
       lateYen: 0,
       bigChains: 0,
+      brewed: 0,
+      brewSpent: 0,
     };
     this.recalcHome();
   }
@@ -413,7 +446,7 @@ export class Game {
         const u = this.rng();
         this.cell[c] = 5;
         this.hp[c] = wallHp(r) * TUNE.geoHp;
-        this.geode[c] = u < 0.5 ? 0 : u < 0.75 ? 1 : 2;
+        this.geode[c] = r === 1 && TUNE.geoFirst ? 0 : u < 0.5 ? 0 : u < 0.75 ? 1 : 2;
         g--;
       }
     }
@@ -543,6 +576,7 @@ export class Game {
       return;
     }
     if (a.type === 'forge') this.forge();
+    else if (a.type === 'brew') this.brew();
     else if (a.type === 'outpost') this.placeOutpost();
     else if (a.type === 'move' && p.cd <= 0) {
       const dx = Math.sign(a.dx);
@@ -724,7 +758,7 @@ export class Game {
       let made = 0;
       for (let q = 0; q < n && this.bugs.length < TUNE.maxBugs; q++) {
         const c = this.cracks[this.nextWaveCracks[q % this.nextWaveCracks.length]];
-        const kind: 0 | 1 = k >= 3 && q < Math.floor((k + 1) / 4) ? 1 : 0;
+        const kind: 0 | 1 = q < shellsOf(k) ? 1 : 0;
         const hp = bugHpOf(k, kind);
         this.bugs.push({ id: ++this.bugSeq, x: c.x, y: c.y, hp, maxHp: hp, kind, cd: 2 + (q >> 1) * 2, burrow: false, wave: k });
         made++;
@@ -744,9 +778,11 @@ export class Game {
       }
       const d = Math.abs(b.x - p.x) + Math.abs(b.y - p.y);
       if (d <= 1) {
-        p.stamina -= TUNE.biteDmg;
-        this.m.bitten += TUNE.biteDmg;
-        this.ev.bitten += TUNE.biteDmg;
+        const bd = biteOf(b.wave);
+        p.stamina -= bd;
+        this.m.bitten += bd;
+        this.ev.bitten += bd;
+        this.ev.biters.push({ x: b.x, y: b.y });
         b.cd = TUNE.biteTicks;
         continue;
       }
@@ -790,7 +826,7 @@ export class Game {
       this.ev.blasts.push({ x: o.x, y: o.y, r: bl.r });
       const hit = this.bugs.filter((b) => (b.x - o.x) ** 2 + (b.y - o.y) ** 2 <= bl.r * bl.r);
       for (const b of hit) {
-        b.hp -= bl.dmg;
+        b.hp -= bl.dmg * (b.kind ? TUNE.shellBlast : 1);
         if (b.hp <= 1e-9) this.kill(b, 'blast');
       }
     }
@@ -857,6 +893,20 @@ export class Game {
     this.m.tier = p.tier;
     this.m.forgeAt[p.tier] = p.stamina;
     this.ev.forged = { tier: p.tier, cost, hitsBefore: before, hitsAfter: this.hitsTable(false) };
+  }
+
+  /** 炉で火薬の実を練る（拠点の隣） */
+  private brew(): void {
+    const p = this.player;
+    const cost = brewCost(this.m.brewed);
+    if (!cost) return void (this.ev.denied = { what: 'brew', why: 'max', need: 0 });
+    if (this.atDepot(p.x, p.y) !== 'core') return void (this.ev.denied = { what: 'brew', why: 'far', need: 0 });
+    if (this.m.banked - this.m.spent < cost) return void (this.ev.denied = { what: 'brew', why: 'money', need: cost - (this.m.banked - this.m.spent) });
+    this.m.spent += cost;
+    this.m.brewSpent += cost;
+    this.m.brewed++;
+    this.items[0]++;
+    this.ev.item = { id: 0, n: this.items[0], x: this.cx, y: this.cy, brewed: cost };
   }
 
   private placeOutpost(): void {
@@ -930,6 +980,9 @@ export class Game {
       nextWaveTick: this.nextWaveTick,
       nextWaveCracks: this.nextWaveCracks,
       nextWaveN: waveSize(this.wave),
+      nextWaveShells: shellsOf(this.wave),
+      nextBite: biteOf(this.wave),
+      nextBrewCost: brewCost(this.m.brewed),
       wave: this.wave,
       blastR: blastOf(this.items[0], this.bugDmg()).r,
       blastDmg: blastOf(this.items[0], this.bugDmg()).dmg,

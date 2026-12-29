@@ -2,7 +2,7 @@ import type { Action, GameState } from '../core/types';
 
 /**
  * キーボード入力を1tick分のアクションに変換する。
- * WASD/矢印＝歩く・掘る・叩く（壁や虫に向かって押すと 1 打、押しっぱなしで打ち続ける）。F＝拠点の隣で鍛える。O＝足元に出張所。Q＝ここで終える。
+ * WASD/矢印＝歩く・掘る・叩く（壁や虫に向かって押すと 1 打、押しっぱなしで打ち続ける）。F＝拠点の隣で鍛える。B＝拠点の隣で火薬の実を練る（v0.2.0）。O＝足元に出張所。Q＝ここで終える。
  * 10tps の間に押して離した短いタップも次の tick で1回効かせる。
  * タッチ（移植時に src/render/ に足す）: 左下の十字で歩く・掘る（押しっぱなしで打ち続ける）。右下に大きな「鍛える」（拠点の隣で光る）と
  * 「出張所」（置ける所で光る）。盤面のマスをタップするとそのマスへ向かう（隣なら 1 歩か 1 打）
@@ -16,7 +16,7 @@ export class Input {
   constructor() {
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
-      if (!e.repeat && ['f', 'o', 'q'].includes(k)) this.edge.push(k);
+      if (!e.repeat && ['f', 'o', 'q', 'b'].includes(k)) this.edge.push(k);
       this.pressed.add(k);
       this.tapped.add(k);
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
@@ -36,6 +36,7 @@ export class Input {
     const ed = this.edge.shift();
     if (ed === 'f') return { type: 'forge' };
     if (ed === 'o') return { type: 'outpost' };
+    if (ed === 'b') return { type: 'brew' };
     if (ed === 'q') return { type: 'finish' };
     if (s.player.cd > 0) return { type: 'wait' }; // 待ちの間は短いタップを捨てない
     const q = this.queued.shift();

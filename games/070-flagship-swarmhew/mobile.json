@@ -1,20 +1,50 @@
 {
-  "strategies": ["hint", "p01", "p02", "nogeo", "geo160", "nofight", "noforge", "noout", "random"],
+  "strategies": [
+    "hint",
+    "p01",
+    "p02",
+    "nogeo",
+    "geo160",
+    "nofight",
+    "noforge",
+    "noout",
+    "random"
+  ],
   "maxTicks": 12000,
   "botSeed": true,
   "boardTouch": true,
   "actions": [
-    { "label": "鍛える", "key": "f", "when": "s.nextForgeCost > 0 && s.metrics.score >= s.nextForgeCost", "text": "s.nextForgeCost > 0 ? 'F 鍛える 段' + (s.player.tier + 1) + '（¥' + s.nextForgeCost + '・拠点の隣で）' : 'F 段4（最高）'" },
-    { "label": "出張所", "key": "o", "when": "s.nextOutpostCost > 0 && s.metrics.score >= s.nextOutpostCost", "text": "s.nextOutpostCost > 0 ? 'O 出張所（¥' + s.nextOutpostCost + '・' + s.outposts.length + '/3）' : 'O 出張所（もう置けない）'" },
-    { "label": "終える", "key": "q", "text": "'Q ここで終える'" }
+    {
+      "label": "鍛える",
+      "key": "f",
+      "when": "s.nextForgeCost > 0 && s.metrics.score >= s.nextForgeCost",
+      "text": "s.nextForgeCost > 0 ? 'F 鍛える 段' + (s.player.tier + 1) + '（¥' + s.nextForgeCost + '・拠点の隣で）' : 'F 段4（最高）'"
+    },
+    {
+      "label": "火薬を練る",
+      "key": "b",
+      "when": "s.nextBrewCost > 0 && s.metrics.score >= s.nextBrewCost && s.items[0] < 3",
+      "text": "'B 火薬を練る（¥' + s.nextBrewCost + '・拠点の隣で・今 ×' + s.items[0] + '）'"
+    },
+    {
+      "label": "出張所",
+      "key": "o",
+      "when": "s.nextOutpostCost > 0 && s.metrics.score >= s.nextOutpostCost",
+      "text": "s.nextOutpostCost > 0 ? 'O 出張所（¥' + s.nextOutpostCost + '・' + s.outposts.length + '/3）' : 'O 出張所（もう置けない）'"
+    },
+    {
+      "label": "終える",
+      "key": "q",
+      "text": "'Q ここで終える'"
+    }
   ],
   "shop": [],
-  "help": "真上から見た岩盤の同心円（57×57、真ん中に拠点）。外の輪ほど硬く、鉱石が高い（土 ¥3・粘土 ¥8・石 ¥20・硬岩 ¥50・黒岩 ¥150、黒岩は段 4 から）。壁に向かって押すと 1 打、打つほど腕前が上がり、拠点の隣で F を押すと道具を鍛える（¥20/60/180/900）。青白い晶を割ると拾い物が重なる: 火薬の実（虫を倒すと爆ぜる、重なるほど広く強く、連鎖）・研ぎ石（1 打 +15%）・吸い牙（倒すと噛まれた体力を取り返す）。体力 1800 が締め切り（1 打＝1、1 歩＝1＋0.35×袋）。体力が半分を切ると群れの予告、12 秒後から 11 秒ごとに一番外の割れ目から虫の波が来て、壁を掘り進んで向かってくる（隣で噛む −2）。虫へ押すと 1 打、倒すと手持ちに ¥。袋 6 は拠点か出張所（O）の隣で預ける。点＝預けた − 使った。操作: 十字で歩く・掘る・叩く、盤面のマスをタップするとその向きへ 1 歩か 1 打。観戦: hint はおすすめ（晶を ¥40 と見る）、p01 は野望型（晶が大好き・一番外へ）、p02 は慎重型、nogeo は晶を割らない（拾い物なしで群れ）、geo160 は晶を最優先、nofight は虫を叩かない、noforge は鍛えない、noout は出張所なし、random は対照。",
+  "help": "真上から見た岩盤の同心円（57×57、真ん中に拠点）。外の輪ほど硬く、鉱石が高い（土 ¥3・粘土 ¥8・石 ¥20・硬岩 ¥50・黒岩 ¥150、黒岩は段 4 から）。壁に向かって押すと 1 打、打つほど腕前が上がり、拠点の隣で F を押すと道具を鍛える（¥20/60/180/900）。青白い晶を割ると拾い物が重なる: 火薬の実（虫を倒すと爆ぜる、重なるほど広く強く、連鎖）・研ぎ石（1 打 +15%）・吸い牙（倒すと噛まれた体力を取り返す）。一番内の土の晶は必ず火薬の実、足りなければ拠点の隣で B を押すと炉で練れる（¥60・¥120…）。体力 1800 が締め切り（1 打＝1、1 歩＝1＋0.35×袋）。体力が半分を切ると群れの予告、12 秒後から 11 秒ごとに一番外の割れ目から虫の波が来て、壁を掘り進んで向かってくる（隣で噛む −2）。第 4 波からの甲殻は爆ぜが効きにくいので手で叩く。虫へ押すと 1 打、倒すと手持ちに ¥。袋 6 は拠点か出張所（O）の隣で預ける。点＝預けた − 使った。操作: 十字で歩く・掘る・叩く、盤面のマスをタップするとその向きへ 1 歩か 1 打。観戦: hint はおすすめ（晶を ¥40 と見る）、p01 は野望型（晶が大好き・一番外へ）、p02 は慎重型、nogeo は晶を割らない（拾い物なしで群れ）、geo160 は晶を最優先、nofight は虫を叩かない、noforge は鍛えない、noout は出張所なし、random は対照。",
   "hud": [
     "(() => { const m = s.metrics; if (s.over) return '終わり　点 ¥' + Math.round(m.score) + '（預けた ¥' + Math.round(m.banked) + '・群れ +¥' + m.bounty + '）'; return '体力 ' + Math.round(s.player.stamina) + '/1800　手持ち ¥' + Math.round(m.score) + '　段 ' + s.player.tier + '・腕前 ' + s.player.skill; })()",
     "(() => { const yen = [0, 3, 8, 20, 50, 150]; const b = s.player.bag; return '袋 ' + b.length + '/6（¥' + b.reduce((a, r) => a + yen[r], 0) + '）　帰り ' + Math.ceil(s.homeCost) + (s.player.stamina - s.homeCost < 30 ? '　帰れ！' : ''); })()",
-    "'拾い物: 火薬 ×' + s.items[0] + (s.items[0] ? '（半径 ' + s.blastR.toFixed(1) + '）' : '') + '・研ぎ ×' + s.items[1] + '・吸い牙 ×' + s.items[2]",
-    "(() => { if (!s.hordeWarnTick) return '群れまで 体力あと ' + Math.max(0, Math.ceil(s.player.stamina - s.hordeAt)); const d = s.nextWaveCracks.map((k) => s.cracks[k].dir).join('・'); return (s.wave ? '第' + s.wave + '波・虫 ' + s.bugs.length : '予告') + '　次 ' + Math.max(0, Math.ceil((s.nextWaveTick - s.tick) / 10)) + '秒 ' + s.nextWaveN + '体（' + d + '）　倒した ' + s.metrics.kills + '・最多 ' + s.metrics.maxChain; })()"
+    "(s.items[0] ? '' : '火薬 0！ 晶か炉（B）で　') + '拾い物: 火薬 ×' + s.items[0] + (s.items[0] ? '（半径 ' + s.blastR.toFixed(1) + '）' : '') + '・研ぎ ×' + s.items[1] + '・吸い牙 ×' + s.items[2]",
+    "(() => { if (!s.hordeWarnTick) return '群れまで 体力あと ' + Math.max(0, Math.ceil(s.player.stamina - s.hordeAt)); const d = s.nextWaveCracks.map((k) => s.cracks[k].dir).join('・'); return (s.wave ? '第' + s.wave + '波・虫 ' + s.bugs.length : '予告') + '　次 ' + Math.max(0, Math.ceil((s.nextWaveTick - s.tick) / 10)) + '秒 ' + s.nextWaveN + '体' + (s.nextWaveShells ? '・甲殻' + s.nextWaveShells : '') + '（' + d + '）　倒した ' + s.metrics.kills + '・最多 ' + s.metrics.maxChain; })()"
   ],
   "search": "真上から見た岩盤の同心円を掘り広げる採掘に、体力の後半で一番外の割れ目から来る虫の群れを足したプロトタイプ。打つほど・鍛えるほど打数が目に見えて減り、晶を割って拾った火薬の実を重ねると群れがまとめて爆ぜて溶ける。検証ボットの観戦（×1〜×16）か十字キーとボタンのタッチ操作で遊べる。人の形の採掘者・5 つの輪の岩と鉱石・晶・割れ目・虫・爆ぜの輪と、大きな字の HUD。"
 }

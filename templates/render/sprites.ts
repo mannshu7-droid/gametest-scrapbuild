@@ -5177,13 +5177,13 @@ export function drawGeode(ctx: CanvasRenderingContext2D, x: number, y: number, s
   ctx.lineJoin = 'round';
   for (let k = 0; k < 6; k++) {
     const a = (k / 6) * Math.PI * 2 + 0.4;
-    const L = u * (3.6 + (k % 2) * 0.8);
+    const L = u * (4.4 + (k % 2) * 0.9);
     const bx = cx + Math.cos(a) * u * 1.6;
     const by = cy + Math.sin(a) * u * 1.6;
     const tx = cx + Math.cos(a) * L;
     const ty = cy + Math.sin(a) * L;
-    const nx = -Math.sin(a) * u * 0.9;
-    const ny = Math.cos(a) * u * 0.9;
+    const nx = -Math.sin(a) * u * 1.1;
+    const ny = Math.cos(a) * u * 1.1;
     ctx.fillStyle = k % 2 ? '#8fd8ff' : '#c8f0ff';
     ctx.strokeStyle = '#2a5a78';
     ctx.lineWidth = Math.max(1, u * 0.4);

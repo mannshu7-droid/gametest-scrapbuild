@@ -577,6 +577,8 @@ export interface QueuedBanner {
   t0: number;
   /** 列に入った時刻（ms、古い帯を捨てる時に見る） */
   at?: number;
+  /** 急ぎの帯（pushUrgent）。急ぎでない帯に押しのけられない */
+  urgent?: boolean;
 }
 
 /**
@@ -614,14 +616,31 @@ export class BannerQueue {
       const last = this.wait[this.wait.length - 1];
       this.wait = this.wait.filter((b) => b === last || b.key === 'end' || atNow - (b.at ?? atNow) <= maxAge);
     }
-    const d = this.wait.length > 2 ? dur * 0.55 : dur;
-    if (this.cur && now - this.cur.t0 >= d) this.cur = null;
+    // 急ぎの帯（pushUrgent）は列が長くても縮めない
+    const dOf = (b: QueuedBanner) => (this.wait.length > 2 && !b.urgent ? dur * 0.55 : dur);
+    if (this.cur && now - this.cur.t0 >= dOf(this.cur)) this.cur = null;
     if (!this.cur && this.wait.length) {
       this.cur = this.wait.shift()!;
       this.cur.t0 = now;
     }
     if (!this.cur) return null;
-    return { b: this.cur, k: (now - this.cur.t0) / d };
+    return { b: this.cur, k: (now - this.cur.t0) / dOf(this.cur) };
+  }
+  /**
+   * 急ぎの帯（2026-12-29、070 v0.2.0）: 列の先頭に割り込み、今出ている急ぎでない帯を押しのける。
+   * 群れの予告・波のように「今すぐ見せないと遅い」知らせが、出張所を置いた等の帯の後に回らないようにする
+   */
+  pushUrgent(text: string, color: string, key = text, now = 0, at = now): void {
+    this.wait = this.wait.filter((b) => b.key !== key);
+    const b: QueuedBanner = { text, color, key, n: 1, t0: 0, at, urgent: true };
+    if (this.cur && !this.cur.urgent) {
+      this.wait.unshift(this.cur);
+      this.cur.t0 = 0;
+      this.cur = null;
+    }
+    const i = this.wait.findIndex((w) => !w.urgent);
+    if (i < 0) this.wait.push(b);
+    else this.wait.splice(i, 0, b);
   }
   /** key の帯を捨てる（表示中・待ちとも）。例: 前触れの帯は本番の予告が来たら古い知らせなので捨てる（066 v0.3.0） */
   drop(key: string): void {
