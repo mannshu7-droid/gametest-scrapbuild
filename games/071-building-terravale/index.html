@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Terravale (071)</title>
+    <style>
+      body { margin: 0; background: #0d1016; color: #ddd; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+      canvas { border: 1px solid #333; max-width: 100%; touch-action: none; }
+      .help { max-width: 1216px; font-size: 13px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div class="help">
+      <b>テラヴェイル（071-building-terravale）</b>: 横から見た荒れた谷。発熱器・空気塔・氷掘りが<b>熱・空気・水</b>を毎秒作り、貯まった 3 つの値の<b>指数（合計 × 釣り合い）</b>が段の閾値を越えるたびに谷が変わる（荒れ地 → 苔 → 草 → 木 → 水 → 緑の谷）。
+      段ごとに新しい種類が 1 つ開き（風車・増幅塔・大樹・核融合炉）、最初の 1 つは無料。機械は電気が届かないと止まる（太陽板 ±2・風車 ±3・核融合炉 ±6）。置き場は 24 しかないので、<b>型を上げる</b>か<b>入れ替える</b>。3 つのどれかが少ないと指数も部材も伸びない。敵も締め切りも無い（15 分で打ち切り、点は段に入った早さ）。<br />
+      ←→ / A D: 歩く ｜ 1〜8: 建てる（同じ種類なら型上げ・別の種類なら同じ型で入れ替え） ｜ U: 型上げ ｜ X: 外す ｜ クリック: 置き場まで歩く・下のボタンで建てる ｜ R: もう一度。?seed=N、?speed=4、?preset=nonew
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
