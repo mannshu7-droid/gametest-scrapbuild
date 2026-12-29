@@ -1,5 +1,5 @@
 import type { GameEvents, GameState } from '../core/types';
-import { ITEM_NAME, MAX_RING, RING_NAME, TUNE, hitsFor, oreYen, skillNeed, wallHp } from '../core/game';
+import { ITEM_NAME, MAX_RING, RING_NAME, TUNE, hitsFor, oreYen, shellsOf, skillNeed, wallHp } from '../core/game';
 import {
   ORE_COLOR,
   RING_ROCK,
@@ -70,6 +70,8 @@ export class Renderer {
   private blasts: { x: number; y: number; r: number; t0: number }[] = [];
   /** 070: 割れ目が開いた時刻（波が出た割れ目） */
   private crackOpen = new Map<number, number>();
+  /** v0.2.0: 噛んだ虫（叩く向きの印を 0.9 秒出す） */
+  private biters = new Map<string, { x: number; y: number; at: number }>();
   /** 070: 大きな連鎖の数字（盤面の真ん中に大きく） */
   private chainPop: { n: number; yen: number; at: number } | null = null;
 
@@ -83,6 +85,7 @@ export class Renderer {
     this.lastOreRing = 0;
     this.blasts = [];
     this.crackOpen.clear();
+    this.biters.clear();
     this.chainPop = null;
     this.parts.clear();
     this.floats.clear();
@@ -96,8 +99,9 @@ export class Renderer {
     return { x: (px + this.cam.x) / S - 0.5, y: (py - HUD_H + this.cam.y) / S - 0.5 };
   }
 
-  private push_(text: string, color: string, key: string, now: number): void {
-    this.banners.push(text, color, key, now, this.gameMs);
+  private push_(text: string, color: string, key: string, now: number, urgent = false): void {
+    if (urgent) this.banners.pushUrgent(text, color, key, now, this.gameMs);
+    else this.banners.push(text, color, key, now, this.gameMs);
   }
 
   /** 1 tick の出来事を演出にする */
@@ -174,7 +178,7 @@ export class Renderer {
     }
     if (ev.denied) {
       const d = ev.denied;
-      const what = d.what === 'forge' ? '鍛える' : '出張所';
+      const what = d.what === 'forge' ? '鍛える' : d.what === 'brew' ? '火薬を練る' : '出張所';
       const why =
         d.why === 'far' ? '拠点（炉）の隣で' : d.why === 'money' ? `¥${d.need} 足りない` : d.why === 'max' ? 'もう上がない' : d.why === 'near' ? `拠点から ${TUNE.outMinDist} マス以上で` : '出張所どうしは 3 マス離す';
       this.denied = { text: `${what}: ${why}`, at: now };
@@ -187,12 +191,14 @@ export class Renderer {
     // ── 070: 群れ ──
     if (ev.hordeWarn) {
       const dirs = ev.hordeWarn.cracks.map((k) => s.cracks[k]?.dir ?? '?').join('・');
-      this.push_(`群れの予告！ 体力が半分を切った　${Math.round(ev.hordeWarn.inTicks / 10)} 秒後に ${dirs} の割れ目から ${ev.hordeWarn.n} 体`, '#ff6b6b', 'hwarn', now);
+      const pw = s.items[0] ? `火薬 ×${s.items[0]}` : s.nextBrewCost ? `火薬 0！ 晶を割るか炉で練る（B・¥${s.nextBrewCost}）` : '火薬 0！ 晶を割る';
+      this.push_(`群れの予告！ ${Math.round(ev.hordeWarn.inTicks / 10)} 秒後に ${dirs} の割れ目から ${ev.hordeWarn.n} 体　${pw}`, '#ff6b6b', 'hwarn', now, true);
       this.shake.add(0.4);
     }
     if (ev.wave) {
       const dirs = ev.wave.cracks.map((k) => s.cracks[k]?.dir ?? '?').join('・');
-      this.push_(`第${ev.wave.k}波 ${ev.wave.n} 体　${dirs} から`, '#ff8a6a', 'wave', now);
+      const sh = shellsOf(ev.wave.k - 1);
+      this.push_(`第${ev.wave.k}波 ${ev.wave.n} 体${sh ? `（甲殻 ${sh}・爆ぜが効きにくい）` : ''}　${dirs} から`, '#ff8a6a', 'wave', now, true);
       for (const k of ev.wave.cracks) {
         this.crackOpen.set(k, now);
         const c = s.cracks[k];
@@ -230,6 +236,7 @@ export class Renderer {
         this.push_(`${n} 体まとめて溶けた！ +¥${yen}`, '#ffb040', 'chain', now);
       }
     }
+    for (const b of ev.biters) this.biters.set(`${b.x},${b.y}`, { x: b.x, y: b.y, at: now });
     if (ev.bitten > 0) {
       this.lastHurt = now;
       this.shake.add(0.12);
@@ -239,7 +246,7 @@ export class Renderer {
     if (ev.item) {
       const it = ev.item;
       const extra = it.id === 0 ? `　爆ぜ 半径 ${s.blastR.toFixed(1)}・強さ ${s.blastDmg.toFixed(0)}` : it.id === 1 ? `　1 打 ×${(1 + TUNE.whetK * it.n).toFixed(2)}` : `　倒すたび 噛まれた体力を +${(TUNE.fangK * it.n).toFixed(1)}`;
-      this.push_(`晶から「${ITEM_NAME[it.id]}」×${it.n}${extra}`, GEO_GLOW[it.id], 'item' + it.id, now);
+      this.push_(`${it.brewed ? `炉で練った（−¥${it.brewed}）` : '晶から'}「${ITEM_NAME[it.id]}」×${it.n}${extra}`, GEO_GLOW[it.id], 'item' + it.id, now);
       this.parts.emit(it.x * S + S / 2, it.y * S + S / 2, { count: 30, colors: [GEO_GLOW[it.id], '#c8f0ff', '#ffffff'], shape: 'spark', speed: [80, 260], life: [0.4, 1], size: [2, 4] });
       this.shake.add(0.3);
     }
@@ -476,6 +483,45 @@ export class Renderer {
       ctx.arc(pi.x * S + S / 2 - ((p.bag.length - 1) * 5) / 2 + k * 5, pi.y * S - 6, 2.6, 0, Math.PI * 2);
       ctx.fill();
     }
+    // v0.2.0: 噛んでいる虫へ「叩く」向きの印（自分から虫へ赤い矢印、押す向き）
+    for (const [k, b] of this.biters) {
+      const age = now - b.at;
+      if (age > 900 || s.over) {
+        this.biters.delete(k);
+        continue;
+      }
+      const dx = b.x - p.x;
+      const dy = b.y - p.y;
+      if (Math.abs(dx) + Math.abs(dy) !== 1 || !s.bugs.some((q) => q.x === b.x && q.y === b.y)) continue;
+      const a = 1 - age / 900;
+      const px = pi.x * S + S / 2;
+      const py = pi.y * S + S / 2;
+      const bob = Math.sin(now / 70) * 2;
+      const hx = px + dx * (S * 0.62 + bob);
+      const hy = py + dy * (S * 0.62 + bob);
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.fillStyle = '#ff4a4a';
+      ctx.strokeStyle = '#2a0808';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      // 矢印の先（虫の向き）
+      ctx.moveTo(hx + dx * S * 0.2, hy + dy * S * 0.2);
+      ctx.lineTo(hx - dy * S * 0.16, hy + dx * S * 0.16);
+      ctx.lineTo(hx + dy * S * 0.16, hy - dx * S * 0.16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      const lx = px + dx * S * 0.3 + (dy ? S * 0.55 : 0);
+      const ly = py + dy * S * 0.3 + (dx ? -S * 0.55 : 0);
+      ctx.strokeText('叩く', lx, ly);
+      ctx.fillStyle = '#ffd0d0';
+      ctx.fillText('叩く', lx, ly);
+      ctx.restore();
+    }
     this.parts.draw(ctx, 0, 0);
     ctx.restore();
 
@@ -493,6 +539,39 @@ export class Renderer {
     this.light.draw(ctx, 0, 0, W, this.canvas.height, 0.58, '#05060c', spots, now);
     // 数字のポップは暗さの上に（暗い所の「+¥」も読める）
     ctx.translate(-tx + sh.x, HUD_H - ty + sh.y);
+    // v0.2.0: 晶は暗さの上に中身の色の光と小さな印（暗い所でも「あそこに火薬の実」と分かる）
+    {
+      const gx0 = Math.floor(tx / S) - 1;
+      const gy0 = Math.floor(ty / S) - 1;
+      for (let y = Math.max(0, gy0); y < Math.min(s.h, gy0 + VIEW_H + 3); y++)
+        for (let x = Math.max(0, gx0); x < Math.min(s.w, gx0 + VIEW_W + 3); x++) {
+          const i = y * s.w + x;
+          if (s.cell[i] !== 5) continue;
+          const gc = GEO_GLOW[s.geode[i]] ?? '#9ad8ff';
+          const X = x * S + S / 2;
+          const Y = y * S + S / 2;
+          const pulse = 0.5 + 0.5 * Math.sin(now / 330 + x * 0.7 + y * 0.3);
+          const g = ctx.createRadialGradient(X, Y, 0, X, Y, S * 0.95);
+          g.addColorStop(0, gc + 'aa');
+          g.addColorStop(1, gc + '00');
+          ctx.globalAlpha = 0.35 + 0.3 * pulse;
+          ctx.fillStyle = g;
+          ctx.fillRect(X - S, Y - S, S * 2, S * 2);
+          ctx.globalAlpha = 0.75 + 0.25 * pulse;
+          drawItemIcon(ctx, X - S * 0.22, Y - S * 0.22, S * 0.44, GEO_ITEM[s.geode[i]] ?? 'powder');
+          // 4 方向のきらめき
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.2;
+          const L = S * (0.28 + 0.16 * pulse);
+          ctx.beginPath();
+          ctx.moveTo(X + S * 0.3, Y - S * 0.3 - L * 0.5);
+          ctx.lineTo(X + S * 0.3, Y - S * 0.3 + L * 0.5);
+          ctx.moveTo(X + S * 0.3 - L * 0.5, Y - S * 0.3);
+          ctx.lineTo(X + S * 0.3 + L * 0.5, Y - S * 0.3);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+    }
     this.floats.draw(ctx, 0, 0);
     ctx.restore();
     this.drawEdgeArrows(s, now, tx, ty);
@@ -777,6 +856,14 @@ export class Renderer {
         ctx.fillText(t, ix + 24, iy);
         ix += 24 + ctx.measureText(t).width + 14;
       }
+      if (!s.items[0] && s.hordeAt && !s.over) {
+        // v0.2.0: 火薬 0 の案内（群れの前に晶か炉で）
+        const blink = 0.6 + 0.4 * Math.sin(now / 160);
+        ctx.fillStyle = `rgba(255,120,90,${blink})`;
+        const gt = s.nextBrewCost ? `火薬 0！ 晶を割るか炉の隣で B（¥${s.nextBrewCost}）` : '火薬 0！ 晶を割る';
+        ctx.fillText(gt, ix, iy);
+        ix += ctx.measureText(gt).width + 14;
+      }
       ctx.fillStyle = '#ffb0b0';
       let ht: string;
       if (!s.hordeAt) ht = '群れ なし';
@@ -784,7 +871,8 @@ export class Renderer {
       else {
         const sec = Math.max(0, Math.ceil((s.nextWaveTick - s.tick) / 10));
         const dirs = s.nextWaveCracks.map((k) => s.cracks[k]?.dir ?? '?').join('・');
-        ht = `${s.wave ? `第${s.wave}波・虫 ${s.bugs.length}` : '予告'}　次 ${sec}秒 ${s.nextWaveN}体（${dirs}）　虫へ1打 ${s.bugDmg.toFixed(0)}`;
+        const shl = s.nextWaveShells ? `・甲殻${s.nextWaveShells}` : '';
+        ht = `${s.wave ? `第${s.wave}波・虫 ${s.bugs.length}` : '予告'}　次 ${sec}秒 ${s.nextWaveN}体${shl}（${dirs}）　虫へ1打 ${s.bugDmg.toFixed(0)}`;
         ctx.fillStyle = sec <= 3 ? '#ff6b6b' : '#ffb0b0';
       }
       ctx.fillText(ht, Math.max(ix, 470), iy);
