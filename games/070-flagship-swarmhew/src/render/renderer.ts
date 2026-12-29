@@ -191,8 +191,10 @@ export class Renderer {
     // ── 070: 群れ ──
     if (ev.hordeWarn) {
       const dirs = ev.hordeWarn.cracks.map((k) => s.cracks[k]?.dir ?? '?').join('・');
-      const pw = s.items[0] ? `火薬 ×${s.items[0]}` : s.nextBrewCost ? `火薬 0！ 晶を割るか炉で練る（B・¥${s.nextBrewCost}）` : '火薬 0！ 晶を割る';
-      this.push_(`群れの予告！ ${Math.round(ev.hordeWarn.inTicks / 10)} 秒後に ${dirs} の割れ目から ${ev.hordeWarn.n} 体　${pw}`, '#ff6b6b', 'hwarn', now, true);
+      // v0.3.0: 帯は短く（流れる字にしない）。向きは HUD・縁の矢印、火薬 0 の案内は HUD と炉の上の札
+      void dirs;
+      const pw = s.items[0] ? `火薬 ×${s.items[0]}` : '火薬 0';
+      this.push_(`群れの予告！ ${Math.round(ev.hordeWarn.inTicks / 10)} 秒後 ${ev.hordeWarn.n} 体　${pw}`, '#ff6b6b', 'hwarn', now, true);
       this.shake.add(0.4);
     }
     if (ev.wave) {
@@ -212,6 +214,12 @@ export class Renderer {
       this.flash.hit(`bc${h.x},${h.y}`, now, 140);
       this.parts.emit(wx, wy, { count: 6, colors: ['#fff6c0', '#c8f07a'], shape: 'spark', speed: [60, 160], life: [0.15, 0.35], size: [2, 3] });
       this.floats.addSum(wx, wy - 12, 'bh' + h.x + ',' + h.y, h.dmg, '#ffffff', 12, 0.5, 30, (v) => `${v.toFixed(0)}`);
+      if (h.crack) {
+        // v0.3.0: 殻割り（甲殻の殻が割れて爆ぜが効くようになる）
+        this.parts.emit(wx, wy, { count: 16, colors: ['#8a6a4a', '#d9b98a', '#3a2a1a'], speed: [70, 200], life: [0.3, 0.7], size: [2, 4], drag: 2 });
+        this.floats.addMerge(wx, wy - 30, '殻割り！ 爆ぜが効く', '#ffd9a0', 13, 1, 60);
+        this.shake.add(0.25);
+      }
     }
     for (const b of ev.blasts) {
       const wx = b.x * S + S / 2;
@@ -358,6 +366,15 @@ export class Renderer {
     }
     // 拠点・出張所
     drawRingCore(ctx, s.cx * S + S / 2, s.cy * S + S / 2, S, p.tier, now, Math.max(0, 1 - (now - this.forgePulse) / 600));
+    if (!s.items[0] && s.hordeAt && !s.over) {
+      // v0.3.0: 火薬 0 の案内を炉の上の札に（帯には出さない）
+      const t = s.nextBrewCost ? `火薬 0 → 隣で B ¥${s.nextBrewCost}` : '火薬 0 → 晶を割る';
+      const blink = 0.75 + 0.25 * Math.sin(now / 160);
+      ctx.save();
+      ctx.globalAlpha = blink;
+      drawRingLabel(ctx, s.cx * S + S / 2, s.cy * S - S * 1.15, t, '#ff8a6a');
+      ctx.restore();
+    }
     for (const o of s.outposts) drawOutpost(ctx, o.x * S, o.y * S, S, now, Math.min(1, o.got / 300), this.flash.level('out' + o.x + ',' + o.y, now, 200));
     // v0.3.0: 段 4 を鍛えた瞬間、見えている黒岩（床に面した壁・鉱石）の札を一斉に「弾く → n」へ光らせる（1.8 秒）
     const ab = (now - this.armorBreak) / 1800;
@@ -455,6 +472,44 @@ export class Renderer {
         ctx.fillRect(X - S * 0.35, Y - size * 0.62, S * 0.7, 4);
         ctx.fillStyle = k > 0.5 ? '#9be05a' : '#ff8a4a';
         ctx.fillRect(X - S * 0.35, Y - size * 0.62, S * 0.7 * k, 4);
+        if (b.kind) {
+          // v0.3.0: 甲殻の殻の印（爆ぜで減りにくい理由を盤面で）。手で割ると割れた殻＋爆ぜの効きが上がる
+          const by = Y - size * 0.62 + 2;
+          const sx = X - S * 0.35 - 6;
+          ctx.save();
+          ctx.fillStyle = b.cracked ? '#6a5040' : '#c9a46a';
+          ctx.strokeStyle = '#2a1a0a';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(sx, by, 4.5, Math.PI, 0);
+          ctx.lineTo(sx + 4.5, by + 2);
+          ctx.lineTo(sx - 4.5, by + 2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          if (b.cracked) {
+            ctx.strokeStyle = '#ffd9a0';
+            ctx.beginPath();
+            ctx.moveTo(sx - 1, by - 4);
+            ctx.lineTo(sx + 1, by - 1);
+            ctx.lineTo(sx - 1, by + 2);
+            ctx.stroke();
+          }
+          const pct = Math.round((b.cracked ? TUNE.shellCrack : TUNE.shellBlast) * 100);
+          ctx.font = 'bold 9px sans-serif';
+          ctx.textAlign = 'center';
+          const lt = b.cracked ? `割れ 爆ぜ${pct}%` : `殻 爆ぜ${pct}%`;
+          // 字の下に暗い札（虫が重なっても読める）
+          const tw = ctx.measureText(lt).width + 6;
+          ctx.fillStyle = 'rgba(20,12,6,0.85)';
+          ctx.fillRect(X - tw / 2, by - 14, tw, 12);
+          ctx.strokeStyle = b.cracked ? '#ffd9a0' : '#c9a46a';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(X - tw / 2 + 0.5, by - 13.5, tw - 1, 11);
+          ctx.fillStyle = b.cracked ? '#ffd9a0' : '#e8c890';
+          ctx.fillText(lt, X, by - 5);
+          ctx.restore();
+        }
       }
     }
     if (s.tick % 20 === 0) this.bugInterp.keep(keys);
@@ -515,8 +570,11 @@ export class Renderer {
       ctx.font = 'bold 11px sans-serif';
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;
-      const lx = px + dx * S * 0.3 + (dy ? S * 0.55 : 0);
-      const ly = py + dy * S * 0.3 + (dx ? -S * 0.55 : 0);
+      // v0.3.0: 字は矢印の先の脇（頭上の袋の粒と重ねない）。横なら矢印の下、縦なら矢印の外側の横
+      const tipX = hx + dx * S * 0.2;
+      const tipY = hy + dy * S * 0.2;
+      const lx = tipX + (dy ? S * 0.62 : dx * 2);
+      const ly = tipY + (dx ? S * 0.5 : 4);
       ctx.strokeText('叩く', lx, ly);
       ctx.fillStyle = '#ffd0d0';
       ctx.fillText('叩く', lx, ly);

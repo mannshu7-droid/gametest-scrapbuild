@@ -18,6 +18,8 @@ export interface Bug {
   maxHp: number;
   /** 0 小虫・1 甲殻（硬い） */
   kind: 0 | 1;
+  /** v0.3.0: 甲殻の殻が手の 1 打で割れた（爆ぜが効く） */
+  cracked?: boolean;
   /** 次に動ける・噛めるまでの tick */
   cd: number;
   /** 壁の中を掘り進んでいる */
@@ -93,7 +95,7 @@ export interface GameEvents {
   /** 爆ぜ（場所・半径） */
   blasts: { x: number; y: number; r: number }[];
   /** 虫に当てた（場所・残り HP・強さ） */
-  bugHits: { x: number; y: number; left: number; dmg: number }[];
+  bugHits: { x: number; y: number; left: number; dmg: number; crack?: boolean }[];
   /** 噛まれた（合計の体力） */
   bitten: number;
   /** 吸い牙で戻った体力 */
@@ -249,7 +251,7 @@ export interface ActionSpecEntry {
 
 export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'wait', description: '何もしない（体力は減らない）' },
-  { type: 'move', params: { dx: '-1|0|1', dy: '-1|0|1（斜めは不可）' }, description: '隣へ歩く（体力 1 + 0.35×袋の数、2 tick）。壁・鉱石・晶に向かうと 1 打（体力 1、3 tick）。虫が居るマスに向かうと虫を 1 打。割れると床になり、鉱石は袋へ（袋がいっぱいなら割れない）、晶の中身は拾い物（重なる・失わない）。拠点・出張所の隣に立つと袋を預ける' },
+  { type: 'move', params: { dx: '-1|0|1', dy: '-1|0|1（斜めは不可）' }, description: '隣へ歩く（体力 1 + 0.35×袋の数、2 tick）。壁・鉱石・晶に向かうと 1 打（体力 1、3 tick）。虫が居るマスに向かうと虫を 1 打（甲殻の 1 打目は殻割り ×3、割れた後は爆ぜが 70% 効く）。割れると床になり、鉱石は袋へ（袋がいっぱいなら割れない）、晶の中身は拾い物（重なる・失わない）。拠点・出張所の隣に立つと袋を預ける' },
   { type: 'forge', description: '拠点の隣で道具の段を上げる（預けた額から払う。¥20/¥60/¥180/¥900）' },
   { type: 'brew', description: '拠点の隣で火薬の実を 1 つ練る（預けた額から払う。¥60・¥120・¥180…と練るほど高い）' },
   { type: 'outpost', description: '今いる床に出張所を置く（¥20/¥60/¥180、3 つまで。拠点から 6 マス以上）。隣に立つと預けられる' },
