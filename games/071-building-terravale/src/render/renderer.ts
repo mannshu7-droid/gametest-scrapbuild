@@ -146,11 +146,16 @@ export class Renderer {
         this.parts.emit(cx, fy - 4, { count: 16, colors: ['#9a7a5a', '#c8a880', '#6a5040'], speed: [40, 140], angle: -Math.PI / 2, spread: 2.2, life: [0.3, 0.7], size: [2, 4], gravity: 300, floor: fy });
         this.parts.emit(cx, fy - 30, { count: 8, colors: ['#fff6c0', '#ffd860'], speed: [60, 160], shape: 'spark', life: [0.2, 0.45], size: [2, 3] });
         const up = e.tier && e.tier > 1 ? `型${e.tier} ` : '';
-        this.floats.add(cx, fy - 70, `${up}${KIND_NAME[e.what!]}`, '#ffffff', 14, 1.1);
+        if (e.text === 'bulk') {
+          // まとめて型上げ: 1 台ずつの字は出さず、作業者の上に「まとめて ×n」を 1 つ（addMerge で数える）
+          this.floats.add(cx, fy - 70, `型${e.tier}`, '#ffe08a', 12, 0.9);
+          const bx = slotCx(s.builder.x);
+          this.floats.addMerge(bx, groundY(s.slots[s.builder.x].h) - 120, `まとめて型上げ ${KIND_NAME[e.what!]}`, '#ffe08a', 15, 1.4, 400);
+        } else this.floats.add(cx, fy - 70, `${up}${KIND_NAME[e.what!]}`, '#ffffff', 14, 1.1);
         this.shake.add(0.08 + Math.min(0.25, (e.tier ?? 1) * 0.02));
       } else if (e.kind === 'replace') {
         this.parts.emit(cx, fy - 20, { count: 12, colors: ['#888', '#bbb'], speed: [30, 90], shape: 'smoke', life: [0.4, 0.9], size: [4, 8], gravity: -30 });
-        if (e.text === 'swap') this.floats.add(cx, fy - 90, '入れ替え（半分返る）', '#ffd27a', 12, 1.1);
+        if (e.text === 'swap') this.floats.addMerge(cx, fy - 90, '入れ替え（半分返る）', '#ffd27a', 12, 1.1);
       } else if (e.kind === 'gift') {
         this.floats.add(cx, fy - 110, '無料！', '#7effa0', 18, 1.4);
         this.parts.emit(cx, fy - 40, { count: 30, colors: ['#7effa0', '#ffffff', '#ffe060'], speed: [80, 220], shape: 'spark', life: [0.4, 0.9], size: [2, 4] });
@@ -159,6 +164,9 @@ export class Renderer {
       } else if (e.kind === 'stage') {
         const st = s.stages[e.stage!];
         const un = st.unlock ? `　${KIND_NAME[st.unlock]}が開いた（1 つ無料）` : '';
+        // 早送りで前の段の帯が残らないように、古い段の帯は捨てる
+        for (let k = 1; k < e.stage!; k++) this.banners.drop('stage' + k);
+        if (e.stage! < 5) this.banners.push(`次は ${wantText(s.want)} を多く`, '#e8eef6', 'want' + e.stage, now, s.tick * 100);
         this.banners.pushUrgent(`段 ${e.stage}「${st.name}」${un}`, STAGE_COLOR[e.stage!], 'stage' + e.stage, now, s.tick * 100);
         this.stageFlashT = now;
         this.shake.add(0.5);
@@ -489,7 +497,12 @@ export class Renderer {
       ctx.font = '13px sans-serif';
       const sec = s.est.nextSec;
       const un = nx.unlock ? `・${KIND_NAME[nx.unlock]}が開く` : '';
-      ctx.fillText(`次「${nx.name}」${fmt(nx.at)}${un}　${sec >= 0 ? `今の伸びで あと ${Math.ceil(sec)} 秒` : '伸びていない（3 つとも要る）'}`, x0, 64);
+      ctx.fillText(`次「${nx.name}」${fmt(nx.at)}${un}　${sec >= 0 ? `伸び方から あと ${Math.ceil(sec)} 秒` : '伸びていない（3 つとも要る）'}`, x0, 62);
+      // 段ごとに求める割合（次の段・その次の段の予告）
+      ctx.fillStyle = '#ffd84a';
+      ctx.font = 'bold 12px sans-serif';
+      const nn = s.wantNext && st + 2 <= 5 ? `　→ その次「${s.stages[st + 2].name}」は ${wantText(s.wantNext)}` : '';
+      ctx.fillText(`「${nx.name}」が求める 熱:空気:水 = ${ratioText(s.want)}${nn}`, x0, 78);
     } else {
       ctx.fillStyle = '#7ef0a0';
       ctx.font = 'bold 16px sans-serif';
@@ -505,32 +518,43 @@ export class Renderer {
       ctx.font = '12px sans-serif';
       ctx.fillStyle = '#b8c4d4';
       ctx.fillText(`+${fmt(s.rate[k])}/秒`, x, 40);
+      // 棒 = 今の割合、白い刻み = 次の段が求める割合（棒の端が刻みに届けば釣り合う）
       const share = s.stat[k] / tot;
+      const BW = 110;
+      const full = 0.7;
       ctx.fillStyle = '#26303e';
-      ctx.fillRect(x, 46, 110, 8);
+      ctx.fillRect(x, 46, BW, 8);
       ctx.fillStyle = STAT_COLOR[k];
-      ctx.fillRect(x, 46, 110 * Math.min(1, share * 3), 8);
+      ctx.fillRect(x, 46, BW * Math.min(1, share / full), 8);
+      const wx = x + BW * Math.min(1, s.want[k] / full);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(wx - 1, 43, 2, 14);
       if (s.est.low === k && s.tick > 0) {
         ctx.fillStyle = '#ffd84a';
         ctx.font = 'bold 11px sans-serif';
-        ctx.fillText('▲ 一番少ない', x, 68);
+        ctx.fillText('▲ 求める割合に足りない', x - 4, 68);
+      }
+      if (s.rate[k] <= 0 && s.tick > 50 && STATS.some((o) => s.rate[o] > 0)) {
+        ctx.fillStyle = `rgba(255,120,100,${0.6 + 0.4 * Math.sin(now / 160)})`;
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillText(`毎秒 0＝部材が止まる`, x, 80);
       }
       x += 136;
     }
     // 下の行: 釣り合い・部材・時間・券
     ctx.font = '14px sans-serif';
     ctx.fillStyle = s.balance > 0.85 ? '#9cf08a' : s.balance > 0.6 ? '#ffd84a' : '#ff8a7a';
-    ctx.fillText(`釣り合い ${Math.round(s.balance * 100)}%`, 16, 92);
+    ctx.fillText(`釣り合い ${Math.round(s.balance * 100)}%`, 16, 98);
     ctx.fillStyle = '#ffe08a';
-    ctx.fillText(`部材 ${fmt(s.parts)}（+${fmt(s.partsRate)}/秒）`, 140, 92);
+    ctx.fillText(`部材 ${fmt(s.parts)}（+${fmt(s.partsRate)}/秒）`, 140, 98);
     ctx.fillStyle = '#b8c4d4';
     const sec = Math.floor(s.tick / TPS);
-    ctx.fillText(`${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}　型の上限 ${s.maxTier}（段が上がると +2）`, 400, 92);
+    ctx.fillText(`${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}　型の上限 ${s.maxTier}`, 680, 98);
     if (s.gift) {
       const p = 0.6 + 0.4 * Math.sin(now / 200);
       ctx.fillStyle = `rgba(126,255,160,${p})`;
       ctx.font = 'bold 15px sans-serif';
-      ctx.fillText(`無料券: ${KIND_NAME[s.gift]}を 1 つ（${KIND_KEY[s.gift]} で建てる）`, 800, 92);
+      ctx.fillText(`無料券: ${KIND_NAME[s.gift]}を 1 つ（${KIND_KEY[s.gift]} で建てる）`, 800, 98);
     }
   }
 
@@ -610,8 +634,13 @@ export class Renderer {
     ctx.fillText(`置き場 ${q.i + 1}: ${gname}　${what}`, rx, y0 + 22);
     ctx.font = '12px sans-serif';
     ctx.fillStyle = '#9fb0c8';
-    ctx.fillText('←→ 歩く ／ 1〜8 建てる ／ U 型上げ ／ X 外す（半分返る）', rx, y0 + 40);
-    ctx.fillText('同じ種類 = 型上げ、別の種類 = 同じ型で入れ替え', rx, y0 + 55);
+    const bk = q.b ? s.est.bulk[q.b.kind] : null;
+    ctx.fillText('←→ 歩く ／ 1〜8 建てる ／ U 型上げ ／ B まとめて型上げ ／ X 外す', rx, y0 + 40);
+    if (bk && bk.n) {
+      ctx.fillStyle = '#ffe08a';
+      ctx.fillText(`B: ${KIND_NAME[q.b!.kind]}を ${bk.n} 台まとめて型上げ ${fmt(bk.cost)}（歩かない）`, rx, y0 + 55);
+      ctx.fillStyle = '#9fb0c8';
+    } else ctx.fillText('同じ種類 = 型上げ、別の種類 = 同じ型で入れ替え（半分返る）', rx, y0 + 55);
     ctx.fillText('電気: 太陽板 ±2・風車 ±3・核融合炉 ±6／増幅塔 = 両隣 ×2', rx, y0 + 70);
     const items = [
       { label: '作業者（自分）', draw: (c: CanvasRenderingContext2D, x: number, y: number, z: number) => drawPlayer(c, x, y - 2, z, { tool: 'pick', body: '#e07a30' }) },
@@ -626,7 +655,7 @@ export class Renderer {
   }
 
   private drawBanner(s: GameState, now: number): void {
-    const b = this.banners.get(now, 2600, 6000, s.tick * 100);
+    const b = this.banners.get(now, 2600, 6000, s.tick * 100, 20000);
     if (!b) return;
     const ctx = this.ctx;
     const k = b.k;
@@ -643,6 +672,19 @@ export class Renderer {
     ctx.fillText(b.b.text, CW / 2, y - 4);
     ctx.restore();
   }
+}
+
+/** 求める割合を「3:1:1」の字に */
+function ratioText(w: Record<Stat, number>): string {
+  const m = Math.min(w.heat, w.air, w.water);
+  return STATS.map((k) => String(Math.round(w[k] / m))).join(':');
+}
+
+/** 求める割合で一番多い値の名前（「熱」「空気と水」「3 つを同じだけ」） */
+function wantText(w: Record<Stat, number>): string {
+  const mx = Math.max(w.heat, w.air, w.water);
+  const top = STATS.filter((k) => w[k] > mx - 1e-9);
+  return top.length === 3 ? '3 つを同じだけ' : top.map((k) => STAT_NAME[k]).join('と');
 }
 
 function mix(a: string, b: string, t: number): string {

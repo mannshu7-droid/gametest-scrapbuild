@@ -109,6 +109,12 @@ export interface Metrics {
   idleSec: number;
   partsEarned: number;
   giftsUsed: number;
+  /** 押した回数（建てる・まとめて型上げ・外す） */
+  presses: number;
+  /** まとめて型上げで上げた台数 */
+  bulkUps: number;
+  /** 「あと n 秒」の見積もりの外れ（実際の秒との比の log10 の絶対値の平均） */
+  etaErr: number;
   built: Record<string, number>;
 }
 
@@ -125,7 +131,11 @@ export interface GameState {
   stat: Record<Stat, number>;
   /** 3 つの値の毎秒 */
   rate: Record<Stat, number>;
-  /** 指数 = 合計 × 釣り合い */
+  /** 次の段が求める 3 つの値の割合（合計 1。段ごとに違う） */
+  want: Record<Stat, number>;
+  /** その次の段が求める割合（先に備えるための予告。最後の段なら null） */
+  wantNext: Record<Stat, number> | null;
+  /** 指数 = 合計 × 釣り合い（釣り合い = 今の割合が求める割合にどれだけ近いか） */
   index: number;
   sum: number;
   balance: number;
@@ -149,8 +159,10 @@ export interface GameState {
     here: Record<Kind, Quote | null>;
     /** 次の段まで今の伸びで何秒か（伸びていなければ -1） */
     nextSec: number;
-    /** 一番少ない値 */
+    /** 求める割合に比べて一番足りない値 */
     low: Stat;
+    /** まとめて型上げした時の数と値段（種類ごと。払える分だけ） */
+    bulk: Record<Kind, { n: number; cost: number }>;
   };
 }
 
@@ -170,7 +182,8 @@ export type Action =
   | { type: 'move'; dir: 'left' | 'right' }
   | { type: 'goto'; slot: number }
   | { type: 'build'; kind: Kind }
-  | { type: 'scrap' };
+  | { type: 'scrap' }
+  | { type: 'bulk'; kind: Kind };
 
 export interface ActionSpecEntry {
   type: Action['type'];
@@ -184,4 +197,5 @@ export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'goto', params: { slot: '0..23' }, desc: '作業者をその置き場まで歩かせる（着くまで自動で歩く）' },
   { type: 'build', params: { kind: KINDS.join('|') }, desc: '作業者のいる置き場に建てる。空きなら型 1、同じ種類なら型を 1 つ上げる、別の種類なら同じ型で入れ替える（払った額の半分が返る）。0.5 秒かかる' },
   { type: 'scrap', params: {}, desc: '作業者のいる置き場の物を外す（払った額の半分が返る）' },
+  { type: 'bulk', params: { kind: KINDS.join('|') }, desc: 'まとめて型上げ: その種類を型の低い物から払える分だけ 1 つずつ上げる（歩かない。1 台 0.3 秒）' },
 ];
