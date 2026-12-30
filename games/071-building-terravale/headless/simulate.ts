@@ -4,7 +4,7 @@
  * 条件は `bot@preset` とも書ける（例: hint@nonew）。最初の条件と同じシードの対の差（diff ± se・勝ち負け）も出す。
  * ブラウザでも同じ Bot を使う（esbuild で __BOTLIB__ にまとめる）。CLI 部分は process がある時だけ動く。
  */
-import { Game, TUNE, applyPreset, flow, indexOf, quote, type Tune } from '../src/core/game';
+import { Game, TUNE, applyPreset, bulkPlan, flow, indexOf, isTiered, quote, type Tune } from '../src/core/game';
 import { GENERATORS, KINDS, MACHINE_STAT, SLOTS, STATS, TPS, type Action, type GameState, type Kind, type SlotState } from '../src/core/types';
 
 export const STRATEGIES = [
@@ -14,6 +14,9 @@ export const STRATEGIES = [
   'nobal', // hint から釣り合いを見ない（合計だけを見る）
   'norepl', // hint から入れ替えない（空いた所にだけ建てる）
   'nonewk', // hint から新しい種類（風車・増幅塔・大樹・核融合炉）を使わない
+  'noahead', // hint から次の段の割合に先に備えない（今の段の割合だけ見る）
+  'flatw', // hint から段ごとの割合を見ない（いつも 1:1:1 で「一番少ない物」を足す＝v1 のおすすめ）
+  'nobulkb', // hint からまとめて型上げを使わない
   'random',
 ] as const;
 export type Strat = (typeof STRATEGIES)[number];
@@ -39,9 +42,16 @@ export interface BotOpts {
   react: number;
   /** 1 マス歩く分の重み（伸びを割り引く割合） */
   walkPen: number;
+  /** 次の段まで aheadSec 秒を切ったら、次の次の段の割合をこの重みで混ぜて見る（先に備える） */
+  ahead: number;
+  aheadSec: number;
+  /** 1 = 段ごとの割合を見る、0 = いつも 1:1:1 と思う */
+  want: number;
+  /** 1 = まとめて型上げを使う */
+  bulk: number;
 }
 
-const BASE: BotOpts = { horizon: 60, wait: 20, costExp: 1, bal: 1, repl: 1, newk: 1, newDelay: 0, keepGrove: 0, react: 5, walkPen: 0.004 };
+const BASE: BotOpts = { horizon: 60, wait: 20, costExp: 1, bal: 1, repl: 1, newk: 1, newDelay: 0, keepGrove: 0, react: 5, walkPen: 0.004, ahead: 0.5, aheadSec: 60, want: 1, bulk: 1 };
 
 export function botOpts(st: Strat): BotOpts {
   switch (st) {
@@ -55,6 +65,12 @@ export function botOpts(st: Strat): BotOpts {
       return { ...BASE, repl: 0 };
     case 'nonewk':
       return { ...BASE, newk: 0 };
+    case 'noahead':
+      return { ...BASE, ahead: 0 };
+    case 'flatw':
+      return { ...BASE, want: 0, ahead: 0 };
+    case 'nobulkb':
+      return { ...BASE, bulk: 0 };
     default:
       return { ...BASE };
   }
@@ -63,7 +79,7 @@ export function botOpts(st: Strat): BotOpts {
 const NEW_KINDS: Kind[] = ['wind', 'amp', 'grove', 'fusion'];
 
 interface Plan {
-  steps: { slot: number; kind: Kind }[];
+  steps: { slot: number; kind: Kind; bulk?: boolean }[];
   gain: number;
   cost: number;
 }
@@ -97,8 +113,14 @@ export class Bot {
     const h = this.o.horizon;
     const p = { heat: s.stat.heat + rate.heat * h, air: s.stat.air + rate.air * h, water: s.stat.water + rate.water * h };
     // 0 があると指数は 0 のままなので、見積もりだけ小さな下駄をはかせる
-    if (this.o.bal) return indexOf({ heat: p.heat + 5, air: p.air + 5, water: p.water + 5 }).index;
-    return p.heat + p.air + p.water;
+    if (!this.o.bal) return p.heat + p.air + p.water;
+    const q = { heat: p.heat + 5, air: p.air + 5, water: p.water + 5 };
+    if (!this.o.want) return indexOf(q).index;
+    const cur = indexOf(q, s.want);
+    const a = this.o.ahead && s.wantNext && s.est.nextSec >= 0 && s.est.nextSec < this.o.aheadSec ? this.o.ahead : 0;
+    if (!a) return cur.index;
+    const nx = indexOf(q, s.wantNext!);
+    return cur.sum * Math.pow(cur.balance, 1 - a) * Math.pow(nx.balance, a);
   }
 
   private evalSteps(s: GameState, base: number, steps: { slot: number; kind: Kind }[]): number {
@@ -109,6 +131,8 @@ export class Bot {
       sl[st.slot].b = { kind: st.kind, tier: qt.tier, built: s.tick, paid: 0 };
     }
     const f = flow(sl, s.tick, this.o.horizon / 2);
+    // 毎秒が 0 になる値を作る手は選ばない（部材の毎秒も同じ形なので、0 になると稼ぎが止まる）
+    if (this.o.bal) for (const k of STATS) if (s.rate[k] > 0 && f.rate[k] <= 0) return 0;
     return this.value(s, f.rate) - base;
   }
 
@@ -178,6 +202,23 @@ export class Bot {
       if (gb) return gb;
     }
     for (let i = 0; i < SLOTS; i++) for (const k of kinds) if (this.canPlace(s, i, k)) consider([{ slot: i, kind: k }]);
+    // まとめて型上げ（歩かない。2 台以上上がる時だけ）
+    if (this.o.bulk && TUNE.bulk) {
+      for (const k of kinds) {
+        if (!isTiered(k)) continue;
+        const bp = bulkPlan(s, k);
+        if (bp.slots.length < 2) continue;
+        const sl = cloneSlots(s.slots);
+        for (const i of bp.slots) sl[i].b = { ...sl[i].b!, tier: sl[i].b!.tier + 1 };
+        const gain = this.value(s, flow(sl, s.tick, this.o.horizon / 2).rate) - base;
+        if (gain <= 0) continue;
+        const sc = gain / Math.pow(Math.max(1, bp.cost), this.o.costExp);
+        if (sc > bestScore) {
+          bestScore = sc;
+          best = { steps: [{ slot: -1, kind: k, bulk: true }], gain, cost: bp.cost };
+        }
+      }
+    }
     // 電気と機械の組（電気が足りない所に機械を足す時）
     const gens = kinds.filter((k) => GENERATORS.includes(k));
     const mach = STATS.map((st) => KINDS.find((k) => MACHINE_STAT[k] === st)!);
@@ -211,6 +252,11 @@ export class Bot {
       }
     }
     const step = this.plan.steps[0];
+    if (step.bulk) {
+      this.plan = null;
+      this.wait = 0;
+      return { type: 'bulk', kind: step.kind };
+    }
     if (bd.target !== step.slot) return { type: 'goto', slot: step.slot };
     if (bd.x !== step.slot) return { type: 'wait' };
     const price = this.priceOf(s, step.slot, step.kind);
@@ -309,6 +355,13 @@ export function runOne(seed: number, strat: Strat, tune: Partial<Tune> = {}, bot
       balanceAvg: m.balanceAvg,
       idleSec: m.idleSec,
       giftsUsed: m.giftsUsed,
+      presses: m.presses,
+      bulkUps: m.bulkUps,
+      etaErr: m.etaErr,
+      gap12: done(1) - done(0),
+      gap23: done(2) - done(1),
+      gap34: done(3) - done(2),
+      gap45: done(4) - done(3),
       nWind: m.built.wind ?? 0,
       nAmp: m.built.amp ?? 0,
       nGrove: m.built.grove ?? 0,
@@ -379,6 +432,7 @@ function main(argv: string[]) {
   out.results = Object.fromEntries(conds.map((c) => [c, summarize(res[c])]));
   const base = conds[0];
   out.pairs = Object.fromEntries(conds.slice(1).map((c) => [`${base}-${c}`, pairDiff(res[base], res[c])]));
+  if (argv.includes('--rows')) out.rows = Object.fromEntries(conds.map((c) => [c, res[c].map((r) => ({ seed: r.seed, score: r.score, completeSec: r.completeSec, ...r.extra }))]));
   console.log(JSON.stringify(out, null, 1));
 }
 

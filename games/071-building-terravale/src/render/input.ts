@@ -2,7 +2,7 @@ import { KINDS, type Action, type GameState, type Kind } from '../core/types';
 
 /**
  * キーボード・マウスの入力を 1 tick 分のアクションに変える（押した物は列に積み、次の tick から 1 つずつ効かせる＝短いタップを落とさない）。
- * ←→・A/D = 作業者を歩かせる、1〜8 = 作業者のいる置き場に建てる（同じ種類なら型上げ、別の種類なら同じ型で入れ替え）、U = 今の物の型上げ、X = 外す。
+ * ←→・A/D = 作業者を歩かせる、1〜8 = 作業者のいる置き場に建てる（同じ種類なら型上げ、別の種類なら同じ型で入れ替え）、U = 今の物の型上げ、B = 今の物の種類をまとめて型上げ、X = 外す。
  * マウス・タッチ: 谷の置き場をタップ = そこまで歩く、下の帯のボタンをタップ = 建てる（歩いている途中なら着いてから建てる）。
  */
 export class Input {
@@ -19,6 +19,7 @@ export class Input {
       else if (k.length === 1 && k >= '1' && k <= '8') this.build(KINDS[Number(k) - 1]);
       else if (k === 'u') this.upgrade();
       else if (k === 'x') this.q.push({ type: 'scrap' });
+      else if (k === 'b') this.bulk();
       else return;
       e.preventDefault();
     });
@@ -42,6 +43,13 @@ export class Input {
     const s = this.state;
     const b = s?.slots[s.builder.x].b;
     if (b) this.build(b.kind);
+  }
+
+  /** B = 今の置き場の種類をまとめて型上げ（歩かない） */
+  bulk(): void {
+    const s = this.state;
+    const b = s?.slots[s.builder.x].b;
+    if (b) this.q.push({ type: 'bulk', kind: b.kind });
   }
 
   poll(): Action {

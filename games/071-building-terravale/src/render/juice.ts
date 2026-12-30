@@ -611,11 +611,15 @@ export class BannerQueue {
    * maxAge（ms、2026-12-11）: 列で待つ間にこれより古くなった帯は捨てる（×16 の早送りで1分前の帯が出続けない）。
    * 一番新しい1本と key が 'end' の帯は捨てない
    */
-  get(now: number, dur = 2200, maxAge = 0, atNow = now): { b: QueuedBanner; k: number } | null {
+  get(now: number, dur = 2200, maxAge = 0, atNow = now, curMaxAge = 0): { b: QueuedBanner; k: number } | null {
     if (maxAge > 0 && this.wait.length > 1) {
       const last = this.wait[this.wait.length - 1];
       this.wait = this.wait.filter((b) => b === last || b.key === 'end' || atNow - (b.at ?? atNow) <= maxAge);
     }
+    // curMaxAge（2026-12-30、071 v0.2.0）: 表示中の帯も、ゲームの時刻で curMaxAge より古くなったら下ろす
+    // （早送り・AIP で一気に進めた時、何十秒も前の段の帯が出続けない。'end' は下ろさない）
+    if (curMaxAge > 0 && this.cur && this.cur.key !== 'end' && atNow - (this.cur.at ?? atNow) > curMaxAge) this.cur = null;
+    if (curMaxAge > 0 && this.wait.length) this.wait = this.wait.filter((b, i) => i === this.wait.length - 1 || b.key === 'end' || atNow - (b.at ?? atNow) <= curMaxAge);
     // 急ぎの帯（pushUrgent）は列が長くても縮めない
     const dOf = (b: QueuedBanner) => (this.wait.length > 2 && !b.urgent ? dur * 0.55 : dur);
     if (this.cur && now - this.cur.t0 >= dOf(this.cur)) this.cur = null;
