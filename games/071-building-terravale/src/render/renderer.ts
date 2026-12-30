@@ -1,5 +1,5 @@
-import { isTiered } from '../core/game';
-import { KINDS, KIND_NAME, MACHINE_STAT, SLOTS, STATS, STAT_NAME, TPS, type GameState, type Kind, type Stat } from '../core/types';
+import { TUNE, isTiered, reachOf } from '../core/game';
+import { GENERATORS, KINDS, KIND_NAME, MACHINE_STAT, SLOTS, STATS, STAT_NAME, TPS, type GameState, type Kind, type Stat } from '../core/types';
 import { BannerQueue, Flash, Floaters, Interp, Light, Particles, Shake, SmoothValue, clamp01, easeOutBack, glowFrame, hereMarker, lerp } from './juice';
 import {
   drawAirTower,
@@ -11,6 +11,7 @@ import {
   drawLegend,
   drawNoPower,
   drawPlayer,
+  drawRangeBracket,
   drawShadow,
   drawSmallRock,
   drawSolar,
@@ -39,6 +40,9 @@ export interface UiState {
   human: boolean;
   /** マウスが乗っている置き場（-1 = なし） */
   hover: number;
+  /** マウスが乗っている下の帯のボタン（置く前に電気の届く範囲を見せる） */
+  hoverKind: Kind | null;
+  hoverBulk: boolean;
 }
 
 export const KIND_KEY: Record<Kind, string> = { heater: '1', airgen: '2', icedrill: '3', solar: '4', wind: '5', amp: '6', grove: '7', fusion: '8' };
@@ -82,7 +86,9 @@ export function groundY(h: number): number {
 }
 
 interface Button {
-  kind: Kind;
+  /** 建てるボタンの種類（まとめて型上げのボタンは bulk） */
+  kind?: Kind;
+  bulk?: boolean;
   x: number;
   y: number;
   w: number;
@@ -91,7 +97,7 @@ interface Button {
 
 export class Renderer {
   readonly ctx: CanvasRenderingContext2D;
-  readonly ui: UiState = { human: true, hover: -1 };
+  readonly ui: UiState = { human: true, hover: -1, hoverKind: null, hoverBulk: false };
   private interp = new Interp(200, 30);
   private parts = new Particles(700);
   private floats = new Floaters();
@@ -125,8 +131,8 @@ export class Renderer {
   }
 
   /** 画面の座標 → 置き場か、下の帯のボタン */
-  hit(x: number, y: number): { slot?: number; kind?: Kind } {
-    for (const b of this.buttons) if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return { kind: b.kind };
+  hit(x: number, y: number): { slot?: number; kind?: Kind; bulk?: boolean } {
+    for (const b of this.buttons) if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b.bulk ? { bulk: true } : { kind: b.kind };
     if (y > HUD_H && y < PANEL_Y && x >= SX && x < SX + SLOTS * SW) return { slot: Math.floor((x - SX) / SW) };
     return {};
   }
@@ -149,6 +155,7 @@ export class Renderer {
         if (e.text === 'bulk') {
           // まとめて型上げ: 1 台ずつの字は出さず、作業者の上に「まとめて ×n」を 1 つ（addMerge で数える）
           this.floats.add(cx, fy - 70, `型${e.tier}`, '#ffe08a', 12, 0.9);
+          this.flash.hit('bulkBtn', now, 220);
           const bx = slotCx(s.builder.x);
           this.floats.addMerge(bx, groundY(s.slots[s.builder.x].h) - 120, `まとめて型上げ ${KIND_NAME[e.what!]}`, '#ffe08a', 15, 1.4, 400);
         } else this.floats.add(cx, fy - 70, `${up}${KIND_NAME[e.what!]}`, '#ffffff', 14, 1.1);
@@ -166,7 +173,7 @@ export class Renderer {
         const un = st.unlock ? `　${KIND_NAME[st.unlock]}が開いた（1 つ無料）` : '';
         // 早送りで前の段の帯が残らないように、古い段の帯は捨てる
         for (let k = 1; k < e.stage!; k++) this.banners.drop('stage' + k);
-        if (e.stage! < 5) this.banners.push(`次は ${wantText(s.want)} を多く`, '#e8eef6', 'want' + e.stage, now, s.tick * 100);
+        if (e.stage! < 5) this.banners.push(`次は ${wantText(s.want)} を多く（熱:空気:水 = ${ratioText(s.want)}）`, '#e8eef6', 'want' + e.stage, now, s.tick * 100);
         this.banners.pushUrgent(`段 ${e.stage}「${st.name}」${un}`, STAGE_COLOR[e.stage!], 'stage' + e.stage, now, s.tick * 100);
         this.stageFlashT = now;
         this.shake.add(0.5);
@@ -453,6 +460,58 @@ export class Renderer {
       ctx.fillStyle = `rgba(255,255,230,${0.35 * sf})`;
       ctx.fillRect(0, HUD_H, CW, PANEL_Y - HUD_H);
     }
+    // 電気の届く範囲の予告は暗さの上に（荒れ地でも読める）
+    this.drawReach(s, now);
+  }
+
+  /**
+   * 置く前に電気の届く範囲を地面に薄く出す（geme-list v0.35「届く範囲を置く前に表示する」）。
+   * ボタンに指・マウスが乗っている発電の物 → はっきり。作業者が空き地にいる → 開いている発電の物を全部薄く。
+   * 作業者の置き場が発電の物 → その範囲。
+   */
+  private drawReach(s: GameState, now: number): void {
+    const ctx = this.ctx;
+    const at = s.builder.target;
+    const q = s.slots[at];
+    let kinds: Kind[] = [];
+    let strong = false;
+    const hk = this.ui.hoverKind;
+    if (hk && GENERATORS.includes(hk) && s.unlocked.includes(hk) && q.ground !== 'rock') {
+      kinds = [hk];
+      strong = true;
+    } else if (q.b && GENERATORS.includes(q.b.kind)) {
+      kinds = [q.b.kind];
+      strong = true;
+    } else if (!q.b && q.ground !== 'rock') kinds = GENERATORS.filter((k) => s.unlocked.includes(k));
+    if (!kinds.length) return;
+    kinds.sort((a, b) => reachOf(b) - reachOf(a));
+    const pulse = 0.75 + 0.25 * Math.sin(now / 300);
+    kinds.forEach((k, n) => {
+      const r = reachOf(k);
+      const from = Math.max(0, at - r);
+      const to = Math.min(SLOTS - 1, at + r);
+      // 地面（土のタイル）に色を重ねる
+      for (let i = from; i <= to; i++) {
+        const fy = groundY(s.slots[i].h);
+        ctx.fillStyle = strong ? `rgba(255,232,120,${0.28 * pulse})` : 'rgba(255,232,120,0.10)';
+        ctx.fillRect(SX + i * SW, fy - 2, SW, SW + 2);
+      }
+      // 地下に括弧と「±r」
+      const by = BASE_Y + 62 + n * 16;
+      const x0 = SX + from * SW + 4;
+      const x1 = SX + (to + 1) * SW - 4;
+      let label = `${KIND_NAME[k]} ±${r}`;
+      if (strong) {
+        // その範囲で今は電気の無い物（置けば届く物）を数える
+        let dark = 0;
+        for (let i = from; i <= to; i++) {
+          const o = s.slots[i];
+          if (o.b && !GENERATORS.includes(o.b.kind) && o.b.kind !== 'grove' && o.run < 0.999) dark++;
+        }
+        label = `${KIND_NAME[k]}の届く範囲 ±${r}${dark ? `　電気の足りない ${dark} 台に届く` : ''}`;
+      }
+      drawRangeBracket(ctx, x0, x1, by, label, strong, CW);
+    });
   }
 
   private drawHud(s: GameState, now: number): void {
@@ -498,48 +557,79 @@ export class Renderer {
       const sec = s.est.nextSec;
       const un = nx.unlock ? `・${KIND_NAME[nx.unlock]}が開く` : '';
       ctx.fillText(`次「${nx.name}」${fmt(nx.at)}${un}　${sec >= 0 ? `伸び方から あと ${Math.ceil(sec)} 秒` : '伸びていない（3 つとも要る）'}`, x0, 62);
-      // 段ごとに求める割合（次の段・その次の段の予告）
-      ctx.fillStyle = '#ffd84a';
-      ctx.font = 'bold 12px sans-serif';
-      const nn = s.wantNext && st + 2 <= 5 ? `　→ その次「${s.stages[st + 2].name}」は ${wantText(s.wantNext)}` : '';
-      ctx.fillText(`「${nx.name}」が求める 熱:空気:水 = ${ratioText(s.want)}${nn}`, x0, 78);
     } else {
       ctx.fillStyle = '#7ef0a0';
       ctx.font = 'bold 16px sans-serif';
       ctx.fillText('緑の谷になった！', x0, 46);
     }
-    // 3 つの値
+    // 3 つの値。棒 = 今の割合、▼ = 次の段が求める割合（棒の端が ▼ に届けば釣り合う）、△ = その次の段が求める割合。
+    // v0.3.0: 求める割合は字（「熱:空気:水 = 3:1:1」の行）をやめ、棒の上の大きな ▼ と棒の下の △ だけで見せる
     let x = 800;
     const tot = Math.max(1e-9, s.stat.heat + s.stat.air + s.stat.water);
+    const BW = 120;
+    const full = 0.7;
+    const zero = s.tick > 50 && STATS.some((o) => s.rate[o] > 0) ? STATS.filter((k) => s.rate[k] <= 0) : [];
     for (const k of STATS) {
+      ctx.textAlign = 'left';
       ctx.fillStyle = STAT_COLOR[k];
       ctx.font = 'bold 14px sans-serif';
-      ctx.fillText(`${STAT_NAME[k]} ${fmt(s.stat[k])}`, x, 22);
-      ctx.font = '12px sans-serif';
-      ctx.fillStyle = '#b8c4d4';
-      ctx.fillText(`+${fmt(s.rate[k])}/秒`, x, 40);
-      // 棒 = 今の割合、白い刻み = 次の段が求める割合（棒の端が刻みに届けば釣り合う）
+      ctx.fillText(`${STAT_NAME[k]} ${fmt(s.stat[k])}`, x, 18);
       const share = s.stat[k] / tot;
-      const BW = 110;
-      const full = 0.7;
+      const by = 34;
+      const bh = 14;
       ctx.fillStyle = '#26303e';
-      ctx.fillRect(x, 46, BW, 8);
+      ctx.fillRect(x, by, BW, bh);
       ctx.fillStyle = STAT_COLOR[k];
-      ctx.fillRect(x, 46, BW * Math.min(1, share / full), 8);
-      const wx = x + BW * Math.min(1, s.want[k] / full);
+      ctx.fillRect(x, by, BW * Math.min(1, share / full), bh);
+      // 毎秒の伸びは棒の中の右端に（名前の行と重ならない）
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'right';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(10,14,20,0.85)';
+      ctx.strokeText(`+${fmt(s.rate[k])}/秒`, x + BW - 3, by + 11);
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(wx - 1, 43, 2, 14);
-      if (s.est.low === k && s.tick > 0) {
-        ctx.fillStyle = '#ffd84a';
-        ctx.font = 'bold 11px sans-serif';
-        ctx.fillText('▲ 求める割合に足りない', x - 4, 68);
-      }
-      if (s.rate[k] <= 0 && s.tick > 50 && STATS.some((o) => s.rate[o] > 0)) {
-        ctx.fillStyle = `rgba(255,120,100,${0.6 + 0.4 * Math.sin(now / 160)})`;
-        ctx.font = 'bold 11px sans-serif';
-        ctx.fillText(`毎秒 0＝部材が止まる`, x, 80);
+      ctx.fillText(`+${fmt(s.rate[k])}/秒`, x + BW - 3, by + 11);
+      ctx.textAlign = 'left';
+      if (st < 5) {
+        const low = s.est.low === k && s.tick > 0;
+        const wx = x + BW * Math.min(1, s.want[k] / full);
+        // ▼ 求める割合（足りない値は黄色で脈打つ）
+        ctx.fillStyle = low ? `rgba(255,216,74,${0.7 + 0.3 * Math.sin(now / 200)})` : '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(wx - 7, by - 9);
+        ctx.lineTo(wx + 7, by - 9);
+        ctx.lineTo(wx, by - 1);
+        ctx.fill();
+        ctx.fillRect(wx - 1.5, by - 1, 3, bh + 2);
+        // △ その次の段
+        if (s.wantNext && st + 2 <= 5) {
+          const nx2 = x + BW * Math.min(1, s.wantNext[k] / full);
+          ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(nx2, by + bh + 2);
+          ctx.lineTo(nx2 + 6, by + bh + 9);
+          ctx.lineTo(nx2 - 6, by + bh + 9);
+          ctx.closePath();
+          ctx.stroke();
+        }
+        if (zero.includes(k)) {
+          ctx.fillStyle = `rgba(255,120,100,${0.6 + 0.4 * Math.sin(now / 160)})`;
+          ctx.font = 'bold 11px sans-serif';
+          ctx.fillText('毎秒 0＝部材が止まる', x, 69);
+        } else if (low) {
+          ctx.fillStyle = '#ffd84a';
+          ctx.font = 'bold 11px sans-serif';
+          ctx.fillText('▼ まで足りない', x, 69);
+        }
       }
       x += 136;
+    }
+    if (st < 5) {
+      ctx.fillStyle = '#7f8ea4';
+      ctx.font = '11px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`▼「${s.stages[st + 1].name}」が求める割合${s.wantNext && st + 2 <= 5 ? `　△ その次「${s.stages[st + 2].name}」` : ''}`, 800, 82);
     }
     // 下の行: 釣り合い・部材・時間・券
     ctx.font = '14px sans-serif';
@@ -569,7 +659,7 @@ export class Renderer {
     ctx.lineTo(CW, y0 + 0.5);
     ctx.stroke();
     this.buttons = [];
-    const bw = 182;
+    const bw = 160;
     const bh = 54;
     const q = s.slots[s.builder.x];
     for (let n = 0; n < KINDS.length; n++) {
@@ -581,7 +671,8 @@ export class Renderer {
       const qt = s.est.here[k];
       const can = open && !!qt && s.parts >= qt.cost;
       const gift = s.gift === k;
-      ctx.fillStyle = gift ? '#1f4a2c' : can ? '#1f2a3a' : '#171c24';
+      const hov = this.ui.hoverKind === k;
+      ctx.fillStyle = gift ? '#1f4a2c' : can ? (hov ? '#2a3a50' : '#1f2a3a') : '#171c24';
       ctx.fillRect(bx, by, bw, bh);
       ctx.strokeStyle = gift ? `rgba(126,255,160,${0.6 + 0.4 * Math.sin(now / 200)})` : can ? '#5a7aa0' : '#2c3440';
       ctx.lineWidth = gift ? 2.5 : 1.2;
@@ -621,27 +712,66 @@ export class Renderer {
       } else {
         ctx.fillStyle = can ? '#ffe08a' : '#a07a6a';
         const verb = qt.upgrade ? '型上げ' : qt.replace ? '入れ替え' : '建てる';
-        ctx.fillText(`${verb} 型${qt.tier}　${qt.cost < 0 ? '+' + fmt(-qt.cost) : fmt(qt.cost)}`, bx + 48, by + 40);
+        ctx.fillText(`${verb} 型${qt.tier} ${qt.cost < 0 ? '+' + fmt(-qt.cost) : fmt(qt.cost)}`, bx + 48, by + 40);
+      }
+      if (open && GENERATORS.includes(k)) {
+        ctx.fillStyle = '#c8b070';
+        ctx.font = '10px sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(`±${reachOf(k)}`, bx + bw - 6, by + 14);
+        ctx.textAlign = 'left';
       }
     }
+    // まとめて型上げのボタン（v0.3.0: タッチでも押せるように下の帯に。B のキーと同じ）
+    const kx = 12 + 4 * (bw + 8);
+    const kh = 2 * bh + 8;
+    const kw = 120;
+    const kb = q.b ? s.est.bulk[q.b.kind] : null;
+    const kcan = !!TUNE.bulk && !!kb && kb.n > 0;
+    this.buttons.push({ bulk: true, x: kx, y: y0 + 10, w: kw, h: kh });
+    const kp = this.flash.level('bulkBtn', now, 220);
+    ctx.fillStyle = kcan ? (this.ui.hoverBulk ? '#4a3c1c' : '#3a2f18') : '#171c24';
+    ctx.fillRect(kx, y0 + 10 + kp * 2, kw, kh);
+    ctx.strokeStyle = kcan ? '#ffd84a' : '#2c3440';
+    ctx.lineWidth = kcan ? 2 : 1.2;
+    ctx.strokeRect(kx + 0.5, y0 + 10.5 + kp * 2, kw - 1, kh - 1);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = kcan ? '#ffe08a' : '#6a7480';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText('B まとめて', kx + kw / 2, y0 + 34);
+    ctx.fillText('型上げ', kx + kw / 2, y0 + 52);
+    // 上向きの矢印 3 つ（同じ種類が並んで上がる絵）
+    for (let n = 0; n < 3; n++) {
+      const ax = kx + kw / 2 - 24 + n * 24;
+      const ay = y0 + 72 - (kcan ? ((now / 300 + n * 0.33) % 1) * 4 : 0);
+      ctx.beginPath();
+      ctx.moveTo(ax - 6, ay + 4);
+      ctx.lineTo(ax, ay - 4);
+      ctx.lineTo(ax + 6, ay + 4);
+      ctx.stroke();
+    }
+    ctx.font = '11px sans-serif';
+    if (!TUNE.bulk) ctx.fillText('（この環境では無い）', kx + kw / 2, y0 + 100);
+    else if (!q.b) ctx.fillText('建てた物の上で', kx + kw / 2, y0 + 100);
+    else if (!kb || !kb.n) ctx.fillText(`${KIND_NAME[q.b.kind]}: 上げられない`, kx + kw / 2, y0 + 100);
+    else {
+      ctx.fillText(`${KIND_NAME[q.b.kind]} ×${kb.n} 台`, kx + kw / 2, y0 + 96);
+      ctx.fillText(fmt(kb.cost), kx + kw / 2, y0 + 112);
+    }
+    ctx.textAlign = 'left';
     // 右: 今の置き場の説明と凡例
-    const rx = 4 * (bw + 8) + 20;
+    const rx = kx + kw + 14;
     ctx.textAlign = 'left';
     ctx.fillStyle = '#e8eef6';
     ctx.font = 'bold 14px sans-serif';
     const gname = { soil: '土', rock: '岩（置けない）', hot: '熱泉（発熱器 ×2）', ice: '氷脈（氷掘り ×2）', ridge: '尾根（風車 ×2・空気塔 ×1.5）' }[q.ground];
     const what = q.b ? `${KIND_NAME[q.b.kind]} 型${q.b.tier}${q.out > 0 ? `　毎秒 +${fmt(q.out)}` : ''}${q.b.kind !== 'grove' && q.run < 1 && !['solar', 'wind', 'fusion'].includes(q.b.kind) ? `　電気 ${Math.round(q.run * 100)}%` : ''}` : '空き';
-    ctx.fillText(`置き場 ${q.i + 1}: ${gname}　${what}`, rx, y0 + 22);
+    ctx.fillText(`置き場 ${q.i + 1}: ${gname}　${what}`, rx, y0 + 22, CW - rx - 10);
     ctx.font = '12px sans-serif';
     ctx.fillStyle = '#9fb0c8';
-    const bk = q.b ? s.est.bulk[q.b.kind] : null;
-    ctx.fillText('←→ 歩く ／ 1〜8 建てる ／ U 型上げ ／ B まとめて型上げ ／ X 外す', rx, y0 + 40);
-    if (bk && bk.n) {
-      ctx.fillStyle = '#ffe08a';
-      ctx.fillText(`B: ${KIND_NAME[q.b!.kind]}を ${bk.n} 台まとめて型上げ ${fmt(bk.cost)}（歩かない）`, rx, y0 + 55);
-      ctx.fillStyle = '#9fb0c8';
-    } else ctx.fillText('同じ種類 = 型上げ、別の種類 = 同じ型で入れ替え（半分返る）', rx, y0 + 55);
-    ctx.fillText('電気: 太陽板 ±2・風車 ±3・核融合炉 ±6／増幅塔 = 両隣 ×2', rx, y0 + 70);
+    ctx.fillText('←→ 歩く／1〜8 建てる／U 型上げ／X 外す', rx, y0 + 40, CW - rx - 10);
+    ctx.fillText('同じ種類＝型上げ・別の種類＝入れ替え（半分返る）', rx, y0 + 55, CW - rx - 10);
+    ctx.fillText('増幅塔＝両隣 ×2・ボタンの ±n＝電気の届く範囲', rx, y0 + 70, CW - rx - 10);
     const items = [
       { label: '作業者（自分）', draw: (c: CanvasRenderingContext2D, x: number, y: number, z: number) => drawPlayer(c, x, y - 2, z, { tool: 'pick', body: '#e07a30' }) },
       { label: '熱泉', draw: (c: CanvasRenderingContext2D, x: number, y: number, z: number) => tileOre(c, x, y, z, 1, 1, '#ff7a30') },

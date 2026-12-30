@@ -5691,3 +5691,38 @@ export function drawWire(ctx: CanvasRenderingContext2D, x0: number, y0: number, 
   }
   ctx.restore();
 }
+
+/**
+ * 届く範囲の括弧と札（071 v0.3.0「置く前に届く範囲を地面に出す」から）。
+ * x0〜x1 の下向きの括弧を y に引き、真ん中に札を出す（札は画面の端で切れないように寄せる）。strong = 指が乗っている時ははっきり。
+ */
+export function drawRangeBracket(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  x1: number,
+  y: number,
+  label: string,
+  strong: boolean,
+  screenW: number,
+  color = '#ffe878',
+): void {
+  ctx.save();
+  ctx.strokeStyle = strong ? color : 'rgba(255,232,120,0.6)';
+  ctx.lineWidth = strong ? 2.5 : 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x0, y - 6);
+  ctx.lineTo(x0, y);
+  ctx.lineTo(x1, y);
+  ctx.lineTo(x1, y - 6);
+  ctx.stroke();
+  ctx.font = strong ? 'bold 13px sans-serif' : '11px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  const tw = ctx.measureText(label).width + 10;
+  const lx = Math.min(screenW - tw / 2 - 4, Math.max(tw / 2 + 4, (x0 + x1) / 2));
+  ctx.fillStyle = 'rgba(16,12,8,0.7)';
+  ctx.fillRect(lx - tw / 2, y + 2, tw, strong ? 17 : 14);
+  ctx.fillStyle = strong ? color : 'rgba(255,240,180,0.85)';
+  ctx.fillText(label, lx, y + (strong ? 15 : 13));
+  ctx.restore();
+}

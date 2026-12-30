@@ -49,9 +49,16 @@ const toCanvas = (e: PointerEvent) => {
 };
 canvas.addEventListener('pointermove', (e) => {
   const p = toCanvas(e);
-  renderer.ui.hover = renderer.hit(p.x, p.y).slot ?? -1;
+  const h = renderer.hit(p.x, p.y);
+  renderer.ui.hover = h.slot ?? -1;
+  renderer.ui.hoverKind = h.kind ?? null;
+  renderer.ui.hoverBulk = !!h.bulk;
 });
-canvas.addEventListener('pointerleave', () => (renderer.ui.hover = -1));
+canvas.addEventListener('pointerleave', () => {
+  renderer.ui.hover = -1;
+  renderer.ui.hoverKind = null;
+  renderer.ui.hoverBulk = false;
+});
 canvas.addEventListener('pointerdown', (e) => {
   if (aiControlled) return;
   const p = toCanvas(e);
@@ -59,6 +66,8 @@ canvas.addEventListener('pointerdown', (e) => {
   input.setState(game.peek());
   if (h.slot !== undefined) input.goto(h.slot);
   else if (h.kind) input.build(h.kind);
+  else if (h.bulk) input.bulk();
+  // タッチ（ホバーが無い）は、空き地に立つと開いている発電の物の範囲が全部薄く出て、建てた後はその範囲がはっきり出る
 });
 
 startLoop({
