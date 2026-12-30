@@ -5726,3 +5726,470 @@ export function drawRangeBracket(
   ctx.fillText(label, lx, y + (strong ? 15 : 13));
   ctx.restore();
 }
+// ───────────── 2026-12-30（072-combat-runevolley）: 札と部品の絵 ─────────────
+
+/** 属性の色（火・氷・雷） */
+export const RUNE_COLOR = ['#ff6a3d', '#6cc8ff', '#ffd84a'] as const;
+export const RUNE_DARK = ['#7a2410', '#1d4f7a', '#7a5a0a'] as const;
+
+/** 属性の印: 火＝揺れる炎・氷＝六つの枝の結晶・雷＝折れた稲妻（cx,cy 中心、r 半径） */
+export function drawElementGlyph(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, el: number, t = 0): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  if (el === 0) {
+    const w = Math.sin(t * 0.008) * r * 0.08;
+    ctx.fillStyle = RUNE_COLOR[0];
+    ctx.strokeStyle = '#3a0d04';
+    ctx.lineWidth = Math.max(1.5, r * 0.12);
+    ctx.beginPath();
+    ctx.moveTo(0, r);
+    ctx.bezierCurveTo(-r * 0.95, r * 0.8, -r * 0.8, -r * 0.1, -r * 0.15 + w, -r);
+    ctx.bezierCurveTo(-r * 0.05, -r * 0.35, r * 0.35, -r * 0.5, r * 0.3 + w, -r * 0.75);
+    ctx.bezierCurveTo(r * 0.95, -r * 0.1, r * 0.9, r * 0.8, 0, r);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fill();
+    ctx.fillStyle = '#ffe08a';
+    ctx.beginPath();
+    ctx.moveTo(0, r * 0.85);
+    ctx.bezierCurveTo(-r * 0.45, r * 0.7, -r * 0.35, r * 0.1, -w, -r * 0.25);
+    ctx.bezierCurveTo(r * 0.35, r * 0.1, r * 0.45, r * 0.7, 0, r * 0.85);
+    ctx.fill();
+  } else if (el === 1) {
+    ctx.strokeStyle = '#0d2c47';
+    ctx.lineWidth = Math.max(2.5, r * 0.3);
+    const arm = () => {
+      for (let k = 0; k < 6; k++) {
+        ctx.save();
+        ctx.rotate((k * Math.PI) / 3 + t * 0.0004);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, -r);
+        ctx.moveTo(0, -r * 0.55);
+        ctx.lineTo(-r * 0.28, -r * 0.8);
+        ctx.moveTo(0, -r * 0.55);
+        ctx.lineTo(r * 0.28, -r * 0.8);
+        ctx.stroke();
+        ctx.restore();
+      }
+    };
+    arm();
+    ctx.strokeStyle = RUNE_COLOR[1];
+    ctx.lineWidth = Math.max(1.2, r * 0.14);
+    arm();
+    ctx.fillStyle = '#e8f7ff';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.18, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    const j = Math.sin(t * 0.02) > 0.85 ? r * 0.06 : 0;
+    ctx.translate(j, 0);
+    ctx.fillStyle = RUNE_COLOR[2];
+    ctx.strokeStyle = '#3d2c00';
+    ctx.lineWidth = Math.max(1.5, r * 0.12);
+    ctx.beginPath();
+    ctx.moveTo(r * 0.25, -r);
+    ctx.lineTo(-r * 0.6, r * 0.12);
+    ctx.lineTo(-r * 0.05, r * 0.12);
+    ctx.lineTo(-r * 0.3, r);
+    ctx.lineTo(r * 0.65, -r * 0.2);
+    ctx.lineTo(r * 0.1, -r * 0.2);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * 札（ルーン）: 属性の色の縁・石の板・左上と右下に大きな数字・真ん中に属性の印。
+ * pick（0〜1）: 選んでいる時に光る縁、dim: 使えない時に暗く
+ */
+export function drawRuneCard(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, el: number, v: number, pick = 0, t = 0, dim = false): void {
+  ctx.save();
+  const r = Math.min(w, h) * 0.12;
+  const rr = (px: number, py: number, pw: number, ph: number, rad: number) => {
+    ctx.beginPath();
+    ctx.moveTo(px + rad, py);
+    ctx.arcTo(px + pw, py, px + pw, py + ph, rad);
+    ctx.arcTo(px + pw, py + ph, px, py + ph, rad);
+    ctx.arcTo(px, py + ph, px, py, rad);
+    ctx.arcTo(px, py, px + pw, py, rad);
+    ctx.closePath();
+  };
+  if (pick > 0) {
+    ctx.shadowColor = RUNE_COLOR[el];
+    ctx.shadowBlur = 18 * pick;
+  }
+  // 影
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  rr(x + 3, y + 5, w, h, r);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  // 縁（属性の色）と石の板
+  const g = ctx.createLinearGradient(x, y, x, y + h);
+  g.addColorStop(0, shade(RUNE_COLOR[el], 1.1));
+  g.addColorStop(1, RUNE_DARK[el]);
+  ctx.fillStyle = g;
+  rr(x, y, w, h, r);
+  ctx.fill();
+  const m = Math.max(4, w * 0.07);
+  const g2 = ctx.createLinearGradient(x, y, x + w, y + h);
+  g2.addColorStop(0, '#3b3f4a');
+  g2.addColorStop(1, '#22252d');
+  ctx.fillStyle = g2;
+  rr(x + m, y + m, w - 2 * m, h - 2 * m, r * 0.6);
+  ctx.fill();
+  // 石の傷
+  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+  ctx.lineWidth = 1;
+  for (let k = 0; k < 3; k++) {
+    const hx = x + m + hash01(v, el, k) * (w - 2 * m);
+    const hy = y + m + hash01(el, v, k + 7) * (h - 2 * m);
+    ctx.beginPath();
+    ctx.moveTo(hx, hy);
+    ctx.lineTo(hx + 8, hy + 5);
+    ctx.stroke();
+  }
+  drawElementGlyph(ctx, x + w / 2, y + h * 0.56, Math.min(w, h) * 0.24, el, t);
+  ctx.fillStyle = '#f4f0e6';
+  ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+  ctx.lineWidth = 3;
+  ctx.font = `bold ${Math.round(h * 0.2)}px sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.strokeText(String(v), x + m + 3, y + m + 1);
+  ctx.fillText(String(v), x + m + 3, y + m + 1);
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'bottom';
+  ctx.font = `bold ${Math.round(h * 0.13)}px sans-serif`;
+  ctx.strokeText(String(v), x + w - m - 3, y + h - m - 1);
+  ctx.fillText(String(v), x + w - m - 3, y + h - m - 1);
+  if (pick > 0) {
+    ctx.strokeStyle = `rgba(255,255,255,${0.5 + 0.5 * pick})`;
+    ctx.lineWidth = 3;
+    rr(x - 1, y - 1, w + 2, h + 2, r);
+    ctx.stroke();
+  }
+  if (dim) {
+    ctx.fillStyle = 'rgba(10,12,16,0.55)';
+    rr(x, y, w, h, r);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** 部品の分類の色: 基礎の加算＝青・倍率の加算＝赤・乗算＝紫・お金＝金 */
+export const PART_CAT_COLOR: Record<string, string> = { chip: '#4aa3ff', mult: '#ff5a5a', x: '#c77dff', eco: '#ffc94a' };
+
+/**
+ * 部品の絵（種類ごとに違う形）: 刻印＝石板に属性・砥石・温存の石・共鳴＝響く輪・焔の角・喰らう牙・金の秤・純の冠・連なりの鎖・
+ * 一点の針・増幅の瞳・年輪・背水の印・懸賞の札。x,y 左上、s 一辺
+ */
+export function drawPartIcon(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, kind: string, el = 0, t = 0): void {
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  const u = s / 10;
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  const ol = (c: string, w = u * 0.7) => {
+    ctx.strokeStyle = c;
+    ctx.lineWidth = w;
+  };
+  switch (kind) {
+    case 'chipEl': {
+      ctx.fillStyle = '#5b6170';
+      ol('#1b1e25');
+      ctx.beginPath();
+      ctx.moveTo(cx - 3.2 * u, cy - 4 * u);
+      ctx.lineTo(cx + 3.2 * u, cy - 4 * u);
+      ctx.lineTo(cx + 3.8 * u, cy + 4 * u);
+      ctx.lineTo(cx - 3.8 * u, cy + 4 * u);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      drawElementGlyph(ctx, cx, cy + 0.3 * u, 2.4 * u, el, t);
+      break;
+    }
+    case 'chipFlat': {
+      ctx.fillStyle = '#9aa3b2';
+      ol('#2a2f38');
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + u, 4.2 * u, 2.4 * u, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#e8eef8';
+      ctx.lineWidth = u * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - 2.5 * u, cy);
+      ctx.lineTo(cx + 2 * u, cy - u);
+      ctx.stroke();
+      // 刃
+      ctx.fillStyle = '#d8e2f0';
+      ol('#2a2f38', u * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(cx + 0.5 * u, cy - 4.5 * u);
+      ctx.lineTo(cx + 1.6 * u, cy - 4.5 * u);
+      ctx.lineTo(cx + 0.4 * u, cy - 0.8 * u);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      break;
+    }
+    case 'discardChip': {
+      for (let k = 0; k < 3; k++) {
+        ctx.fillStyle = shade('#6f7d8f', 1 + k * 0.12);
+        ol('#1d232c');
+        ctx.beginPath();
+        ctx.ellipse(cx + (k - 1) * 1.2 * u, cy + 2.6 * u - k * 2.2 * u, (3.6 - k * 0.7) * u, 1.5 * u, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'multEl': {
+      for (let k = 3; k >= 1; k--) {
+        ctx.strokeStyle = RUNE_COLOR[el as 0 | 1 | 2];
+        ctx.globalAlpha = 0.35 + 0.2 * (3 - k) + 0.15 * Math.sin(t * 0.006 + k);
+        ctx.lineWidth = u * 0.8;
+        ctx.beginPath();
+        ctx.arc(cx, cy, k * 1.4 * u, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      drawElementGlyph(ctx, cx, cy, 1.4 * u, el, t);
+      break;
+    }
+    case 'multFlat': {
+      ctx.fillStyle = '#e8d9b8';
+      ol('#3a2a14');
+      ctx.beginPath();
+      ctx.moveTo(cx - 3 * u, cy + 4 * u);
+      ctx.quadraticCurveTo(cx - 3 * u, cy - 2 * u, cx + 2.8 * u, cy - 4.5 * u);
+      ctx.quadraticCurveTo(cx, cy, cx + 1.5 * u, cy + 4 * u);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ff5a3a';
+      ctx.beginPath();
+      ctx.arc(cx + 2.8 * u, cy - 4.5 * u, u * (0.9 + 0.3 * Math.sin(t * 0.01)), 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'growKill': {
+      ctx.fillStyle = '#7a1f2a';
+      ol('#2a0a0e');
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4 * u, Math.PI * 0.1, Math.PI * 0.9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f4efe2';
+      for (let k = -2; k <= 2; k++) {
+        ctx.beginPath();
+        ctx.moveTo(cx + k * 1.4 * u - 0.6 * u, cy + 0.6 * u);
+        ctx.lineTo(cx + k * 1.4 * u + 0.6 * u, cy + 0.6 * u);
+        ctx.lineTo(cx + k * 1.4 * u, cy + 2.4 * u);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = '#ffdddd';
+      ctx.beginPath();
+      ctx.moveTo(cx - 3 * u, cy - 1 * u);
+      ctx.lineTo(cx - 1.5 * u, cy - 4.4 * u);
+      ctx.lineTo(cx - 0.6 * u, cy - 0.8 * u);
+      ctx.moveTo(cx + 3 * u, cy - 1 * u);
+      ctx.lineTo(cx + 1.5 * u, cy - 4.4 * u);
+      ctx.lineTo(cx + 0.6 * u, cy - 0.8 * u);
+      ctx.fill();
+      break;
+    }
+    case 'hoard': {
+      ol('#3d2c00', u * 0.6);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 4 * u);
+      ctx.lineTo(cx, cy + 3.5 * u);
+      ctx.moveTo(cx - 4 * u, cy - 2.5 * u);
+      ctx.lineTo(cx + 4 * u, cy - 2.5 * u);
+      ctx.moveTo(cx - 2.5 * u, cy + 3.8 * u);
+      ctx.lineTo(cx + 2.5 * u, cy + 3.8 * u);
+      ctx.stroke();
+      ctx.fillStyle = '#ffc94a';
+      for (const sx of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(cx + sx * 3 * u, cy - 0.3 * u, 1.4 * u, 0, Math.PI);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(cx - 3 * u, cy - 1.2 * u, 0.8 * u, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'xMono': {
+      ctx.fillStyle = '#c77dff';
+      ol('#2c0d47');
+      ctx.beginPath();
+      ctx.moveTo(cx - 4 * u, cy + 3 * u);
+      ctx.lineTo(cx - 4 * u, cy - 2 * u);
+      ctx.lineTo(cx - 2 * u, cy);
+      ctx.lineTo(cx, cy - 4 * u);
+      ctx.lineTo(cx + 2 * u, cy);
+      ctx.lineTo(cx + 4 * u, cy - 2 * u);
+      ctx.lineTo(cx + 4 * u, cy + 3 * u);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      for (let k = 0; k < 3; k++) {
+        ctx.fillStyle = RUNE_COLOR[k as 0 | 1 | 2];
+        ctx.beginPath();
+        ctx.arc(cx + (k - 1) * 2.4 * u, cy + 1.6 * u, 0.8 * u, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+    case 'xRun': {
+      ol('#2c0d47', u * 1.4);
+      for (let k = 0; k < 3; k++) {
+        ctx.beginPath();
+        ctx.ellipse(cx + (k - 1) * 2.6 * u, cy + (k - 1) * -1.2 * u, 1.8 * u, 1.1 * u, -0.4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ol('#d9b3ff', u * 0.6);
+      for (let k = 0; k < 3; k++) {
+        ctx.beginPath();
+        ctx.ellipse(cx + (k - 1) * 2.6 * u, cy + (k - 1) * -1.2 * u, 1.8 * u, 1.1 * u, -0.4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'xFew': {
+      ctx.fillStyle = '#e6d6ff';
+      ol('#2c0d47');
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 4.6 * u);
+      ctx.lineTo(cx + 0.9 * u, cy + 2.6 * u);
+      ctx.lineTo(cx - 0.9 * u, cy + 2.6 * u);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy + 3.4 * u, 1 * u, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    }
+    case 'xFlat': {
+      ctx.fillStyle = '#f4ecff';
+      ol('#2c0d47');
+      ctx.beginPath();
+      ctx.moveTo(cx - 4.5 * u, cy);
+      ctx.quadraticCurveTo(cx, cy - 4 * u, cx + 4.5 * u, cy);
+      ctx.quadraticCurveTo(cx, cy + 4 * u, cx - 4.5 * u, cy);
+      ctx.fill();
+      ctx.stroke();
+      const pr = 1 + 0.15 * Math.sin(t * 0.005);
+      ctx.fillStyle = '#9b4dff';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 1.9 * u * pr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1a0630';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 0.8 * u, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'growWave': {
+      ctx.fillStyle = '#b07a4a';
+      ol('#3a2410');
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4.2 * u, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ol('#6a4220', u * 0.4);
+      for (let k = 1; k <= 3; k++) {
+        ctx.beginPath();
+        ctx.arc(cx + 0.3 * u, cy - 0.2 * u, k * 1.1 * u, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#c77dff';
+      ctx.beginPath();
+      ctx.arc(cx + 0.3 * u, cy - 0.2 * u, 0.6 * u, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'lastCast': {
+      ctx.fillStyle = '#5a1030';
+      ol('#1a0410');
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 4.5 * u);
+      ctx.lineTo(cx + 4 * u, cy + 3.5 * u);
+      ctx.lineTo(cx - 4 * u, cy + 3.5 * u);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffd0e0';
+      ctx.font = `bold ${Math.round(4.5 * u)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('!', cx, cy + 0.8 * u);
+      break;
+    }
+    case 'goldKill': {
+      ctx.fillStyle = '#e8d29a';
+      ol('#3d2c00');
+      ctx.fillRect(cx - 3.5 * u, cy - 4.2 * u, 7 * u, 8.4 * u);
+      ctx.strokeRect(cx - 3.5 * u, cy - 4.2 * u, 7 * u, 8.4 * u);
+      drawSkull(ctx, cx, cy - 0.8 * u, 1.8 * u);
+      ctx.fillStyle = '#b8860b';
+      ctx.font = `bold ${Math.round(2.4 * u)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('¥', cx, cy + 2.6 * u);
+      break;
+    }
+    default: {
+      ctx.fillStyle = '#888';
+      ctx.fillRect(x + 2 * u, y + 2 * u, 6 * u, 6 * u);
+    }
+  }
+  ctx.restore();
+}
+
+/** 鍛えの絵（金床に属性・揃い・連の印） */
+export function drawBoostIcon(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, kind: string, el = 0, t = 0): void {
+  const u = s / 10;
+  const cx = x + s / 2;
+  ctx.save();
+  ctx.fillStyle = '#4a505c';
+  ctx.strokeStyle = '#15181d';
+  ctx.lineWidth = u * 0.6;
+  ctx.beginPath();
+  ctx.moveTo(x + 1 * u, y + 5.5 * u);
+  ctx.lineTo(x + 9 * u, y + 5.5 * u);
+  ctx.lineTo(x + 7 * u, y + 7 * u);
+  ctx.lineTo(x + 6.5 * u, y + 9 * u);
+  ctx.lineTo(x + 3.5 * u, y + 9 * u);
+  ctx.lineTo(x + 3 * u, y + 7 * u);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  if (kind === 'el') drawElementGlyph(ctx, cx, y + 3 * u, 2.2 * u, el, t);
+  else if (kind === 'same') {
+    for (let k = 0; k < 3; k++) {
+      ctx.fillStyle = RUNE_COLOR[0];
+      ctx.strokeStyle = '#2a0a04';
+      ctx.fillRect(x + (2 + k * 2.2) * u, y + 1 * u, 1.8 * u, 3.6 * u);
+      ctx.strokeRect(x + (2 + k * 2.2) * u, y + 1 * u, 1.8 * u, 3.6 * u);
+    }
+  } else {
+    ctx.fillStyle = '#e8e2d0';
+    ctx.font = `bold ${Math.round(2.6 * u)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('3·4·5', cx, y + 3 * u);
+  }
+  ctx.restore();
+}
