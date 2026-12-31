@@ -1,0 +1,76 @@
+{
+  "strategies": [
+    "hint",
+    "p01",
+    "p02",
+    "noorder",
+    "nosave",
+    "noweakr",
+    "nodisc",
+    "random"
+  ],
+  "maxTicks": 6000,
+  "botSeed": true,
+  "speeds": [
+    0.25,
+    1,
+    4,
+    16
+  ],
+  "speed0": 1,
+  "boardTouch": true,
+  "actions": [
+    {
+      "label": "撃つ",
+      "key": "Enter",
+      "show": "s.phase === 'battle'",
+      "when": "s.picked.length > 0",
+      "text": "(() => { const f = (n) => n >= 1e8 ? (n / 1e8).toFixed(1) + '億' : n >= 1e4 ? (n / 1e4).toFixed(1) + '万' : String(Math.round(n)); return s.preview ? '撃つ ' + f(s.preview.dmg) + '（手数 ' + s.castsLeft + '）' : '撃つ（札を選ぶ）'; })()"
+    },
+    {
+      "label": "捨てる",
+      "key": "x",
+      "show": "s.phase === 'battle'",
+      "when": "s.picked.length > 0 && s.discardsLeft > 0 && s.deckLeft > 0",
+      "text": "'捨てる ' + s.picked.length + ' 枚（残り ' + s.discardsLeft + ' 回・火種 ×' + (1 + 0.05 * (s.stoke + s.picked.length)).toFixed(2) + '）'"
+    },
+    {
+      "label": "部品を左へ",
+      "key": ",",
+      "text": "'◀ 部品を左へ'"
+    },
+    {
+      "label": "部品を右へ",
+      "key": ".",
+      "text": "'部品を右へ ▶'"
+    },
+    {
+      "label": "鍛える",
+      "key": "b",
+      "show": "s.phase === 'shop'",
+      "when": "s.boost && s.gold >= s.boost.cost",
+      "text": "'B 鍛える' + (s.boost ? ' ¥' + s.boost.cost : '')"
+    },
+    {
+      "label": "引き直す",
+      "key": "f",
+      "show": "s.phase === 'shop'",
+      "when": "s.gold >= s.rerollCost",
+      "text": "'F 引き直す ¥' + s.rerollCost"
+    },
+    {
+      "label": "次の波へ",
+      "key": "Enter",
+      "show": "s.phase === 'shop'",
+      "text": "(() => { const f = (n) => n >= 1e8 ? (n / 1e8).toFixed(1) + '億' : n >= 1e4 ? (n / 1e4).toFixed(1) + '万' : String(Math.round(n)); return '次の波へ（HP ' + f(s.nextHp) + '）'; })()"
+    }
+  ],
+  "shop": [],
+  "help": "横から見た闘技場。上に敵の隊列（5 体、大将の波は 3 体）、下に手札 8 枚（火・氷・雷 × 1〜10、山札 30）と部品の枠 5 つ。札を 1〜5 枚選んで撃つと、1 撃＝（数字の和＋基礎の加算）×（1＋揃い＋連＋倍率の加算）× 乗算型 で、部品は左から順に効く（加算 → 乗算の順が強い）。撃ち始めの敵の苦手の属性なら ×2、ダメージは狙いから右へ流れる。手数 4・捨て札 3 回のうちに隊列を溶かす。捨てた札 1 枚ごとに次の 1 撃が ×1.05 の火種。9 波目は大将（左端の部品が眠る）。波の間の店で部品を買う・鍛える・引き直す。手持ち ¥5 ごとに利子 ¥1（上限 ¥5）、¥10 ごとに次の店の品 +1。乗算型は掛け算で重なる（×2 → ×4 → ×8）が、必ず満たせる背水の印・増幅の瞳は足し算。操作: 手札・敵・店の品・部品を盤面で直接タップ（札を選ぶ／狙う敵／買う／部品を選ぶ）、◀▶ でも狙いを変える、「撃つ」「捨てる」、選んだ部品を「左へ」「右へ」。観戦: hint はおすすめ（全部の札と狙いを試し、店は見本の手札で伸びを測り、利子の段を守る）、p01 は野望型（乗算型が好き・引き直しが多い）、p02 はあき型（並べ替えない・貯めない）、noorder は並べ替えない、nosave は貯めない、noweakr は苦手を読まない、nodisc は捨てない、random は対照。",
+  "hud": [
+    "(() => { const f = (n) => n >= 1e8 ? (n / 1e8).toFixed(1) + '億' : n >= 1e4 ? (n / 1e4).toFixed(1) + '万' : String(Math.round(n)); if (s.over) return (s.won ? '大将を倒した！ ' : '波 ' + (s.wave + 1) + ' で力尽きた… ') + '点 ' + s.metrics.score.toFixed(2) + '　一番の 1 撃 ' + f(s.metrics.maxHit); const hp = s.enemies.reduce((a, e) => a + Math.max(0, e.hp), 0); return '波 ' + (s.wave + 1) + '/' + s.waves + (s.boss ? '（大将）' : '') + '　' + (s.phase === 'shop' ? '店　次の波の HP ' + f(s.nextHp) : '残り HP ' + f(hp) + ' / ' + f(s.waveHp) + '　手数 ' + s.castsLeft + '・捨て札 ' + s.discardsLeft); })()",
+    "(() => { const f = (n) => n >= 1e8 ? (n / 1e8).toFixed(1) + '億' : n >= 1e4 ? (n / 1e4).toFixed(1) + '万' : String(Math.round(n)); if (s.phase !== 'battle') return '¥' + s.gold + '　利子 ¥' + Math.min(5, Math.floor(s.gold / 5)) + '　店の品 ' + s.offers.length + '（¥10 ごとに +1）'; const back = s.castsLeft === 1 && s.parts.some((p) => p.kind === 'lastCast'); const hp = s.enemies.reduce((a, e) => a + Math.max(0, e.hp), 0); const pv = s.preview; return (pv ? '見込み ' + f(pv.dmg) + '（基礎 ' + f(pv.chips) + ' × 倍率 ' + (pv.mult >= 100 ? f(pv.mult) : pv.mult.toFixed(1)) + '）' + (pv.dmg >= hp ? ' 全滅！' : '') : '札を選ぶと見込み') + (s.stoke ? '　火種 ×' + (1 + 0.05 * s.stoke).toFixed(2) : '') + (back ? '　今が背水！' : ''); })()",
+    "(() => { const names = ['火', '氷', '雷']; const t = s.enemies[s.aim]; return '狙い ' + (s.aim + 1) + ' 番' + (t ? '（苦手 ' + names[t.weak] + '）' : '') + '　部品 ' + s.parts.length + '/5　¥' + s.gold; })()"
+  ],
+  "search": "横から見た闘技場で、手札 8 枚（火・氷・雷の数字の札）から 1〜5 枚を選んで撃ち、敵の隊列を手数 4 回で溶かす戦闘のプロトタイプ。1 撃＝（基礎＋加算）×（倍率）× 乗算型で、部品の枠 5 つの並べ順で桁が変わる。苦手の属性で ×2、捨てると火種、波の間の店と利子（貯めると品が増える）、9 波目は大将。検証ボットの観戦（×1〜×16）か、札・敵・店の品を直接タップするタッチ操作で遊べる。敵 5 種・部品 14 種の絵と大きな字の HUD つき。"
+}

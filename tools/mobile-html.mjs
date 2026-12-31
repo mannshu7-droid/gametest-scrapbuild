@@ -69,6 +69,9 @@ const config = {
   // 070（見た目の持ち越し (1)、054〜069 で 8 回指摘）: 縦画面では盤面を上に固定（sticky、高さは画面の半分まで）し、
   // 「自分で操作」の間は十字とボタンを画面の下に固定する。既定で入。false で昔の並び（盤面・HUD・パッドが縦に流れる）
   portrait: cfg.portrait !== false,
+  // 072: 観戦の速さの選択肢と最初の速さ。札のゲームはボットの 1 手が 1 tick で、×1 でも 1 ラン 7〜9 秒で終わるので ×0.25 を足す
+  speeds: Array.isArray(cfg.speeds) && cfg.speeds.length ? cfg.speeds : [1, 4, 16],
+  speed0: typeof cfg.speed0 === 'number' ? cfg.speed0 : 4,
 };
 // </script> がコードの中に出ると壊れるので逃がす
 const safe = (s) => s.replace(/<\/script/gi, '<\\/script');
@@ -192,7 +195,7 @@ ${safe(botCode)}
   const $ = (id) => document.getElementById(id);
   // 055: 数字キーは code（Digit1 など）も付ける（e.code で数字を読むゲームがある）
   const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, code: /^[0-9]$/.test(k) ? 'Digit' + k : k === ' ' ? 'Space' : k === 'Enter' ? 'Enter' : '', bubbles: true }));
-  let mode = 'watch', running = false, speed = 4, bot = null, last = 0, acc = 0, state = null, realRate = 0;
+  let mode = 'watch', running = false, speed = CFG.speed0, bot = null, last = 0, acc = 0, state = null, realRate = 0;
 
   function aip() { return window.__AIP__; }
   const preResetFn = CFG.preReset ? (() => { try { return new Function('st', 'B', 'mode', 'return (' + CFG.preReset + ');'); } catch { return null; } })() : null;
@@ -260,7 +263,7 @@ ${safe(botCode)}
       let n = 0;
       while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide ? bot.decide(state) : bot.act(state)); acc -= 1; n++; } // 069: Bot が act(s) の型にも
       realRate = realRate * 0.95 + (n / Math.max(1, now - last) * 100) * 0.05;
-      if (acc > 2 * speed) acc = 0; // 端末が遅い時は追いつこうとしない
+      if (acc > Math.max(2, 2 * speed)) acc = 0; // 端末が遅い時は追いつこうとしない
       if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
       status(state);
     } else if (mode === 'play') {
@@ -343,7 +346,7 @@ ${safe(botCode)}
   }
   function build() {
     for (const s of CFG.strategies) { const o = document.createElement('option'); o.value = o.textContent = s; $('strategy').appendChild(o); }
-    for (const v of [1, 4, 16]) {
+    for (const v of CFG.speeds) {
       const b = document.createElement('button'); b.textContent = '×' + v; b.setAttribute('aria-pressed', String(v === speed));
       b.onclick = () => { speed = v; for (const x of $('speeds').children) x.setAttribute('aria-pressed', String(x === b)); };
       $('speeds').appendChild(b);
