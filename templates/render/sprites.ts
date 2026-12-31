@@ -6193,3 +6193,204 @@ export function drawBoostIcon(ctx: CanvasRenderingContext2D, x: number, y: numbe
   }
   ctx.restore();
 }
+
+// ───────────── 2026-12-31（073-mining-tallyshaft）: 地上の倉庫・売り場・売り値の帯・坑の札 ─────────────
+
+/**
+ * 倉庫（横から見た地上の建物、cx 中心・bottom 地面）: 板壁と屋根、正面に棚 4 段。fill 0〜1 で棚に木箱が積まれ、
+ * 満ちると扉の上の札が赤く「満杯」。flash 0〜1 で預けた瞬間に光る
+ */
+export function drawStorehouse(ctx: CanvasRenderingContext2D, cx: number, bottom: number, s: number, fill: number, flash = 0): void {
+  ctx.save();
+  const w = s * 1.7;
+  const h = s * 1.25;
+  const x = cx - w / 2;
+  const y = bottom - h;
+  ctx.fillStyle = '#6b4a2b';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = '#3a2614';
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 6; i++) {
+    ctx.beginPath();
+    ctx.moveTo(x + (w * i) / 6, y);
+    ctx.lineTo(x + (w * i) / 6, bottom);
+    ctx.stroke();
+  }
+  // 屋根
+  ctx.fillStyle = '#8a3b2a';
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.15, y);
+  ctx.lineTo(cx, y - s * 0.55);
+  ctx.lineTo(x + w + s * 0.15, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#4a1d12';
+  ctx.stroke();
+  // 正面の棚（4 段、fill の分だけ木箱）
+  const bx = x + s * 0.18;
+  const bw = w - s * 0.36;
+  const by = y + s * 0.18;
+  const bh = h - s * 0.3;
+  ctx.fillStyle = '#1e140c';
+  ctx.fillRect(bx, by, bw, bh);
+  const rows = 4;
+  const cols = 5;
+  const n = Math.round(Math.max(0, Math.min(1, fill)) * rows * cols);
+  for (let k = 0; k < rows * cols; k++) {
+    const r = rows - 1 - Math.floor(k / cols);
+    const c = k % cols;
+    const cw = bw / cols;
+    const ch = bh / rows;
+    if (k < n) {
+      ctx.fillStyle = k >= rows * cols - cols && fill >= 0.999 ? '#c0603a' : '#b98a4e';
+      ctx.fillRect(bx + c * cw + 1.5, by + r * ch + 1.5, cw - 3, ch - 3);
+      ctx.strokeStyle = '#5a3a1a';
+      ctx.strokeRect(bx + c * cw + 1.5, by + r * ch + 1.5, cw - 3, ch - 3);
+    }
+    if (c === 0) {
+      ctx.fillStyle = '#8a6a3a';
+      ctx.fillRect(bx, by + (r + 1) * ch - 1.5, bw, 2);
+    }
+  }
+  if (flash > 0) {
+    ctx.fillStyle = `rgba(255,230,120,${0.45 * flash})`;
+    ctx.fillRect(x, y, w, h);
+  }
+  // 札
+  ctx.font = `bold ${Math.round(s * 0.34)}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const full = fill >= 0.999;
+  ctx.fillStyle = full ? '#d23c3c' : '#2b1d10';
+  ctx.fillRect(cx - s * 0.5, y - s * 0.32, s, s * 0.34);
+  ctx.fillStyle = full ? '#fff' : '#ffd98a';
+  ctx.fillText(full ? '満杯' : '倉庫', cx, y - s * 0.15);
+  ctx.restore();
+}
+
+/**
+ * 売り場（横から見た屋台、cx 中心・bottom 地面）: 縞の日よけ・台・天秤・率の札（rate 0〜1）。
+ * 率が高いほど札が緑→金に。ring 0〜1 で売った瞬間に鐘が揺れる
+ */
+export function drawSellCounter(ctx: CanvasRenderingContext2D, cx: number, bottom: number, s: number, rate: number, ring = 0, t = 0): void {
+  ctx.save();
+  const w = s * 1.3;
+  const x = cx - w / 2;
+  // 柱
+  ctx.fillStyle = '#5a3d22';
+  ctx.fillRect(x + s * 0.05, bottom - s * 1.2, s * 0.1, s * 1.2);
+  ctx.fillRect(x + w - s * 0.15, bottom - s * 1.2, s * 0.1, s * 1.2);
+  // 日よけ（縞）
+  for (let i = 0; i < 6; i++) {
+    ctx.fillStyle = i % 2 ? '#f2efe6' : '#2f8f5b';
+    ctx.beginPath();
+    ctx.moveTo(x - s * 0.1 + (i * (w + s * 0.2)) / 6, bottom - s * 1.2);
+    ctx.lineTo(x - s * 0.1 + ((i + 1) * (w + s * 0.2)) / 6, bottom - s * 1.2);
+    ctx.lineTo(x - s * 0.1 + ((i + 1) * (w + s * 0.2)) / 6, bottom - s * 1.0);
+    ctx.quadraticCurveTo(x - s * 0.1 + ((i + 0.5) * (w + s * 0.2)) / 6, bottom - s * 0.9, x - s * 0.1 + (i * (w + s * 0.2)) / 6, bottom - s * 1.0);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // 台
+  ctx.fillStyle = '#8a5a30';
+  ctx.fillRect(x, bottom - s * 0.5, w, s * 0.5);
+  ctx.fillStyle = '#a8743f';
+  ctx.fillRect(x - s * 0.05, bottom - s * 0.55, w + s * 0.1, s * 0.1);
+  // 天秤
+  const sw = Math.sin(t / 300) * 0.08 + ring * Math.sin(t / 50) * 0.3;
+  ctx.strokeStyle = '#d8c070';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx, bottom - s * 0.55);
+  ctx.lineTo(cx, bottom - s * 0.85);
+  ctx.moveTo(cx - s * 0.3 * Math.cos(sw), bottom - s * 0.85 - s * 0.3 * Math.sin(sw));
+  ctx.lineTo(cx + s * 0.3 * Math.cos(sw), bottom - s * 0.85 + s * 0.3 * Math.sin(sw));
+  ctx.stroke();
+  ctx.fillStyle = '#ffd34a';
+  ctx.beginPath();
+  ctx.arc(cx - s * 0.3 * Math.cos(sw), bottom - s * 0.78 - s * 0.3 * Math.sin(sw), s * 0.08, 0, Math.PI * 2);
+  ctx.arc(cx + s * 0.3 * Math.cos(sw), bottom - s * 0.78 + s * 0.3 * Math.sin(sw), s * 0.08, 0, Math.PI * 2);
+  ctx.fill();
+  // 率の札
+  const col = rate >= 0.999 ? '#ffd34a' : rate >= 0.7 ? '#b8e05a' : rate >= 0.5 ? '#7fd08a' : '#7fb8d0';
+  ctx.font = `bold ${Math.round(s * 0.36)}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const txt = `${Math.round(rate * 100)}%`;
+  ctx.fillStyle = 'rgba(10,10,10,0.85)';
+  ctx.fillRect(cx - s * 0.42, bottom - s * 0.45, s * 0.84, s * 0.36);
+  ctx.fillStyle = col;
+  ctx.fillText(txt, cx, bottom - s * 0.27);
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
+
+/**
+ * 売り値の帯（HUD）: 「残り 3 日 30% → 2 日 53% → 1 日 77% → 売る日 100%」の 4 つの箱。cur（1〜4）を明るく、過ぎた日は暗く
+ */
+export function drawRateStrip(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, rates: number[], cur: number, t = 0): void {
+  ctx.save();
+  const n = rates.length;
+  const bw = w / n;
+  const labels = ['残り3日', '残り2日', '残り1日', '売る日'];
+  for (let i = 0; i < n; i++) {
+    const bx = x + i * bw;
+    const on = i + 1 === cur;
+    const past = i + 1 < cur;
+    const r = rates[i];
+    const col = r >= 0.999 ? '#ffd34a' : r >= 0.7 ? '#b8e05a' : r >= 0.5 ? '#7fd08a' : '#7fb8d0';
+    ctx.fillStyle = past ? 'rgba(40,40,46,0.9)' : on ? 'rgba(30,36,30,0.95)' : 'rgba(22,24,30,0.9)';
+    ctx.fillRect(bx + 2, y, bw - 4, h);
+    // 率の高さの棒
+    ctx.fillStyle = past ? '#444' : col;
+    ctx.globalAlpha = on ? 1 : 0.55;
+    ctx.fillRect(bx + 4, y + h - 4 - (h - 8) * r * 0.55, 5, (h - 8) * r * 0.55);
+    ctx.globalAlpha = 1;
+    if (on) {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2 + Math.sin(t / 200);
+      ctx.strokeRect(bx + 2, y, bw - 4, h);
+    }
+    ctx.font = `bold ${Math.round(h * 0.42)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = past ? '#777' : col;
+    ctx.fillText(`${Math.round(r * 100)}%`, bx + bw / 2 + 5, y + h * 0.36);
+    ctx.font = `${Math.round(h * 0.3)}px sans-serif`;
+    ctx.fillStyle = past ? '#666' : '#c8ccd4';
+    ctx.fillText(labels[i] ?? '', bx + bw / 2 + 5, y + h * 0.76);
+    if (i < n - 1) {
+      ctx.fillStyle = '#8a8f9a';
+      ctx.fillText('›', bx + bw, y + h * 0.4);
+    }
+  }
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
+
+/** 坑の口の札（櫓の上）: 「深い坑 ★★☆ 深さ 28」と主な鉱石の色の丸。best で金の縁 */
+export function drawShaftSign(ctx: CanvasRenderingContext2D, cx: number, y: number, name: string, rich: number, sub: string, gem: string, best = false): void {
+  ctx.save();
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const stars = '★'.repeat(rich) + '☆'.repeat(Math.max(0, 3 - rich));
+  const l1 = `${name} ${stars}`;
+  const tw = Math.max(ctx.measureText(l1).width, ctx.measureText(sub).width) + 26;
+  ctx.fillStyle = 'rgba(12,12,18,0.86)';
+  ctx.fillRect(cx - tw / 2, y - 17, tw, 34);
+  ctx.strokeStyle = best ? '#ffd34a' : '#8a8f9a';
+  ctx.lineWidth = best ? 2.5 : 1.5;
+  ctx.strokeRect(cx - tw / 2, y - 17, tw, 34);
+  ctx.fillStyle = gem;
+  ctx.beginPath();
+  ctx.arc(cx - tw / 2 + 10, y - 7, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = rich >= 3 ? '#ffd34a' : rich === 2 ? '#e8e8e8' : '#a0a0a8';
+  ctx.fillText(l1, cx + 6, y - 7);
+  ctx.font = '11px sans-serif';
+  ctx.fillStyle = '#c8ccd4';
+  ctx.fillText(sub, cx + 6, y + 8);
+  ctx.restore();
+  ctx.lineWidth = 1;
+}
