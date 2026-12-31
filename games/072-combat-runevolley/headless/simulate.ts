@@ -4,7 +4,7 @@
  * 条件は `bot@preset` とも書ける（例: hint@nox）。最初の条件と同じシードの対の差（diff ± se・勝ち負け）も出す。
  * ブラウザでも同じ Bot を使う（esbuild で __BOTLIB__ にまとめる）。CLI 部分は process がある時だけ動く。
  */
-import { Game, TUNE, applyDamage, applyPreset, evalCast, type CastCtx, type Tune } from '../src/core/game';
+import { Game, TUNE, applyDamage, applyPreset, evalCast, offerCount, type CastCtx, type Tune } from '../src/core/game';
 import { mulberry32, type Rng } from '../src/core/rng';
 import { PART_DEFS, SLOTS, type Action, type Card, type El, type Enemy, type GameState, type Levels, type Part } from '../src/core/types';
 
@@ -37,9 +37,11 @@ export interface BotOpts {
   discK: number;
   /** 見本の手札の数 */
   samples: number;
+  /** 次の店の品 1 つを ¥何分と見るか（貯めると品が増える規則） */
+  offerW: number;
 }
 
-const BASE: BotOpts = { order: 1, intW: 0.012, minGain: 0.06, xBias: 1, rerolls: 2, weak: 1, discK: 0.9, samples: 8 };
+const BASE: BotOpts = { order: 1, intW: 0.012, minGain: 0.06, xBias: 1, rerolls: 2, weak: 1, discK: 0.3, samples: 8, offerW: 4 };
 
 export function botOpts(st: Strat): BotOpts {
   switch (st) {
@@ -132,11 +134,15 @@ export class Bot {
     const aims = s.enemies.map((e, i) => (e.hp > 0 ? i : -1)).filter((i) => i >= 0);
     const tw = TUNE.weak;
     if (!weakOn) TUNE.weak = 0;
+    const needAim = s.parts.some((p) => p.kind === 'xMono');
     for (const ix of subsets(s.hand.length)) {
       const cards = ix.map((i) => s.hand[i]);
-      const r = evalCast(cards, s.parts, ctx, false);
-      if (r.dmg <= 0) continue;
+      const byWeak: (ReturnType<typeof evalCast> | null)[] = [null, null, null];
       for (const aim of weakOn ? aims : [aims[0]]) {
+        // 狩人の冠は撃ち始めの敵の苦手で効き目が変わる
+        const w = needAim ? s.enemies[aim].weak : 0;
+        const r = byWeak[w] ?? (byWeak[w] = evalCast(cards, s.parts, { ...ctx, aimWeak: s.enemies[aim].weak }, false));
+        if (r.dmg <= 0) continue;
         const es: Enemy[] = s.enemies.map((e) => ({ ...e }));
         const hits = applyDamage(es, aim, r.dmg, r.el);
         let prog = 0;
@@ -241,11 +247,19 @@ export class Bot {
     // 次の波に足りないなら利子より今の強さ（見本の一番大きい 1 撃 × 手数 3 で次の波の HP に届くか）
     const short = cur * 3 < s.nextHp * 1.2;
     const intLoss = (g: number, c: number) => {
-      if (!TUNE.interest) return 0;
-      const st = TUNE.intStep;
-      const a = Math.min(TUNE.intCap, Math.floor(g / st));
-      const b = Math.min(TUNE.intCap, Math.floor(Math.max(0, g - c) / st));
-      return (a - b) * Math.max(0, wavesLeft - 1);
+      let loss = 0;
+      if (TUNE.interest) {
+        const st = TUNE.intStep;
+        const a = Math.min(TUNE.intCap, Math.floor(g / st));
+        const b = Math.min(TUNE.intCap, Math.floor(Math.max(0, g - c) / st));
+        loss += (a - b) * Math.max(0, wavesLeft - 1);
+      }
+      // v0.2.0: 次の店で品が減る分（1 品 ≒ ¥offerW）
+      if (TUNE.goldOffer && wavesLeft > 1) {
+        const nx = TUNE.reward + 2 + TUNE.perDiscard;
+        loss += (offerCount(g + nx) - offerCount(Math.max(0, g - c) + nx)) * this.o.offerW;
+      }
+      return loss;
     };
     let bestAct: Action[] | null = null;
     let bestScore = 0;
@@ -389,6 +403,13 @@ export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: P
       reach8: m.wavesCleared >= 8 ? 1 : 0,
       goldEnd: s.gold,
       ticks: s.tick,
+      // 波 1〜5 で 1 撃で溶けた割合（越えた波のうち）
+      oneShot1to5: (() => {
+        const ls = m.castsLeftByWave.slice(0, 5).filter((v) => v >= 0);
+        return ls.length ? ls.filter((v) => v === TUNE.casts - 1).length / ls.length : 0;
+      })(),
+      ...Object.fromEntries(m.castsLeftByWave.map((v, w) => [`l${w}`, v])),
+      ...Object.fromEntries(m.maxHitByWave.map((v, w) => [`h${w}`, v])),
     },
   };
   applyPreset(undefined);
