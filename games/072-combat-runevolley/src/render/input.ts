@@ -26,8 +26,8 @@ export class Input {
         else if (slotKey >= 0) this.moveLeft(slotKey);
         else return;
       } else if (s.phase === 'shop') {
-        if (k >= '1' && k <= '3' && k.length === 1) this.q.push({ type: 'buy', i: Number(k) - 1 });
-        else if (k === '4') this.q.push({ type: 'boost' });
+        if (k >= '1' && k <= '5' && k.length === 1) this.q.push({ type: 'buy', i: Number(k) - 1 });
+        else if (k === 'b') this.q.push({ type: 'boost' });
         else if (k === 'f') this.q.push({ type: 'reroll' });
         else if (k === 'enter') this.q.push({ type: 'leave' });
         else if (slotKey >= 0 && e.shiftKey) this.q.push({ type: 'sell', i: slotKey });

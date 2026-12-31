@@ -1,4 +1,4 @@
-import { applyDamage, partText, TUNE, waveHp } from '../core/game';
+import { applyDamage, evalCast, offerCount, partText, TUNE, waveHp } from '../core/game';
 import { ELS, HAND, PART_DEFS, SLOTS, type CastLog, type Enemy, type GameState } from '../core/types';
 import { BannerQueue, Flash, Floaters, Light, Particles, Shake, SmoothValue, clamp01, easeOutBack, easeOutCubic, hereMarker } from './juice';
 import {
@@ -228,7 +228,7 @@ export class Renderer {
         const r = this.offerRect(i);
         if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return { offer: i };
       }
-      const b = this.offerRect(3);
+      const b = this.boostRect();
       if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return { boost: true };
       if (this.inBtn(x, y, 'reroll')) return { btn: 'reroll' };
       if (this.inBtn(x, y, 'leave')) return { btn: 'leave' };
@@ -260,9 +260,16 @@ export class Renderer {
     const r = this.btnRect(id);
     return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
   }
-  private offerRect(i: number): { x: number; y: number; w: number; h: number } {
-    return { x: 40 + i * 258, y: 520, w: 240, h: 196 };
+  /** 店の品の枠（v0.2.0: 貯めると品が 3〜5 つに増えるので、数に合わせて幅を割る） */
+  private offerRect(i: number, n = this.lastOffers): { x: number; y: number; w: number; h: number } {
+    const gap = 12;
+    const w = Math.floor((760 - (n - 1) * gap) / n);
+    return { x: 40 + i * (w + gap), y: 520, w, h: 196 };
   }
+  private boostRect(): { x: number; y: number; w: number; h: number } {
+    return { x: 812, y: 520, w: 160, h: 196 };
+  }
+  private lastOffers = 3;
 
   draw(s: GameState, now: number, dt: number): void {
     const ctx = this.ctx;
@@ -532,7 +539,7 @@ export class Renderer {
           ctx.fillStyle = '#ffd84a';
           ctx.fillText(`段 ${p.lv}`, x + 112, PART_Y + 40);
         }
-        this.wrap(partText(p), x + 8, PART_Y + 70, PART_W - 14, 13, '#cfd6e0', 11);
+        this.wrap(partText(p), x + 8, PART_Y + 70, PART_W - 14, 15, '#cfd6e0', 13);
         if (s.boss && TUNE.bossSleep && i === 0 && s.phase === 'battle') {
           ctx.fillStyle = 'rgba(20,10,30,0.65)';
           ctx.fillRect(x, PART_Y, PART_W, PART_H);
@@ -541,12 +548,36 @@ export class Renderer {
           ctx.textAlign = 'center';
           ctx.fillText('眠り Zz', x + PART_W / 2, PART_Y + PART_H / 2);
         }
+        // v0.2.0: 見込みの間、枠の上に「この部品が今どれだけ効くか」か「何が足りないか」
+        if (!a && s.preview && s.phase === 'battle') {
+          const k = s.preview.steps.findIndex((st) => st.slot === i);
+          if (k > 0) {
+            const st = s.preview.steps[k];
+            const pv = s.preview.steps[k - 1];
+            let tag = '';
+            if (!st.on) tag = st.need ?? '条件なし';
+            else if (st.mult !== pv.mult && d.cat === 'x') tag = `×${(st.mult / Math.max(1e-9, pv.mult)).toFixed(st.mult / pv.mult >= 10 ? 0 : 1)}`;
+            else if (st.mult !== pv.mult) tag = `倍率 +${fmt(st.mult - pv.mult)}`;
+            else if (st.chips !== pv.chips) tag = `基礎 +${fmt(st.chips - pv.chips)}`;
+            if (tag) {
+              ctx.font = 'bold 15px sans-serif';
+              ctx.textAlign = 'center';
+              const tw = ctx.measureText(tag).width + 16;
+              ctx.fillStyle = st.on ? (d.cat === 'x' ? 'rgba(200,60,200,0.9)' : 'rgba(40,60,90,0.9)') : 'rgba(70,50,20,0.9)';
+              ctx.beginPath();
+              ctx.roundRect(x + PART_W / 2 - tw / 2, PART_Y - 28, tw, 22, 8);
+              ctx.fill();
+              ctx.fillStyle = st.on ? '#ffffff' : '#ffc14a';
+              ctx.fillText(tag, x + PART_W / 2, PART_Y - 17);
+            }
+          }
+        }
         if (hot && a) {
           const st = a.log.steps[step];
           ctx.fillStyle = st.on ? '#ffffff' : '#7a808c';
           ctx.font = 'bold 16px sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(st.on ? '効いた！' : '条件なし', x + PART_W / 2, PART_Y - 16);
+          ctx.fillText(st.on ? '効いた！' : (st.need ?? '条件なし'), x + PART_W / 2, PART_Y - 16);
         }
       } else {
         ctx.fillStyle = '#4a505c';
@@ -606,7 +637,7 @@ export class Renderer {
       ctx.fillStyle = '#6a707c';
       ctx.font = '15px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(s.phase === 'shop' ? '店: 部品と鍛えを買う・貯めると利子（¥5 ごとに ¥1、上限 ¥5）' : '札を 1〜5 枚 選ぶと、1 撃 =（基礎）×（倍率）の見込みが出る', W / 2, y);
+      ctx.fillText(s.phase === 'shop' ? '店: 部品と鍛えを買う・貯めると利子（¥5 ごとに ¥1）と 次の店の品が増える（¥10 ごとに +1）' : '札を 1〜5 枚 選ぶと、1 撃 =（基礎）×（倍率）の見込みが出る', W / 2, y);
       return;
     }
     const pop = live && a && now < a.volleyAt ? 0.7 + 0.3 * easeOutBack(clamp01(((now - a.t0) % a.stepMs) / 120)) : 1;
@@ -641,6 +672,27 @@ export class Renderer {
     ctx.font = '13px sans-serif';
     ctx.fillStyle = '#cfd6e0';
     ctx.fillText(label, cx, y - 36);
+    // v0.2.0: 並べ替えると見込みがどう変わるか（加算を左・乗算を右に並べた時）
+    if (!live && s.preview && s.parts.length > 1) {
+      const order = { eco: 0, chip: 1, mult: 2, x: 3 } as const;
+      const sorted = [...s.parts].sort((p, q) => order[PART_DEFS[p.kind].cat] - order[PART_DEFS[q.kind].cat]);
+      const e = s.enemies[s.aim];
+      const alt = evalCast(
+        s.picked.map((i) => s.hand[i]),
+        sorted,
+        { castsLeft: s.castsLeft, discardsLeft: s.discardsLeft, gold: s.gold, boss: s.boss, lv: s.lv, aimWeak: e ? e.weak : 0 },
+        false,
+      ).dmg;
+      if (alt > s.preview.dmg * 1.01) {
+        // 左の空き（「左へ」ボタンの下）に 2 行で出す（札が浮いても重ならない）
+        ctx.textAlign = 'left';
+        ctx.font = 'bold 14px sans-serif';
+        ctx.fillStyle = '#ffc14a';
+        ctx.fillText(`並べ替えると ×${(alt / Math.max(1, s.preview.dmg)).toFixed(1)}`, 44, y - 8);
+        ctx.font = '13px sans-serif';
+        ctx.fillText(`加算→乗算の順で 1 撃 ${fmt(alt)}`, 44, y + 12);
+      }
+    }
     ctx.restore();
   }
 
@@ -672,6 +724,8 @@ export class Renderer {
 
   private drawShop(s: GameState, now: number): void {
     const ctx = this.ctx;
+    this.lastOffers = Math.max(1, s.offers.length);
+    const narrow = this.lastOffers > 3;
     ctx.fillStyle = 'rgba(14,16,22,0.96)';
     ctx.fillRect(0, 500, W, H - 500);
     s.offers.forEach((o, i) => {
@@ -689,20 +743,22 @@ export class Renderer {
       ctx.roundRect(r.x, r.y, r.w, r.h, 12);
       ctx.fill();
       ctx.stroke();
-      drawPartIcon(ctx, r.x + 10, r.y + 12, 70, o.kind, o.el, now);
+      const isz = narrow ? 48 : 70;
+      const tx = r.x + isz + 18;
+      drawPartIcon(ctx, r.x + 10, r.y + 12, isz, o.kind, o.el, now);
       ctx.fillStyle = '#fff';
-      ctx.font = 'bold 18px sans-serif';
+      ctx.font = `bold ${narrow ? 16 : 18}px sans-serif`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(d.name, r.x + 90, r.y + 28);
+      ctx.fillText(d.name, tx, r.y + 28);
       ctx.fillStyle = PART_CAT_COLOR[d.cat];
-      ctx.font = 'bold 14px sans-serif';
-      ctx.fillText(d.cat === 'chip' ? '基礎の加算' : d.cat === 'mult' ? '倍率の加算' : d.cat === 'x' ? '倍率の乗算' : 'お金', r.x + 90, r.y + 52);
+      ctx.font = `bold ${narrow ? 13 : 14}px sans-serif`;
+      ctx.fillText(d.cat === 'chip' ? '基礎の加算' : d.cat === 'mult' ? '倍率の加算' : d.cat === 'x' ? '倍率の乗算' : 'お金', tx, r.y + 52);
       if (merge) {
         ctx.fillStyle = '#ffd84a';
-        ctx.fillText('持っている物に重なる（段 +1）', r.x + 90, r.y + 74);
+        ctx.fillText(d.cat === 'x' && TUNE.xGeo ? '重なる（×が掛け算で増える）' : '重なる（段 +1）', r.x + 12, r.y + 80);
       }
-      this.wrap(partText({ kind: o.kind, el: o.el, g: 0 }), r.x + 12, r.y + 108, r.w - 24, 18, '#dfe4ec', 14);
+      this.wrap(partText({ kind: o.kind, el: o.el, g: 0 }), r.x + 12, r.y + 108, r.w - 24, 18, '#dfe4ec', narrow ? 13 : 15);
       ctx.fillStyle = can ? '#ffd84a' : '#8a6a3a';
       ctx.font = 'bold 22px sans-serif';
       ctx.textAlign = 'right';
@@ -715,7 +771,7 @@ export class Renderer {
     });
     // 鍛え
     const b = s.boost;
-    const r = this.offerRect(3);
+    const r = this.boostRect();
     if (b) {
       const can = !b.sold && s.gold >= b.cost;
       ctx.save();
@@ -744,14 +800,14 @@ export class Renderer {
       ctx.fillStyle = '#6a707c';
       ctx.font = '12px sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText('4: 買う', r.x + 10, r.y + r.h - 16);
+      ctx.fillText('B: 買う', r.x + 10, r.y + r.h - 16);
       ctx.restore();
     }
     // 利子と次の波
     const st = TUNE.intStep;
     const intNow = TUNE.interest ? Math.min(TUNE.intCap, Math.floor(s.gold / st)) : 0;
     const toNext = intNow >= TUNE.intCap ? 0 : st - (s.gold % st);
-    const ix = 40 + 3 * 258 + 175;
+    const ix = 990;
     ctx.fillStyle = '#ffd84a';
     ctx.font = 'bold 18px sans-serif';
     ctx.textAlign = 'left';
@@ -759,6 +815,14 @@ export class Renderer {
     ctx.font = '14px sans-serif';
     ctx.fillStyle = '#cfd6e0';
     if (TUNE.interest) ctx.fillText(intNow >= TUNE.intCap ? '上限（¥25 以上は増えない）' : `あと ¥${toNext} で +¥${intNow + 1}`, ix, 566);
+    if (TUNE.goldOffer) {
+      // 貯めると次の店の品が増える（次の店に着いた時の手持ちで数える）
+      const nextGold = s.gold + intNow + TUNE.reward;
+      const n = offerCount(nextGold);
+      ctx.fillStyle = n > TUNE.offers ? '#7dff9a' : '#cfd6e0';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText(`¥${TUNE.goldOffer} ごとに 店の品 +1 → 次の店 ${n} 品`, ix - 10, 614);
+    }
     // ¥5 ごとの目盛り
     for (let k = 0; k < TUNE.intCap; k++) {
       ctx.fillStyle = k < intNow ? '#ffd84a' : '#3a3f4a';
@@ -768,10 +832,10 @@ export class Renderer {
     }
     ctx.fillStyle = '#ff9a7a';
     ctx.font = 'bold 16px sans-serif';
-    ctx.fillText(`次の波 ${s.wave + 2}${s.wave + 2 === s.waves ? '（大将）' : ''}: 合計 HP ${fmt(s.nextHp)}`, ix, 632);
+    ctx.fillText(`次の波 ${s.wave + 2}${s.wave + 2 === s.waves ? '（大将）' : ''}: HP ${fmt(s.nextHp)}`, ix - 10, 644);
     ctx.font = '13px sans-serif';
     ctx.fillStyle = '#9aa3b2';
-    ctx.fillText(`手数 ${TUNE.casts} 回なら 1 撃 ${fmt(s.nextHp / TUNE.casts)} 要る`, ix, 656);
+    ctx.fillText(`手数 ${TUNE.casts} 回なら 1 撃 ${fmt(s.nextHp / TUNE.casts)} 要る`, ix - 10, 666);
     this.button(this.btnRect('reroll'), `引き直す (F) ¥${s.rerollCost}`, s.gold >= s.rerollCost, this.ui.hover.btn === 'reroll');
     this.button(this.btnRect('leave'), '次の波へ (Enter)', true, this.ui.hover.btn === 'leave', '#2a8a4a');
     const sp = s.parts[this.ui.selPart];

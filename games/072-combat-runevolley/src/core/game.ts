@@ -27,11 +27,11 @@ export const TUNE = {
   /** 波の数（最後の 1 つが大将） */
   waves: 9,
   /** 1 つ目の波の合計 HP */
-  hp0: 150,
+  hp0: 400,
   /** 波ごとに合計 HP を何倍に */
-  hpGrow: 2.15,
+  hpGrow: 2.4,
   /** 大将の波はさらに何倍 */
-  bossMul: 1.4,
+  bossMul: 1.1,
   casts: 4,
   discards: 3,
   gold0: 4,
@@ -39,6 +39,8 @@ export const TUNE = {
   reward: 6,
   /** 残った手数 1 つごとの報酬 */
   perCast: 1,
+  /** v0.2.0: 残った捨て札 1 つごとの報酬（捨てる＝今の手を良くする／捨てない＝お金、の天秤） */
+  perDiscard: 1,
   /** 利子: 手持ち ¥intStep ごとに ¥1、上限 intCap */
   intStep: 5,
   intCap: 5,
@@ -56,6 +58,15 @@ export const TUNE = {
   boostCost: 3,
   /** 1 = 大将は左端の部品を眠らせる */
   bossSleep: 1,
+  /** v0.2.0: 加算の部品の段 2 以降の伸び（1 = 段の数だけ、0.5 = 段ごとに半分ずつ） */
+  addLv: 0.5,
+  /** v0.2.0: 1 = 乗算型の段は掛け算で重なる（×2 → ×4 → ×8）、0 = 足し算（×2 → ×3 → ×4） */
+  xGeo: 1,
+  /** v0.2.0: 乗算型の店の重みに掛ける（型の表の重み 2 に対して） */
+  xWeight: 1,
+  /** v0.2.0: 店に来た時の手持ち ¥goldOffer ごとに店の品 +1（0 = なし、上限 maxOffers） */
+  goldOffer: 10,
+  maxOffers: 5,
 };
 export type Tune = typeof TUNE;
 const TUNE0: Tune = { ...TUNE };
@@ -65,7 +76,13 @@ export function applyPreset(p: string | null | undefined): void {
   Object.assign(TUNE, TUNE0);
   for (const name of (p ?? '').split('+').filter(Boolean)) {
     if (name === 'nox') TUNE.xParts = 0; // 乗算型の部品が出ない
-    else if (name === 'noint') TUNE.interest = 0; // 利子なし
+    else if (name === 'noint') {
+      TUNE.interest = 0; // 利子なし（v0.2.0: 貯めると品が増える規則も消す）
+      TUNE.goldOffer = 0;
+    } else if (name === 'v1') {
+      // v0.1.0 の規則に戻す（比べる用）
+      Object.assign(TUNE, { hp0: 150, hpGrow: 2.15, bossMul: 1.4, intCap: 5, addLv: 1, xGeo: 0, xWeight: 0.5, goldOffer: 0, perDiscard: 0 });
+    }
     else if (name === 'noweak') TUNE.weak = 0; // 苦手なし
     else if (name === 'nosleep') TUNE.bossSleep = 0; // 大将が部品を眠らせない
   }
@@ -77,6 +94,8 @@ export interface CastCtx {
   gold: number;
   boss: boolean;
   lv?: Levels;
+  /** 撃ち始めの敵の苦手（undefined = 店の見積もり用に「突ける」と見なす） */
+  aimWeak?: El;
 }
 
 /** 選んだ札の主な属性（一番多い属性。同じ数なら一番大きい数字の札の属性） */
@@ -141,15 +160,22 @@ export function evalCast(cards: Card[], parts: Part[], ctx: CastCtx, detail = tr
     if (detail) steps.push({ label: `${run} 連 +${k}`, slot: -2, chips, mult, on: true });
   }
   const nEl = (e: El) => cards.filter((c) => c.el === e).length;
+  const EN = ['火', '氷', '雷'];
   parts.forEach((p, i) => {
     const d = PART_DEFS[p.kind];
-    const L = p.lv;
+    // 加算の段は飽きる（段 2 以降は addLv ずつ）、乗算の段は掛け算で重なる（xGeo）
+    const L = 1 + TUNE.addLv * (p.lv - 1);
+    const X = (f: number) => (TUNE.xGeo ? Math.pow(f, p.lv) : 1 + (f - 1) * p.lv);
     let on = true;
-    if (ctx.boss && TUNE.bossSleep && i === 0) on = false;
-    else
+    let need: string | undefined;
+    if (ctx.boss && TUNE.bossSleep && i === 0) {
+      on = false;
+      need = '大将が眠らせた';
+    } else
       switch (p.kind) {
         case 'chipEl':
           on = nEl(p.el) > 0;
+          if (!on) need = `${EN[p.el]}の札が要る`;
           chips += 12 * L * nEl(p.el);
           break;
         case 'chipFlat':
@@ -157,10 +183,12 @@ export function evalCast(cards: Card[], parts: Part[], ctx: CastCtx, detail = tr
           break;
         case 'discardChip':
           on = ctx.discardsLeft > 0;
+          if (!on) need = '捨て札が 0';
           chips += 25 * L * ctx.discardsLeft;
           break;
         case 'multEl':
           on = nEl(p.el) > 0;
+          if (!on) need = `${EN[p.el]}の札が要る`;
           mult += 3 * L * nEl(p.el);
           break;
         case 'multFlat':
@@ -171,39 +199,46 @@ export function evalCast(cards: Card[], parts: Part[], ctx: CastCtx, detail = tr
           mult += p.g;
           break;
         case 'hoard': {
-          const k = Math.floor(Math.max(0, ctx.gold) / 5) * 2 * L;
+          const k = Math.floor(Math.floor(Math.max(0, ctx.gold) / 5) * 2 * L);
           on = k > 0;
+          if (!on) need = `あと ¥${5 - (Math.max(0, ctx.gold) % 5)}`;
           mult += k;
           break;
         }
         case 'xMono':
-          on = cards.length >= 3 && same === cards.length;
-          if (on) mult *= 1 + 1.5 * L;
+          on = ctx.aimWeak === undefined || ctx.aimWeak === el;
+          if (!on) need = `狙いの苦手は ${EN[ctx.aimWeak!]}`;
+          if (on) mult *= X(2);
           break;
         case 'xRun':
           on = run >= 3;
-          if (on) mult *= 1 + L;
+          if (!on) need = `あと ${3 - run} 連`;
+          if (on) mult *= X(2);
           break;
         case 'xFew':
           on = cards.length <= 3;
-          if (on) mult *= 1 + L;
+          if (!on) need = `${cards.length - 3} 枚多い`;
+          if (on) mult *= X(2);
           break;
         case 'xFlat':
-          mult *= 1 + 0.5 * L;
+          mult *= X(1.5);
           break;
         case 'growWave':
           on = p.g > 0;
+          if (!on) need = '波を越えると育つ';
           mult *= 1 + 0.25 * p.g;
           break;
         case 'lastCast':
           on = ctx.castsLeft === 1;
-          if (on) mult *= 1 + 2 * L;
+          if (!on) need = `あと ${ctx.castsLeft - 1} 手後`;
+          if (on) mult *= X(3);
           break;
         case 'goldKill':
           on = false;
+          need = '倒すと ¥';
           break;
       }
-    if (detail) steps.push({ label: L > 1 ? `${d.name} 段${L}` : d.name, slot: i, chips, mult, on });
+    if (detail) steps.push({ label: p.lv > 1 ? `${d.name} 段${p.lv}` : d.name, slot: i, chips, mult, on, need });
   });
   return { el, chips, mult, dmg: Math.floor(chips * mult), steps };
 }
@@ -229,6 +264,12 @@ export function applyDamage(enemies: Enemy[], aim: number, dmg: number, el: El):
     }
   }
   return hits;
+}
+
+/** 店の品の数（v0.2.0: 店に来た時の手持ち ¥goldOffer ごとに +1）。引き直しは引き直した後の手持ちで数える */
+export function offerCount(gold: number): number {
+  if (!TUNE.goldOffer) return TUNE.offers;
+  return Math.min(TUNE.maxOffers, TUNE.offers + Math.floor(Math.max(0, gold) / TUNE.goldOffer));
 }
 
 export function waveHp(w: number): number {
@@ -320,7 +361,8 @@ export class Game {
   }
 
   ctx(): CastCtx {
-    return { castsLeft: this.s.castsLeft, discardsLeft: this.s.discardsLeft, gold: this.s.gold, boss: this.s.boss, lv: this.s.lv };
+    const e = this.s.enemies[this.s.aim];
+    return { castsLeft: this.s.castsLeft, discardsLeft: this.s.discardsLeft, gold: this.s.gold, boss: this.s.boss, lv: this.s.lv, aimWeak: e ? e.weak : 0 };
   }
 
   private ev(e: GameEvent): void {
@@ -383,13 +425,15 @@ export class Game {
   private rollOffers(): void {
     const s = this.s;
     const kinds = PART_KINDS.filter((k) => TUNE.xParts === 1 || PART_DEFS[k].cat !== 'x');
-    const tot = kinds.reduce((a, k) => a + PART_DEFS[k].weight, 0);
+    const wt = (k: (typeof kinds)[number]) => PART_DEFS[k].weight * (PART_DEFS[k].cat === 'x' ? TUNE.xWeight : 1);
+    const tot = kinds.reduce((a, k) => a + wt(k), 0);
     s.offers = [];
-    for (let i = 0; i < TUNE.offers; i++) {
+    const n = offerCount(s.gold);
+    for (let i = 0; i < n; i++) {
       let r = this.rng() * tot;
       let kind = kinds[0];
       for (const k of kinds) {
-        r -= PART_DEFS[k].weight;
+        r -= wt(k);
         if (r < 0) {
           kind = k;
           break;
@@ -471,7 +515,7 @@ export class Game {
       return;
     }
     const interest = TUNE.interest ? Math.min(TUNE.intCap, Math.floor(Math.max(0, s.gold) / TUNE.intStep)) : 0;
-    const reward = TUNE.reward + TUNE.perCast * s.castsLeft;
+    const reward = TUNE.reward + TUNE.perCast * s.castsLeft + TUNE.perDiscard * s.discardsLeft;
     s.gold += interest + reward;
     m.interest += interest;
     this.ev({ t: 'clear', wave: s.wave, reward, interest, castsLeft: s.castsLeft });

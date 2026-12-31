@@ -25,7 +25,7 @@ export type PartKind =
   | 'multFlat' // 倍率 +5
   | 'growKill' // 倒すたびにこの部品が 倍率 +1 ずつ育つ（ランの間ずっと）
   | 'hoard' // 手持ち ¥5 ごとに 倍率 +2（貯めると強い）
-  | 'xMono' // 出す札が 3 枚以上で全部同じ属性なら ×2.5
+  | 'xMono' // 撃ち始めの敵の苦手を突くなら ×2（v0.2.0: 「3 枚以上で全部同じ属性」から、苦手の柱と同じ向きへ）
   | 'xRun' // 数字が 3 つ以上続く（連番）なら ×2
   | 'xFew' // 出す札が 3 枚以下なら ×2
   | 'xFlat' // いつも ×1.5
@@ -55,12 +55,12 @@ export const PART_DEFS: Record<PartKind, PartDef> = {
   multFlat: { kind: 'multFlat', name: '焔の角', cat: 'mult', cost: 4, weight: 2, el: false, text: '倍率 +5' },
   growKill: { kind: 'growKill', name: '喰らう牙', cat: 'mult', cost: 6, weight: 2, el: false, text: '倒すたびに 倍率 +1 育つ（今 +{g}）' },
   hoard: { kind: 'hoard', name: '金の秤', cat: 'mult', cost: 5, weight: 2, el: false, text: '手持ち ¥5 ごとに 倍率 +2' },
-  xMono: { kind: 'xMono', name: '純の冠', cat: 'x', cost: 7, weight: 1, el: false, text: '3 枚以上で全部同じ属性なら ×2.5' },
-  xRun: { kind: 'xRun', name: '連なりの鎖', cat: 'x', cost: 7, weight: 1, el: false, text: '数字が 3 つ以上続けば ×2' },
-  xFew: { kind: 'xFew', name: '一点の針', cat: 'x', cost: 6, weight: 1, el: false, text: '出す札が 3 枚以下なら ×2' },
-  xFlat: { kind: 'xFlat', name: '増幅の瞳', cat: 'x', cost: 9, weight: 1, el: false, text: 'いつも ×1.5' },
-  growWave: { kind: 'growWave', name: '年輪', cat: 'x', cost: 8, weight: 1, el: false, text: '波を越えるごとに ×0.25 育つ（今 ×{x}）' },
-  lastCast: { kind: 'lastCast', name: '背水の印', cat: 'x', cost: 6, weight: 1, el: false, text: '波の最後の手数なら ×3' },
+  xMono: { kind: 'xMono', name: '狩人の冠', cat: 'x', cost: 7, weight: 2, el: false, text: '撃ち始めの敵の苦手を突けば ×2' },
+  xRun: { kind: 'xRun', name: '連なりの鎖', cat: 'x', cost: 7, weight: 2, el: false, text: '数字が 3 つ以上続けば ×2' },
+  xFew: { kind: 'xFew', name: '一点の針', cat: 'x', cost: 6, weight: 2, el: false, text: '出す札が 3 枚以下なら ×2' },
+  xFlat: { kind: 'xFlat', name: '増幅の瞳', cat: 'x', cost: 9, weight: 2, el: false, text: 'いつも ×1.5' },
+  growWave: { kind: 'growWave', name: '年輪', cat: 'x', cost: 8, weight: 2, el: false, text: '波を越えるごとに ×0.25 育つ（今 ×{x}）' },
+  lastCast: { kind: 'lastCast', name: '背水の印', cat: 'x', cost: 6, weight: 2, el: false, text: '波の最後の手数なら ×3' },
   goldKill: { kind: 'goldKill', name: '懸賞の札', cat: 'eco', cost: 5, weight: 2, el: false, text: '倒すたびに ¥1' },
 };
 export const PART_KINDS = Object.keys(PART_DEFS) as PartKind[];
@@ -119,6 +119,8 @@ export interface CastStep {
   mult: number;
   /** この段で効いたか（条件を満たさない・眠っている部品は false） */
   on: boolean;
+  /** 条件を満たさない時に何が足りないか（「あと 1 連」等、描画用） */
+  need?: string;
 }
 export interface CastResult {
   el: El;
