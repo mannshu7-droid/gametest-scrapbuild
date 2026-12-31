@@ -17,6 +17,8 @@ for (const kv of (params.get('tune') ?? '').split(',').filter(Boolean)) {
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const renderer = new Renderer(canvas);
 const input = new Input();
+// v0.3.0: キーの , . とクリックで同じ「選んでいる部品」を使う
+Object.defineProperty(input, 'selPart', { get: () => renderer.ui.selPart, set: (v: number) => (renderer.ui.selPart = v) });
 let game = new Game(Number(params.get('seed') ?? 1));
 let aiControlled = false;
 const speed = Math.max(1, Number(params.get('speed') ?? 1));
@@ -72,6 +74,9 @@ canvas.addEventListener('pointerdown', (e) => {
   else if (h.btn === 'left' && renderer.ui.selPart >= 1) {
     input.push({ type: 'moveLeft', i: renderer.ui.selPart });
     renderer.ui.selPart--;
+  } else if (h.btn === 'right' && renderer.ui.selPart >= 0 && renderer.ui.selPart < s.parts.length - 1) {
+    input.push({ type: 'moveRight', i: renderer.ui.selPart });
+    renderer.ui.selPart++;
   } else if (h.btn === 'sell' && renderer.ui.selPart >= 0) {
     input.push({ type: 'sell', i: renderer.ui.selPart });
     renderer.ui.selPart = -1;
@@ -86,6 +91,7 @@ startLoop({
     input.setState(game.peek());
     const a = input.poll();
     if (a.type === 'moveLeft') renderer.ui.selPart = Math.max(0, a.i - 1);
+    if (a.type === 'moveRight') renderer.ui.selPart = a.i + 1;
     game.step(a);
     afterStep();
   },

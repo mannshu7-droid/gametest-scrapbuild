@@ -24,13 +24,13 @@ export type PartKind =
   | 'multEl' // その属性の札 1 枚ごと 倍率 +3
   | 'multFlat' // 倍率 +5
   | 'growKill' // 倒すたびにこの部品が 倍率 +1 ずつ育つ（ランの間ずっと）
-  | 'hoard' // 手持ち ¥5 ごとに 倍率 +2（貯めると強い）
+  | 'hoard' // v0.3.0: 受け取った利子 ¥1 ごとに ×0.1 育つ（貯めると強い、お金の型を乗算型へ）
   | 'xMono' // 撃ち始めの敵の苦手を突くなら ×2（v0.2.0: 「3 枚以上で全部同じ属性」から、苦手の柱と同じ向きへ）
   | 'xRun' // 数字が 3 つ以上続く（連番）なら ×2
   | 'xFew' // 出す札が 3 枚以下なら ×2
   | 'xFlat' // いつも ×1.5
   | 'growWave' // 買ってから波を 1 つ越えるごとに ×0.25 ずつ育つ（×1 から）
-  | 'lastCast' // 波の最後の手数なら ×3
+  | 'lastCast' // 波の最後の手数なら ×3（v0.3.0: 必ず満たせる条件なので段は足し算 ×3→×4→×5）
   | 'goldKill'; // 倒すたびに ¥1
 
 export type PartCat = 'chip' | 'mult' | 'x' | 'eco';
@@ -54,13 +54,13 @@ export const PART_DEFS: Record<PartKind, PartDef> = {
   multEl: { kind: 'multEl', name: '共鳴', cat: 'mult', cost: 5, weight: 3, el: true, text: '{e}の札 1 枚ごと 倍率 +3' },
   multFlat: { kind: 'multFlat', name: '焔の角', cat: 'mult', cost: 4, weight: 2, el: false, text: '倍率 +5' },
   growKill: { kind: 'growKill', name: '喰らう牙', cat: 'mult', cost: 6, weight: 2, el: false, text: '倒すたびに 倍率 +1 育つ（今 +{g}）' },
-  hoard: { kind: 'hoard', name: '金の秤', cat: 'mult', cost: 5, weight: 2, el: false, text: '手持ち ¥5 ごとに 倍率 +2' },
+  hoard: { kind: 'hoard', name: '金の秤', cat: 'x', cost: 6, weight: 2, el: false, text: '利子 ¥1 ごとに ×0.1 育つ（今 ×{h}）' },
   xMono: { kind: 'xMono', name: '狩人の冠', cat: 'x', cost: 7, weight: 2, el: false, text: '撃ち始めの敵の苦手を突けば ×2' },
   xRun: { kind: 'xRun', name: '連なりの鎖', cat: 'x', cost: 7, weight: 2, el: false, text: '数字が 3 つ以上続けば ×2' },
   xFew: { kind: 'xFew', name: '一点の針', cat: 'x', cost: 6, weight: 2, el: false, text: '出す札が 3 枚以下なら ×2' },
-  xFlat: { kind: 'xFlat', name: '増幅の瞳', cat: 'x', cost: 9, weight: 2, el: false, text: 'いつも ×1.5' },
+  xFlat: { kind: 'xFlat', name: '増幅の瞳', cat: 'x', cost: 9, weight: 2, el: false, text: 'いつも ×1.5（段は足し算 +0.5）' },
   growWave: { kind: 'growWave', name: '年輪', cat: 'x', cost: 8, weight: 2, el: false, text: '波を越えるごとに ×0.25 育つ（今 ×{x}）' },
-  lastCast: { kind: 'lastCast', name: '背水の印', cat: 'x', cost: 6, weight: 2, el: false, text: '波の最後の手数なら ×3' },
+  lastCast: { kind: 'lastCast', name: '背水の印', cat: 'x', cost: 6, weight: 2, el: false, text: '波の最後の手数なら ×3（段は足し算 +1）' },
   goldKill: { kind: 'goldKill', name: '懸賞の札', cat: 'eco', cost: 5, weight: 2, el: false, text: '倒すたびに ¥1' },
 };
 export const PART_KINDS = Object.keys(PART_DEFS) as PartKind[];
@@ -70,7 +70,7 @@ export interface Part {
   kind: PartKind;
   /** 属性つきの部品の属性（それ以外は 0） */
   el: El;
-  /** 育つ部品の今の値（growKill は倍率、growWave は越えた波の数） */
+  /** 育つ部品の今の値（growKill は倍率、growWave は越えた波の数、hoard は受け取った利子×段） */
   g: number;
   /** 買った値段の合計（売ると半分） */
   paid: number;
@@ -132,6 +132,8 @@ export interface CastResult {
 
 export interface CastLog extends CastResult {
   cards: Card[];
+  /** v0.3.0: この 1 撃に乗った火種（捨てた札の枚数ぶんの倍率） */
+  stoke: number;
   /** 当たった敵ごとのダメージ（苦手 ×2 を含む） */
   hits: { id: number; dmg: number; weak: boolean; kill: boolean }[];
   kills: number;
@@ -148,6 +150,7 @@ export type GameEvent =
   | { t: 'boost'; kind: BoostKind; el: El }
   | { t: 'sell'; kind: PartKind; gold: number }
   | { t: 'move'; from: number; to: number }
+  | { t: 'stoke'; n: number; total: number }
   | { t: 'reroll'; cost: number }
   | { t: 'gold'; n: number }
   | { t: 'over'; won: boolean };
@@ -195,6 +198,8 @@ export interface GameState {
   deckLeft: number;
   castsLeft: number;
   discardsLeft: number;
+  /** v0.3.0: 火種＝この波で捨てた札の枚数（次の 1 撃の倍率に足し、撃つと 0 に） */
+  stoke: number;
   enemies: Enemy[];
   /** 撃ち始める敵の位置（左から） */
   aim: number;
@@ -230,6 +235,7 @@ export type Action =
   | { type: 'boost' }
   | { type: 'sell'; i: number }
   | { type: 'moveLeft'; i: number }
+  | { type: 'moveRight'; i: number }
   | { type: 'reroll' }
   | { type: 'leave' };
 
@@ -243,7 +249,7 @@ export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'wait', params: {}, desc: '何もしない' },
   { type: 'toggle', params: { i: '手札の位置 0〜7' }, desc: '札を選ぶ／外す（最大 5 枚）' },
   { type: 'cast', params: {}, desc: '選んだ札で撃つ（手数を 1 使う）' },
-  { type: 'discard', params: {}, desc: '選んだ札を捨てて引き直す（捨て札を 1 使う）' },
+  { type: 'discard', params: {}, desc: '選んだ札を捨てて引き直す（捨て札を 1 使う。捨てた札 1 枚ごとに火種 +1＝次の 1 撃の倍率 +1）' },
   { type: 'play', params: { cards: '手札の位置の配列（1〜5）' }, desc: 'その札を選んで撃つ（AI 用、1 tick）' },
   { type: 'toss', params: { cards: '手札の位置の配列（1〜5）' }, desc: 'その札を捨てて引き直す（AI 用）' },
   { type: 'aim', params: { i: '敵の位置 0〜4' }, desc: '撃ち始める敵を選ぶ（余りは右の敵へ流れる）' },
@@ -251,6 +257,7 @@ export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'boost', params: {}, desc: '鍛えを買う（その属性の札の数字 +3／同じ属性の倍率 +1／連の倍率 +1、ランの間ずっと）' },
   { type: 'sell', params: { i: '部品の枠 0〜4' }, desc: '部品を売る（払った額の半分）' },
   { type: 'moveLeft', params: { i: '部品の枠 1〜4' }, desc: '部品を 1 つ左へ（左から順に効く）' },
+  { type: 'moveRight', params: { i: '部品の枠 0〜3' }, desc: '部品を 1 つ右へ（v0.3.0）' },
   { type: 'reroll', params: {}, desc: '店の品を引き直す（¥2 から 1 回ごとに +¥1）' },
   { type: 'leave', params: {}, desc: '店を出て次の波へ' },
 ];

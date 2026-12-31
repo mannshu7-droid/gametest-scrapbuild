@@ -1,4 +1,4 @@
-import { applyDamage, evalCast, offerCount, partText, TUNE, waveHp } from '../core/game';
+import { applyDamage, evalCast, offerCount, partText, stokeX, TUNE, waveHp } from '../core/game';
 import { ELS, HAND, PART_DEFS, SLOTS, type CastLog, type Enemy, type GameState } from '../core/types';
 import { BannerQueue, Flash, Floaters, Light, Particles, Shake, SmoothValue, clamp01, easeOutBack, easeOutCubic, hereMarker } from './juice';
 import {
@@ -45,6 +45,8 @@ function enemyX(i: number, n: number): number {
   return 340 + (i + (5 - n) / 2) * 182;
 }
 const ENEMY_Y = 200;
+/** v0.3.0: 大きな帯の文字の中心（闘技場の上半分） */
+const BANNER_Y = 92;
 
 interface Anim {
   log: CastLog;
@@ -66,7 +68,7 @@ export interface Hit {
   part?: number;
   offer?: number;
   boost?: boolean;
-  btn?: 'cast' | 'discard' | 'reroll' | 'leave' | 'left' | 'sell';
+  btn?: 'cast' | 'discard' | 'reroll' | 'leave' | 'left' | 'right' | 'sell';
 }
 
 export class Renderer {
@@ -132,11 +134,25 @@ export class Renderer {
           this.anim = { log, t0: now, stepMs, volleyAt, impactAt: volleyAt + 320, end: volleyAt + 900, applied: false, pending: [], from: log.cards.map((_, k) => ({ x: cardX(k) + CARD_W / 2, y: CARD_Y + CARD_H / 2 })) };
           this.swingAt = volleyAt;
           this.lastEl = log.el;
+          // v0.3.0「今が背水」: 残りが最後の 1 手になり、背水の印が起きている時に知らせる
+          if (s.phase === 'battle' && s.castsLeft === 1 && !s.over) {
+            const j = s.parts.findIndex((p) => p.kind === 'lastCast');
+            if (j >= 0 && !(s.boss && TUNE.bossSleep && j === 0)) {
+              const p = s.parts[j];
+              const x = TUNE.sureAdd ? 1 + 2 * p.lv : Math.pow(3, p.lv);
+              this.anim.pending.push(() => this.banners.push(`最後の手数 — 今が背水 ×${x}`, '#ff7a3d', 'last', performance.now()));
+            }
+          }
           break;
         }
+        case 'stoke':
+          this.fl.add(W / 2, CARD_Y - 16, `${e.n} 枚 捨てた → 火種 ×${stokeX(e.total).toFixed(2)}（次の 1 撃）`, '#ff9a3d', 18, 1.1);
+          for (let k = 0; k < 18; k++) this.ps.emit(W / 2 + (k - 9) * 8, CARD_Y - 4, { count: 1, colors: ['#ff6a3d', '#ffd84a', '#ff9a3d'], speed: [40, 120], angle: -Math.PI / 2, spread: 0.5, life: [0.4, 0.9], size: [2, 4], gravity: -60 });
+          break;
         case 'discard':
           for (let k = 0; k < e.n; k++) this.ps.emit(cardX(HAND - 1 - k) + CARD_W / 2, CARD_Y + 20, { count: 6, colors: ['#9aa3b2', '#5b6170'], speed: [60, 160], angle: -Math.PI / 2, spread: 1.2, life: [0.3, 0.6], size: [2, 4] });
-          this.fl.add(W / 2, CARD_Y - 16, `${e.n} 枚 捨てて引き直し`, '#cfd6e0', 16);
+          // v0.3.0: 火種がある時は火種の字だけ（2 つの字が重なっていた）
+          if (!(TUNE.stokeMul > 0)) this.fl.add(W / 2, CARD_Y - 16, `${e.n} 枚 捨てて引き直し`, '#cfd6e0', 16);
           break;
         case 'clear': {
           const show = () => {
@@ -235,6 +251,7 @@ export class Renderer {
       if (this.inBtn(x, y, 'sell')) return { btn: 'sell' };
     }
     if (this.inBtn(x, y, 'left')) return { btn: 'left' };
+    if (this.inBtn(x, y, 'right')) return { btn: 'right' };
     for (let i = 0; i < SLOTS; i++) if (x >= partX(i) && x <= partX(i) + PART_W && y >= PART_Y && y <= PART_Y + PART_H) return { part: i };
     return {};
   }
@@ -252,7 +269,9 @@ export class Renderer {
       case 'sell':
         return { x: W - 400, y: 730, w: 118, h: 50 };
       case 'left':
-        return { x: 50, y: PART_Y + 52, w: 150, h: 40 };
+        return { x: 50, y: PART_Y + 52, w: 72, h: 40 };
+      case 'right':
+        return { x: 128, y: PART_Y + 52, w: 72, h: 40 };
     }
     return { x: 0, y: 0, w: 0, h: 0 };
   }
@@ -495,11 +514,14 @@ export class Renderer {
     ctx.fillText('部品の枠', 50, PART_Y + 14);
     ctx.font = '12px sans-serif';
     ctx.fillStyle = '#9aa3b2';
-    ctx.fillText('左から順に効く →', 50, PART_Y + 34);
+    ctx.fillText('左から順に効く → ( , . で移動)', 50, PART_Y + 34);
     // 選んだ部品を左へ
     const lb = this.btnRect('left');
     const canLeft = this.ui.selPart >= 1 && this.ui.selPart < s.parts.length;
-    this.button(lb, '◀ 左へ (Q〜T)', canLeft, this.ui.hover.btn === 'left');
+    this.button(lb, '◀ 左', canLeft, this.ui.hover.btn === 'left');
+    // v0.3.0: 右へも（v2 の見た目 3）
+    const canRight = this.ui.selPart >= 0 && this.ui.selPart < s.parts.length - 1;
+    this.button(this.btnRect('right'), '右 ▶', canRight, this.ui.hover.btn === 'right');
     const a = this.anim;
     const step = a && !a.applied ? Math.floor((now - a.t0) / a.stepMs) : -1;
     const curSlot = a && step >= 0 && step < a.log.steps.length ? a.log.steps[step].slot : -9;
@@ -520,6 +542,32 @@ export class Renderer {
       ctx.fill();
       ctx.stroke();
       ctx.setLineDash([]);
+      // v0.3.0「今が背水」: 背水の印の枠が赤く脈打つ
+      if (p && p.kind === 'lastCast' && this.backwater(s)) {
+        const pulse = 0.5 + 0.5 * Math.sin(now / 140);
+        ctx.save();
+        ctx.shadowColor = '#ff7a3d';
+        ctx.shadowBlur = 10 + 14 * pulse;
+        ctx.strokeStyle = `rgba(255,122,61,${0.6 + 0.4 * pulse})`;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.roundRect(x - 2, PART_Y - 2, PART_W + 4, PART_H + 4, 12);
+        ctx.stroke();
+        ctx.restore();
+        // 札を選んでいない時は枠の上に「今が背水」（選んでいる時は効き目の札に添える）
+        if (!s.preview) {
+          ctx.font = 'bold 15px sans-serif';
+          ctx.textAlign = 'center';
+          const tw = ctx.measureText('今が背水').width + 16;
+          ctx.fillStyle = 'rgba(200,70,30,0.92)';
+          ctx.beginPath();
+          ctx.roundRect(x + PART_W / 2 - tw / 2, PART_Y - 24, tw, 20, 6);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText('今が背水', x + PART_W / 2, PART_Y - 14);
+          ctx.textAlign = 'left';
+        }
+      }
       if (this.ui.selPart === i) {
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2;
@@ -559,6 +607,7 @@ export class Renderer {
             else if (st.mult !== pv.mult && d.cat === 'x') tag = `×${(st.mult / Math.max(1e-9, pv.mult)).toFixed(st.mult / pv.mult >= 10 ? 0 : 1)}`;
             else if (st.mult !== pv.mult) tag = `倍率 +${fmt(st.mult - pv.mult)}`;
             else if (st.chips !== pv.chips) tag = `基礎 +${fmt(st.chips - pv.chips)}`;
+            if (st.on && p.kind === 'lastCast' && this.backwater(s)) tag = `今が背水 ${tag}`;
             if (tag) {
               ctx.font = 'bold 15px sans-serif';
               ctx.textAlign = 'center';
@@ -680,7 +729,7 @@ export class Renderer {
       const alt = evalCast(
         s.picked.map((i) => s.hand[i]),
         sorted,
-        { castsLeft: s.castsLeft, discardsLeft: s.discardsLeft, gold: s.gold, boss: s.boss, lv: s.lv, aimWeak: e ? e.weak : 0 },
+        { castsLeft: s.castsLeft, discardsLeft: s.discardsLeft, gold: s.gold, boss: s.boss, lv: s.lv, aimWeak: e ? e.weak : 0, stoke: s.stoke },
         false,
       ).dmg;
       if (alt > s.preview.dmg * 1.01) {
@@ -866,17 +915,38 @@ export class Renderer {
     ctx.fillStyle = '#cfd6e0';
     ctx.font = '15px sans-serif';
     ctx.fillText('手数', 620, 24);
+    const backwater = this.backwater(s);
     for (let k = 0; k < TUNE.casts; k++) {
       ctx.fillStyle = k < s.castsLeft ? '#ff6a3d' : '#3a3f4a';
       ctx.beginPath();
       ctx.arc(668 + k * 22, 24, 8, 0, Math.PI * 2);
       ctx.fill();
+      // v0.3.0「今が背水」: 最後の 1 つの玉が脈打つ
+      if (backwater && k === 0) {
+        const pulse = 0.5 + 0.5 * Math.sin(now / 140);
+        ctx.strokeStyle = `rgba(255,140,60,${0.4 + 0.6 * pulse})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(668, 24, 11 + 3 * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
     ctx.fillStyle = '#cfd6e0';
     ctx.fillText('捨て札', 770, 24);
     for (let k = 0; k < TUNE.discards; k++) {
       ctx.fillStyle = k < s.discardsLeft ? '#6cc8ff' : '#3a3f4a';
       ctx.fillRect(826 + k * 20, 16, 14, 16);
+    }
+    // v0.3.0 火種（捨てた札の枚数 → 次の 1 撃の倍率）
+    if (s.phase === 'battle' && s.stoke > 0 && TUNE.stokeMul > 0) {
+      ctx.fillStyle = '#ff9a3d';
+      ctx.font = 'bold 15px sans-serif';
+      ctx.fillText(`火種 ×${stokeX(s.stoke).toFixed(2)}`, 896, 24);
+      const fl = 0.5 + 0.5 * Math.sin(now / 90);
+      ctx.fillStyle = `rgba(255,${120 + 80 * fl},40,0.9)`;
+      ctx.beginPath();
+      ctx.ellipse(888, 26 - 2 * fl, 4, 7 + 2 * fl, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.fillStyle = '#ffd84a';
     ctx.font = 'bold 22px sans-serif';
@@ -892,6 +962,13 @@ export class Renderer {
     }
   }
 
+  /** v0.3.0: 今が背水（戦いの最後の 1 手で、背水の印が眠っていない） */
+  private backwater(s: GameState): boolean {
+    if (s.phase !== 'battle' || s.castsLeft !== 1) return false;
+    const j = s.parts.findIndex((p) => p.kind === 'lastCast');
+    return j >= 0 && !(s.boss && TUNE.bossSleep && j === 0);
+  }
+
   private drawBanner(now: number): void {
     const b = this.banners.get(now, 1900);
     if (!b) return;
@@ -901,8 +978,9 @@ export class Renderer {
     ctx.save();
     ctx.globalAlpha = clamp01(a);
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(0, 278, W, 58);
-    ctx.translate(W / 2, 307);
+    // v0.3.0: 闘技場の上半分へ（枠の上の札にかぶらない）
+    ctx.fillRect(0, BANNER_Y - 29, W, 58);
+    ctx.translate(W / 2, BANNER_Y);
     ctx.scale(0.8 + 0.2 * a, 0.8 + 0.2 * a);
     ctx.fillStyle = b.b.color;
     ctx.font = 'bold 34px sans-serif';

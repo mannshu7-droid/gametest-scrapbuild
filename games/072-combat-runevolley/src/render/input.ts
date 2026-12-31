@@ -4,7 +4,7 @@ import type { Action, GameState } from '../core/types';
  * キーボード・マウスの入力を 1 tick 分のアクションに変える（押した物は列に積み、次の tick から 1 つずつ効かせる＝短いタップを落とさない）。
  * 戦い: 1〜8 = 札を選ぶ／外す、Enter・Space = 撃つ、X = 捨てる、←→ = 狙う敵を変える。
  * 店: 1〜3 = 部品を買う、4 = 鍛えを買う、F = 引き直す、Enter = 次の波へ、Shift+Q〜T = その枠の部品を売る。
- * いつでも: Q W E R T = その枠の部品を 1 つ左へ（左から順に効く）。
+ * いつでも: Q W E R T = その枠の部品を 1 つ左へ（左から順に効く）。v0.3.0: , . = 選んでいる部品を左へ／右へ。
  */
 export class Input {
   private q: Action[] = [];
@@ -18,6 +18,16 @@ export class Input {
       const s = this.state;
       if (!s) return;
       const slotKey = 'qwert'.indexOf(k);
+      // v0.3.0: 選んでいる部品を , で左へ・. で右へ（戦いでも店でも）
+      if ((k === ',' || k === '.') && s.phase !== 'over' && this.selPart >= 0) {
+        if (k === ',' && this.selPart >= 1) this.moveLeft(this.selPart);
+        else if (k === '.' && this.selPart < s.parts.length - 1) {
+          this.q.push({ type: 'moveRight', i: this.selPart });
+          this.selPart++;
+        }
+        e.preventDefault();
+        return;
+      }
       if (s.phase === 'battle') {
         if (k.length === 1 && k >= '1' && k <= '8') this.q.push({ type: 'toggle', i: Number(k) - 1 });
         else if (k === 'enter' || k === ' ') this.q.push({ type: 'cast' });
