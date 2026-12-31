@@ -39,16 +39,18 @@ export interface BotOpts {
   samples: number;
   /** 次の店の品 1 つを ¥何分と見るか（貯めると品が増える規則） */
   offerW: number;
+  /** v0.3.0: 1 = 火種を読む（捨てた後に残す札だけで撃っても今より強いなら捨てる） */
+  stoke: number;
 }
 
-const BASE: BotOpts = { order: 1, intW: 0.012, minGain: 0.06, xBias: 1, rerolls: 2, weak: 1, discK: 0.3, samples: 8, offerW: 4 };
+const BASE: BotOpts = { order: 1, intW: 0.012, minGain: 0.06, xBias: 1, rerolls: 2, weak: 1, discK: 0.3, samples: 8, offerW: 4, stoke: 1 };
 
 export function botOpts(st: Strat): BotOpts {
   switch (st) {
     case 'p01':
       return { ...BASE, xBias: 1.3, rerolls: 4, intW: 0.004 };
     case 'p02':
-      return { ...BASE, order: 0, rerolls: 0, intW: 0, discK: 0.5 };
+      return { ...BASE, order: 0, rerolls: 0, intW: 0, discK: 0.5, stoke: 0 };
     case 'noorder':
       return { ...BASE, order: 0 };
     case 'nosave':
@@ -56,7 +58,7 @@ export function botOpts(st: Strat): BotOpts {
     case 'noweakr':
       return { ...BASE, weak: 0 };
     case 'nodisc':
-      return { ...BASE, discK: 0 };
+      return { ...BASE, discK: 0, stoke: 0 };
     default:
       return { ...BASE };
   }
@@ -126,8 +128,8 @@ export class Bot {
   // ───────── 戦い ─────────
 
   /** 撃つ手と狙いの一番よい物（削る HP、倒した数で少し上乗せ） */
-  bestPlay(s: GameState, weakOn = this.o.weak === 1): { cards: number[]; aim: number; progress: number; dmg: number } {
-    const ctx: CastCtx = { castsLeft: s.castsLeft, discardsLeft: s.discardsLeft, gold: s.gold, boss: s.boss, lv: s.lv };
+  bestPlay(s: GameState, weakOn = this.o.weak === 1, only?: number[], stokeAdd = 0, discUse = 0): { cards: number[]; aim: number; progress: number; dmg: number } {
+    const ctx: CastCtx = { castsLeft: s.castsLeft, discardsLeft: s.discardsLeft - discUse, gold: s.gold, boss: s.boss, lv: s.lv, stoke: s.stoke + stokeAdd };
     const grow = s.parts.some((p) => p.kind === 'growKill' || p.kind === 'goldKill');
     const left = s.enemies.reduce((a, e) => a + e.hp, 0);
     let best = { cards: [0], aim: s.aim, progress: -1, dmg: 0 };
@@ -135,7 +137,8 @@ export class Bot {
     const tw = TUNE.weak;
     if (!weakOn) TUNE.weak = 0;
     const needAim = s.parts.some((p) => p.kind === 'xMono');
-    for (const ix of subsets(s.hand.length)) {
+    const subs = only ? subsets(only.length).map((ix) => ix.map((k) => only[k])) : subsets(s.hand.length);
+    for (const ix of subs) {
       const cards = ix.map((i) => s.hand[i]);
       const byWeak: (ReturnType<typeof evalCast> | null)[] = [null, null, null];
       for (const aim of weakOn ? aims : [aims[0]]) {
@@ -170,9 +173,21 @@ export class Bot {
     const b = this.bestPlay(s);
     const left = s.enemies.reduce((a, e) => a + e.hp, 0);
     const need = left / Math.max(1, s.castsLeft);
-    if (b.progress < left * 0.999 && this.o.discK > 0 && s.discardsLeft > 0 && s.castsLeft >= 1 && s.deckLeft > 0 && b.progress < need * this.o.discK) {
+    const canToss = b.progress < left * 0.999 && s.discardsLeft > 0 && s.castsLeft >= 1 && s.deckLeft > 0;
+    if (canToss && this.o.discK > 0 && b.progress < need * this.o.discK) {
       const toss = this.tossPick(s, b.cards);
       if (toss.length) return { type: 'toss', cards: toss };
+    }
+    // v0.3.0 火種: 捨てた後に「残す札だけ」で撃っても今の一番より強いなら捨てる（引き直す札の分は数えない＝控えめ）。
+    // 山札を残す: 捨てた後も残りの手数分（1 手 5 枚）の札があること
+    if (canToss && this.o.stoke && TUNE.stokeMul > 0) {
+      const toss = this.tossPick(s, b.cards);
+      const keep = s.hand.map((_, i) => i).filter((i) => !toss.includes(i));
+      const room = s.deckLeft + s.hand.length - toss.length >= s.castsLeft * 5;
+      if (toss.length && room) {
+        const lb = this.bestPlay(s, this.o.weak === 1, keep, toss.length, 1);
+        if (lb.progress > b.progress * 1.02) return { type: 'toss', cards: toss };
+      }
     }
     if (b.aim !== s.aim) this.q.push({ type: 'play', cards: b.cards });
     else return { type: 'play', cards: b.cards };
@@ -211,10 +226,15 @@ export class Bot {
 
   /** 部品の組の強さ: 見本の手札それぞれの一番大きい 1 撃の平均（半分は最後の手数として） */
   value(parts: Part[], s: GameState, hands: Card[][], gold: number, boss: boolean, lv: Levels = s.lv): number {
-    const ps = parts.map((p) => (p.kind === 'growWave' ? { ...p, g: p.g + 1 } : p.kind === 'growKill' ? { ...p, g: p.g + 2 } : p));
+    // 育つ部品は少し先の値で見る（金の秤は今の手持ちの利子 × 残りの波の半分ぶん育つと見る）
+    const wl = Math.max(0, s.waves - 2 - s.wave);
+    const int = TUNE.interest ? Math.min(TUNE.intCap, Math.floor(Math.max(0, gold) / TUNE.intStep)) : 0;
+    const ps = parts.map((p) =>
+      p.kind === 'growWave' ? { ...p, g: p.g + 1 } : p.kind === 'growKill' ? { ...p, g: p.g + 2 } : p.kind === 'hoard' && TUNE.hoardX > 0 ? { ...p, g: p.g + Math.max(1, int) * p.lv * Math.ceil(wl / 2) } : p,
+    );
     let tot = 0;
     hands.forEach((h, k) => {
-      const ctx: CastCtx = { castsLeft: k % 2 ? 1 : 3, discardsLeft: 1, gold, boss, lv };
+      const ctx: CastCtx = { castsLeft: k % 2 ? 1 : 3, discardsLeft: 1, gold, boss, lv, stoke: k % 2 && this.o.stoke ? 4 : 0 };
       let best = 0;
       for (const ix of subsets(h.length)) {
         const d = evalCast(
@@ -379,6 +399,10 @@ export function runOne(seed: number, st: Strat, tune: Partial<Tune> = {}, bot: P
       maxHitLog: lg(m.maxHit),
       hit4Log: lg(m.maxHitByWave[3]),
       hit8Log: lg(m.maxHitByWave[7]),
+      // 最後の手数で越えた波の数・大将を最後の手数で倒したか（背水の独り占めを見る）
+      lastKill: m.castsLeftByWave.filter((v) => v === 0).length,
+      bossLastKill: s.won && m.castsLeftByWave[TUNE.waves - 1] === 0 ? 1 : 0,
+      ...Object.fromEntries(['lastCast', 'xFlat', 'hoard', 'goldKill', 'growWave', 'xMono', 'xRun', 'xFew'].map((k) => [`has_${k}`, s.parts.some((p) => p.kind === k) ? 1 : 0])),
       kills: m.kills,
       casts: m.casts,
       discards: m.discards,

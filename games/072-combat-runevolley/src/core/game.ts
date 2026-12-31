@@ -26,10 +26,10 @@ import {
 export const TUNE = {
   /** 波の数（最後の 1 つが大将） */
   waves: 9,
-  /** 1 つ目の波の合計 HP */
-  hp0: 400,
-  /** 波ごとに合計 HP を何倍に */
-  hpGrow: 2.4,
+  /** 1 つ目の波の合計 HP（v0.3.0: 400 → 600、調整の組 1〜80 で選び直し） */
+  hp0: 600,
+  /** 波ごとに合計 HP を何倍に（v0.3.0: 2.4 → 1.95。背水の印を足し算にして終盤の伸びが下がった） */
+  hpGrow: 1.95,
   /** 大将の波はさらに何倍 */
   bossMul: 1.1,
   casts: 4,
@@ -39,8 +39,14 @@ export const TUNE = {
   reward: 6,
   /** 残った手数 1 つごとの報酬 */
   perCast: 1,
-  /** v0.2.0: 残った捨て札 1 つごとの報酬（捨てる＝今の手を良くする／捨てない＝お金、の天秤） */
-  perDiscard: 1,
+  /** v0.2.0: 残った捨て札 1 つごとの報酬。v0.3.0 で 0（貯めると品が増える規則と重なり、捨てない方が強くなった） */
+  perDiscard: 0,
+  /** v0.3.0: 火種＝捨てた札 1 枚ごとに次の 1 撃 ×(1 + stokeMul × 枚数)（撃つと 0 に） */
+  stokeMul: 0.05,
+  /** v0.3.0: 1 = 必ず満たせる条件の乗算型（背水の印・増幅の瞳）の段は足し算で重ねる */
+  sureAdd: 1,
+  /** v0.3.0: 金の秤が受け取った利子 ¥1 ごとに育つ倍率（0 = v0.2.0 の「手持ち ¥5 ごとに倍率 +2」） */
+  hoardX: 0.1,
   /** 利子: 手持ち ¥intStep ごとに ¥1、上限 intCap */
   intStep: 5,
   intCap: 5,
@@ -81,10 +87,12 @@ export function applyPreset(p: string | null | undefined): void {
       TUNE.goldOffer = 0;
     } else if (name === 'v1') {
       // v0.1.0 の規則に戻す（比べる用）
-      Object.assign(TUNE, { hp0: 150, hpGrow: 2.15, bossMul: 1.4, intCap: 5, addLv: 1, xGeo: 0, xWeight: 0.5, goldOffer: 0, perDiscard: 0 });
+      Object.assign(TUNE, { hp0: 150, hpGrow: 2.15, bossMul: 1.4, intCap: 5, addLv: 1, xGeo: 0, xWeight: 0.5, goldOffer: 0, perDiscard: 0, stokeMul: 0, sureAdd: 0, hoardX: 0 });
     }
     else if (name === 'noweak') TUNE.weak = 0; // 苦手なし
     else if (name === 'nosleep') TUNE.bossSleep = 0; // 大将が部品を眠らせない
+    else if (name === 'nostoke') TUNE.stokeMul = 0; // v0.3.0: 火種なし
+    else if (name === 'v2') Object.assign(TUNE, { hp0: 400, hpGrow: 2.4, perDiscard: 1, stokeMul: 0, sureAdd: 0, hoardX: 0 }); // v0.2.0 の規則に戻す（比べる用）
   }
 }
 
@@ -96,6 +104,8 @@ export interface CastCtx {
   lv?: Levels;
   /** 撃ち始めの敵の苦手（undefined = 店の見積もり用に「突ける」と見なす） */
   aimWeak?: El;
+  /** v0.3.0: 火種（捨てた札の枚数） */
+  stoke?: number;
 }
 
 /** 選んだ札の主な属性（一番多い属性。同じ数なら一番大きい数字の札の属性） */
@@ -109,6 +119,11 @@ export function mainEl(cards: Card[]): El {
   let best: El = 0;
   for (const e of [1, 2] as El[]) if (n[e] > n[best] || (n[e] === n[best] && top[e] > top[best])) best = e;
   return best;
+}
+
+/** v0.3.0: 火種 n 枚の倍率 */
+export function stokeX(n: number): number {
+  return 1 + TUNE.stokeMul * Math.max(0, n);
 }
 
 /** 数字の連なり（違う数字が 1 ずつ続く一番長い長さ） */
@@ -134,7 +149,8 @@ export function partText(p: { kind: Part['kind']; el: El; g?: number }): string 
   return d.text
     .replace('{e}', ['火', '氷', '雷'][p.el])
     .replace('{g}', String(p.g ?? 0))
-    .replace('{x}', (1 + 0.25 * (p.g ?? 0)).toFixed(2));
+    .replace('{x}', (1 + 0.25 * (p.g ?? 0)).toFixed(2))
+    .replace('{h}', (1 + TUNE.hoardX * (p.g ?? 0)).toFixed(2));
 }
 
 /**
@@ -159,6 +175,12 @@ export function evalCast(cards: Card[], parts: Part[], ctx: CastCtx, detail = tr
     mult += k;
     if (detail) steps.push({ label: `${run} 連 +${k}`, slot: -2, chips, mult, on: true });
   }
+  // v0.3.0 火種: 捨てた札 1 枚ごとに ×(1+stokeMul)ずつ（足し算で）。加算にすると序盤だけ強すぎた（波 1〜5 の 1 撃 34% → 84%）ので、桁に依らない乗算
+  const stoke = stokeX(ctx.stoke ?? 0);
+  if (stoke > 1) {
+    mult *= stoke;
+    if (detail) steps.push({ label: `火種 ×${stoke.toFixed(2)}`, slot: -2, chips, mult, on: true });
+  }
   const nEl = (e: El) => cards.filter((c) => c.el === e).length;
   const EN = ['火', '氷', '雷'];
   parts.forEach((p, i) => {
@@ -166,6 +188,8 @@ export function evalCast(cards: Card[], parts: Part[], ctx: CastCtx, detail = tr
     // 加算の段は飽きる（段 2 以降は addLv ずつ）、乗算の段は掛け算で重なる（xGeo）
     const L = 1 + TUNE.addLv * (p.lv - 1);
     const X = (f: number) => (TUNE.xGeo ? Math.pow(f, p.lv) : 1 + (f - 1) * p.lv);
+    // v0.3.0: 必ず満たせる条件の乗算型は掛け算で重ねない（背水の印が 44/50 ランを独り占めした）
+    const XA = (f: number) => (TUNE.sureAdd ? 1 + (f - 1) * p.lv : X(f));
     let on = true;
     let need: string | undefined;
     if (ctx.boss && TUNE.bossSleep && i === 0) {
@@ -199,10 +223,18 @@ export function evalCast(cards: Card[], parts: Part[], ctx: CastCtx, detail = tr
           mult += p.g;
           break;
         case 'hoard': {
-          const k = Math.floor(Math.floor(Math.max(0, ctx.gold) / 5) * 2 * L);
-          on = k > 0;
-          if (!on) need = `あと ¥${5 - (Math.max(0, ctx.gold) % 5)}`;
-          mult += k;
+          if (TUNE.hoardX > 0) {
+            // v0.3.0: 受け取った利子で育つ乗算（手持ちで効くと、買った瞬間に手持ちが減って 0 になり誰も買わなかった）
+            on = p.g > 0;
+            if (!on) need = '利子を受け取ると育つ';
+            mult *= 1 + TUNE.hoardX * p.g;
+          } else {
+            // v0.2.0 以前: 手持ち ¥5 ごとに倍率 +2
+            const n5 = Math.floor(Math.max(0, ctx.gold) / 5);
+            on = n5 > 0;
+            if (!on) need = `あと ¥${5 - (Math.max(0, ctx.gold) % 5)}`;
+            mult += Math.floor(n5 * 2 * L);
+          }
           break;
         }
         case 'xMono':
@@ -221,7 +253,7 @@ export function evalCast(cards: Card[], parts: Part[], ctx: CastCtx, detail = tr
           if (on) mult *= X(2);
           break;
         case 'xFlat':
-          mult *= X(1.5);
+          mult *= XA(1.5);
           break;
         case 'growWave':
           on = p.g > 0;
@@ -231,7 +263,7 @@ export function evalCast(cards: Card[], parts: Part[], ctx: CastCtx, detail = tr
         case 'lastCast':
           on = ctx.castsLeft === 1;
           if (!on) need = `あと ${ctx.castsLeft - 1} 手後`;
-          if (on) mult *= X(3);
+          if (on) mult *= XA(3);
           break;
         case 'goldKill':
           on = false;
@@ -328,6 +360,7 @@ export class Game {
       deckLeft: 0,
       castsLeft: TUNE.casts,
       discardsLeft: TUNE.discards,
+      stoke: 0,
       enemies: [],
       aim: 0,
       parts: [],
@@ -362,7 +395,7 @@ export class Game {
 
   ctx(): CastCtx {
     const e = this.s.enemies[this.s.aim];
-    return { castsLeft: this.s.castsLeft, discardsLeft: this.s.discardsLeft, gold: this.s.gold, boss: this.s.boss, lv: this.s.lv, aimWeak: e ? e.weak : 0 };
+    return { castsLeft: this.s.castsLeft, discardsLeft: this.s.discardsLeft, gold: this.s.gold, boss: this.s.boss, lv: this.s.lv, aimWeak: e ? e.weak : 0, stoke: this.s.stoke };
   }
 
   private ev(e: GameEvent): void {
@@ -375,6 +408,7 @@ export class Game {
     s.boss = s.wave === TUNE.waves - 1;
     s.castsLeft = TUNE.casts;
     s.discardsLeft = TUNE.discards;
+    s.stoke = 0;
     s.picked = [];
     s.last = null;
     const total = waveHp(s.wave);
@@ -485,7 +519,8 @@ export class Game {
         this.ev({ t: 'gold', n: kills * p.lv });
       }
     }
-    const log: CastLog = { ...r, cards, hits, kills, wave: s.wave, castNo: TUNE.casts - s.castsLeft + 1 };
+    const log: CastLog = { ...r, cards, hits, kills, wave: s.wave, castNo: TUNE.casts - s.castsLeft + 1, stoke: s.stoke };
+    s.stoke = 0;
     s.last = log;
     s.castsLeft--;
     s.hand = s.hand.filter((_, i) => !pick.includes(i));
@@ -518,6 +553,7 @@ export class Game {
     const reward = TUNE.reward + TUNE.perCast * s.castsLeft + TUNE.perDiscard * s.discardsLeft;
     s.gold += interest + reward;
     m.interest += interest;
+    if (TUNE.hoardX > 0) for (const p of s.parts) if (p.kind === 'hoard') p.g += interest * p.lv;
     this.ev({ t: 'clear', wave: s.wave, reward, interest, castsLeft: s.castsLeft });
     s.phase = 'shop';
     s.picked = [];
@@ -537,6 +573,10 @@ export class Game {
     s.picked = [];
     this.draw();
     this.ev({ t: 'discard', n: pick.length });
+    if (TUNE.stokeMul > 0) {
+      s.stoke += pick.length;
+      this.ev({ t: 'stoke', n: pick.length, total: s.stoke });
+    }
   }
 
   step(a: Action): void {
@@ -629,12 +669,13 @@ export class Game {
       }
     }
     // 並べ替えは戦いの間でも店でもできる（撃つ前に並べ直す）
-    if (a.type === 'moveLeft' && s.phase !== 'over') {
-      const i = a.i;
+    if ((a.type === 'moveLeft' || a.type === 'moveRight') && s.phase !== 'over') {
+      const i = a.type === 'moveLeft' ? a.i : a.i + 1;
       if (i >= 1 && i < s.parts.length) {
         [s.parts[i - 1], s.parts[i]] = [s.parts[i], s.parts[i - 1]];
         s.metrics.moves++;
-        this.ev({ t: 'move', from: i, to: i - 1 });
+        if (a.type === 'moveLeft') this.ev({ t: 'move', from: i, to: i - 1 });
+        else this.ev({ t: 'move', from: i - 1, to: i });
       }
     }
     this.updatePreview();
