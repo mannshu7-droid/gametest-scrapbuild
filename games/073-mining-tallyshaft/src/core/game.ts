@@ -44,17 +44,19 @@ export const TUNE = {
   /** 売り値の率（残り 3 日・2 日・1 日・売る日） */
   rate1: 0.3,
   rate2: 0.53,
-  rate3: 0.77,
+  rate3: 0.85,
   rate4: 1.0,
   /** 1 にすると売り値がいつも 100%（対照） */
   flatRate: 0,
   /** ノルマ: 最初・増える分 qa×(1+n²×qn)×(1±qJit) */
-  quota0: 130,
-  qa: 200,
-  qn: 0.25,
+  quota0: 550,
+  qa: 100,
+  qn: 0.35,
   qJit: 0.1,
   /** 越えた額 → クレジットの割合 */
   creditK: 0.2,
+  /** ノルマを越えるたびの固定の報酬（クレジット） */
+  creditBase: 40,
   /** 店の品の数: itemsBase＋越えた額 itemsPer ごとに 1（上限 itemsMax） */
   itemsBase: 2,
   itemsPer: 60,
@@ -73,11 +75,23 @@ export const TUNE = {
   /** 鉱石の濃さ（坑×層） */
   d11: 0.35,
   d21: 0.03,
-  d22: 0.2,
+  d22: 0.21,
   d31: 0.02,
   d32: 0.03,
   d33: 0.09,
   d34: 0.12,
+  /** 売る日の相場（ノルマごとに mktLo〜mktHi の一様）。flatMkt=1 でいつも 1.0（対照） */
+  mktLo: 0.5,
+  mktHi: 1.5,
+  flatMkt: 0,
+  /** 予報の幅の半分（1・2・3 日目）。当たりは必ず幅の中 */
+  fc1: 0.3,
+  fc2: 0.18,
+  fc3: 0.08,
+  /** 豊かさの近さ: ★3 ははしごの近くに濃く、★1 は遠くに（1±richNear×(★−2)×(1−2×はしごからの距離の割合)） */
+  richNear: 0,
+  /** 中の坑の鉱石の硬さの倍率（柔らかい銀の脈） */
+  midSoft: 0.8,
   /** 1 にすると倉庫の棚が無限（対照） */
   noCap: 0,
   /** ノルマの回数の上限（ここまで越えたら終わり） */
@@ -153,10 +167,16 @@ export class Game {
   ev: GameEvents = emptyEvents();
   private cycleLog: CycleLog;
   private dayBest: number[] = [0, 0, 0, 0];
+  /** 売る日の相場（状態には予報の幅だけを出す） */
+  private market = 1;
+  private fcC = [1, 1, 1, 1];
+  /** 相場の乱数（地図・店と別の流れ。対照と同じ地図になるように） */
+  private mrng: Rng;
 
   constructor(seed: number) {
     this.seed = seed;
     this.rng = mulberry32(seed * 2654435761 + 12345);
+    this.mrng = mulberry32(seed * 40503 + 777);
     const W = TUNE.w;
     const H = TUNE.h;
     const metrics: Metrics = {
@@ -166,6 +186,7 @@ export class Game {
       sold: 0,
       soldEarly: 0,
       earlyLoss: 0,
+      hedgeGain: 0,
       leftBehind: 0,
       lostBag: 0,
       yenByShaft: [0, 0, 0, 0],
@@ -213,8 +234,11 @@ export class Game {
       upgrades: { pick: 0, bag: 0, frame: 0, shelf: 0, early: 0 },
       shop: [],
       lateStart: 0,
+      fcLo: 1,
+      fcHi: 1,
       metrics,
     };
+    this.rollMarket();
     this.cycleLog = this.newLog();
     this.startDay();
     this.ev = emptyEvents();
@@ -235,7 +259,38 @@ export class Game {
   }
 
   private newLog(): CycleLog {
-    return { cycle: this.s.cycle, quota: this.s.quota, sold: 0, early: 0, carry: 0, passed: false, shafts: [], credits: 0, bought: [] };
+    return { cycle: this.s.cycle, quota: this.s.quota, sold: 0, early: 0, carry: 0, market: this.market, passed: false, shafts: [], credits: 0, bought: [] };
+  }
+
+  /** ノルマの始めに売る日の相場と、1〜3 日目の予報の中心を決める */
+  private rollMarket(): void {
+    const r = this.mrng;
+    const m = TUNE.mktLo + (TUNE.mktHi - TUNE.mktLo) * r();
+    const fc = [0, TUNE.fc1, TUNE.fc2, TUNE.fc3];
+    const c = [1, 1, 1, 1];
+    for (let d = 1; d <= 3; d++) c[d] = m + (r() * 2 - 1) * fc[d];
+    if (TUNE.flatMkt) {
+      this.market = 1;
+      this.fcC = [1, 1, 1, 1];
+    } else {
+      this.market = Math.round(m * 100) / 100;
+      this.fcC = c;
+    }
+  }
+
+  private setForecast(): void {
+    const s = this.s;
+    if (TUNE.flatMkt) {
+      s.fcLo = s.fcHi = 1;
+      return;
+    }
+    if (s.day >= 4) {
+      s.fcLo = s.fcHi = this.market;
+      return;
+    }
+    const h = [0, TUNE.fc1, TUNE.fc2, TUNE.fc3][s.day];
+    s.fcLo = Math.round(Math.max(TUNE.mktLo, this.fcC[s.day] - h) * 100) / 100;
+    s.fcHi = Math.round(Math.min(TUNE.mktHi, this.fcC[s.day] + h) * 100) / 100;
   }
 
   private derive(): void {
@@ -249,7 +304,7 @@ export class Game {
     s.stockW = s.stock.reduce((a, n, k) => a + n * oreW(k), 0);
     const carry = TUNE.carry * Math.pow(1 - TUNE.frameCut, u.frame);
     s.stepTicks = TUNE.step * (1 + carry * s.bagW);
-    s.rate = s.phase === 'sell' ? rateOf(4) : rateOf(s.day);
+    s.rate = s.phase === 'sell' || s.phase === 'shop' || s.phase === 'over' ? rateOf(4) * this.market : rateOf(s.day);
     s.metrics.score = s.metrics.quotas + (s.over && s.metrics.quotas >= TUNE.maxCycles ? 0 : Math.min(0.999, s.sold / Math.max(1, s.quota)));
   }
 
@@ -318,11 +373,13 @@ export class Game {
             s.cell[i] = 4;
             continue;
           }
-          const pOre = dens(k, l) * richMul(rich);
+          const dxn = Math.abs(x - sx) / Math.max(1, Math.max(sx - x0, x1 - sx));
+          const near = Math.max(0, 1 + TUNE.richNear * (rich - 2) * (1 - 2 * dxn));
+          const pOre = dens(k, l) * richMul(rich) * near;
           if (rng() < pOre) {
             s.cell[i] = 2;
             s.ore[i] = l;
-            s.hp[i] = layerHard(l) * TUNE.oreHard;
+            s.hp[i] = layerHard(l) * TUNE.oreHard * (k === 2 ? TUNE.midSoft : 1);
             left += oreYen(l);
           } else {
             s.cell[i] = 1;
@@ -351,6 +408,7 @@ export class Game {
     s.player.cd = 0;
     s.dayTick = s.lateStart;
     this.dayBest = [0, 0, 0, 0];
+    this.setForecast();
     this.derive();
     this.computeHome();
   }
@@ -397,6 +455,7 @@ export class Game {
     if (s.phase === 'mine') {
       s.metrics.soldEarly += got;
       s.metrics.earlyLoss += base - got;
+      if (s.day === 3) s.metrics.hedgeGain += got - base * rateOf(4) * this.market;
       this.cycleLog.early += got;
     }
     this.ev.sold.push({ kind, base, got, rate: s.rate });
@@ -433,6 +492,7 @@ export class Game {
     } else {
       s.day = 4;
       s.phase = 'sell';
+      this.setForecast();
       p.x = COUNTER_X;
       p.y = s.surfY;
       // 売る日: 袋に残った物も（棚が空けば）預けられるよう、売り場の前に立たせる
@@ -460,7 +520,7 @@ export class Game {
       return;
     }
     const excess = s.sold - s.quota;
-    const credits = Math.floor(excess * TUNE.creditK);
+    const credits = Math.floor(excess * TUNE.creditK) + TUNE.creditBase;
     s.credits += credits;
     log.credits = credits;
     const add = nextQuotaAdd(m.quotas, (this.rng() * 2 - 1) * TUNE.qJit);
@@ -502,6 +562,7 @@ export class Game {
         if (a.type === 'sell') this.sellOne(a.kind);
         else if (a.type === 'sellTo') this.sellTo();
         else if (a.type === 'sellAll') for (let k = 1; k <= 4; k++) while (this.sellOne(k));
+        else if (a.type === 'sellRoom') this.sellRoom();
         else if (a.type === 'done') this.judge();
         // 売る日は袋の残りも預ける
         if (s.phase === 'sell' && p.bag.length) this.deposit();
@@ -521,6 +582,7 @@ export class Game {
           s.cycle++;
           s.day = 1;
           s.shop = [];
+          this.rollMarket();
           this.cycleLog = this.newLog();
           this.startDay();
           this.startDayEvent();
@@ -532,10 +594,11 @@ export class Game {
     // 掘る日
     s.dayTick++;
     if (p.cd > 0) p.cd -= 1;
-    if (a.type === 'sell' || a.type === 'sellTo' || a.type === 'sellAll') {
+    if (a.type === 'sell' || a.type === 'sellTo' || a.type === 'sellAll' || a.type === 'sellRoom') {
       if (!this.canSell()) this.ev.denied = '売り場の前（地上の左端）で売る';
       else if (a.type === 'sell') this.sellOne(a.kind);
       else if (a.type === 'sellTo') this.sellTo();
+      else if (a.type === 'sellRoom') this.sellRoom();
       else for (let k = 1; k <= 4; k++) while (this.sellOne(k));
       this.derive();
       // 売って空いた棚に袋の残りを
@@ -597,6 +660,30 @@ export class Game {
       this.derive();
       this.computeHome();
     }
+  }
+
+  /** 袋の残りが棚に入るまで、在庫の重さあたり安い物（袋の物より安い物だけ）を売って空ける */
+  private sellRoom(): void {
+    const s = this.s;
+    const p = s.player;
+    if (!p.bag.length) {
+      this.ev.denied = '袋が空（空ける必要が無い）';
+      return;
+    }
+    const best = Math.max(...p.bag.map((k) => oreYen(k) / oreW(k)));
+    const need = p.bag.reduce((a, k) => a + oreW(k), 0);
+    let free = s.shelfCap - s.stockW;
+    let n = 0;
+    for (let k = 1; k <= 4 && free < need; k++) {
+      if (oreYen(k) / oreW(k) > best) break;
+      while (s.stock[k] > 0 && free < need) {
+        this.sellOne(k);
+        free += oreW(k);
+        n++;
+      }
+    }
+    this.derive();
+    if (!n) this.ev.denied = '袋の物より安い在庫が無い';
   }
 
   /** ノルマに届くまで、重さあたり安い物から売る（最後の 1 つは越えすぎない物を選ぶ） */

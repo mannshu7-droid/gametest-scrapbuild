@@ -57,6 +57,8 @@ export class Renderer {
   /** 売った額の合計を 1 つの浮く字にまとめる */
   private sellSum = 0;
   private sellAt = -1e9;
+  /** 朝の 3 本の坑の札のカード（出た時刻） */
+  private morningAt = -1e9;
 
   constructor(private canvas: HTMLCanvasElement) {
     canvas.width = VIEW_W * S;
@@ -135,10 +137,12 @@ export class Renderer {
     }
     if (ev.dayStart) {
       const d = ev.dayStart;
+      // 場面が変わった: 前の日の「日暮れ」「満杯」「置いていかれた」の帯を下ろす
+      this.banners.dropIf((k) => k.startsWith('dusk') || k.startsWith('full') || k.startsWith('sellday'));
+      this.morningAt = performance.now();
       const r = rateOf(d.day);
-      const best = d.rich.indexOf(Math.max(...d.rich)) + 1;
       this.push_(
-        `${d.cycle} 回目のノルマ・${d.day} 日目（残り ${4 - d.day} 日）　売り値 ${Math.round(r * 100)}%　今日は ${SHAFT_NAME[best]}が ${'★'.repeat(d.rich[best - 1])}` + (d.late ? '　（救助で朝が 15 秒遅れた）' : ''),
+        `${d.cycle} 回目のノルマ・${d.day} 日目（残り ${4 - d.day} 日）　今日の売り値 ${Math.round(r * 100)}%　売る日の相場 ${Math.round(s.fcLo * 100)}〜${Math.round(s.fcHi * 100)}%` + (d.late ? '　（救助で朝が 15 秒遅れた）' : ''),
         '#9ad8ff',
         'day' + d.cycle + '.' + d.day,
         now,
@@ -154,10 +158,15 @@ export class Renderer {
         this.push_(`置いていかれた！ 袋の ¥${d.lost} を失い、明日の朝が遅れる`, '#ff6b6b', `left${s.tick}`, now);
         this.shake.add(0.6);
         this.lastHurt = now;
-      } else if (d.day === 3) this.push_('売る日 — 売り値 100%。ノルマに届くまで売る（残りは次へ持ち越せる）', '#ffd34a', `sellday${s.cycle}`, now);
+      } else if (d.day === 3) {
+        this.banners.dropIf((k) => k.startsWith('dusk') || k.startsWith('full') || k.startsWith('day'));
+        const m = s.rate;
+        this.push_(`売る日 — 今日の相場 ${Math.round(m * 100)}%${m >= 1 ? '（高い！）' : m < 0.85 ? '（3 日目の 85% より安い…）' : ''}。ノルマに届くまで売る（残りは次へ）`, m >= 1 ? '#ffd34a' : '#ff9a8a', `sellday${s.cycle}`, now);
+      }
     }
     if (ev.judged) {
       const j = ev.judged;
+      this.banners.dropIf((k) => k.startsWith('sellday') || k.startsWith('dusk') || k.startsWith('full'));
       this.judgeCard = { at: now, j };
       if (j.passed) {
         this.push_(`ノルマ達成！ ¥${Math.round(j.sold)} / ¥${j.quota}　次のノルマ ¥${j.next}`, '#7dff9a', `pass${j.quota}`, now);
@@ -290,7 +299,7 @@ export class Renderer {
       drawHeadframe(ctx, cx, ground, S, spin, 0);
       const gem = ORE_COLOR[Math.min(4, k === 0 ? 1 : k === 1 ? 2 : 4)];
       const left = Math.max(0, Math.round(sh0.left));
-      drawShaftSign(ctx, cx, ground - S * 3.3, SHAFT_NAME[k + 1], sh0.rich, `深さ ${depthOf(k + 1)}・地上から ${sh0.steps} 歩・残り ¥${left}`, gem, k + 1 === bestK);
+      drawShaftSign(ctx, cx, ground - S * 2.3, SHAFT_NAME[k + 1], sh0.rich, `深さ ${depthOf(k + 1)}・${sh0.steps} 歩・残り ¥${left}`, gem, k + 1 === bestK, 1.3);
     }
     // 隣の壁の打数の札
     if (s.phase === 'mine')
@@ -383,6 +392,43 @@ export class Renderer {
       ctx.fillText(txt, W / 2, by + 1, W - 30);
       ctx.restore();
     }
+    // 朝のカード: 3 本の坑の ★・深さ・歩数と売る日の相場の予報を大きく 2 秒（ゲームの時刻でも 4 秒で下ろす）
+    const mk = (now - this.morningAt) / 2200;
+    if (s.phase === 'mine' && mk >= 0 && mk < 1 && s.dayTick < 60) {
+      const a = mk < 0.12 ? easeOutBack(mk / 0.12) : mk > 0.8 ? (1 - mk) / 0.2 : 1;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, a));
+      const cw = 190;
+      const chh = 96;
+      const x0 = W / 2 - (cw * 3 + 20) / 2;
+      const y0 = HUD_H + 18;
+      for (const [k, sh0] of s.shafts.entries()) {
+        const x = x0 + k * (cw + 10);
+        const gold = sh0.rich >= 3;
+        ctx.fillStyle = 'rgba(10,10,16,0.9)';
+        ctx.fillRect(x, y0, cw, chh);
+        ctx.strokeStyle = gold ? '#ffd34a' : '#8a8f9a';
+        ctx.lineWidth = gold ? 3 : 1.5;
+        ctx.strokeRect(x, y0, cw, chh);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = 'bold 18px sans-serif';
+        ctx.fillStyle = ORE_COLOR[k === 0 ? 1 : k === 1 ? 2 : 4];
+        ctx.fillText(SHAFT_NAME[k + 1], x + cw / 2, y0 + 18);
+        ctx.font = 'bold 30px sans-serif';
+        ctx.fillStyle = gold ? '#ffd34a' : sh0.rich === 2 ? '#e8e8e8' : '#8a8a92';
+        ctx.fillText('★'.repeat(sh0.rich) + '☆'.repeat(3 - sh0.rich), x + cw / 2, y0 + 50);
+        ctx.font = '14px sans-serif';
+        ctx.fillStyle = '#c8ccd4';
+        ctx.fillText(`深さ ${depthOf(k + 1)}・地上から ${sh0.steps} 歩`, x + cw / 2, y0 + 80);
+      }
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillStyle = 'rgba(10,10,16,0.9)';
+      ctx.fillRect(x0, y0 + chh + 4, cw * 3 + 20, 28);
+      ctx.fillStyle = '#ffd34a';
+      ctx.fillText(`売る日の相場の予報 ${Math.round(s.fcLo * 100)}〜${Math.round(s.fcHi * 100)}%（当たりは必ずこの中・日ごとに狭まる）`, W / 2, y0 + chh + 18);
+      ctx.restore();
+    }
     // 帰り分ぎりぎりの縁
     const leftT = s.dayLen - s.dayTick;
     const lowK = s.phase === 'mine' && p.y > s.surfY && leftT < s.homeTicks * 1.15 + 40 ? 0.5 + 0.5 * Math.sin(now / 140) : Math.max(0, 1 - (now - this.lastHurt) / 800);
@@ -430,7 +476,7 @@ export class Renderer {
     // 在庫を今日の率で売った時の見込み（薄い）と、売る日の 100% の見込み（点線）
     const stockYen = s.stock.reduce((a, n, k) => a + n * oreYen(k), 0);
     const nowK = Math.min(1, (s.sold + stockYen * s.rate) / Math.max(1, s.quota));
-    const fullK = Math.min(1, (s.sold + stockYen) / Math.max(1, s.quota));
+    const fullK = Math.min(1, (s.sold + stockYen * (s.phase === 'mine' ? (s.fcLo + s.fcHi) / 2 : s.rate)) / Math.max(1, s.quota));
     ctx.fillStyle = 'rgba(255,211,74,0.22)';
     ctx.fillRect(bx, 7, bw * fullK, 18);
     ctx.fillStyle = 'rgba(255,211,74,0.4)';
@@ -491,7 +537,9 @@ export class Renderer {
     ctx.fillText(`袋 ${s.bagW}/${s.bagCap}（¥${bagYen}）1 歩 ${(s.stepTicks / 10).toFixed(2)} 秒`, cx0 + cw + 38, ty);
     // 3 行目: 売り値の帯と倉庫
     const ry = 60;
-    drawRateStrip(ctx, 10, ry, 300, 38, RATES(), s.phase === 'mine' ? s.day : 4, now);
+    const rates = RATES();
+    if (s.phase !== 'mine') rates[3] = s.rate;
+    drawRateStrip(ctx, 10, ry, 300, 38, rates, s.phase === 'mine' ? s.day : 4, now, s.phase === 'mine' ? [s.fcLo, s.fcHi] : undefined);
     const sx = 324;
     ctx.font = 'bold 13px sans-serif';
     ctx.fillStyle = s.stockW >= s.shelfCap ? '#ff8a6a' : '#ffd98a';
@@ -508,7 +556,9 @@ export class Renderer {
     ctx.fillStyle = '#c8ccd4';
     const atDepot = s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= DEPOT_X;
     ctx.fillText(
-      `今売ると ¥${Math.round(stockYen * s.rate)}（${Math.round(s.rate * 100)}%）・売る日なら ¥${Math.round(stockYen)}` + (atDepot ? '　［売り場の前: 1〜4 で 1 つ・T ノルマまで・G 全部］' : ''),
+      (s.phase === 'mine'
+        ? `今売ると ¥${Math.round(stockYen * s.rate)}（${Math.round(s.rate * 100)}%）・売る日なら ¥${Math.round(stockYen * s.fcLo)}〜${Math.round(stockYen * s.fcHi)}`
+        : `今売ると ¥${Math.round(stockYen * s.rate)}（相場 ${Math.round(s.rate * 100)}%）`) + (atDepot ? '　［売り場の前: 1〜4 で 1 つ・R 袋の分を空ける・T ノルマまで・G 全部］' : ''),
       sx,
       ry + 30,
     );
@@ -532,21 +582,21 @@ export class Renderer {
     ctx.textBaseline = 'middle';
     ctx.font = 'bold 22px sans-serif';
     ctx.fillStyle = '#ffd34a';
-    ctx.fillText(s.phase === 'over' ? 'ノルマに届かなかった' : '売る日 — 売り値 100%', x + w / 2, y + 26);
+    ctx.fillText(s.phase === 'over' ? 'ノルマに届かなかった' : `売る日 — 今日の相場 ${Math.round(s.rate * 100)}%`, x + w / 2, y + 26);
     // ノルマの棒
     const k = Math.min(1, s.sold / Math.max(1, s.quota));
     const stockYen = s.stock.reduce((a, n, q) => a + n * oreYen(q), 0);
     ctx.fillStyle = '#2a2630';
     ctx.fillRect(x + 30, y + 52, w - 60, 26);
     ctx.fillStyle = 'rgba(255,211,74,0.3)';
-    ctx.fillRect(x + 30, y + 52, (w - 60) * Math.min(1, (s.sold + stockYen) / s.quota), 26);
+    ctx.fillRect(x + 30, y + 52, (w - 60) * Math.min(1, (s.sold + stockYen * s.rate) / s.quota), 26);
     ctx.fillStyle = k >= 1 ? '#5fd27a' : '#ffd34a';
     ctx.fillRect(x + 30, y + 52, (w - 60) * k, 26);
     ctx.strokeStyle = '#ddd';
     ctx.strokeRect(x + 30, y + 52, w - 60, 26);
     ctx.font = 'bold 15px sans-serif';
     ctx.fillStyle = '#fff';
-    ctx.fillText(`¥${Math.round(s.sold)} / ノルマ ¥${s.quota}` + (s.sold >= s.quota ? `　越えた ¥${Math.round(s.sold - s.quota)} → クレジット ${Math.floor((s.sold - s.quota) * TUNE.creditK)}` : `　あと ¥${Math.round(s.quota - s.sold)}`), x + w / 2, y + 65);
+    ctx.fillText(`¥${Math.round(s.sold)} / ノルマ ¥${s.quota}` + (s.sold >= s.quota ? `　越えた ¥${Math.round(s.sold - s.quota)} → クレジット ${TUNE.creditBase}＋${Math.floor((s.sold - s.quota) * TUNE.creditK)}` : `　あと ¥${Math.round(s.quota - s.sold)}`), x + w / 2, y + 65);
     // 在庫の行
     for (let q = 1; q <= 4; q++) {
       const ry = y + 100 + (q - 1) * 36;
@@ -557,7 +607,7 @@ export class Renderer {
       ctx.fillText(`${q}　${ORE_NAME[q]} ×${s.stock[q]}`, x + 80, ry);
       ctx.font = '14px sans-serif';
       ctx.fillStyle = '#ddd';
-      ctx.fillText(`1 つ ¥${oreYen(q)}（重さ ${oreW(q)}、重さあたり ¥${(oreYen(q) / oreW(q)).toFixed(1)}）　計 ¥${s.stock[q] * oreYen(q)}`, x + 200, ry);
+      ctx.fillText(`1 つ ¥${Math.round(oreYen(q) * s.rate)}（重さ ${oreW(q)}、重さあたり ¥${((oreYen(q) * s.rate) / oreW(q)).toFixed(1)}）　計 ¥${Math.round(s.stock[q] * oreYen(q) * s.rate)}`, x + 200, ry);
     }
     ctx.textAlign = 'center';
     ctx.font = '14px sans-serif';

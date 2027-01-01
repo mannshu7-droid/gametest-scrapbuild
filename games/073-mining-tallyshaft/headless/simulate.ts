@@ -25,14 +25,18 @@ export interface BotOpts {
   /** 朝に坑を 1 本に決める（坑×★ の 1 日の見込み ¥ の表で一番高い坑、掘り尽くしたら他も）。null なら鉱石ごとに選ぶ */
   zoneTable: number[][] | null;
   random: boolean;
+  /** 3 日目に売り場の前で: 売る日にノルマに届かない見込み（予報の幅で一様）がこれを越えたら、77% でノルマまで売って確定させる（1 なら見ない） */
+  riskK: number;
+  /** 予報の中心が 3 日目の率（77%）より低ければ、ノルマに要る分を 3 日目に売る */
+  evSell: boolean;
 }
 
 /** 坑×★ の 1 日の見込み（固定の坑のボット、調整の組 1〜30 の平均。人が数日で覚える「浅い ★3 は深い坑より稼げる」） */
 export const DAY_TABLE = [
   [0, 0, 0, 0],
-  [0, 110, 210, 350],
-  [0, 180, 250, 260],
-  [0, 215, 255, 275],
+  [0, 105, 215, 345],
+  [0, 200, 315, 355],
+  [0, 240, 280, 310],
 ];
 
 const DEF: BotOpts = {
@@ -46,15 +50,28 @@ const DEF: BotOpts = {
   bias: 1,
   zoneTable: DAY_TABLE,
   random: false,
+  riskK: 0.25,
+  evSell: true,
 };
 
 export const BOTS: Record<string, Partial<BotOpts>> = {
   /** おすすめ: 朝に ★ と坑の見込みの表で坑を決め、帰りは 1.12 倍の余裕、売る日にノルマを越えるまで売り、持ち越すのは倉庫の半分（重さ 40）まで */
   hint: {},
   /** 野望型: 深い鉱石が好き・帰りの余裕が薄い・つるはしから */
-  p01: { bias: 1.4, backK: 1.0, backAdd: 6, carryMax: 60, buy: ['pick', 'frame', 'bag', 'early', 'shelf'] },
+  p01: { bias: 1.4, backK: 1.0, backAdd: 6, carryMax: 60, riskK: 0.5, buy: ['pick', 'frame', 'bag', 'early', 'shelf'] },
   /** あき型: 余裕を厚く・3 日目に 77% で届くなら売って安心・倉庫と袋から */
-  p02: { backK: 1.45, backAdd: 60, sell: 'safe', carryMax: 20, buy: ['shelf', 'bag', 'pick', 'frame', 'early'] },
+  p02: { backK: 1.45, backAdd: 60, sell: 'safe', carryMax: 20, riskK: 0, buy: ['shelf', 'bag', 'pick', 'frame', 'early'] },
+  /** hint の売り方を p02 と同じ「3 日目に 77% で届くなら売って安心」に */
+  safe: { sell: 'safe' },
+  /** 予報を見ない（売る日まで待つ、v1 の hint と同じ売り方） */
+  nofc: { riskK: 1, evSell: false },
+  /** 予報の中心だけ見る（危険は見ない） */
+  evonly: { riskK: 1 },
+  /** 危険だけ見る（中心で得かは見ない） */
+  riskonly: { evSell: false },
+  /** 慎重: 少しでも届かない見込みがあれば 3 日目に確定 */
+  risk10: { riskK: 0.1 },
+  risk50: { riskK: 0.5 },
   /** 売る日に全部売る（持ち越さない） */
   sellall: { sell: 'all' },
   /** 帰るたびにその日の率で全部売る */
@@ -81,6 +98,8 @@ export const BOTS: Record<string, Partial<BotOpts>> = {
   /** 持ち越しの上限なし（売る日にノルマぎりぎりだけ売る） */
   cmax: { carryMax: 9999 },
   random: { random: true },
+  /** 店で何も買わない（店の値打ちの対照） */
+  noshop: { buy: [] },
 };
 
 export const PERSONAS = Object.keys(BOTS);
@@ -167,7 +186,7 @@ export class Bot {
         return { type: 'done' };
       }
       if (s.sold < s.quota && s.stock.some((n, k) => k > 0 && n > 0)) {
-        const v = s.stock.reduce((a, n, k) => a + n * oreYen(k), 0);
+        const v = s.stock.reduce((a, n, k) => a + n * oreYen(k), 0) * s.rate;
         if (s.sold + v < s.quota) return { type: 'sellAll' };
         return { type: 'sellTo' };
       }
@@ -242,14 +261,25 @@ export class Bot {
       for (let k = 1; k <= 4; k++) if (s.stock[k] > 0) return { type: 'sell', kind: k };
       return null;
     }
-    if (o.sell === 'safe' && s.day === 3 && s.sold < s.quota) {
-      const v = s.stock.reduce((a, n, k) => a + n * oreYen(k), 0) * rateOf(3);
-      if (s.sold + v >= s.quota) return { type: 'sellTo' };
+    if (s.day === 3 && s.sold < s.quota) {
+      const y = s.stock.reduce((a, n, k) => a + n * oreYen(k), 0);
+      const need = s.quota - s.sold;
+      if (y * rateOf(3) >= need) {
+        if (o.sell === 'safe') return { type: 'sellTo' };
+        if (o.sell === 'just' || o.sell === 'all') {
+          const lo = s.fcLo;
+          const hi = s.fcHi;
+          const mNeed = need / Math.max(1, y);
+          const pFail = hi - lo < 1e-6 ? (mNeed > lo ? 1 : 0) : Math.max(0, Math.min(1, (mNeed - lo) / (hi - lo)));
+          if (o.riskK < 1 && pFail > o.riskK) return { type: 'sellTo' };
+          if (o.evSell && (lo + hi) / 2 < rateOf(3)) return { type: 'sellTo' };
+        }
+      }
     }
     if (o.makeRoom && p.bag.length) {
-      // 棚が満ちて袋に残った: 在庫の重さあたり安い物から売って空ける（袋の物より安い物だけ）
+      // 棚が満ちて袋に残った: 在庫の重さあたり安い物（袋の物より安い物だけ）を売って空ける（1 操作）
       const best = Math.max(...p.bag.map((k) => oreYen(k) / oreW(k)));
-      for (let k = 1; k <= 4; k++) if (s.stock[k] > 0 && oreYen(k) / oreW(k) <= best) return { type: 'sell', kind: k };
+      for (let k = 1; k <= 4; k++) if (s.stock[k] > 0 && oreYen(k) / oreW(k) <= best) return { type: 'sellRoom' };
     }
     return null;
   }
@@ -432,6 +462,7 @@ export function summary(st: GameState): Record<string, number> {
     sold: Math.round(m.sold),
     soldEarly: Math.round(m.soldEarly),
     earlyLoss: Math.round(m.earlyLoss),
+    hedge: Math.round(m.hedgeGain),
     left: m.leftBehind,
     lost: Math.round(m.lostBag),
     shelfFull: m.shelfFull,
@@ -443,6 +474,11 @@ export function summary(st: GameState): Record<string, number> {
     d3: +(shaftDays[3] / nd).toFixed(3),
     carry1: Math.round(cy[0]?.carry ?? 0),
     carryMean: Math.round(cy.filter((c) => c.passed).reduce((a, c) => a + c.carry, 0) / Math.max(1, cy.filter((c) => c.passed).length)),
+    q1: cy[0]?.passed ? 1 : 0,
+    q2: cy[1]?.passed ? 1 : 0,
+    q3: cy[2]?.passed ? 1 : 0,
+    r1: +(((cy[0]?.sold ?? 0) + (cy[0]?.carry ?? 0)) / Math.max(1, cy[0]?.quota ?? 1)).toFixed(3),
+    r2: +(((cy[1]?.sold ?? 0) + (cy[1]?.carry ?? 0)) / Math.max(1, cy[1]?.quota ?? 1)).toFixed(3),
     lastQuota: cy.length ? cy[cy.length - 1].quota : 0,
     lastSold: Math.round(cy.length ? cy[cy.length - 1].sold : 0),
     endTick: m.endTick,

@@ -3,11 +3,11 @@ import type { Action, GameState } from '../core/types';
 /**
  * キーボード入力を1tick分のアクションに変換する。
  * WASD/矢印＝歩く・掘る（岩に向かって押すと 1 打、押しっぱなしで打ち続ける）。
- * 1〜4＝売り場の前（または売る日）で銅・銀・金・宝石を 1 つ売る／店では品を買う。T＝ノルマまで売る。G＝全部売る。
+ * 1〜4＝売り場の前（または売る日）で銅・銀・金・宝石を 1 つ売る／店では品を買う。R＝袋の残りが棚に入るまで安い物を売って空ける。T＝ノルマまで売る。G＝全部売る。
  * Enter／スペース＝地上で今日を終える・売る日を締める・店を出る。
  * 10tps の間に押して離した短いタップも次の tick で1回効かせる。
  * タッチ（移植時に src/render/ に足す）: 左下の十字で歩く・掘る（押しっぱなしで打ち続ける）。売り場の前・売る日は右下に
- * 4 つの鉱石のボタン（数と今の売り値）と「ノルマまで売る」。店はカードをタップで買う。盤面のマスをタップでその向きへ 1 歩か 1 打
+ * 4 つの鉱石のボタン（数と今の売り値）と「袋の分を空ける」「ノルマまで売る」。店はカードをタップで買う。盤面のマスをタップでその向きへ 1 歩か 1 打
  */
 export class Input {
   private pressed = new Set<string>();
@@ -18,7 +18,7 @@ export class Input {
   constructor() {
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
-      if (!e.repeat && ['1', '2', '3', '4', '5', 't', 'g', 'enter', ' '].includes(k)) this.edge.push(k);
+      if (!e.repeat && ['1', '2', '3', '4', '5', 'r', 't', 'g', 'enter', ' '].includes(k)) this.edge.push(k);
       this.pressed.add(k);
       this.tapped.add(k);
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
@@ -36,6 +36,7 @@ export class Input {
     if (ed) {
       if (ed === 'enter' || ed === ' ') return { type: 'done' };
       if (ed === 't') return { type: 'sellTo' };
+      if (ed === 'r') return { type: 'sellRoom' };
       if (ed === 'g') return { type: 'sellAll' };
       const n = Number(ed);
       if (s.phase === 'shop') return { type: 'buy', i: n - 1 };

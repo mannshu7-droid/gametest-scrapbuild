@@ -6328,7 +6328,11 @@ export function drawSellCounter(ctx: CanvasRenderingContext2D, cx: number, botto
 /**
  * 売り値の帯（HUD）: 「残り 3 日 30% → 2 日 53% → 1 日 77% → 売る日 100%」の 4 つの箱。cur（1〜4）を明るく、過ぎた日は暗く
  */
-export function drawRateStrip(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, rates: number[], cur: number, t = 0): void {
+/**
+ * 売り値の帯。range（2027-01-01、073 v0.2.0）を渡すと最後の枠（売る日）を「相場の予報の幅」で描く:
+ * 「50〜150%」の字と、幅の縦の帯（下限〜上限）。lo=hi なら当たりの 1 つの値
+ */
+export function drawRateStrip(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, rates: number[], cur: number, t = 0, range?: [number, number]): void {
   ctx.save();
   const n = rates.length;
   const bw = w / n;
@@ -6342,9 +6346,17 @@ export function drawRateStrip(ctx: CanvasRenderingContext2D, x: number, y: numbe
     ctx.fillStyle = past ? 'rgba(40,40,46,0.9)' : on ? 'rgba(30,36,30,0.95)' : 'rgba(22,24,30,0.9)';
     ctx.fillRect(bx + 2, y, bw - 4, h);
     // 率の高さの棒
+    const rg = i === n - 1 && range && range[1] - range[0] > 1e-6 ? range : null;
     ctx.fillStyle = past ? '#444' : col;
     ctx.globalAlpha = on ? 1 : 0.55;
-    ctx.fillRect(bx + 4, y + h - 4 - (h - 8) * r * 0.55, 5, (h - 8) * r * 0.55);
+    if (rg) {
+      // 予報の幅: 下限〜上限の帯（薄い）と中心の線
+      const yOf = (v: number) => y + h - 4 - (h - 8) * Math.min(1, v * 0.55);
+      ctx.fillStyle = 'rgba(255,211,74,0.35)';
+      ctx.fillRect(bx + 3, yOf(rg[1]), 7, yOf(rg[0]) - yOf(rg[1]));
+      ctx.fillStyle = col;
+      ctx.fillRect(bx + 3, yOf((rg[0] + rg[1]) / 2) - 1, 7, 2);
+    } else ctx.fillRect(bx + 4, y + h - 4 - (h - 8) * r * 0.55, 5, (h - 8) * r * 0.55);
     ctx.globalAlpha = 1;
     if (on) {
       ctx.strokeStyle = col;
@@ -6355,7 +6367,10 @@ export function drawRateStrip(ctx: CanvasRenderingContext2D, x: number, y: numbe
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = past ? '#777' : col;
-    ctx.fillText(`${Math.round(r * 100)}%`, bx + bw / 2 + 5, y + h * 0.36);
+    if (rg) {
+      ctx.font = `bold ${Math.round(h * 0.34)}px sans-serif`;
+      ctx.fillText(`${Math.round(rg[0] * 100)}〜${Math.round(rg[1] * 100)}%`, bx + bw / 2 + 6, y + h * 0.36);
+    } else ctx.fillText(`${Math.round(r * 100)}%`, bx + bw / 2 + 5, y + h * 0.36);
     ctx.font = `${Math.round(h * 0.3)}px sans-serif`;
     ctx.fillStyle = past ? '#666' : '#c8ccd4';
     ctx.fillText(labels[i] ?? '', bx + bw / 2 + 5, y + h * 0.76);
@@ -6369,8 +6384,14 @@ export function drawRateStrip(ctx: CanvasRenderingContext2D, x: number, y: numbe
 }
 
 /** 坑の口の札（櫓の上）: 「深い坑 ★★☆ 深さ 28」と主な鉱石の色の丸。best で金の縁 */
-export function drawShaftSign(ctx: CanvasRenderingContext2D, cx: number, y: number, name: string, rich: number, sub: string, gem: string, best = false): void {
+export function drawShaftSign(ctx: CanvasRenderingContext2D, cx: number, y: number, name: string, rich: number, sub: string, gem: string, best = false, scale = 1): void {
   ctx.save();
+  // scale（2027-01-01、073 v0.2.0）: 札ごと大きく（スマホで読める字に）。y は札の中心のまま
+  if (scale !== 1) {
+    ctx.translate(cx, y);
+    ctx.scale(scale, scale);
+    ctx.translate(-cx, -y);
+  }
   ctx.font = 'bold 13px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
