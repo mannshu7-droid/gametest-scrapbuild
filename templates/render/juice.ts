@@ -607,6 +607,14 @@ export class BannerQueue {
     if (this.wait.length > 6) this.wait.shift();
   }
   /**
+   * 場面が変わった時に、前の場面の帯を下ろす（2027-01-01、073 v0.2.0）。pred が true の帯（表示中・待ち）を捨てる。
+   * 例: 日が変わったら「あと 5 秒！」や「倉庫が満杯」を下ろす（売る日のパネルの上に残さない）
+   */
+  dropIf(pred: (key: string) => boolean): void {
+    if (this.cur && this.cur.key !== 'end' && pred(this.cur.key)) this.cur = null;
+    this.wait = this.wait.filter((b) => b.key === 'end' || !pred(b.key));
+  }
+  /**
    * 今出す帯と、出てからの割合（0〜1）。dur は1本の長さ（ms）。
    * maxAge（ms、2026-12-11）: 列で待つ間にこれより古くなった帯は捨てる（×16 の早送りで1分前の帯が出続けない）。
    * 一番新しい1本と key が 'end' の帯は捨てない

@@ -62,6 +62,8 @@ export interface CycleLog {
   early: number;
   /** 持ち越した在庫の額（100% の値） */
   carry: number;
+  /** 売る日の相場（売り値 100% に掛かる倍率） */
+  market: number;
   passed: boolean;
   /** 毎日どの坑で一番稼いだか（1 浅い・2 中・3 深い、0 掘らなかった） */
   shafts: number[];
@@ -87,6 +89,8 @@ export interface Metrics {
   yenByShaft: number[];
   /** 倉庫が満ちて預けられなかった回数 */
   shelfFull: number;
+  /** 3 日目までに売って確定させた後の、売る日の相場の得失（＋なら早く売って得をした） */
+  hedgeGain: number;
   /** 終わった時の在庫（100% の値） */
   stockEnd: number;
   /** 使ったクレジット */
@@ -148,6 +152,9 @@ export interface GameState {
   shop: ShopItem[];
   /** 置いていかれた翌朝の遅れ（tick） */
   lateStart: number;
+  /** 売る日の相場の予報（売る日の売り値 100% に掛かる倍率の幅。当たりは必ずこの中、日ごとに狭まる。売る日は当たりで lo=hi） */
+  fcLo: number;
+  fcHi: number;
   metrics: Metrics;
 }
 
@@ -160,6 +167,8 @@ export type Action =
   | { type: 'sellTo' }
   /** 売り場で倉庫を全部売る */
   | { type: 'sellAll' }
+  /** 売り場で、袋の残りが棚に入るまで重さあたり安い物から売って空ける（袋の物より安い物だけ） */
+  | { type: 'sellRoom' }
   /** 店で品を買う（店の何番目か） */
   | { type: 'buy'; i: number }
   /** 地上で今日を終える（掘る日）／売る日を締める／店を出る */
@@ -177,6 +186,7 @@ export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'sell', params: { kind: '1 銅|2 銀|3 金|4 宝石' }, desc: '売り場の前（地上の x≤6）か売る日に、倉庫の鉱石を今日の率（30/53/77/100%）で 1 つ売る' },
   { type: 'sellTo', params: {}, desc: 'ノルマに届くまで、重さあたり安い物から売る' },
   { type: 'sellAll', params: {}, desc: '倉庫を全部売る' },
+  { type: 'sellRoom', params: {}, desc: '袋の残りが棚に入るまで、在庫の重さあたり安い物（袋の物より安い物だけ）を売って空ける' },
   { type: 'buy', params: { i: '店の品の番号（0〜）' }, desc: 'ノルマを越えた後の店で品を買う' },
   { type: 'done', params: {}, desc: '地上で今日を終える／売る日を締めて判定へ／店を出て次のノルマへ' },
 ];
