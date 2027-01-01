@@ -1,5 +1,5 @@
 import type { GameEvents, GameState } from '../core/types';
-import { COUNTER_X, DEPOT_X, HUT_X, LAYER_NAME, ORE_NAME, SHAFT_NAME, STORE_X, TUNE, UPG_DESC, UPG_NAME, depthOf, layerHard, oreW, oreYen, rateOf } from '../core/game';
+import { COUNTER_X, DEPOT_X, SHAFT_X, HUT_X, LAYER_NAME, ORE_NAME, SHAFT_NAME, STORE_X, TUNE, UPG_DESC, UPG_NAME, depthOf, layerHard, oreW, oreYen, rateOf } from '../core/game';
 import {
   ORE_COLOR,
   drawCracks,
@@ -21,9 +21,8 @@ import {
   tileGrass,
   tileRock,
   tileTunnel,
-  type LegendItem,
-} from './sprites';
-import { BannerQueue, Flash, Floaters, Interp, Light, Particles, Shake, SmoothValue, easeOutBack, hereMarker } from './juice';
+  type LegendItem, drawRangeBar } from './sprites';
+import { BannerQueue, Flash, Floaters, Interp, Light, Particles, RollReveal, Shake, SmoothValue, easeOutBack, hereMarker } from './juice';
 
 const S = 32;
 const VIEW_W = 25;
@@ -56,6 +55,12 @@ export class Renderer {
   private judgeCard: { at: number; j: NonNullable<GameEvents['judged']> } | null = null;
   /** 売った額の合計を 1 つの浮く字にまとめる */
   private sellSum = 0;
+  /** 売る日の相場の発表の溜め（0.8 秒、数字が回って止まる） */
+  private roll = new RollReveal();
+  /** 最後に見た予報の幅（発表の回る範囲） */
+  private fc: [number, number] = [0.5, 1.5];
+  /** 溜めの後に出す帯 */
+  private pendingBanner: { text: string; color: string; key: string; at: number } | null = null;
   private sellAt = -1e9;
   /** 朝の 3 本の坑の札のカード（出た時刻） */
   private morningAt = -1e9;
@@ -73,6 +78,8 @@ export class Renderer {
     this.camX.v = null;
     this.camY.v = null;
     this.judgeCard = null;
+    this.roll.cancel();
+    this.pendingBanner = null;
   }
 
   /** 画面の px → ワールドのマス */
@@ -88,6 +95,7 @@ export class Renderer {
   consume(s: GameState, ev: GameEvents): void {
     const now = this.now || performance.now();
     this.gameMs = s.tick * 100;
+    if (s.phase === 'mine') this.fc = [s.fcLo, s.fcHi];
     for (const h of ev.hits) {
       const wx = h.x * S + S / 2;
       const wy = h.y * S + S / 2;
@@ -101,7 +109,12 @@ export class Renderer {
         if (h.ore) {
           const gem = ORE_COLOR[h.ore] ?? '#fff';
           this.parts.emit(wx, wy, { count: 10 + h.ore * 4, colors: [gem, '#ffffff'], shape: 'spark', speed: [80, 240], life: [0.3, 0.8], size: [2, 4] });
-          this.floats.add(wx, wy - 10, `+${ORE_NAME[h.ore]} ¥${oreYen(h.ore)}（重さ ${oreW(h.ore)}）`, gem, 14 + h.ore, 1.2);
+          // 同じ種類は近くで足して 1 つに（早送りで「+銅 ¥10」が積み重ならない）
+          const k = h.ore;
+          this.floats.addSum(wx, wy - 10, 'ore' + k, oreYen(k), gem, 14 + k, 1.2, S * 5, (v) => {
+            const n = Math.max(1, Math.round(v / oreYen(k)));
+            return n > 1 ? `+${ORE_NAME[k]} ×${n} ¥${Math.round(v)}（重さ ${n * oreW(k)}）` : `+${ORE_NAME[k]} ¥${oreYen(k)}（重さ ${oreW(k)}）`;
+          });
         }
       } else {
         this.parts.emit(wx - (h.x - s.player.x) * 10, wy - (h.y - s.player.y) * 10, { count: 5, colors: [col, '#d8c8a8'], speed: [40, 120], life: [0.2, 0.45], size: [2, 3], drag: 4, gravity: 200 });
@@ -154,6 +167,8 @@ export class Renderer {
     }
     if (ev.dayEnd) {
       const d = ev.dayEnd;
+      // 日が終わった: 掘った時の浮く字（早送りでまとめた「+銀 ×24」など）を下ろす
+      this.floats.clear();
       if (d.left) {
         this.push_(`置いていかれた！ 袋の ¥${d.lost} を失い、明日の朝が遅れる`, '#ff6b6b', `left${s.tick}`, now);
         this.shake.add(0.6);
@@ -161,11 +176,20 @@ export class Renderer {
       } else if (d.day === 3) {
         this.banners.dropIf((k) => k.startsWith('dusk') || k.startsWith('full') || k.startsWith('day'));
         const m = s.rate;
-        this.push_(`売る日 — 今日の相場 ${Math.round(m * 100)}%${m >= 1 ? '（高い！）' : m < 0.85 ? '（3 日目の 85% より安い…）' : ''}。ノルマに届くまで売る（残りは次へ）`, m >= 1 ? '#ffd34a' : '#ff9a8a', `sellday${s.cycle}`, now);
+        // 発表の溜め: 0.8 秒は予報の幅の中を数字が回り、止まってから帯を出す
+        this.roll.start(m, now, this.fc[0], this.fc[1], 800);
+        this.pendingBanner = {
+          text: `売る日 — 今日の相場 ${Math.round(m * 100)}%${m >= 1 ? '（高い！）' : m < rateOf(3) ? `（3 日目の ${Math.round(rateOf(3) * 100)}% より安い…）` : ''}。ノルマに届くまで売る（残りは次へ）`,
+          color: m >= 1 ? '#ffd34a' : '#ff9a8a',
+          key: `sellday${s.cycle}`,
+          at: now + 800,
+        };
       }
     }
     if (ev.judged) {
       const j = ev.judged;
+      this.roll.cancel();
+      this.pendingBanner = null;
       this.banners.dropIf((k) => k.startsWith('sellday') || k.startsWith('dusk') || k.startsWith('full'));
       this.judgeCard = { at: now, j };
       if (j.passed) {
@@ -182,8 +206,16 @@ export class Renderer {
     if (ev.denied) this.floats.addMerge(s.player.x * S + S / 2, s.player.y * S - 26, ev.denied, '#ff9a8a', 13, 1, 60);
   }
 
-  draw(s: GameState, now: number, dt: number): void {
+  draw(s0: GameState, now: number, dt: number): void {
     this.now = now;
+    if (this.pendingBanner && now >= this.pendingBanner.at) {
+      const b = this.pendingBanner;
+      this.pendingBanner = null;
+      this.push_(b.text, b.color, b.key, now);
+      this.shake.add(0.35);
+    }
+    // 売る日の相場は発表の溜めの間だけ回る数字に（売り場の札・HUD の帯・売り場の表も同じ値）
+    const s = s0.phase === 'sell' && this.roll.active(now) ? { ...s0, rate: this.roll.value(now, s0.rate) } : s0;
     const ctx = this.ctx;
     const W = this.canvas.width;
     this.parts.update(dt);
@@ -289,7 +321,8 @@ export class Renderer {
     const fillK = s.shelfCap > 0 ? Math.min(1, s.stockW / s.shelfCap) : 0;
     drawHouse(ctx, HUT_X * S + S / 2, ground, S * 1.5, '#4a7ab8');
     drawStorehouse(ctx, STORE_X * S + S / 2, ground, S, fillK, Math.max(0, 1 - (now - this.storeFlash) / 500));
-    drawSellCounter(ctx, COUNTER_X * S + S / 2, ground, S, s.rate, Math.max(0, 1 - (now - this.sellRing) / 600), now);
+    drawSellCounter(ctx, COUNTER_X * S + S / 2, ground, S, s.rate, Math.max(this.roll.landed(now), 1 - (now - this.sellRing) / 600), now);
+    if (s.phase === 'mine') this.drawCounterBoard(s, ground);
     // 坑の櫓と札
     let bestK = 0;
     for (const sh0 of s.shafts) if (!bestK || sh0.rich > s.shafts[bestK - 1].rich) bestK = s.shafts.indexOf(sh0) + 1;
@@ -565,6 +598,65 @@ export class Renderer {
     ctx.restore();
   }
 
+  /**
+   * 売り場の上の札（地上で売り場に近い時）: 「今確定すると ¥／売る日なら ¥lo〜¥hi」を大きく、
+   * その下に予報の幅の棒と「ノルマに届く相場の線」（下限より左なら安全の緑）。ワールド座標で描く
+   */
+  private drawCounterBoard(s: GameState, ground: number): void {
+    const p = s.player;
+    if (p.y !== s.surfY || p.x > DEPOT_X + 3) return;
+    const ctx = this.ctx;
+    const stockYen = s.stock.reduce((a, n, k) => a + n * oreYen(k), 0);
+    const bagYen = p.bag.reduce((a, k) => a + oreYen(k), 0);
+    const have = stockYen + (p.x <= DEPOT_X ? 0 : bagYen);
+    const w = 274;
+    const h = 82;
+    const cx = COUNTER_X * S + S / 2;
+    const x = Math.max(4, Math.min(cx - w / 2, SHAFT_X[1] * S - S * 3.6 - w));
+    const y = Math.max(4, ground - S * 1.25 - h);
+    const a = p.x <= DEPOT_X ? 1 : 0.55;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(10,10,16,0.88)';
+    ctx.fillRect(x, y, w, h);
+    const need = s.quota - s.sold;
+    const needRate = have > 0 ? need / have : 99;
+    const done = need <= 0;
+    const miss = done ? 0 : needRate <= s.fcLo ? 0 : needRate >= s.fcHi ? 1 : (needRate - s.fcLo) / Math.max(1e-6, s.fcHi - s.fcLo);
+    ctx.strokeStyle = done || miss <= 0 ? '#5fd27a' : miss >= 1 ? '#ff6b6b' : '#ffd34a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 15px sans-serif';
+    ctx.fillStyle = '#9ad8ff';
+    const t1 = `今確定 ¥${Math.round(have * s.rate)}`;
+    ctx.fillText(t1, x + 10, y + 16);
+    const t1w = ctx.measureText(t1).width;
+    ctx.font = '11px sans-serif';
+    ctx.fillText(`（${Math.round(s.rate * 100)}%）`, x + 12 + t1w, y + 17);
+    ctx.textAlign = 'right';
+    ctx.font = 'bold 15px sans-serif';
+    ctx.fillStyle = '#ffd34a';
+    ctx.fillText(`売る日 ¥${Math.round(have * s.fcLo)}〜${Math.round(have * s.fcHi)}`, x + w - 10, y + 16);
+    // 予報の幅の棒と届く相場の線
+    drawRangeBar(ctx, x + 14, y + 30, w - 28, 12, s.fcLo, s.fcHi, done ? 0 : needRate, [TUNE.mktLo - 0.1, TUNE.mktHi + 0.1], { v: s.rate, label: '今日' });
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillStyle = done || miss <= 0 ? '#7dff9a' : miss >= 1 ? '#ff8a8a' : '#ffe066';
+    const txt = done
+      ? `ノルマは達成済み — 残りは持ち越すか売るか`
+      : have <= 0
+        ? `在庫なし — あと ¥${Math.round(need)}`
+        : miss <= 0
+          ? `届く相場 ${Math.round(needRate * 100)}% ＜ 予報の下限 — 待っても安全`
+          : miss >= 1
+            ? `届く相場 ${Math.round(needRate * 100)}% ＞ 予報の上限 — 足りない、もっと掘る`
+            : `届く相場 ${Math.round(needRate * 100)}% — 売る日に届かない見込み ${Math.round(miss * 100)}%` + (have * s.rate >= need ? '（今確定なら届く）' : '');
+    ctx.fillText(txt, x + w / 2, y + h - 10, w - 12);
+    ctx.restore();
+  }
+
   private drawSellPanel(s: GameState, now: number): void {
     const ctx = this.ctx;
     const W = this.canvas.width;
@@ -582,7 +674,12 @@ export class Renderer {
     ctx.textBaseline = 'middle';
     ctx.font = 'bold 22px sans-serif';
     ctx.fillStyle = '#ffd34a';
-    ctx.fillText(s.phase === 'over' ? 'ノルマに届かなかった' : `売る日 — 今日の相場 ${Math.round(s.rate * 100)}%`, x + w / 2, y + 26);
+    const rolling = this.roll.active(now);
+    const land = this.roll.landed(now);
+    if (land > 0) ctx.font = `bold ${Math.round(22 + 10 * land)}px sans-serif`;
+    ctx.fillStyle = rolling ? '#c8ccd4' : s.rate >= 1 ? '#ffd34a' : s.rate < rateOf(3) ? '#ff9a8a' : '#ffd34a';
+    ctx.fillText(s.phase === 'over' ? 'ノルマに届かなかった' : rolling ? `売る日 — 今日の相場は… ${Math.round(s.rate * 100)}%` : `売る日 — 今日の相場 ${Math.round(s.rate * 100)}%`, x + w / 2, y + 26);
+    ctx.font = 'bold 22px sans-serif';
     // ノルマの棒
     const k = Math.min(1, s.sold / Math.max(1, s.quota));
     const stockYen = s.stock.reduce((a, n, q) => a + n * oreYen(q), 0);
