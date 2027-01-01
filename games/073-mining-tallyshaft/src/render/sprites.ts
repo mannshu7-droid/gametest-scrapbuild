@@ -6415,3 +6415,68 @@ export function drawShaftSign(ctx: CanvasRenderingContext2D, cx: number, y: numb
   ctx.restore();
   ctx.lineWidth = 1;
 }
+
+/**
+ * 2027-01-01（073 v0.3.0）: 幅つきの予報の棒と「ここより上なら届く」の線。domain の中に予報の幅 lo〜hi を塗り、
+ * need（届くのに要る値）に縦の線を引く。need ≤ lo なら安全の緑、幅の中なら黄（届かない見込み＝(need−lo)/(hi−lo)）、hi より上なら赤。
+ * mark（今日の値など）を渡すと小さな▲。戻り値は届かない見込み（0〜1）
+ */
+export function drawRangeBar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  lo: number,
+  hi: number,
+  need: number,
+  domain: [number, number] = [0.4, 1.6],
+  mark?: { v: number; label: string },
+): number {
+  const [d0, d1] = domain;
+  const X = (v: number) => x + ((Math.max(d0, Math.min(d1, v)) - d0) / (d1 - d0)) * w;
+  const miss = need <= lo ? 0 : need >= hi ? 1 : (need - lo) / Math.max(1e-6, hi - lo);
+  const col = miss <= 0 ? '#5fd27a' : miss >= 1 ? '#ff6b6b' : '#ffd34a';
+  ctx.save();
+  ctx.fillStyle = '#24212b';
+  ctx.fillRect(x, y, w, h);
+  // 予報の幅: 届く側（need より上）は安全の色、届かない側は赤み
+  const a = X(lo);
+  const b = X(hi);
+  const n = X(need);
+  ctx.fillStyle = 'rgba(255,107,107,0.55)';
+  ctx.fillRect(a, y, Math.max(0, Math.min(b, n) - a), h);
+  ctx.fillStyle = 'rgba(95,210,122,0.75)';
+  ctx.fillRect(Math.max(a, n), y, Math.max(0, b - Math.max(a, n)), h);
+  ctx.strokeStyle = '#ffd34a';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(a, y, b - a, h);
+  ctx.strokeStyle = '#6a6470';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x, y, w, h);
+  // 届く相場の線
+  if (need > d0 && need < d1) {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(n, y - 4);
+    ctx.lineTo(n, y + h + 4);
+    ctx.stroke();
+  }
+  if (mark) {
+    const m = X(mark.v);
+    ctx.fillStyle = '#9ad8ff';
+    ctx.beginPath();
+    ctx.moveTo(m, y + h + 1);
+    ctx.lineTo(m - 5, y + h + 8);
+    ctx.lineTo(m + 5, y + h + 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(mark.label, m, y + h + 9);
+  }
+  ctx.restore();
+  return miss;
+}

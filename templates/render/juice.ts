@@ -664,3 +664,42 @@ export class BannerQueue {
     this.wait = [];
   }
 }
+
+/**
+ * 2027-01-01（073 v0.3.0）: 発表の溜め。start(target, now, lo, hi) から dur ms は数字が lo〜hi を回り（初めは速く、だんだん遅く）、
+ * 最後に target で止まる。止まった直後 400ms は landed(now) が 1→0（弾ませる・光らせる）。cancel() で即座に止める（早送りで次の場面が来た時）
+ */
+export class RollReveal {
+  private at = -1e9;
+  private target = 0;
+  private lo = 0;
+  private hi = 1;
+  private dur = 800;
+  start(target: number, now: number, lo: number, hi: number, dur = 800): void {
+    this.at = now;
+    this.target = target;
+    this.lo = lo;
+    this.hi = hi;
+    this.dur = dur;
+  }
+  cancel(): void {
+    this.at = -1e9;
+  }
+  active(now: number): boolean {
+    return now - this.at >= 0 && now - this.at < this.dur;
+  }
+  /** 今見せる値（回っている間は擬似乱数、止まったら target） */
+  value(now: number, fallback: number): number {
+    if (this.at < -1e8) return fallback;
+    if (!this.active(now)) return this.target;
+    const k = (now - this.at) / this.dur;
+    const step = Math.floor(Math.sqrt(k) * 16);
+    const r = Math.abs(Math.sin(step * 12.9898 + this.at * 0.001) * 43758.5453) % 1;
+    return this.lo + (this.hi - this.lo) * r;
+  }
+  landed(now: number): number {
+    if (this.at < -1e8) return 0;
+    const d = now - this.at - this.dur;
+    return d >= 0 && d < 400 ? 1 - d / 400 : 0;
+  }
+}
