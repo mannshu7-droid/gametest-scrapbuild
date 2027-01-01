@@ -1,0 +1,76 @@
+{
+  "strategies": [
+    "hint",
+    "p01",
+    "p02",
+    "nofc",
+    "now",
+    "wait",
+    "notrap",
+    "nogeo",
+    "noforge",
+    "random"
+  ],
+  "maxTicks": 12000,
+  "botSeed": true,
+  "boardTouch": true,
+  "actions": [
+    {
+      "label": "罠 北",
+      "key": "1",
+      "when": "s.fc && s.metrics.score >= s.trapPrice",
+      "text": "'1 罠 北（¥' + s.trapPrice + '・今 ' + s.traps[0] + ' 体）'"
+    },
+    {
+      "label": "罠 東",
+      "key": "2",
+      "when": "s.fc && s.metrics.score >= s.trapPrice",
+      "text": "'2 罠 東（¥' + s.trapPrice + '・今 ' + s.traps[1] + ' 体）'"
+    },
+    {
+      "label": "罠 南",
+      "key": "3",
+      "when": "s.fc && s.metrics.score >= s.trapPrice",
+      "text": "'3 罠 南（¥' + s.trapPrice + '・今 ' + s.traps[2] + ' 体）'"
+    },
+    {
+      "label": "罠 西",
+      "key": "4",
+      "when": "s.fc && s.metrics.score >= s.trapPrice",
+      "text": "'4 罠 西（¥' + s.trapPrice + '・今 ' + s.traps[3] + ' 体）'"
+    },
+    {
+      "label": "鍛える",
+      "key": "f",
+      "when": "s.nextForgeCost > 0 && s.metrics.score >= s.nextForgeCost",
+      "text": "s.nextForgeCost > 0 ? 'F 鍛える 段' + (s.player.tier + 1) + '（¥' + s.nextForgeCost + '・拠点の隣で）' : 'F 段4（最高）'"
+    },
+    {
+      "label": "火薬を練る",
+      "key": "b",
+      "when": "s.nextBrewCost > 0 && s.metrics.score >= s.nextBrewCost && s.items[0] < 3",
+      "text": "'B 火薬を練る（¥' + s.nextBrewCost + '・拠点の隣で・今 ×' + s.items[0] + '）'"
+    },
+    {
+      "label": "出張所",
+      "key": "o",
+      "when": "s.nextOutpostCost > 0 && s.metrics.score >= s.nextOutpostCost",
+      "text": "s.nextOutpostCost > 0 ? 'O 出張所（¥' + s.nextOutpostCost + '・' + s.outposts.length + '/3）' : 'O 出張所（もう置けない）'"
+    },
+    {
+      "label": "終える",
+      "key": "q",
+      "text": "'Q ここで終える'"
+    }
+  ],
+  "shop": [],
+  "help": "070 スウォームヒュー（岩盤の同心円を掘って鍛え、晶の拾い物を重ねて虫の群れを溶かす）に、073 の幅つきの予報を入れた統合版。群れは 3 つの夜（体力 1000・700・400 の辺り、第 3 夜は明けない）で、夜ごとに 4 つの波が北・東・南・西の割れ目から来る。盤面の左下の予報のカードに次の夜の虫の数が向きごとに幅で出て、朝 → 昼 → 夕で狭まる（当たりは必ず幅の中）。1〜4 で北・東・南・西に罠（杭の穴、1 つで 3 体、1 夜に 4 つまで）を建てる: 朝 ¥6・昼 ¥8・夕 ¥9＝今建てると安いが向きは賭け、待つと高いが確か。落ちた小虫は ¥4 倍で倒れ、甲殻は殻が割れる。夕暮れに当たりの発表、夜明けに戦績。掘る・鍛える（F）・出張所（O）・火薬を練る（B）は 070 と同じ。観戦: hint は予報を読む、p01 は野望型（いつも待つ）、p02 は慎重型（いつも今建てる）、nofc は予報を見ない、now/wait は買い方の対照、notrap は罠なし。",
+  "hud": [
+    "(() => { const m = s.metrics; if (s.over) return '終わり　点 ¥' + Math.round(m.score) + '（預けた ¥' + Math.round(m.banked) + '・群れ +¥' + m.bounty + '）'; return '体力 ' + Math.round(s.player.stamina) + '/1800　手持ち ¥' + Math.round(m.score) + '　段 ' + s.player.tier + '・腕前 ' + s.player.skill; })()",
+    "(() => { const yen = [0, 3, 8, 20, 50, 150]; const b = s.player.bag; return '袋 ' + b.length + '/6（¥' + b.reduce((a, r) => a + yen[r], 0) + '）　帰り ' + Math.ceil(s.homeCost) + (s.player.stamina - s.homeCost < 30 ? '　帰れ！' : ''); })()",
+    "(s.items[0] ? '' : '火薬 0！ 晶か炉（B）で　') + '拾い物: 火薬 ×' + s.items[0] + (s.items[0] ? '（半径 ' + s.blastR.toFixed(1) + '）' : '') + '・研ぎ ×' + s.items[1] + '・吸い牙 ×' + s.items[2]",
+    "(() => { if (!s.nights) return '群れ なし'; if (s.nightPhase === 0 && s.duskAt > 0) return '第' + s.day + '夜まで 体力あと ' + Math.max(0, Math.ceil(s.player.stamina - s.duskAt)) + '（' + ['朝','昼','夕'][s.stage] + '・罠 ¥' + s.trapPrice + '）　罠 北' + s.traps[0] + '・東' + s.traps[1] + '・南' + s.traps[2] + '・西' + s.traps[3]; return '第' + s.night + '夜・第' + s.wave + '波・虫 ' + s.bugs.length + '　倒した ' + s.metrics.kills + '（罠 ' + s.metrics.trapKills + '）'; })()",
+    "(() => { const f = s.fc; if (!f) return s.revealed ? '発表: 北' + s.revealed.counts[0] + '・東' + s.revealed.counts[1] + '・南' + s.revealed.counts[2] + '・西' + s.revealed.counts[3] : ''; return '予報（' + ['朝','昼','夕'][f.stage] + '）: ' + ['北','東','南','西'].map((d, i) => d + f.dirs[i].lo + '〜' + f.dirs[i].hi).join('・'); })()"
+  ],
+  "search": "真上から見た岩盤の同心円を掘り広げる採掘に、3 つの夜に分けた虫の群れと、向きごとの幅つきの予報・割れ目の罠を足した本命の統合プロトタイプ。今建てる（安い・向きは賭け）か、予報が狭まってから建てる（高い・確か）かを選ぶ。検証ボットの観戦か十字キーとボタンのタッチ操作で遊べる。"
+}
