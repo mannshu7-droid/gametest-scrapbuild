@@ -1,0 +1,1464 @@
+<title>Tallyshaft (073)</title>
+<meta name="claude:search" content="横から見た 3 本の縦坑を掘って鉱石を袋に詰めて持ち帰り、倉庫に貯めてノルマの締め切り（3 日＋売る日）までに売った額でノルマを越える採掘のプロトタイプ。売り値は遅いほど高いが、売る日の相場は 50〜150% で揺れ、毎朝の予報の幅（当たりは必ず中）を読んで 3 日目に確定させるか賭けるかを決める。2 次で上がるノルマを何回越えるか。検証ボットの観戦（×1〜×32）か、十字と売るボタンのタッチ操作で遊べる。人・岩・鉱石 4 種・はしご・小屋と倉庫と売り場の絵と大きな字の HUD つき。">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+[hidden] { display: none !important; }
+/* 1画面のアプリ: 上に盤面（横幅いっぱい）、下に観戦／操作の切り替えパネル。ゲーム画面に合わせて暗い1色の世界にする */
+:root {
+  --ground: #0e1116; --panel: #171c24; --line: #2a3340; --ink: #e3e7ee; --muted: #8b96a8;
+  --accent: #5fc4d6; --warn: #e0a84a;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--sans); -webkit-tap-highlight-color: transparent;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 8px;
+  box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; overflow-x: hidden; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bar h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+.ver { color: var(--muted); font: 12px var(--mono); }
+#stage { width: 100%; max-width: 960px; align-self: center; }
+#game { display: block; width: 100%; height: auto; image-rendering: pixelated; border: 1px solid var(--line); border-radius: 4px; background: #000; }
+.status { font: 12px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.status b { color: var(--ink); font-weight: 600; }
+.hud { font: 600 16px/1.5 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.hud div { min-height: 1.5em; overflow-wrap: anywhere; }
+.acts button.off { opacity: 0.4; filter: grayscale(0.8); }
+.acts button.on { border-color: #6fb6ff; box-shadow: 0 0 0 2px rgba(111,182,255,0.45); }
+.tabs { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
+.tabs button { border: 0; border-radius: 0; background: transparent; }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: #062026; }
+button, select, input { font: 14px var(--sans); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-height: 40px; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+input[type=number] { width: 6.5em; font-family: var(--mono); }
+.panel { display: flex; flex-direction: column; gap: 10px; }
+.pad { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dpad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 4px; }
+.dpad button { padding: 0; font-size: 20px; min-height: 0; }
+.dpad .c { visibility: hidden; }
+.stick { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--line); background: radial-gradient(circle, var(--panel) 0 55%, transparent 56%); position: relative; touch-action: none; }
+.stick .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); opacity: .85; transition: transform 60ms ease-out; pointer-events: none; }
+.stick.on .knob { transition: none; }
+/* 052: スティック型は操作パッドを画面の下に固定する（縦画面で盤面とスティックを同時に見る） */
+.pad.float { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); }
+.pad.float .stick { width: 120px; height: 120px; }
+.pad.float .stick .knob { left: 35px; top: 35px; }
+.pad.float .acts button { min-height: 36px; padding: 6px 10px; }
+body.padspace { padding-bottom: 180px; }
+/* 070: 縦画面（portrait）— 盤面を上に固定、操作の間はパッドを下に固定（十字が最初の画面の外に出ない） */
+body.portrait #stage { position: sticky; top: 0; z-index: 5; background: var(--ground); padding-bottom: 4px; }
+body.portrait #game { width: auto; max-width: 100%; max-height: 48vh; margin: 0 auto; }
+body.portrait.playing .pad { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: rgb(10, 14, 20); border-top: 1px solid var(--line); grid-template-columns: auto 1fr; }
+body.portrait.playing .pad .dpad { grid-template-columns: repeat(3, 52px); grid-template-rows: repeat(3, 52px); }
+body.portrait.playing .pad .acts button { min-height: 40px; padding: 6px 8px; font-size: 13px; }
+body.portrait .hud { font-size: 14px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; align-content: center; }
+.acts button { min-width: 64px; }
+.pad.wide { grid-template-columns: 1fr; }
+.pad.wide .dpad { justify-self: center; }
+.pad.wide .acts { display: grid; grid-template-columns: repeat(3, 1fr); }
+.pad.wide .acts button { min-width: 0; padding: 8px 4px; font-size: 14px; }
+.shop { display: flex; flex-wrap: wrap; gap: 6px; }
+.shop button { padding: 6px 10px; min-height: 36px; font-size: 13px; }
+.down { background: var(--accent) !important; color: #062026 !important; }
+.help { color: var(--muted); font-size: 12px; line-height: 1.6; max-width: 65ch; }
+.note { color: var(--warn); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<div class="bar"><h1>Tallyshaft (073)</h1><span class="ver">v0.3.0</span></div>
+<div id="stage"><canvas id="game"></canvas></div>
+<div class="hud" id="hud" hidden></div>
+<div class="status" id="status">読み込み中…</div>
+<div class="bar">
+  <div class="tabs" role="group" aria-label="モード">
+    <button id="tabWatch" aria-pressed="true">ボット観戦</button>
+    <button id="tabPlay" aria-pressed="false">自分で操作</button>
+  </div>
+  <label class="ver" for="seed">シード</label><input id="seed" type="number" min="1" value="501">
+  <button id="reset">最初から</button>
+</div>
+<section class="panel" id="watch">
+  <div class="bar">
+    <label class="ver" for="strategy">戦略</label><select id="strategy"></select>
+    <button id="playpause">▶ 再生</button>
+    <span class="ver">速度</span>
+    <span class="bar" id="speeds"></span>
+  </div>
+  <p class="help">検証ボットが遊ぶ様子を見ます。p01＝野望型、p02＝あき型のペルソナを真似たボットです。同じシードと戦略なら毎回同じ展開になります（ヘッドレスの simulate と一致）。</p>
+</section>
+<section class="panel" id="play" hidden>
+  <div class="pad">
+    <div class="dpad" id="dpad">
+      <span class="c"></span><button data-key="ArrowUp" aria-label="上">▲</button><span class="c"></span>
+      <button data-key="ArrowLeft" aria-label="左">◀</button><span class="c"></span><button data-key="ArrowRight" aria-label="右">▶</button>
+      <span class="c"></span><button data-key="ArrowDown" aria-label="下">▼</button><span class="c"></span>
+    </div>
+    <div class="stick" id="stick" hidden aria-label="仮想スティック"><div class="knob" id="knob"></div></div>
+    <div class="acts" id="acts"></div>
+  </div>
+  <div class="shop" id="shop"></div>
+  <p class="help" id="help"></p>
+  <p class="note">タッチ操作は動作確認用の仮のボタンです（キーボードがあればそのままキーでも遊べます）。</p>
+</section>
+<script type="module">
+(function(){const e=document.createElement("link").relList;if(e&&e.supports&&e.supports("modulepreload"))return;for(const l of document.querySelectorAll('link[rel="modulepreload"]'))s(l);new MutationObserver(l=>{for(const a of l)if(a.type==="childList")for(const n of a.addedNodes)n.tagName==="LINK"&&n.rel==="modulepreload"&&s(n)}).observe(document,{childList:!0,subtree:!0});function i(l){const a={};return l.integrity&&(a.integrity=l.integrity),l.referrerPolicy&&(a.referrerPolicy=l.referrerPolicy),l.crossOrigin==="use-credentials"?a.credentials="include":l.crossOrigin==="anonymous"?a.credentials="omit":a.credentials="same-origin",a}function s(l){if(l.ep)return;l.ep=!0;const a=i(l);fetch(l.href,a)}})();function Ae(t){let e=t>>>0;return function(){e|=0,e=e+1831565813|0;let i=Math.imul(e^e>>>15,1|e);return i=i+Math.imul(i^i>>>7,61|i)^i,((i^i>>>14)>>>0)/4294967296}}function Le(t,e){return Math.floor(t()*e)}const m={w:44,h:34,surfY:3,dayLen:900,earlyAdd:100,step:2,carry:.06,frameCut:.35,hitTicks:2,hard1:2,hard2:4,hard3:7,hard4:10,oreHard:1.5,yen1:10,yen2:22,yen3:42,yen4:80,bagCap:12,bagAdd:4,shelfCap:80,shelfAdd:24,power:1,pickMul:1.5,rate1:.3,rate2:.53,rate3:.85,rate4:1,flatRate:0,quota0:550,qa:100,qn:.35,qJit:.1,creditK:.2,creditBase:40,itemsBase:2,itemsPer:60,itemsMax:5,late:150,depth1:8,depth2:16,depth3:28,rich1:.5,rich2:1,rich3:1.6,norich:0,d11:.35,d21:.03,d22:.21,d31:.02,d32:.03,d33:.09,d34:.12,mktLo:.5,mktHi:1.5,flatMkt:0,fc1:.3,fc2:.18,fc3:.08,richNear:0,midSoft:.8,noCap:0,maxCycles:15},qe=["","浅い坑","中の坑","深い坑"],x=["","銅","銀","金","宝石"],Ve=["","土","石","硬岩","深岩"],Ie={pick:"つるはし",bag:"大きな袋",frame:"背負子",shelf:"倉庫の棚",early:"早起き"},ye={pick:[40,90,200],bag:[30,70,150],frame:[45,100],shelf:[25,60,130],early:[50,120]},Qe={pick:"1 打 ×1.5",bag:"袋 +4",frame:"重さの遅れ −35%",shelf:"倉庫 +24",early:"1 日 +10 秒"},Fe=[0,12,23,36],Ze=[[0,0],[8,16],[18,28],[30,42]],V=6,Se=1,re=3,fe=5,v=t=>[0,m.yen1,m.yen2,m.yen3,m.yen4][t]??0,q=t=>t,Te=t=>[0,m.hard1,m.hard2,m.hard3,m.hard4][t]??1,de=t=>[0,m.depth1,m.depth2,m.depth3][t],H=t=>m.flatRate?1:[0,m.rate1,m.rate2,m.rate3,m.rate4][t]??1,xe=t=>[0,m.rich1,m.rich2,m.rich3][t]??1,et=t=>{const e=t-m.surfY-1;return e<8?1:e<16?2:e<24?3:4},tt=(t,e)=>m[`d${t}${e}`]??0;function st(t,e){return Math.round(m.qa*(1+t*t*m.qn)*(1+e))}function it(t){if(t)for(const e of t.split(",")){const[i,s]=e.split("=");i in m&&(m[i]=Number(s??1))}}function me(){return{hits:[],deposits:[],sold:[],dayStart:null,dayEnd:null,judged:null,bought:null,bagFull:!1,denied:null,dusk:0}}class $e{constructor(e){this.ev=me(),this.dayBest=[0,0,0,0],this.market=1,this.fcC=[1,1,1,1],this.seed=e,this.rng=Ae(e*2654435761+12345),this.mrng=Ae(e*40503+777);const i=m.w,s=m.h,l={score:0,quotas:0,dug:0,sold:0,soldEarly:0,earlyLoss:0,hedgeGain:0,leftBehind:0,lostBag:0,yenByShaft:[0,0,0,0],shelfFull:0,stockEnd:0,spent:0,hits:0,steps:0,endTick:0,cycles:[],days:[]};this.s={seed:e,tick:0,w:i,h:s,surfY:m.surfY,cell:new Array(i*s).fill(3),ore:new Array(i*s).fill(0),layer:new Array(i*s).fill(0),hp:new Array(i*s).fill(0),zone:new Array(i*s).fill(0),shafts:[],player:{x:Se,y:m.surfY,face:{dx:1,dy:0},cd:0,bag:[]},phase:"mine",over:!1,cycle:1,day:1,dayTick:0,dayLen:m.dayLen,rate:H(1),quota:m.quota0,sold:0,stock:[0,0,0,0,0],stockW:0,shelfCap:m.shelfCap,bagW:0,bagCap:m.bagCap,stepTicks:m.step,power:m.power,homeSteps:0,homeTicks:0,credits:0,upgrades:{pick:0,bag:0,frame:0,shelf:0,early:0},shop:[],lateStart:0,fcLo:1,fcHi:1,metrics:l},this.rollMarket(),this.cycleLog=this.newLog(),this.startDay(),this.ev=me(),this.startDayEvent()}get over(){return this.s.over}peek(){return this.s}getState(){return JSON.parse(JSON.stringify(this.s))}newLog(){return{cycle:this.s.cycle,quota:this.s.quota,sold:0,early:0,carry:0,market:this.market,passed:!1,shafts:[],credits:0,bought:[]}}rollMarket(){const e=this.mrng,i=m.mktLo+(m.mktHi-m.mktLo)*e(),s=[0,m.fc1,m.fc2,m.fc3],l=[1,1,1,1];for(let a=1;a<=3;a++)l[a]=i+(e()*2-1)*s[a];m.flatMkt?(this.market=1,this.fcC=[1,1,1,1]):(this.market=Math.round(i*100)/100,this.fcC=l)}setForecast(){const e=this.s;if(m.flatMkt){e.fcLo=e.fcHi=1;return}if(e.day>=4){e.fcLo=e.fcHi=this.market;return}const i=[0,m.fc1,m.fc2,m.fc3][e.day];e.fcLo=Math.round(Math.max(m.mktLo,this.fcC[e.day]-i)*100)/100,e.fcHi=Math.round(Math.min(m.mktHi,this.fcC[e.day]+i)*100)/100}derive(){const e=this.s,i=e.upgrades;e.bagCap=m.bagCap+m.bagAdd*i.bag,e.shelfCap=m.noCap?99999:m.shelfCap+m.shelfAdd*i.shelf,e.power=m.power*Math.pow(m.pickMul,i.pick),e.dayLen=m.dayLen+m.earlyAdd*i.early,e.bagW=e.player.bag.reduce((l,a)=>l+q(a),0),e.stockW=e.stock.reduce((l,a,n)=>l+a*q(n),0);const s=m.carry*Math.pow(1-m.frameCut,i.frame);e.stepTicks=m.step*(1+s*e.bagW),e.rate=e.phase==="sell"||e.phase==="shop"||e.phase==="over"?H(4)*this.market:H(e.day),e.metrics.score=e.metrics.quotas+(e.over&&e.metrics.quotas>=m.maxCycles?0:Math.min(.999,e.sold/Math.max(1,e.quota)))}computeHome(){const e=this.s,{w:i,h:s}=e,l=e.player;if(l.y<=e.surfY){e.homeSteps=0,e.homeTicks=0;return}const a=new Int16Array(i*s).fill(-1),n=[l.y*i+l.x];a[n[0]]=0;let o=-1;for(let r=0;r<n.length&&o<0;r++){const f=n[r],c=f%i,d=(f-c)/i;for(const[h,u]of[[0,-1],[1,0],[-1,0],[0,1]]){const y=c+h,g=d+u;if(y<0||g<e.surfY||y>=i||g>=s)continue;const b=g*i+y;if(a[b]>=0)continue;const k=e.cell[b];if(!(k!==0&&k!==4)){if(a[b]=a[f]+1,g===e.surfY){o=a[b];break}n.push(b)}}}e.homeSteps=o<0?99:o,e.homeTicks=e.homeSteps*e.stepTicks}genMap(){const e=this.s,{w:i,surfY:s}=e,l=this.rng;e.cell.fill(3),e.ore.fill(0),e.layer.fill(0),e.hp.fill(0),e.zone.fill(0);for(let a=0;a<i;a++)e.cell[s*i+a]=0;e.shafts=[];for(let a=1;a<=3;a++){const n=m.norich?2:1+Le(l,3),[o,r]=Ze[a],f=Fe[a],c=s+de(a);let d=0;for(let h=s+1;h<=c;h++)for(let u=o;u<=r;u++){const y=h*i+u,g=et(h);if(e.layer[y]=g,e.zone[y]=a,u===f){e.cell[y]=4;continue}const b=Math.abs(u-f)/Math.max(1,Math.max(f-o,r-f)),k=Math.max(0,1+m.richNear*(n-2)*(1-2*b)),S=tt(a,g)*xe(n)*k;l()<S?(e.cell[y]=2,e.ore[y]=g,e.hp[y]=Te(g)*m.oreHard*(a===2?m.midSoft:1),d+=v(g)):(e.cell[y]=1,e.hp[y]=Te(g))}for(const h of[-1,1]){const u=c*i+f+h;e.cell[u]===2&&(d-=v(e.ore[u])),e.cell[u]=0,e.ore[u]=0,e.hp[u]=0}e.shafts.push({x:f,bottom:c,x0:o,x1:r,rich:n,left:d,steps:Math.abs(f-re)+de(a)})}}startDay(){const e=this.s;this.genMap(),e.phase="mine",e.player.x=Se,e.player.y=e.surfY,e.player.face={dx:1,dy:0},e.player.cd=0,e.dayTick=e.lateStart,this.dayBest=[0,0,0,0],this.setForecast(),this.derive(),this.computeHome()}startDayEvent(){const e=this.s;this.ev.dayStart={day:e.day,cycle:e.cycle,rich:e.shafts.map(i=>i.rich),late:e.lateStart},e.lateStart=0}deposit(){const e=this.s,i=e.player;if(!i.bag.length)return;i.bag.sort((o,r)=>v(r)/q(r)-v(o)/q(o));const s=[];let l=0,a=0,n=e.stockW;for(const o of i.bag)n+q(o)<=e.shelfCap?(e.stock[o]++,n+=q(o),l++,a+=v(o)):s.push(o);i.bag=s,s.length&&e.metrics.shelfFull++,(l||s.length)&&this.ev.deposits.push({n:l,yen:a,full:s.length>0}),this.derive()}sellOne(e){const i=this.s;if(e<1||e>4||i.stock[e]<=0)return!1;i.stock[e]--;const s=v(e),l=Math.round(s*i.rate*100)/100;return i.sold+=l,i.metrics.sold+=l,this.cycleLog.sold+=l,i.phase==="mine"&&(i.metrics.soldEarly+=l,i.metrics.earlyLoss+=s-l,i.day===3&&(i.metrics.hedgeGain+=l-s*H(4)*this.market),this.cycleLog.early+=l),this.ev.sold.push({kind:e,base:s,got:l,rate:i.rate}),!0}canSell(){const e=this.s;return e.phase==="sell"?!0:e.phase==="mine"&&e.player.y===e.surfY&&e.player.x<=V}endDay(){const e=this.s,i=e.player,s=i.y>e.surfY;let l=0;s?(l=i.bag.reduce((n,o)=>n+v(o),0),e.metrics.leftBehind++,e.metrics.lostBag+=l,i.bag=[],e.lateStart=m.late):this.deposit();let a=0;for(let n=1;n<=3;n++)this.dayBest[n]>this.dayBest[a]&&(a=n);this.cycleLog.shafts.push(a),e.metrics.days.push([e.cycle,e.day,a,a?e.shafts[a-1].rich:0,Math.round(this.dayBest[1]+this.dayBest[2]+this.dayBest[3])]),this.ev.dayEnd={day:e.day,left:s,lost:l},e.day<3?(e.day++,this.startDay(),this.startDayEvent()):(e.day=4,e.phase="sell",this.setForecast(),i.x=fe,i.y=e.surfY,this.derive(),this.computeHome())}judge(){const e=this.s,i=e.metrics,s=e.sold>=e.quota,l=this.cycleLog;if(l.passed=s,l.carry=e.stock.reduce((d,h,u)=>d+h*v(u),0),i.cycles.push(l),!s){this.derive(),e.over=!0,e.phase="over",i.stockEnd=l.carry,i.endTick=e.tick,this.ev.judged={passed:s,quota:e.quota,sold:e.sold,excess:0,credits:0,next:0,items:0},this.derive();return}const a=e.sold-e.quota,n=Math.floor(a*m.creditK)+m.creditBase;e.credits+=n,l.credits=n;const o=st(i.quotas,(this.rng()*2-1)*m.qJit);i.quotas++;const r=Math.min(m.itemsMax,m.itemsBase+Math.floor(a/m.itemsPer));if(this.ev.judged={passed:s,quota:e.quota,sold:e.sold,excess:a,credits:n,next:e.quota+o,items:r},e.quota+=o,e.sold=0,i.quotas>=m.maxCycles){e.over=!0,e.phase="over",i.stockEnd=l.carry,i.endTick=e.tick,this.derive();return}const f=Object.keys(ye).filter(d=>e.upgrades[d]<ye[d].length),c=[];for(;c.length<r&&f.length;){const d=Le(this.rng,f.length),h=f.splice(d,1)[0];c.push({id:h,cost:ye[h][e.upgrades[h]],lv:e.upgrades[h]+1})}e.shop=c,e.phase="shop",this.derive()}step(e={type:"wait"}){this.ev=me();const i=this.s;if(i.over)return;i.tick++;const s=i.player,l=i.metrics;if(i.phase==="sell"||i.phase==="shop"){if(i.phase==="sell"){if(e.type==="sell")this.sellOne(e.kind);else if(e.type==="sellTo")this.sellTo();else if(e.type==="sellAll")for(let n=1;n<=4;n++)for(;this.sellOne(n););else e.type==="sellRoom"?this.sellRoom():e.type==="done"&&this.judge();i.phase==="sell"&&s.bag.length&&this.deposit()}else if(e.type==="buy"){const n=i.shop[e.i];n&&i.credits>=n.cost?(i.credits-=n.cost,l.spent+=n.cost,i.upgrades[n.id]=n.lv,i.shop.splice(e.i,1),this.cycleLog.bought.push(n.id),this.ev.bought={id:n.id,lv:n.lv,cost:n.cost},this.derive()):this.ev.denied=n?"クレジットが足りない":"品が無い"}else e.type==="done"&&(i.cycle++,i.day=1,i.shop=[],this.rollMarket(),this.cycleLog=this.newLog(),this.startDay(),this.startDayEvent());this.derive();return}if(i.dayTick++,s.cd>0&&(s.cd-=1),e.type==="sell"||e.type==="sellTo"||e.type==="sellAll"||e.type==="sellRoom"){if(!this.canSell())this.ev.denied="売り場の前（地上の左端）で売る";else if(e.type==="sell")this.sellOne(e.kind);else if(e.type==="sellTo")this.sellTo();else if(e.type==="sellRoom")this.sellRoom();else for(let n=1;n<=4;n++)for(;this.sellOne(n););this.derive(),s.y===i.surfY&&s.x<=V&&s.bag.length&&this.deposit()}else if(e.type==="done")s.y===i.surfY?i.dayTick=i.dayLen:this.ev.denied="地上で今日を終える";else if(e.type==="move"&&s.cd<=0){const n=Math.sign(e.dx),o=n?0:Math.sign(e.dy);if(n||o){s.face={dx:n,dy:o};const r=s.x+n,f=s.y+o;if(r>=0&&r<i.w&&f>=i.surfY&&f<i.h){const c=f*i.w+r,d=i.cell[c];if(d===0||d===4)s.x=r,s.y=f,s.cd+=i.stepTicks,l.steps++,s.y===i.surfY&&s.x<=V&&s.bag.length&&this.deposit();else if(d===1||d===2){const h=i.ore[c];if(d===2&&i.bagW+q(h)>i.bagCap)this.ev.bagFull=!0;else{i.hp[c]-=i.power,s.cd+=m.hitTicks,l.hits++;const u=i.hp[c]<=1e-9;if(u&&(i.hp[c]=0,i.cell[c]=0,h)){s.bag.push(h),i.ore[c]=0;const y=i.zone[c];l.dug+=v(h),l.yenByShaft[y]+=v(h),this.dayBest[y]+=v(h);const g=i.shafts[y-1];g&&(g.left-=v(h))}this.ev.hits.push({x:r,y:f,broke:u,ore:h,layer:i.layer[c],left:u?0:Math.ceil(i.hp[c]/i.power-1e-9)})}}else this.ev.denied="岩盤（掘れない）"}}}this.derive(),this.computeHome();const a=i.dayLen-i.dayTick;(a===150||a===50)&&(this.ev.dusk=a),i.dayTick>=i.dayLen&&(this.endDay(),this.derive(),this.computeHome())}sellRoom(){const e=this.s,i=e.player;if(!i.bag.length){this.ev.denied="袋が空（空ける必要が無い）";return}const s=Math.max(...i.bag.map(o=>v(o)/q(o))),l=i.bag.reduce((o,r)=>o+q(r),0);let a=e.shelfCap-e.stockW,n=0;for(let o=1;o<=4&&a<l&&!(v(o)/q(o)>s);o++)for(;e.stock[o]>0&&a<l;)this.sellOne(o),a+=q(o),n++;this.derive(),n||(this.ev.denied="袋の物より安い在庫が無い")}sellTo(){const e=this.s;for(let i=0;i<500&&e.sold<e.quota;i++){const s=e.quota-e.sold;let l=0;for(let a=1;a<=4;a++)e.stock[a]>0&&v(a)*e.rate>=s&&(!l||v(a)<v(l))&&(l=a);if(!l){for(let a=1;a<=4;a++)if(e.stock[a]>0){l=a;break}}if(!l||!this.sellOne(l))break}}}function I(t,e,i=0){let s=t*374761393+e*668265263+i*1442695041|0;return s=Math.imul(s^s>>>13,1274126177),s^=s>>>16,(s>>>0)/4294967296}function se(t,e){const i=parseInt(t.slice(1),16),s=l=>Math.max(0,Math.min(255,Math.round(e>=0?l+(255-l)*e:l*(1+e))));return`rgb(${s(i>>16&255)},${s(i>>8&255)},${s(i&255)})`}function ne(t,e){return e>0?se(t,Math.min(1,e)):t}function lt(t,e,i,s,l=.35){t.save(),t.fillStyle=`rgba(0,0,0,${l})`,t.beginPath(),t.ellipse(e,i,s/2,s/7,0,0,Math.PI*2),t.fill(),t.restore()}function ve(t,e,i,s,l,a){t.fillStyle="#6b4a2f",t.fillRect(e,i,s,s);for(let n=0;n<7;n++){const o=e+I(l,a,n)*(s-3),r=i+I(l,a,n+20)*(s-3);t.fillStyle=n%2?"#553821":"#85603e",t.fillRect(o,r,2+(n%3===0?1:0),2)}t.fillStyle="rgba(255,220,170,0.10)",t.fillRect(e,i,s,2),t.strokeStyle="rgba(0,0,0,0.35)",t.strokeRect(e+.5,i+.5,s-1,s-1)}function J(t,e,i,s,l,a,n="#707070"){t.fillStyle=n,t.fillRect(e,i,s,s),t.strokeStyle=se(n,-.45),t.lineWidth=1;const o=s/2,r=(a+l)%2?s*.5:s*.25;if(t.beginPath(),t.moveTo(e,i+o+.5),t.lineTo(e+s,i+o+.5),t.moveTo(e+r+.5,i),t.lineTo(e+r+.5,i+o),t.moveTo(e+(r+s*.5)%s+.5,i+o),t.lineTo(e+(r+s*.5)%s+.5,i+s),t.stroke(),t.fillStyle=se(n,.25),t.fillRect(e,i,s,1.5),t.fillRect(e,i,1.5,s),t.fillStyle=se(n,-.5),t.fillRect(e,i+s-1.5,s,1.5),t.fillRect(e+s-1.5,i,1.5,s),I(l,a,77)<.4){t.strokeStyle=se(n,-.55),t.beginPath();const f=e+s*(.3+.4*I(l,a,5));t.moveTo(f,i+3),t.lineTo(f+s*.12,i+s*.3),t.lineTo(f-s*.05,i+s*.42),t.stroke()}}function Be(t,e,i,s,l={}){const a=l.face??1,n=s/10,o=l.walk??0,r=o*Math.PI*2,f=o>0?Math.sin(r):0,c=o>0?-Math.abs(Math.sin(r))*n*.9:l.idle!==void 0?Math.sin(l.idle/420)*n*.25:0,d=(l.squash??0)+(l.idle!==void 0&&o===0?Math.sin(l.idle/420)*.02:0),h=l.flash??0;t.save(),l.glow&&(t.fillStyle=l.glow,t.beginPath(),t.arc(e,i,s*.62,0,Math.PI*2),t.fill());const u=i+n*4.6;t.translate(e,u+c),t.scale(1-d*.5,1+d),t.translate(-e,-u),t.lineJoin="round",t.lineCap="round";const y=l.swing??0,g=y>0?y<.35?-(y/.35)*1.1:-1.1+(y-.35)/.65*2.3:o>0?f*.15:0;if(t.save(),t.translate(e+a*n*1.6,i+n*.2),t.rotate(a*g),t.translate(-(e+a*n*1.6),-(i+n*.2)),l.tool!=="none"&&(t.strokeStyle="#8a5a2b",t.lineWidth=Math.max(1.5,n*.8),t.beginPath(),t.moveTo(e+a*n*2,i+n*1.5),t.lineTo(e+a*n*4.2,i-n*2.5),t.stroke()),l.tool!=="none")if((l.tool??"pick")==="pick")t.strokeStyle=ne("#d8dde3",h),t.lineWidth=Math.max(1.5,n*.9),t.beginPath(),t.moveTo(e+a*n*2.6,i-n*3.6),t.quadraticCurveTo(e+a*n*4.4,i-n*3.4,e+a*n*5.6,i-n*1.6),t.stroke();else if(l.tool==="gun"){const b=y>0?(1-y)*n*.8:0;t.fillStyle="#2a2f36",t.strokeStyle="#c9d2dc",t.lineWidth=1,t.beginPath(),t.rect(Math.min(e+a*n*2.4,e+a*(n*7-b)),i-n*3.2-b*.4,Math.abs(n*4.6-b),n*1.3),t.fill(),t.stroke(),t.fillStyle="#5a4630",t.fillRect(Math.min(e+a*n*1.2,e+a*n*2.6),i-n*2.6,n*1.4,n*1.6)}else t.strokeStyle="#e8eef5",t.lineWidth=Math.max(1.5,n*.9),t.beginPath(),t.moveTo(e+a*n*4.2,i-n*2.5),t.lineTo(e+a*n*5.4,i-n*5),t.stroke();if(y>.35&&y<.9&&(t.strokeStyle="rgba(255,255,255,0.35)",t.lineWidth=n*1.2,t.beginPath(),t.arc(e+a*n*1.6,i+n*.2,n*5.2,a>0?-1.9:Math.PI+1.9-1.4,a>0?-1.9+1.4:Math.PI+1.9),t.stroke()),t.restore(),t.strokeStyle="#2b2f3a",t.lineWidth=Math.max(1.5,n*1.1),t.beginPath(),t.moveTo(e-n*1,i+n*2),t.lineTo(e-n*1.3+f*n*1.4,i+n*4.6-Math.max(0,f)*n*.6),t.moveTo(e+n*1,i+n*2),t.lineTo(e+n*1.3-f*n*1.4,i+n*4.6-Math.max(0,-f)*n*.6),t.stroke(),t.fillStyle=ne(l.body??"#2f7fd8",h),t.strokeStyle="#ffffff",t.lineWidth=Math.max(1,n*.5),t.beginPath(),t.moveTo(e-n*2.2,i+n*2.4),t.lineTo(e-n*1.8,i-n*1.2),t.lineTo(e+n*1.8,i-n*1.2),t.lineTo(e+n*2.2,i+n*2.4),t.closePath(),t.fill(),t.stroke(),t.fillStyle=ne("#f2c9a0",h),t.beginPath(),t.arc(e,i-n*2.8,n*1.9,0,Math.PI*2),t.fill(),t.stroke(),t.fillStyle=ne("#f1c40f",h),t.beginPath(),t.arc(e,i-n*3.1,n*2.05,Math.PI,0),t.closePath(),t.fill(),(l.lamp??!0)&&(t.fillStyle="#fffbe0",t.beginPath(),t.arc(e+a*n*1.2,i-n*4.1,n*.6,0,Math.PI*2),t.fill()),t.fillStyle="#1a1a1a",h>.3){t.strokeStyle="#1a1a1a",t.lineWidth=Math.max(1,n*.4);for(const b of[e+a*n*.4,e+a*n*1.3])t.beginPath(),t.moveTo(b-n*.35,i-n*2.8),t.lineTo(b+n*.35,i-n*2.4),t.moveTo(b-n*.35,i-n*2),t.lineTo(b+n*.35,i-n*2.4),t.stroke()}else{const k=l.idle!==void 0&&l.idle%3100<110?n*.15:n*.8;t.fillRect(e+a*n*.4-n*.35,i-n*2.7+(n*.8-k)/2,n*.7,k),t.fillRect(e+a*n*1.3-n*.35,i-n*2.7+(n*.8-k)/2,n*.7,k)}t.restore()}function at(t,e,i,s,l="#3498db"){const a=s*.9,n=s*.55;t.fillStyle="#d9c7a3",t.strokeStyle="#3b3024",t.fillRect(e-a/2,i-n,a,n),t.strokeRect(e-a/2,i-n,a,n),t.fillStyle=l,t.beginPath(),t.moveTo(e-a*.62,i-n),t.lineTo(e,i-n-s*.4),t.lineTo(e+a*.62,i-n),t.closePath(),t.fill(),t.stroke(),t.fillStyle="#6b4219",t.fillRect(e-a*.12,i-n*.6,a*.24,n*.6)}function nt(t,e,i,s,l,a=1/0){t.save();const n=`${Math.max(10,Math.round(s*.62))}px sans-serif`;let o=e,r=i;for(const f of l){t.font=n,t.textBaseline="middle";const c=s+4+t.measureText(f.label).width+10;o+c-e>a&&o>e&&(o=e,r+=s+4),t.save(),f.draw(t,o,r,s),t.restore(),t.font=n,t.textBaseline="middle",t.fillStyle="#cfd6e0",t.fillText(f.label,o+s+4,r+s/2),o+=c}return t.restore(),r+s-i}function ot(t,e,i,s,l,a){t.fillStyle=(l+a)%2?"#4f7a3a":"#4a7436",t.fillRect(e,i,s,s);for(let n=0;n<5;n++){const o=e+2+I(l,a,n)*(s-6),r=i+4+I(l,a,n+11)*(s-7);t.strokeStyle=n%2?"#6c9a4a":"#3a5f2a",t.lineWidth=1.2,t.beginPath(),t.moveTo(o,r+3),t.lineTo(o-1.5,r-1),t.moveTo(o+1,r+3),t.lineTo(o+2.5,r-1.5),t.stroke()}t.lineWidth=1}function Ye(t,e,i,s,l,a,n,o){t.fillStyle=(l+a)%2?"#2a1f18":"#2d2119",t.fillRect(e,i,s,s),t.fillStyle="rgba(0,0,0,0.25)";for(let r=0;r<3;r++){const f=e+s*I(l,a,r+70),c=i+s*I(l,a,r+80);t.fillRect(f,c,3,2)}if(o&&(t.fillStyle="#6b4a2b",t.fillRect(e,i,s,s*.09),t.fillStyle="#4e3520",t.fillRect(e+1,i,s*.08,s)),n){t.strokeStyle="#a77a45",t.lineWidth=Math.max(2,s*.06),t.beginPath(),t.moveTo(e+s*.3,i),t.lineTo(e+s*.3,i+s),t.moveTo(e+s*.7,i),t.lineTo(e+s*.7,i+s);for(let r=0;r<3;r++){const f=i+s*(.18+r*.32);t.moveTo(e+s*.3,f),t.lineTo(e+s*.7,f)}t.stroke(),t.lineWidth=1}}function rt(t,e,i,s,l){t.fillStyle="#4a4a4a",t.beginPath(),t.moveTo(e-s,i+s*.3),t.lineTo(e-s*.4,i-s*.8),t.lineTo(e+s*.7,i-s*.6),t.lineTo(e+s,i+s*.4),t.lineTo(e+s*.2,i+s*.9),t.closePath(),t.fill(),t.strokeStyle="#1a1a1a",t.stroke(),t.fillStyle=l,t.beginPath(),t.moveTo(e,i-s*.55),t.lineTo(e+s*.45,i),t.lineTo(e,i+s*.5),t.lineTo(e-s*.45,i),t.closePath(),t.fill(),t.fillStyle="rgba(255,255,255,0.8)",t.fillRect(e-s*.2,i-s*.35,Math.max(1,s*.2),Math.max(1,s*.2))}function ft(t,e,i,s,l,a){t.save();const n=s*2.6;t.strokeStyle="#6f7b88",t.lineWidth=3,t.beginPath(),t.moveTo(e-s*.7,i),t.lineTo(e,i-n),t.lineTo(e+s*.7,i),t.moveTo(e-s*.45,i-n*.35),t.lineTo(e+s*.45,i-n*.35),t.moveTo(e-s*.25,i-n*.65),t.lineTo(e+s*.25,i-n*.65),t.moveTo(e+s*.7,i),t.lineTo(e+s*1.3,i-n*.5),t.lineTo(e,i-n),t.stroke();const o=i-n;t.fillStyle="#2b2f36",t.beginPath(),t.arc(e,o,s*.32,0,Math.PI*2),t.fill(),t.strokeStyle="#c9d2dc",t.lineWidth=2,t.stroke();for(let r=0;r<3;r++){const f=l+r*Math.PI*2/3;t.beginPath(),t.moveTo(e,o),t.lineTo(e+Math.cos(f)*s*.3,o+Math.sin(f)*s*.3),t.stroke()}for(let r=0;r<a;r++)t.fillStyle=["#7fd6ff","#8cff9a","#ffd84a","#ff8a5a"][r]??"#fff",t.fillRect(e+s*.75+r*s*.22,i-n*.45-s*.1,s*.16,s*.28);t.restore(),t.lineWidth=1}function ge(t,e,i,s,l){t.save(),t.fillStyle=l>=1?"#d9824b":"#c9a66b",t.strokeStyle="#4a3416",t.lineWidth=1.5,t.beginPath(),t.moveTo(e-s*.18,i-s*.4),t.quadraticCurveTo(e-s*.5,i+s*.1,e-s*.35,i+s*.42),t.lineTo(e+s*.35,i+s*.42),t.quadraticCurveTo(e+s*.5,i+s*.1,e+s*.18,i-s*.4),t.closePath(),t.fill(),t.stroke(),t.fillStyle="#4a3416",t.fillRect(e-s*.2,i-s*.42,s*.4,s*.08),t.restore(),t.lineWidth=1}const D={1:"#d9824a",2:"#dfe6f0",3:"#ffd34a",4:"#5ef0ff",5:"#d07aff"};function je(t,e,i,s,l,a,n,o=0){const r=D[n]??"#fff";if(t.save(),n>=3){const c=t.createRadialGradient(e+s/2,i+s/2,1,e+s/2,i+s/2,s*.6);c.addColorStop(0,n===5?"rgba(208,122,255,0.5)":n===4?"rgba(94,240,255,0.45)":"rgba(255,211,74,0.35)"),c.addColorStop(1,"rgba(0,0,0,0)"),t.fillStyle=c,t.fillRect(e,i,s,s)}const f=n===1?5:n===2||n===3||n===5?3:2;for(let c=0;c<f;c++){const d=e+s*(.2+.6*I(l,a,c+30)),h=i+s*(.2+.6*I(l,a,c+40)),u=s*(n===1?.08:n===2?.1:n===3?.15:.2)*(.8+.4*I(l,a,c+50));t.fillStyle=r,t.strokeStyle=se(r,-.55),t.lineWidth=1,t.beginPath(),n===1?t.arc(d,h,u,0,Math.PI*2):n===2?(t.moveTo(d-u*1.6,h+u*.5),t.lineTo(d+u*1.4,h-u*.7),t.lineTo(d+u*1.6,h-u*.1),t.lineTo(d-u*1.3,h+u*1),t.closePath()):n===3?(t.moveTo(d-u,h),t.lineTo(d-u*.4,h-u*.9),t.lineTo(d+u*.8,h-u*.6),t.lineTo(d+u,h+u*.4),t.lineTo(d,h+u*.9),t.closePath()):(t.moveTo(d,h-u*1.3),t.lineTo(d+u*.7,h),t.lineTo(d,h+u*1.1),t.lineTo(d-u*.7,h),t.closePath()),t.fill(),t.stroke();const y=.5+.5*Math.sin(o/300+I(l,a,c)*6.28);t.fillStyle=`rgba(255,255,255,${(n>=3?.5:.3)+.5*y})`,t.fillRect(d-1,h-u*.5,2,2)}t.restore()}function ht(t,e,i,s,l,a,n){if(l<=0)return;t.save(),t.strokeStyle=`rgba(0,0,0,${.5+.4*l})`,t.lineWidth=1+l*1.5;const o=1+Math.round(l*4);for(let r=0;r<o;r++){const f=I(a,n,r+90)*Math.PI*2;let c=e+s/2,d=i+s/2;t.beginPath(),t.moveTo(c,d);for(let h=0;h<3;h++){const u=f+(I(a,n,r*7+h)-.5)*1.2;c+=Math.cos(u)*s*.16*(.5+l),d+=Math.sin(u)*s*.16*(.5+l),t.lineTo(c,d)}t.stroke()}t.restore(),t.lineWidth=1}function dt(t,e,i,s,l,a){t.fillStyle=a,t.strokeStyle="#111",t.lineWidth=2,t.beginPath(),t.arc(e,i,s,0,Math.PI*2),t.fill(),t.stroke(),t.fillStyle="#fff",t.font=`bold ${Math.round(s*1.25)}px sans-serif`,t.textAlign="center",t.textBaseline="middle",t.fillText(l,e,i+1),t.textAlign="start",t.textBaseline="alphabetic"}const ct=["#a07850","#d9824a","#c9d2dc","#ffd34a","#7ae8ff"];function Ee(t,e,i,s,l){t.save(),t.strokeStyle="#6b4a2f",t.lineWidth=Math.max(2,s*.12),t.lineCap="round",t.beginPath(),t.moveTo(e+s*.25,i+s*.85),t.lineTo(e+s*.7,i+s*.3),t.stroke(),t.strokeStyle=ct[Math.max(0,Math.min(4,l))],t.lineWidth=Math.max(3,s*.16),t.beginPath(),t.arc(e+s*.62,i+s*.42,s*.36,-Math.PI*.95,-Math.PI*.05),t.stroke(),t.restore()}function ut(t,e,i,s,l=!1,a){const n=s<=2?"#3fbf6a":s<=5?"#d8a531":s<=12?"#d8642f":"#b8323a";if(dt(t,e,i,l?12:9,String(s),n),a){t.save(),t.font=`bold ${l?11:10}px sans-serif`,t.textAlign="center",t.textBaseline="middle";const o=t.measureText(a.text).width+8,r=i+(l?19:15);t.fillStyle="rgba(8,8,12,0.85)",t.fillRect(e-o/2,r-7,o,14),t.fillStyle=a.color,t.fillText(a.text,e,r+.5),t.restore()}}function be(t,e,i,s,l,a=0){t.save();const n=s*1.7,o=s*1.25,r=e-n/2,f=i-o;t.fillStyle="#6b4a2b",t.fillRect(r,f,n,o),t.strokeStyle="#3a2614",t.lineWidth=1;for(let S=1;S<6;S++)t.beginPath(),t.moveTo(r+n*S/6,f),t.lineTo(r+n*S/6,i),t.stroke();t.fillStyle="#8a3b2a",t.beginPath(),t.moveTo(r-s*.15,f),t.lineTo(e,f-s*.55),t.lineTo(r+n+s*.15,f),t.closePath(),t.fill(),t.strokeStyle="#4a1d12",t.stroke();const c=r+s*.18,d=n-s*.36,h=f+s*.18,u=o-s*.3;t.fillStyle="#1e140c",t.fillRect(c,h,d,u);const y=4,g=5,b=Math.round(Math.max(0,Math.min(1,l))*y*g);for(let S=0;S<y*g;S++){const W=y-1-Math.floor(S/g),B=S%g,Y=d/g,C=u/y;S<b&&(t.fillStyle=S>=y*g-g&&l>=.999?"#c0603a":"#b98a4e",t.fillRect(c+B*Y+1.5,h+W*C+1.5,Y-3,C-3),t.strokeStyle="#5a3a1a",t.strokeRect(c+B*Y+1.5,h+W*C+1.5,Y-3,C-3)),B===0&&(t.fillStyle="#8a6a3a",t.fillRect(c,h+(W+1)*C-1.5,d,2))}a>0&&(t.fillStyle=`rgba(255,230,120,${.45*a})`,t.fillRect(r,f,n,o)),t.font=`bold ${Math.round(s*.34)}px sans-serif`,t.textAlign="center",t.textBaseline="middle";const k=l>=.999;t.fillStyle=k?"#d23c3c":"#2b1d10",t.fillRect(e-s*.5,f-s*.32,s,s*.34),t.fillStyle=k?"#fff":"#ffd98a",t.fillText(k?"満杯":"倉庫",e,f-s*.15),t.restore()}function He(t,e,i,s,l,a=0,n=0){t.save();const o=s*1.3,r=e-o/2;t.fillStyle="#5a3d22",t.fillRect(r+s*.05,i-s*1.2,s*.1,s*1.2),t.fillRect(r+o-s*.15,i-s*1.2,s*.1,s*1.2);for(let h=0;h<6;h++)t.fillStyle=h%2?"#f2efe6":"#2f8f5b",t.beginPath(),t.moveTo(r-s*.1+h*(o+s*.2)/6,i-s*1.2),t.lineTo(r-s*.1+(h+1)*(o+s*.2)/6,i-s*1.2),t.lineTo(r-s*.1+(h+1)*(o+s*.2)/6,i-s*1),t.quadraticCurveTo(r-s*.1+(h+.5)*(o+s*.2)/6,i-s*.9,r-s*.1+h*(o+s*.2)/6,i-s*1),t.closePath(),t.fill();t.fillStyle="#8a5a30",t.fillRect(r,i-s*.5,o,s*.5),t.fillStyle="#a8743f",t.fillRect(r-s*.05,i-s*.55,o+s*.1,s*.1);const f=Math.sin(n/300)*.08+a*Math.sin(n/50)*.3;t.strokeStyle="#d8c070",t.lineWidth=2,t.beginPath(),t.moveTo(e,i-s*.55),t.lineTo(e,i-s*.85),t.moveTo(e-s*.3*Math.cos(f),i-s*.85-s*.3*Math.sin(f)),t.lineTo(e+s*.3*Math.cos(f),i-s*.85+s*.3*Math.sin(f)),t.stroke(),t.fillStyle="#ffd34a",t.beginPath(),t.arc(e-s*.3*Math.cos(f),i-s*.78-s*.3*Math.sin(f),s*.08,0,Math.PI*2),t.arc(e+s*.3*Math.cos(f),i-s*.78+s*.3*Math.sin(f),s*.08,0,Math.PI*2),t.fill();const c=l>=.999?"#ffd34a":l>=.7?"#b8e05a":l>=.5?"#7fd08a":"#7fb8d0";t.font=`bold ${Math.round(s*.36)}px sans-serif`,t.textAlign="center",t.textBaseline="middle";const d=`${Math.round(l*100)}%`;t.fillStyle="rgba(10,10,10,0.85)",t.fillRect(e-s*.42,i-s*.45,s*.84,s*.36),t.fillStyle=c,t.fillText(d,e,i-s*.27),t.restore(),t.lineWidth=1}function pt(t,e,i,s,l,a,n,o=0,r){t.save();const f=a.length,c=s/f,d=["残り3日","残り2日","残り1日","売る日"];for(let h=0;h<f;h++){const u=e+h*c,y=h+1===n,g=h+1<n,b=a[h],k=b>=.999?"#ffd34a":b>=.7?"#b8e05a":b>=.5?"#7fd08a":"#7fb8d0";t.fillStyle=g?"rgba(40,40,46,0.9)":y?"rgba(30,36,30,0.95)":"rgba(22,24,30,0.9)",t.fillRect(u+2,i,c-4,l);const S=h===f-1&&r&&r[1]-r[0]>1e-6?r:null;if(t.fillStyle=g?"#444":k,t.globalAlpha=y?1:.55,S){const W=B=>i+l-4-(l-8)*Math.min(1,B*.55);t.fillStyle="rgba(255,211,74,0.35)",t.fillRect(u+3,W(S[1]),7,W(S[0])-W(S[1])),t.fillStyle=k,t.fillRect(u+3,W((S[0]+S[1])/2)-1,7,2)}else t.fillRect(u+4,i+l-4-(l-8)*b*.55,5,(l-8)*b*.55);t.globalAlpha=1,y&&(t.strokeStyle=k,t.lineWidth=2+Math.sin(o/200),t.strokeRect(u+2,i,c-4,l)),t.font=`bold ${Math.round(l*.42)}px sans-serif`,t.textAlign="center",t.textBaseline="middle",t.fillStyle=g?"#777":k,S?(t.font=`bold ${Math.round(l*.34)}px sans-serif`,t.fillText(`${Math.round(S[0]*100)}〜${Math.round(S[1]*100)}%`,u+c/2+6,i+l*.36)):t.fillText(`${Math.round(b*100)}%`,u+c/2+5,i+l*.36),t.font=`${Math.round(l*.3)}px sans-serif`,t.fillStyle=g?"#666":"#c8ccd4",t.fillText(d[h]??"",u+c/2+5,i+l*.76),h<f-1&&(t.fillStyle="#8a8f9a",t.fillText("›",u+c,i+l*.4))}t.restore(),t.lineWidth=1}function yt(t,e,i,s,l,a,n,o=!1,r=1){t.save(),r!==1&&(t.translate(e,i),t.scale(r,r),t.translate(-e,-i)),t.font="bold 13px sans-serif",t.textAlign="center",t.textBaseline="middle";const f="★".repeat(l)+"☆".repeat(Math.max(0,3-l)),c=`${s} ${f}`,d=Math.max(t.measureText(c).width,t.measureText(a).width)+26;t.fillStyle="rgba(12,12,18,0.86)",t.fillRect(e-d/2,i-17,d,34),t.strokeStyle=o?"#ffd34a":"#8a8f9a",t.lineWidth=o?2.5:1.5,t.strokeRect(e-d/2,i-17,d,34),t.fillStyle=n,t.beginPath(),t.arc(e-d/2+10,i-7,4.5,0,Math.PI*2),t.fill(),t.fillStyle=l>=3?"#ffd34a":l===2?"#e8e8e8":"#a0a0a8",t.fillText(c,e+6,i-7),t.font="11px sans-serif",t.fillStyle="#c8ccd4",t.fillText(a,e+6,i+8),t.restore(),t.lineWidth=1}function mt(t,e,i,s,l,a,n,o,r=[.4,1.6],f){const[c,d]=r,h=S=>e+(Math.max(c,Math.min(d,S))-c)/(d-c)*s,u=o<=a?0:o>=n?1:(o-a)/Math.max(1e-6,n-a),y=u<=0?"#5fd27a":u>=1?"#ff6b6b":"#ffd34a";t.save(),t.fillStyle="#24212b",t.fillRect(e,i,s,l);const g=h(a),b=h(n),k=h(o);if(t.fillStyle="rgba(255,107,107,0.55)",t.fillRect(g,i,Math.max(0,Math.min(b,k)-g),l),t.fillStyle="rgba(95,210,122,0.75)",t.fillRect(Math.max(g,k),i,Math.max(0,b-Math.max(g,k)),l),t.strokeStyle="#ffd34a",t.lineWidth=1.5,t.strokeRect(g,i,b-g,l),t.strokeStyle="#6a6470",t.lineWidth=1,t.strokeRect(e,i,s,l),o>c&&o<d&&(t.strokeStyle=y,t.lineWidth=3,t.beginPath(),t.moveTo(k,i-4),t.lineTo(k,i+l+4),t.stroke()),f){const S=h(f.v);t.fillStyle="#9ad8ff",t.beginPath(),t.moveTo(S,i+l+1),t.lineTo(S-5,i+l+8),t.lineTo(S+5,i+l+8),t.closePath(),t.fill(),t.font="bold 10px sans-serif",t.textAlign="center",t.textBaseline="top",t.fillText(f.label,S,i+l+9)}return t.restore(),u}const ie=t=>t<0?0:t>1?1:t,oe=(t,e,i)=>t+(e-t)*i,gt=t=>1-Math.pow(1-ie(t),3),bt=t=>-(Math.cos(Math.PI*ie(t))-1)/2,we=t=>{const s=ie(t);return 1+2.70158*Math.pow(s-1,3)+1.70158*Math.pow(s-1,2)};let Me=1234567;function ze(){return Me=Me*1664525+1013904223>>>0,Me/4294967296}const G=(t,e)=>t+(e-t)*ze();class Mt{constructor(e=100,i=2.5){this.dur=e,this.jump=i,this.m=new Map}get(e,i,s,l){let a=this.m.get(e);if(a||(a={fx:i,fy:s,tx:i,ty:s,t0:l,moving:-1e9,face:1},this.m.set(e,a)),a.tx!==i||a.ty!==s){const r=ie((l-a.t0)/this.dur),f=oe(a.fx,a.tx,r),c=oe(a.fy,a.ty,r),d=Math.abs(i-f)>this.jump||Math.abs(s-c)>this.jump;i!==a.tx&&(a.face=i>a.tx?1:-1),a.fx=d?i:f,a.fy=d?s:c,a.tx=i,a.ty=s,a.t0=l,a.moving=l}const n=bt((l-a.t0)/this.dur),o=l-a.moving<this.dur*1.6;return{x:oe(a.fx,a.tx,n),y:oe(a.fy,a.ty,n),walk:o?(l-a.moving)/(this.dur*2)%1:0,moving:o,face:a.face}}keep(e){const i=new Set(e);for(const s of this.m.keys())i.has(s)||this.m.delete(s)}}class Oe{constructor(e=10,i=6){this.rate=e,this.snap=i,this.v=null}update(e,i){return this.v===null||Math.abs(e-this.v)>this.snap?this.v=e:this.v+=(e-this.v)*(1-Math.exp(-this.rate*i)),this.v}}class kt{constructor(e=900){this.cap=e,this.ps=[]}clear(){this.ps=[]}emit(e,i,s={}){const l=s.count??8,a=s.colors??["#ffffff"];for(let n=0;n<l;n++){this.ps.length>=this.cap&&this.ps.shift();const o=s.angle!==void 0?s.angle+G(-(s.spread??Math.PI),s.spread??Math.PI):G(0,Math.PI*2),r=G(...s.speed??[40,160]),f=G(...s.life??[.3,.7]),c=s.jitter??0;this.ps.push({x:e+G(-c,c),y:i+G(-c,c),vx:Math.cos(o)*r,vy:Math.sin(o)*r,life:f,max:f,size:G(...s.size??[2,4]),color:a[Math.floor(ze()*a.length)],shape:s.shape??"square",g:s.gravity??420,drag:s.drag??1.5,spin:G(-8,8),rot:G(0,Math.PI),floor:s.floor??null})}}update(e){for(const i of this.ps){i.life-=e,i.vy+=i.g*e;const s=Math.exp(-i.drag*e);i.vx*=s,i.vy*=s,i.x+=i.vx*e,i.y+=i.vy*e,i.rot+=i.spin*e,i.floor!==null&&i.y>i.floor&&(i.y=i.floor,i.vy*=-.35,i.vx*=.6,i.spin*=.5)}this.ps=this.ps.filter(i=>i.life>0)}draw(e,i,s=0){e.save();for(const l of this.ps){const a=ie(l.life/l.max),n=l.x-i,o=l.y-s;switch(e.globalAlpha=l.shape==="smoke"?a*.45:Math.min(1,a*1.6),e.fillStyle=l.color,e.strokeStyle=l.color,l.shape){case"circle":e.beginPath(),e.arc(n,o,l.size*(.5+.5*a),0,Math.PI*2),e.fill();break;case"smoke":e.beginPath(),e.arc(n,o,l.size*(1.8-a),0,Math.PI*2),e.fill();break;case"ring":e.lineWidth=Math.max(1,l.size*.4*a),e.beginPath(),e.arc(n,o,l.size*(1+(1-a)*4),0,Math.PI*2),e.stroke();break;case"spark":{e.lineWidth=Math.max(1,l.size*.5),e.lineCap="round",e.beginPath(),e.moveTo(n,o),e.lineTo(n-l.vx*.04,o-l.vy*.04),e.stroke();break}case"drop":e.lineWidth=1.2,e.beginPath(),e.moveTo(n,o),e.lineTo(n-l.vx*.025,o-l.vy*.025),e.stroke();break;default:e.translate(n,o),e.rotate(l.rot),e.fillRect(-l.size/2,-l.size/2,l.size,l.size),e.setTransform(1,0,0,1,0,0)}}e.restore()}get count(){return this.ps.length}}class St{constructor(){this.fs=[],this.avoid=null}clear(){this.fs=[]}add(e,i,s,l="#fff",a=14,n=.9){const o=this.fs.filter(r=>Math.abs(r.x-e)<20&&r.t<.3).length;this.fs.push({x:e+o*6,y:i-o*10,text:s,color:l,t:0,max:n,size:a}),this.fs.length>60&&this.fs.shift()}addMerge(e,i,s,l="#fff",a=14,n=.9,o=70){const r=this.fs.find(f=>f.base===s&&f.t<f.max*.6&&Math.abs(f.x-e)<o&&Math.abs(f.y-i)<o);if(!r){this.add(e,i,s,l,a,n);const f=this.fs[this.fs.length-1];f.base=s,f.n=1;return}r.n=(r.n??1)+1,r.text=`${s} ×${r.n}`,r.size=Math.min(a*1.8,a+r.n*.6),r.t=Math.min(r.t,r.max*.2)}addSum(e,i,s,l,a="#fff",n=12,o=.7,r=60,f=c=>`${Math.round(c)}`){const c="sum:"+s,d=this.fs.find(h=>h.base===c&&h.t<h.max*.6&&Math.abs(h.x-e)<r&&Math.abs(h.y-i)<r);if(!d){this.add(e,i,f(l),a,n,o);const h=this.fs[this.fs.length-1];h.base=c,h.sum=l,h.n=1,h.fmt=f;return}d.sum=(d.sum??0)+l,d.n=(d.n??1)+1,d.text=(d.fmt??f)(d.sum),d.size=Math.min(n*1.9,n+Math.sqrt(d.n)*1.2),d.t=Math.min(d.t,d.max*.2)}update(e){for(const i of this.fs)i.t+=e;this.fs=this.fs.filter(i=>i.t<i.max)}draw(e,i,s=0){e.save(),e.textAlign="center";let l=0;const a=[];for(const n of this.fs){const o=n.t/n.max,r=o<.18?we(o/.18):1,f=gt(o)*26;let c=n.y-s-f;const d=this.avoid;d&&c>d.y0-n.size*.4&&c-n.size<d.y1&&(c=d.y1+n.size+2+l,l+=n.size+4),e.font=`bold ${Math.round(n.size*(.6+.4*r))}px sans-serif`;const h=e.measureText(n.text).width/2+2,u=n.x-i;for(let y=0;y<5;y++){const g=a.find(b=>u+h>b.x0&&u-h<b.x1&&c>b.y0&&c-n.size<b.y1);if(!g)break;c=g.y0-1}d&&c>d.y0-n.size*.4&&c-n.size<d.y1&&(c=d.y1+n.size+2+l,l+=n.size+4),a.push({x0:u-h,x1:u+h,y0:c-n.size,y1:c+1}),e.globalAlpha=o>.7?1-(o-.7)/.3:1,e.lineWidth=3,e.strokeStyle="rgba(0,0,0,0.8)",e.strokeText(n.text,n.x-i,c),e.fillStyle=n.color,e.fillText(n.text,n.x-i,c)}e.restore()}}class Tt{constructor(){this.trauma=0}add(e){this.trauma=Math.min(1,this.trauma+e)}update(e){this.trauma=Math.max(0,this.trauma-e*1.6)}offset(e,i=10){const s=this.trauma*this.trauma*i;return{x:s*Math.sin(e*.061+1.3)*Math.cos(e*.023),y:s*Math.sin(e*.047+.4)*Math.cos(e*.031+2)}}}class vt{constructor(){this.m=new Map}hit(e,i,s=120){this.m.set(e,i+s)}level(e,i,s=120){const l=this.m.get(e);if(l===void 0)return 0;const a=l-i;return a<=0?(this.m.delete(e),0):ie(a/s)}}class wt{constructor(e=.5){this.scale=e,this.cv=null}draw(e,i,s,l,a,n,o,r,f){if(n<=.01)return;const c=this.scale,d=Math.max(1,Math.round(l*c)),h=Math.max(1,Math.round(a*c));(!this.cv||this.cv.width!==d||this.cv.height!==h)&&(this.cv=Object.assign(document.createElement("canvas"),{width:d,height:h}));const u=this.cv.getContext("2d");u.globalCompositeOperation="source-over",u.clearRect(0,0,d,h),u.fillStyle=o,u.globalAlpha=n,u.fillRect(0,0,d,h),u.globalAlpha=1,u.globalCompositeOperation="destination-out";for(const y of r){const g=y.flicker?1+Math.sin(f*.013+y.x)*y.flicker*.5+Math.sin(f*.031+y.y)*y.flicker*.5:1,b=y.r*g*c,k=y.x*c,S=y.y*c;if(!Number.isFinite(k)||!Number.isFinite(S)||!Number.isFinite(b)||b<=0)continue;const W=u.createRadialGradient(k,S,b*.15,k,S,b);W.addColorStop(0,`rgba(0,0,0,${y.power??1})`),W.addColorStop(1,"rgba(0,0,0,0)"),u.fillStyle=W,u.fillRect(k-b,S-b,b*2,b*2)}u.globalCompositeOperation="source-over",e.drawImage(this.cv,i,s,l,a)}}function $t(t){let e=performance.now(),i=0;const s=l=>{var n;const a=Math.min(.1,(l-e)/1e3);if(e=l,!((n=t.paused)!=null&&n.call(t))){i+=a*1e3;let o=0;for(;i>=t.tickMs&&o<(t.maxCatchUp??5);)t.step(),i-=t.tickMs,o++;o>=(t.maxCatchUp??5)&&(i=0)}t.draw(a,l),requestAnimationFrame(s)};requestAnimationFrame(s)}function Rt(t,e,i,s,l,a="#ffd84a"){t.save();const n=t.createRadialGradient(e,i-s*.45,2,e,i-s*.45,s*.9);n.addColorStop(0,"rgba(255,240,200,0.35)"),n.addColorStop(1,"rgba(255,240,200,0)"),t.fillStyle=n,t.fillRect(e-s,i-s*1.4,s*2,s*1.6),t.strokeStyle="rgba(255,230,150,0.85)",t.lineWidth=2,t.beginPath(),t.ellipse(e,i-1,s*.42,s*.13,0,0,Math.PI*2),t.stroke();const o=i-s-14+Math.sin(l/180)*2;t.fillStyle=a,t.strokeStyle="#000",t.lineWidth=1.5,t.beginPath(),t.moveTo(e-6,o-7),t.lineTo(e+6,o-7),t.lineTo(e,o),t.closePath(),t.fill(),t.stroke(),t.restore()}class Pt{constructor(){this.cur=null,this.wait=[]}push(e,i,s=e,l=0,a=l){if(this.cur&&this.cur.key===s&&s!==e){this.cur.n++,this.cur.text=e,this.cur.t0=Math.max(this.cur.t0,l-300);return}const n=this.wait.find(o=>o.key===s&&s!==e);if(n){n.n++,n.text=e,n.at=a;return}this.wait.push({text:e,color:i,key:s,n:1,t0:0,at:a}),this.wait.length>6&&this.wait.shift()}dropIf(e){this.cur&&this.cur.key!=="end"&&e(this.cur.key)&&(this.cur=null),this.wait=this.wait.filter(i=>i.key==="end"||!e(i.key))}get(e,i=2200,s=0,l=e,a=0){if(s>0&&this.wait.length>1){const o=this.wait[this.wait.length-1];this.wait=this.wait.filter(r=>r===o||r.key==="end"||l-(r.at??l)<=s)}a>0&&this.cur&&this.cur.key!=="end"&&l-(this.cur.at??l)>a&&(this.cur=null),a>0&&this.wait.length&&(this.wait=this.wait.filter((o,r)=>r===this.wait.length-1||o.key==="end"||l-(o.at??l)<=a));const n=o=>this.wait.length>2&&!o.urgent?i*.55:i;return this.cur&&e-this.cur.t0>=n(this.cur)&&(this.cur=null),!this.cur&&this.wait.length&&(this.cur=this.wait.shift(),this.cur.t0=e),this.cur?{b:this.cur,k:(e-this.cur.t0)/n(this.cur)}:null}pushUrgent(e,i,s=e,l=0,a=l){this.wait=this.wait.filter(r=>r.key!==s);const n={text:e,color:i,key:s,n:1,t0:0,at:a,urgent:!0};this.cur&&!this.cur.urgent&&(this.wait.unshift(this.cur),this.cur.t0=0,this.cur=null);const o=this.wait.findIndex(r=>!r.urgent);o<0?this.wait.push(n):this.wait.splice(o,0,n)}drop(e){this.cur&&this.cur.key===e&&(this.cur=null),this.wait=this.wait.filter(i=>i.key!==e)}clear(){this.cur=null,this.wait=[]}}class Ct{constructor(){this.at=-1e9,this.target=0,this.lo=0,this.hi=1,this.dur=800}start(e,i,s,l,a=800){this.at=i,this.target=e,this.lo=s,this.hi=l,this.dur=a}cancel(){this.at=-1e9}active(e){return e-this.at>=0&&e-this.at<this.dur}value(e,i){if(this.at<-1e8)return i;if(!this.active(e))return this.target;const s=(e-this.at)/this.dur,l=Math.floor(Math.sqrt(s)*16),a=Math.abs(Math.sin(l*12.9898+this.at*.001)*43758.5453)%1;return this.lo+(this.hi-this.lo)*a}landed(e){if(this.at<-1e8)return 0;const i=e-this.at-this.dur;return i>=0&&i<400?1-i/400:0}}const p=32,U=25,E=17,A=104,_e=60,ee=["#000","#7a5634","#7b7d84","#565c6e","#3b3452"],Wt=()=>[H(1),H(2),H(3),H(4)];class At{constructor(e){this.canvas=e,this.interp=new Mt(170),this.camX=new Oe(8),this.camY=new Oe(8),this.parts=new kt(700),this.floats=new St,this.shake=new Tt,this.flash=new vt,this.light=new wt(.5),this.banners=new Pt,this.lastSwing=-1e9,this.lastHurt=-1e9,this.storeFlash=-1e9,this.sellRing=-1e9,this.now=0,this.cam={x:0,y:0},this.gameMs=0,this.judgeCard=null,this.sellSum=0,this.roll=new Ct,this.fc=[.5,1.5],this.pendingBanner=null,this.sellAt=-1e9,this.morningAt=-1e9,e.width=U*p,e.height=E*p+A+_e,this.ctx=e.getContext("2d")}reset(){this.parts.clear(),this.floats.clear(),this.banners.clear(),this.camX.v=null,this.camY.v=null,this.judgeCard=null,this.roll.cancel(),this.pendingBanner=null}toWorld(e,i){return{x:(e+this.cam.x)/p-.5,y:(i-A+this.cam.y)/p-.5}}push_(e,i,s,l){this.banners.push(e,i,s,l,this.gameMs)}consume(e,i){const s=this.now||performance.now();this.gameMs=e.tick*100,e.phase==="mine"&&(this.fc=[e.fcLo,e.fcHi]);for(const l of i.hits){const a=l.x*p+p/2,n=l.y*p+p/2;this.lastSwing=s,this.flash.hit(`t${l.x},${l.y}`,s,110);const o=ee[l.layer]??"#777";if(l.broke){if(this.parts.emit(a,n,{count:l.ore?22:14,colors:[o,"#cbb79a","#3a3029"],speed:[60,190],life:[.35,.8],size:[2,5],drag:3,gravity:300}),this.parts.emit(a,n,{count:6,colors:["rgba(200,180,150,0.5)"],shape:"smoke",speed:[10,40],life:[.5,1],size:[8,14]}),this.shake.add(l.ore?.18+l.ore*.05:.08+l.layer*.03),l.ore){const r=D[l.ore]??"#fff";this.parts.emit(a,n,{count:10+l.ore*4,colors:[r,"#ffffff"],shape:"spark",speed:[80,240],life:[.3,.8],size:[2,4]});const f=l.ore;this.floats.addSum(a,n-10,"ore"+f,v(f),r,14+f,1.2,p*5,c=>{const d=Math.max(1,Math.round(c/v(f)));return d>1?`+${x[f]} ×${d} ¥${Math.round(c)}（重さ ${d*q(f)}）`:`+${x[f]} ¥${v(f)}（重さ ${q(f)}）`})}}else this.parts.emit(a-(l.x-e.player.x)*10,n-(l.y-e.player.y)*10,{count:5,colors:[o,"#d8c8a8"],speed:[40,120],life:[.2,.45],size:[2,3],drag:4,gravity:200})}for(const l of i.deposits){const a=re*p+p/2,n=e.surfY*p;l.n&&(this.floats.add(a,n-40,`倉庫へ ${l.n} 個（¥${l.yen}）`,"#ffe066",18,1.4),this.parts.emit(a,n-10,{count:8+l.n*3,colors:["#ffd34a","#b98a4e"],shape:"square",speed:[50,140],life:[.4,.8],size:[2,4],gravity:300,angle:-Math.PI/2,spread:1.4}),this.shake.add(Math.min(.3,.06+l.yen/900)),this.storeFlash=s),l.full&&this.push_("倉庫が満杯！ 入らない分は袋に残る — 売って空けるか、持ったまま","#ff8a6a",`full${e.cycle}.${e.day}`,s)}if(i.sold.length){let l=0;for(const r of i.sold)l+=r.got;s-this.sellAt>900&&(this.sellSum=0),this.sellSum+=l,this.sellAt=s;const a=i.sold[0].rate,n=fe*p+p/2,o=e.surfY*p;if(this.floats.addMerge(n,o-46,`売った +¥${Math.round(this.sellSum)}（${Math.round(a*100)}%）`,a>=.999?"#ffd34a":"#9ad8ff",18,1.3,120),this.parts.emit(n,o-20,{count:Math.min(40,6+i.sold.length*2),colors:["#ffd34a","#fff1a0"],shape:"circle",speed:[60,170],life:[.5,1],size:[2,4],gravity:260,angle:-Math.PI/2,spread:1.5}),this.sellRing=s,a<.999&&e.phase==="mine"){const r=i.sold.reduce((f,c)=>f+c.base-c.got,0);this.floats.addMerge(n,o-70,`売る日なら +¥${Math.round(r)} 多かった`,"#ff9a8a",12,1.2,120)}}if(i.dayStart){const l=i.dayStart;this.banners.dropIf(n=>n.startsWith("dusk")||n.startsWith("full")||n.startsWith("sellday")),this.morningAt=performance.now();const a=H(l.day);this.push_(`${l.cycle} 回目のノルマ・${l.day} 日目（残り ${4-l.day} 日）　今日の売り値 ${Math.round(a*100)}%　売る日の相場 ${Math.round(e.fcLo*100)}〜${Math.round(e.fcHi*100)}%`+(l.late?"　（救助で朝が 15 秒遅れた）":""),"#9ad8ff","day"+l.cycle+"."+l.day,s)}if(i.dusk&&(this.push_(i.dusk>=150?"日暮れまで 15 秒 — 地上へ上がらないと袋を失う":"あと 5 秒！","#ffb070",`dusk${e.cycle}.${e.day}.${i.dusk}`,s),this.lastHurt=s),i.dayEnd){const l=i.dayEnd;if(this.floats.clear(),l.left)this.push_(`置いていかれた！ 袋の ¥${l.lost} を失い、明日の朝が遅れる`,"#ff6b6b",`left${e.tick}`,s),this.shake.add(.6),this.lastHurt=s;else if(l.day===3){this.banners.dropIf(n=>n.startsWith("dusk")||n.startsWith("full")||n.startsWith("day"));const a=e.rate;this.roll.start(a,s,this.fc[0],this.fc[1],800),this.pendingBanner={text:`売る日 — 今日の相場 ${Math.round(a*100)}%${a>=1?"（高い！）":a<H(3)?`（3 日目の ${Math.round(H(3)*100)}% より安い…）`:""}。ノルマに届くまで売る（残りは次へ）`,color:a>=1?"#ffd34a":"#ff9a8a",key:`sellday${e.cycle}`,at:s+800}}}if(i.judged){const l=i.judged;this.roll.cancel(),this.pendingBanner=null,this.banners.dropIf(a=>a.startsWith("sellday")||a.startsWith("dusk")||a.startsWith("full")),this.judgeCard={at:s,j:l},l.passed?(this.push_(`ノルマ達成！ ¥${Math.round(l.sold)} / ¥${l.quota}　次のノルマ ¥${l.next}`,"#7dff9a",`pass${l.quota}`,s),this.shake.add(.7),this.parts.emit(U*p/2+this.cam.x,this.cam.y+80,{count:60,colors:["#7dff9a","#ffd34a","#ffffff"],shape:"spark",speed:[120,320],life:[.6,1.3],size:[2,5],gravity:120})):(this.push_(`ノルマに届かなかった ¥${Math.round(l.sold)} / ¥${l.quota}`,"#ff6b6b","end",s),this.shake.add(.9))}i.bought&&this.push_(`${Ie[i.bought.id]} を買った（段 ${i.bought.lv}、−${i.bought.cost}）`,"#c9a0ff","buy"+i.bought.id,s),i.bagFull&&this.floats.addMerge(e.player.x*p+p/2,e.player.y*p-24,"袋がいっぱい！ 帰って預ける","#ffb070",13,.9,50),i.denied&&this.floats.addMerge(e.player.x*p+p/2,e.player.y*p-26,i.denied,"#ff9a8a",13,1,60)}draw(e,i,s){if(this.now=i,this.pendingBanner&&i>=this.pendingBanner.at){const M=this.pendingBanner;this.pendingBanner=null,this.push_(M.text,M.color,M.key,i),this.shake.add(.35)}const l=e.phase==="sell"&&this.roll.active(i)?{...e,rate:this.roll.value(i,e.rate)}:e,a=this.ctx,n=this.canvas.width;this.parts.update(s),this.floats.update(s),this.shake.update(s);const o=l.player,r=this.interp.get("p",o.x,o.y,i),f=l.w*p-U*p,c=l.h*p-E*p,d=this.camX.update(Math.max(0,Math.min(f,r.x*p+p/2-U*p/2)),s),h=this.camY.update(Math.max(0,Math.min(c,r.y*p+p/2-E*p*.42)),s),u=this.shake.offset(i,8);this.cam={x:d,y:h},a.fillStyle="#0b0a09",a.fillRect(0,0,n,this.canvas.height);const y=l.phase==="mine"?Math.min(1,l.dayTick/l.dayLen):1;a.save(),a.beginPath(),a.rect(0,A,n,E*p),a.clip(),a.translate(-d+u.x,A-h+u.y);const g=(l.surfY+1)*p,b=a.createLinearGradient(0,0,0,g),k=y<.6?"#4f8fd0":y<.85?"#d07a4a":"#1d1830",S=y<.6?"#bfe3ff":y<.85?"#ffc58a":"#53375a";b.addColorStop(0,k),b.addColorStop(1,S),a.fillStyle=b,a.fillRect(d-p,0,U*p+2*p,g);const W=d+U*p*(.1+.8*y),B=p*.8+Math.pow(y,2)*p*3;a.fillStyle=y<.85?"#fff1a8":"#f0e0ff",a.beginPath(),a.arc(W,B,p*.45,0,Math.PI*2),a.fill();const Y=Math.max(0,Math.floor(d/p)-1),C=Math.max(0,Math.floor(h/p)-1),F=Math.min(l.w-1,Y+U+2),le=Math.min(l.h-1,C+E+2);for(let M=Math.max(C,l.surfY);M<=le;M++)for(let T=Y;T<=F;T++){const $=M*l.w+T,P=l.cell[$],w=T*p,R=M*p;if(M===l.surfY)continue;const O=l.layer[$];if(P===3){J(a,w,R,p,T,M,"#24222a"),a.fillStyle="rgba(0,0,0,0.35)",a.fillRect(w,R,p,p),M===l.surfY+1&&ot(a,w,R,p,T,M);continue}if(P===0||P===4){Ye(a,w,R,p,T,M,P===4,P===0&&(T+M)%3===0);continue}O<=1?ve(a,w,R,p,T,M):J(a,w,R,p,T,M,ee[O]),P===2&&je(a,w,R,p,T,M,l.ore[$],i/1e3);const _=Te(O)*(P===2?m.oreHard:1),z=_>0?1-l.hp[$]/_:0;z>0&&ht(a,w,R,p,z,T,M);const X=this.flash.level(`t${T},${M}`,i,110);X>0&&(a.fillStyle=`rgba(255,255,255,${.45*X})`,a.fillRect(w,R,p,p)),M===l.surfY+1&&(a.fillStyle="#4d8a3a",a.fillRect(w,R,p,5))}const j=(l.surfY+1)*p;for(const[M,T]of l.shafts.entries())for(let $=2;$<=4;$++){const P=l.surfY+1+($-1)*8;if(P>T.bottom)continue;const w=(T.x0-.1)*p,R=P*p;a.save(),a.strokeStyle="rgba(255,255,255,0.16)",a.setLineDash([6,6]),a.beginPath(),a.moveTo(T.x0*p,R),a.lineTo((T.x1+1)*p,R),a.stroke(),a.restore(),a.font="bold 11px sans-serif",a.fillStyle=D[$],a.textAlign="right",a.fillText(`${Ve[$]}・${x[$]} ¥${v($)}`,w-2,R+12)}const De=l.shelfCap>0?Math.min(1,l.stockW/l.shelfCap):0;at(a,Se*p+p/2,j,p*1.5,"#4a7ab8"),be(a,re*p+p/2,j,p,De,Math.max(0,1-(i-this.storeFlash)/500)),He(a,fe*p+p/2,j,p,l.rate,Math.max(this.roll.landed(i),1-(i-this.sellRing)/600),i),l.phase==="mine"&&this.drawCounterBoard(l,j);let ae=0;for(const M of l.shafts)(!ae||M.rich>l.shafts[ae-1].rich)&&(ae=l.shafts.indexOf(M)+1);for(const[M,T]of l.shafts.entries()){const $=T.x*p+p/2,P=o.x===T.x&&o.y>l.surfY?i/200:i/2e3;ft(a,$,j,p,P,0);const w=D[Math.min(4,M===0?1:M===1?2:4)],R=Math.max(0,Math.round(T.left));yt(a,$,j-p*2.3,qe[M+1],T.rich,`深さ ${de(M+1)}・${T.steps} 歩・残り ¥${R}`,w,M+1===ae,1.3)}if(l.phase==="mine")for(const[M,T]of[[1,0],[-1,0],[0,1],[0,-1]]){const $=o.x+M,P=o.y+T;if($<0||P<0||$>=l.w||P>=l.h)continue;const w=P*l.w+$,R=l.cell[w];if(R!==1&&R!==2)continue;const O=Math.max(1,Math.ceil(l.hp[w]/l.power-1e-9)),_=o.face.dx===M&&o.face.dy===T;let z=null;if(R===2){const X=l.ore[w];z=l.bagW+q(X)>l.bagCap?{text:"袋に入らない",color:"#ff9a8a"}:{text:`${x[X]} ¥${v(X)}`,color:D[X]}}ut(a,$*p+p/2,P*p+p/2,O,_,_||R===2?z:null)}const ce=Math.max(0,1-(i-this.lastSwing)/260),Ce=o.face.dx!==0?o.face.dx:r.face,Q=r.x*p+p/2,ue=r.y*p+p/2;lt(a,Q,r.y*p+p*.92,p*.6);const pe=l.bagCap?l.bagW/l.bagCap:0;l.bagW>0&&ge(a,Q-Ce*p*.28,ue+p*.02,p*(.45+.35*pe),pe),Be(a,Q,ue,p*1.05,{face:Ce,tool:"pick",lamp:!0,walk:r.walk,swing:ce>0?1-ce:0,squash:ce>.6?-.08:l.bagW?-.04*pe:0,idle:i,glow:l.bagW>=l.bagCap?"#ffb070":null});for(let M=0;M<o.bag.length;M++)rt(a,Q-(o.bag.length-1)*7/2+M*7,r.y*p-6,3.2,D[o.bag[M]]??"#fff");this.parts.draw(a,0,0),a.restore();const Ne=Math.max(0,Math.min(1,(r.y-l.surfY)/20)),Ke=l.phase==="mine"?Math.max(0,(y-.7)/.3):.3,Xe=Math.min(.85,.1+Ne*.45+Ke*.35),Ue=[{x:Q-d,y:ue-h+A,r:p*4.8,power:1,flicker:.05},{x:re*p+p/2-d,y:j-p*.6-h+A,r:p*3,power:.9,flicker:.08},...l.shafts.map(M=>({x:M.x*p+p/2-d,y:j-p-h+A,r:p*2.4,power:.8,flicker:.1}))];a.save(),a.beginPath(),a.rect(0,A,n,E*p),a.clip(),this.light.draw(a,0,0,n,this.canvas.height,Xe,"#05060c",Ue,i),a.translate(-d+u.x,A-h+u.y),this.floats.draw(a,0,0),a.restore(),this.drawHud(l,i),this.drawLegend(l),(l.phase==="sell"||l.phase==="over"&&this.judgeCard&&!this.judgeCard.j.passed)&&this.drawSellPanel(l,i),l.phase==="shop"&&this.drawShop(l,i);const K=this.banners.get(i,2600,6e3,l.tick*100,6e3);if(K){const M=K.k,T=M<.15?we(M/.15):M>.8?(1-M)/.2:1;a.save(),a.globalAlpha=Math.max(0,Math.min(1,T)),a.font="bold 19px sans-serif";const $=K.b.text+(K.b.n>1?` ×${K.b.n}`:""),P=Math.min(n-10,a.measureText($).width+40),w=A+E*p-34;a.fillStyle="rgba(10,10,16,0.86)",a.fillRect(n/2-P/2,w-20,P,40),a.strokeStyle=K.b.color,a.lineWidth=2,a.strokeRect(n/2-P/2,w-20,P,40),a.fillStyle=K.b.color,a.textAlign="center",a.textBaseline="middle",a.fillText($,n/2,w+1,n-30),a.restore()}const Z=(i-this.morningAt)/2200;if(l.phase==="mine"&&Z>=0&&Z<1&&l.dayTick<60){const M=Z<.12?we(Z/.12):Z>.8?(1-Z)/.2:1;a.save(),a.globalAlpha=Math.max(0,Math.min(1,M));const T=190,$=96,P=n/2-(T*3+20)/2,w=A+18;for(const[R,O]of l.shafts.entries()){const _=P+R*(T+10),z=O.rich>=3;a.fillStyle="rgba(10,10,16,0.9)",a.fillRect(_,w,T,$),a.strokeStyle=z?"#ffd34a":"#8a8f9a",a.lineWidth=z?3:1.5,a.strokeRect(_,w,T,$),a.textAlign="center",a.textBaseline="middle",a.font="bold 18px sans-serif",a.fillStyle=D[R===0?1:R===1?2:4],a.fillText(qe[R+1],_+T/2,w+18),a.font="bold 30px sans-serif",a.fillStyle=z?"#ffd34a":O.rich===2?"#e8e8e8":"#8a8a92",a.fillText("★".repeat(O.rich)+"☆".repeat(3-O.rich),_+T/2,w+50),a.font="14px sans-serif",a.fillStyle="#c8ccd4",a.fillText(`深さ ${de(R+1)}・地上から ${O.steps} 歩`,_+T/2,w+80)}a.font="bold 16px sans-serif",a.fillStyle="rgba(10,10,16,0.9)",a.fillRect(P,w+$+4,T*3+20,28),a.fillStyle="#ffd34a",a.fillText(`売る日の相場の予報 ${Math.round(l.fcLo*100)}〜${Math.round(l.fcHi*100)}%（当たりは必ずこの中・日ごとに狭まる）`,n/2,w+$+18),a.restore()}const Je=l.dayLen-l.dayTick,We=l.phase==="mine"&&o.y>l.surfY&&Je<l.homeTicks*1.15+40?.5+.5*Math.sin(i/140):Math.max(0,1-(i-this.lastHurt)/800);if(We>0&&(a.save(),a.strokeStyle=`rgba(255,70,70,${.55*We})`,a.lineWidth=10,a.strokeRect(5,A+5,n-10,E*p-10),a.restore()),l.phase==="mine"&&Rt(a,Q-d+u.x,r.y*p+p-h+A+u.y,p,i),l.over){a.save(),a.fillStyle="rgba(0,0,0,0.55)",a.fillRect(0,A+E*p-70,n,70),a.fillStyle="#ffe066",a.font="bold 22px sans-serif",a.textAlign="center";const M=l.metrics;a.fillText(`終わり — 越えたノルマ ${M.quotas} 回（点 ${M.score.toFixed(2)}）　掘った ¥${Math.round(M.dug)}・売った ¥${Math.round(M.sold)}`,n/2,A+E*p-40),a.font="14px sans-serif",a.fillStyle="#ddd",a.fillText(`早く売って捨てた差額 ¥${Math.round(M.earlyLoss)}・置いていかれ ${M.leftBehind} 回・Enter でもう一度`,n/2,A+E*p-16),a.restore()}}drawHud(e,i){const s=this.ctx,l=this.canvas.width;s.save(),s.fillStyle="#121016",s.fillRect(0,0,l,A),s.textBaseline="middle";const a=Math.min(1,e.sold/Math.max(1,e.quota));s.font="bold 16px sans-serif",s.fillStyle="#ffe066",s.textAlign="left",s.fillText(`${e.cycle} 回目のノルマ`,10,16);const n=130,o=330;s.fillStyle="#2a2630",s.fillRect(n,7,o,18);const r=e.stock.reduce((C,F,le)=>C+F*v(le),0),f=Math.min(1,(e.sold+r*e.rate)/Math.max(1,e.quota)),c=Math.min(1,(e.sold+r*(e.phase==="mine"?(e.fcLo+e.fcHi)/2:e.rate))/Math.max(1,e.quota));s.fillStyle="rgba(255,211,74,0.22)",s.fillRect(n,7,o*c,18),s.fillStyle="rgba(255,211,74,0.4)",s.fillRect(n,7,o*f,18),s.fillStyle=a>=1?"#5fd27a":"#ffd34a",s.fillRect(n,7,o*a,18),s.strokeStyle="#ddd",s.strokeRect(n,7,o,18),s.font="bold 13px sans-serif",s.fillStyle="#111",s.textAlign="center",s.fillStyle="#fff",s.fillText(`売った ¥${Math.round(e.sold)} / ノルマ ¥${e.quota}`+(e.sold>=e.quota?"　達成":`　あと ¥${Math.round(e.quota-e.sold)}`),n+o/2,16.5),s.textAlign="left",s.font="13px sans-serif",s.fillStyle="#c9a0ff",s.fillText(`クレジット ${e.credits}`,n+o+12,16);const d=e.upgrades;Ee(s,n+o+110,4,22,Math.min(4,d.pick+1)),s.fillStyle="#ccc",s.fillText(`×${e.power.toFixed(2)}　袋${e.bagCap}　棚${e.shelfCap===99999?"∞":e.shelfCap}${d.frame?"　背負子"+d.frame:""}${d.early?"　早起き"+d.early:""}`,n+o+136,16);const h=40;s.font="bold 14px sans-serif",s.fillStyle="#9ad8ff";const u=e.phase==="mine"?`${e.day} 日目`:e.phase==="sell"?"売る日":e.phase==="shop"?"店":"終わり";s.fillText(u,10,h);const y=70,g=390;if(s.fillStyle="#2a2630",s.fillRect(y,h-9,g,18),e.phase==="mine"){const C=Math.max(0,e.dayLen-e.dayTick),F=C/e.dayLen;s.fillStyle=F<.17?"#ff7a5a":"#6fb8ff",s.fillRect(y,h-9,g*F,18);const le=Math.min(1,e.homeTicks*1.12/e.dayLen);e.player.y>e.surfY&&(s.fillStyle="rgba(255,80,80,0.75)",s.fillRect(y,h-9,g*le,18)),s.strokeStyle="#ddd",s.strokeRect(y,h-9,g,18),s.fillStyle="#fff",s.font="bold 13px sans-serif",s.textAlign="center";const j=e.player.y>e.surfY?`　地上まで ${e.homeSteps} 歩＝${(e.homeTicks/10).toFixed(1)} 秒`:"　地上";s.fillText(`日暮れまで ${(C/10).toFixed(0)} 秒${j}`,y+g/2,h+.5),s.textAlign="left"}s.font="13px sans-serif",ge(s,y+g+22,h,22,e.bagW/Math.max(1,e.bagCap));const b=e.player.bag.reduce((C,F)=>C+v(F),0);s.fillStyle=e.bagW>=e.bagCap?"#ffb070":"#ddd",s.fillText(`袋 ${e.bagW}/${e.bagCap}（¥${b}）1 歩 ${(e.stepTicks/10).toFixed(2)} 秒`,y+g+38,h);const k=60,S=Wt();e.phase!=="mine"&&(S[3]=e.rate),pt(s,10,k,300,38,S,e.phase==="mine"?e.day:4,i,e.phase==="mine"?[e.fcLo,e.fcHi]:void 0);const W=324;s.font="bold 13px sans-serif",s.fillStyle=e.stockW>=e.shelfCap?"#ff8a6a":"#ffd98a",s.fillText(`倉庫 ${e.stockW}/${e.shelfCap===99999?"∞":e.shelfCap}`,W,k+10);let B=W+92;for(let C=1;C<=4;C++)ke(s,B,k+2,16,C,i),s.fillStyle="#ddd",s.font="13px sans-serif",s.fillText(`×${e.stock[C]}`,B+19,k+10),B+=50;s.font="12px sans-serif",s.fillStyle="#c8ccd4";const Y=e.phase==="mine"&&e.player.y===e.surfY&&e.player.x<=V;s.fillText((e.phase==="mine"?`今売ると ¥${Math.round(r*e.rate)}（${Math.round(e.rate*100)}%）・売る日なら ¥${Math.round(r*e.fcLo)}〜${Math.round(r*e.fcHi)}`:`今売ると ¥${Math.round(r*e.rate)}（相場 ${Math.round(e.rate*100)}%）`)+(Y?"　［売り場の前: 1〜4 で 1 つ・R 袋の分を空ける・T ノルマまで・G 全部］":""),W,k+30),s.restore()}drawCounterBoard(e,i){const s=e.player;if(s.y!==e.surfY||s.x>V+3)return;const l=this.ctx,a=e.stock.reduce((Y,C,F)=>Y+C*v(F),0),n=s.bag.reduce((Y,C)=>Y+v(C),0),o=a+(s.x<=V?0:n),r=274,f=82,c=fe*p+p/2,d=Math.max(4,Math.min(c-r/2,Fe[1]*p-p*3.6-r)),h=Math.max(4,i-p*1.25-f),u=s.x<=V?1:.55;l.save(),l.globalAlpha=u,l.fillStyle="rgba(10,10,16,0.88)",l.fillRect(d,h,r,f);const y=e.quota-e.sold,g=o>0?y/o:99,b=y<=0,k=b||g<=e.fcLo?0:g>=e.fcHi?1:(g-e.fcLo)/Math.max(1e-6,e.fcHi-e.fcLo);l.strokeStyle=b||k<=0?"#5fd27a":k>=1?"#ff6b6b":"#ffd34a",l.lineWidth=2,l.strokeRect(d,h,r,f),l.textBaseline="middle",l.textAlign="left",l.font="bold 15px sans-serif",l.fillStyle="#9ad8ff";const S=`今確定 ¥${Math.round(o*e.rate)}`;l.fillText(S,d+10,h+16);const W=l.measureText(S).width;l.font="11px sans-serif",l.fillText(`（${Math.round(e.rate*100)}%）`,d+12+W,h+17),l.textAlign="right",l.font="bold 15px sans-serif",l.fillStyle="#ffd34a",l.fillText(`売る日 ¥${Math.round(o*e.fcLo)}〜${Math.round(o*e.fcHi)}`,d+r-10,h+16),mt(l,d+14,h+30,r-28,12,e.fcLo,e.fcHi,b?0:g,[m.mktLo-.1,m.mktHi+.1],{v:e.rate,label:"今日"}),l.textAlign="center",l.font="bold 11px sans-serif",l.fillStyle=b||k<=0?"#7dff9a":k>=1?"#ff8a8a":"#ffe066";const B=b?"ノルマは達成済み — 残りは持ち越すか売るか":o<=0?`在庫なし — あと ¥${Math.round(y)}`:k<=0?`届く相場 ${Math.round(g*100)}% ＜ 予報の下限 — 待っても安全`:k>=1?`届く相場 ${Math.round(g*100)}% ＞ 予報の上限 — 足りない、もっと掘る`:`届く相場 ${Math.round(g*100)}% — 売る日に届かない見込み ${Math.round(k*100)}%`+(o*e.rate>=y?"（今確定なら届く）":"");l.fillText(B,d+r/2,h+f-10,r-12),l.restore()}drawSellPanel(e,i){const s=this.ctx,l=this.canvas.width,a=120,n=A+70,o=l-240,r=300;s.save(),s.fillStyle="rgba(8,8,14,0.9)",s.fillRect(a,n,o,r),s.strokeStyle="#ffd34a",s.lineWidth=2,s.strokeRect(a,n,o,r),s.textAlign="center",s.textBaseline="middle",s.font="bold 22px sans-serif",s.fillStyle="#ffd34a";const f=this.roll.active(i),c=this.roll.landed(i);c>0&&(s.font=`bold ${Math.round(22+10*c)}px sans-serif`),s.fillStyle=f?"#c8ccd4":e.rate>=1?"#ffd34a":e.rate<H(3)?"#ff9a8a":"#ffd34a",s.fillText(e.phase==="over"?"ノルマに届かなかった":f?`売る日 — 今日の相場は… ${Math.round(e.rate*100)}%`:`売る日 — 今日の相場 ${Math.round(e.rate*100)}%`,a+o/2,n+26),s.font="bold 22px sans-serif";const d=Math.min(1,e.sold/Math.max(1,e.quota)),h=e.stock.reduce((u,y,g)=>u+y*v(g),0);s.fillStyle="#2a2630",s.fillRect(a+30,n+52,o-60,26),s.fillStyle="rgba(255,211,74,0.3)",s.fillRect(a+30,n+52,(o-60)*Math.min(1,(e.sold+h*e.rate)/e.quota),26),s.fillStyle=d>=1?"#5fd27a":"#ffd34a",s.fillRect(a+30,n+52,(o-60)*d,26),s.strokeStyle="#ddd",s.strokeRect(a+30,n+52,o-60,26),s.font="bold 15px sans-serif",s.fillStyle="#fff",s.fillText(`¥${Math.round(e.sold)} / ノルマ ¥${e.quota}`+(e.sold>=e.quota?`　越えた ¥${Math.round(e.sold-e.quota)} → クレジット ${m.creditBase}＋${Math.floor((e.sold-e.quota)*m.creditK)}`:`　あと ¥${Math.round(e.quota-e.sold)}`),a+o/2,n+65);for(let u=1;u<=4;u++){const y=n+100+(u-1)*36;ke(s,a+40,y-14,28,u,i),s.textAlign="left",s.font="bold 15px sans-serif",s.fillStyle=D[u],s.fillText(`${u}　${x[u]} ×${e.stock[u]}`,a+80,y),s.font="14px sans-serif",s.fillStyle="#ddd",s.fillText(`1 つ ¥${Math.round(v(u)*e.rate)}（重さ ${q(u)}、重さあたり ¥${(v(u)*e.rate/q(u)).toFixed(1)}）　計 ¥${Math.round(e.stock[u]*v(u)*e.rate)}`,a+200,y)}s.textAlign="center",s.font="14px sans-serif",s.fillStyle="#c8ccd4",s.fillText(`倉庫 ${e.stockW}/${e.shelfCap}・売らずに残した分は次のノルマへ持ち越す（棚は空かない）`,a+o/2,n+r-46),s.fillStyle="#9ad8ff",s.fillText(e.phase==="over"?"Enter でもう一度":"1〜4: 1 つ売る ｜ T: ノルマに届くまで ｜ G: 全部 ｜ Enter: 締めて判定",a+o/2,n+r-20),s.restore()}drawShop(e,i){var h;const s=this.ctx,l=this.canvas.width,a=60,n=A+70,o=l-120,r=300;s.save(),s.fillStyle="rgba(8,8,14,0.92)",s.fillRect(a,n,o,r),s.strokeStyle="#c9a0ff",s.lineWidth=2,s.strokeRect(a,n,o,r),s.textAlign="center",s.textBaseline="middle",s.font="bold 22px sans-serif",s.fillStyle="#c9a0ff",s.fillText(`店 — クレジット ${e.credits}　次のノルマ ¥${e.quota}`,a+o/2,n+26),s.font="13px sans-serif",s.fillStyle="#c8ccd4";const f=(h=this.judgeCard)==null?void 0:h.j;s.fillText(f?`越えた ¥${Math.round(f.excess)} → クレジット +${f.credits}・品の数 ${f.items}（越えた ¥${m.itemsPer} ごとに +1）`:"",a+o/2,n+50);const c=Math.max(1,e.shop.length),d=Math.min(170,(o-40)/c-10);for(let u=0;u<e.shop.length;u++){const y=e.shop[u],g=a+o/2+(u-(c-1)/2)*(d+10),b=n+150,k=e.credits>=y.cost,S=k?.5+.5*Math.sin(i/300+u):0;s.fillStyle=k?"#1f1a2c":"#18161c",s.fillRect(g-d/2,b-70,d,140),s.strokeStyle=k?`rgba(201,160,255,${.6+.4*S})`:"#444",s.lineWidth=k?2.5:1,s.strokeRect(g-d/2,b-70,d,140),y.id==="pick"?Ee(s,g-18,b-60,36,Math.min(4,y.lv+1)):y.id==="bag"||y.id==="frame"?ge(s,g,b-40,36,y.id==="bag"?1:.5):y.id==="shelf"?be(s,g,b-22,26,.6):(s.fillStyle="#fff1a8",s.beginPath(),s.arc(g,b-42,14,0,Math.PI*2),s.fill()),s.font="bold 15px sans-serif",s.fillStyle=k?"#fff":"#888",s.fillText(`${u+1}　${Ie[y.id]} 段${y.lv}`,g,b+4),s.font="13px sans-serif",s.fillStyle=k?"#c8ccd4":"#777",s.fillText(Qe[y.id],g,b+26),s.font="bold 15px sans-serif",s.fillStyle=k?"#c9a0ff":"#a05050",s.fillText(`${y.cost}`,g,b+50)}e.shop.length||(s.font="15px sans-serif",s.fillStyle="#888",s.fillText("（品は売り切れ）",a+o/2,n+150)),s.font="14px sans-serif",s.fillStyle="#9ad8ff",s.fillText("1〜5: 買う ｜ Enter: 店を出て次のノルマへ",a+o/2,n+r-18),s.restore()}drawLegend(e){const i=this.ctx,s=this.canvas.width,l=A+E*p;i.fillStyle="#121016",i.fillRect(0,l,s,_e);const a=[{label:"自分",draw:(n,o,r,f)=>Be(n,o+f/2,r+f/2,f,{tool:"pick",lamp:!0})},{label:"土",draw:(n,o,r,f)=>ve(n,o,r,f,1,1)},{label:"石",draw:(n,o,r,f)=>J(n,o,r,f,1,1,ee[2])},{label:"硬岩",draw:(n,o,r,f)=>J(n,o,r,f,1,1,ee[3])},{label:"深岩",draw:(n,o,r,f)=>J(n,o,r,f,1,1,ee[4])},{label:"岩盤",draw:(n,o,r,f)=>J(n,o,r,f,1,1,"#24222a")},...[1,2,3,4].map(n=>({label:`${x[n]} ¥${v(n)}/${q(n)}`,draw:(o,r,f,c)=>ke(o,r,f,c,n,0)})),{label:"はしご",draw:(n,o,r,f)=>Ye(n,o,r,f,1,1,!0,!1)},{label:"倉庫",draw:(n,o,r,f)=>be(n,o+f/2,r+f,f*.6,.5)},{label:"売り場",draw:(n,o,r,f)=>He(n,o+f/2,r+f,f*.7,1)}];nt(i,8,l+6,22,a,s-16)}}function ke(t,e,i,s,l,a){l<=1?ve(t,e,i,s,3,5):J(t,e,i,s,3,5,ee[l]),je(t,e,i,s,3,5,l,a/1e3)}class Lt{constructor(){this.pressed=new Set,this.tapped=new Set,this.edge=[],this.queued=[],window.addEventListener("keydown",e=>{const i=e.key.toLowerCase();!e.repeat&&["1","2","3","4","5","r","t","g","enter"," "].includes(i)&&this.edge.push(i),this.pressed.add(i),this.tapped.add(i),["arrowup","arrowdown","arrowleft","arrowright"," "].includes(i)&&e.preventDefault()}),window.addEventListener("keyup",e=>this.pressed.delete(e.key.toLowerCase())),window.addEventListener("blur",()=>this.pressed.clear())}push(e){this.queued.push(e)}poll(e){const i=this.edge.shift();if(i){if(i==="enter"||i===" ")return{type:"done"};if(i==="t")return{type:"sellTo"};if(i==="r")return{type:"sellRoom"};if(i==="g")return{type:"sellAll"};const o=Number(i);if(e.phase==="shop")return{type:"buy",i:o-1};if(o>=1&&o<=4)return{type:"sell",kind:o}}const s=this.queued.shift();if(s)return s;if(e.phase!=="mine")return{type:"wait"};const l=o=>o.some(r=>this.pressed.has(r)||this.tapped.has(r)),a=(l(["d","arrowright"])?1:0)-(l(["a","arrowleft"])?1:0),n=(l(["s","arrowdown"])?1:0)-(l(["w","arrowup"])?1:0);return e.player.cd>0?{type:"wait"}:(this.tapped.clear(),a||n?{type:"move",dx:a,dy:a?0:n}:{type:"wait"})}}const qt=[{type:"wait",params:{},desc:"何もしない（1 tick）"},{type:"move",params:{dx:"-1|0|1",dy:"-1|0|1（どちらか一方だけ）"},desc:"歩く。岩・鉱石に向かうと 1 打（硬さを 1 打の強さだけ削る）。重い袋ほど 1 歩が遅い"},{type:"sell",params:{kind:"1 銅|2 銀|3 金|4 宝石"},desc:"売り場の前（地上の x≤6）か売る日に、倉庫の鉱石を今日の率（30/53/77/100%）で 1 つ売る"},{type:"sellTo",params:{},desc:"ノルマに届くまで、重さあたり安い物から売る"},{type:"sellAll",params:{},desc:"倉庫を全部売る"},{type:"sellRoom",params:{},desc:"袋の残りが棚に入るまで、在庫の重さあたり安い物（袋の物より安い物だけ）を売って空ける"},{type:"buy",params:{i:"店の品の番号（0〜）"},desc:"ノルマを越えた後の店で品を買う"},{type:"done",params:{},desc:"地上で今日を終える／売る日を締めて判定へ／店を出て次のノルマへ"}];function It(t){return{version:1,takeControl:()=>t.setAiControlled(!0),release:()=>t.setAiControlled(!1),reset(e){return t.setGame(new $e(e)),t.getGame().getState()},getState:()=>t.getGame().getState(),step(e){return t.getGame().step(e??{type:"wait"}),t.afterStep(),t.getGame().getState()},run(e){const i=t.getGame();for(const s of e)if(i.step(s),t.afterStep(),i.over)break;return i.getState()},getActionSpec:()=>qt}}const Bt=100,Re=new URLSearchParams(location.search);it(Re.get("preset"));for(const t of(Re.get("tune")??"").split(",").filter(Boolean)){const[e,i]=t.split("=");e in m&&(m[e]=Number(i))}const te=document.getElementById("game"),N=new At(te),he=new Lt;let L=new $e(Number(Re.get("seed")??1)),Pe=!1;const Ge=()=>N.consume(L.peek(),L.ev);N.consume(L.peek(),L.ev);window.__AIP__=It({getGame:()=>L,setGame:t=>{L=t,N.reset(),N.consume(L.peek(),L.ev)},afterStep:Ge,setAiControlled:t=>Pe=t});window.addEventListener("keydown",t=>{t.key==="Enter"&&L.over&&!Pe&&(L=new $e(L.seed+1),N.reset(),N.consume(L.peek(),L.ev))});te.addEventListener("pointerdown",t=>{const e=te.getBoundingClientRect(),i=(t.clientX-e.left)/e.width*te.width,s=(t.clientY-e.top)/e.height*te.height,l=L.peek();if(l.phase==="shop"){const f=Math.max(1,l.shop.length),c=te.width-120,d=Math.min(170,(c-40)/f-10);for(let h=0;h<l.shop.length;h++){const u=60+c/2+(h-(f-1)/2)*(d+10);Math.abs(i-u)<d/2&&he.push({type:"buy",i:h})}return}if(l.phase!=="mine")return;const a=N.toWorld(i,s),n=l.player,o=Math.round(a.x)-n.x,r=Math.round(a.y)-n.y;!o&&!r||(Math.abs(o)>=Math.abs(r)?he.push({type:"move",dx:Math.sign(o),dy:0}):he.push({type:"move",dx:0,dy:Math.sign(r)}))});$t({tickMs:Bt,paused:()=>Pe||L.over,step:()=>{L.step(he.poll(L.peek())),Ge()},draw:(t,e)=>N.draw(L.peek(),e,t)});
+
+</script>
+<script>
+"use strict";
+var __BOTLIB__ = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // headless/simulate.ts
+  var simulate_exports = {};
+  __export(simulate_exports, {
+    BOTS: () => BOTS,
+    Bot: () => Bot,
+    DAY_TABLE: () => DAY_TABLE,
+    PERSONAS: () => PERSONAS,
+    runOne: () => runOne,
+    summary: () => summary
+  });
+
+  // src/core/rng.ts
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function() {
+      a |= 0;
+      a = a + 1831565813 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function randInt(rng, n) {
+    return Math.floor(rng() * n);
+  }
+
+  // src/core/game.ts
+  var TUNE = {
+    w: 44,
+    h: 34,
+    surfY: 3,
+    /** 1 日の tick（10tps で 90 秒） */
+    dayLen: 900,
+    /** 早起き 1 段で足す tick */
+    earlyAdd: 100,
+    /** 空の袋の 1 歩の tick */
+    step: 2,
+    /** 重さ 1 ごとに 1 歩が伸びる割合 */
+    carry: 0.06,
+    /** 背負子 1 段で carry を減らす割合 */
+    frameCut: 0.35,
+    /** 1 打の tick */
+    hitTicks: 2,
+    /** 層ごとの硬さ（1 土・2 石・3 硬岩・4 深岩）。鉱石は ×oreHard */
+    hard1: 2,
+    hard2: 4,
+    hard3: 7,
+    hard4: 10,
+    oreHard: 1.5,
+    /** 鉱石の値（100% の値）と重さ */
+    yen1: 10,
+    yen2: 22,
+    yen3: 42,
+    yen4: 80,
+    /** 袋と倉庫の重さの上限と、1 段で足す分 */
+    bagCap: 12,
+    bagAdd: 4,
+    shelfCap: 80,
+    shelfAdd: 24,
+    /** 1 打の強さ（つるはし 1 段で ×pickMul） */
+    power: 1,
+    pickMul: 1.5,
+    /** 売り値の率（残り 3 日・2 日・1 日・売る日） */
+    rate1: 0.3,
+    rate2: 0.53,
+    rate3: 0.85,
+    rate4: 1,
+    /** 1 にすると売り値がいつも 100%（対照） */
+    flatRate: 0,
+    /** ノルマ: 最初・増える分 qa×(1+n²×qn)×(1±qJit) */
+    quota0: 550,
+    qa: 100,
+    qn: 0.35,
+    qJit: 0.1,
+    /** 越えた額 → クレジットの割合 */
+    creditK: 0.2,
+    /** ノルマを越えるたびの固定の報酬（クレジット） */
+    creditBase: 40,
+    /** 店の品の数: itemsBase＋越えた額 itemsPer ごとに 1（上限 itemsMax） */
+    itemsBase: 2,
+    itemsPer: 60,
+    itemsMax: 5,
+    /** 置いていかれた翌朝の遅れ（tick） */
+    late: 150,
+    /** 坑の深さ（はしごの段数） */
+    depth1: 8,
+    depth2: 16,
+    depth3: 28,
+    /** 豊かさ ★1〜3 の鉱石の数の倍率。norich=1 で毎日 ★2 */
+    rich1: 0.5,
+    rich2: 1,
+    rich3: 1.6,
+    norich: 0,
+    /** 鉱石の濃さ（坑×層） */
+    d11: 0.35,
+    d21: 0.03,
+    d22: 0.21,
+    d31: 0.02,
+    d32: 0.03,
+    d33: 0.09,
+    d34: 0.12,
+    /** 売る日の相場（ノルマごとに mktLo〜mktHi の一様）。flatMkt=1 でいつも 1.0（対照） */
+    mktLo: 0.5,
+    mktHi: 1.5,
+    flatMkt: 0,
+    /** 予報の幅の半分（1・2・3 日目）。当たりは必ず幅の中 */
+    fc1: 0.3,
+    fc2: 0.18,
+    fc3: 0.08,
+    /** 豊かさの近さ: ★3 ははしごの近くに濃く、★1 は遠くに（1±richNear×(★−2)×(1−2×はしごからの距離の割合)） */
+    richNear: 0,
+    /** 中の坑の鉱石の硬さの倍率（柔らかい銀の脈） */
+    midSoft: 0.8,
+    /** 1 にすると倉庫の棚が無限（対照） */
+    noCap: 0,
+    /** ノルマの回数の上限（ここまで越えたら終わり） */
+    maxCycles: 15
+  };
+  var UPG_COST = {
+    pick: [40, 90, 200],
+    bag: [30, 70, 150],
+    frame: [45, 100],
+    shelf: [25, 60, 130],
+    early: [50, 120]
+  };
+  var SHAFT_X = [0, 12, 23, 36];
+  var ZONE_X = [
+    [0, 0],
+    [8, 16],
+    [18, 28],
+    [30, 42]
+  ];
+  var DEPOT_X = 6;
+  var HUT_X = 1;
+  var STORE_X = 3;
+  var COUNTER_X = 5;
+  var oreYen = (k) => [0, TUNE.yen1, TUNE.yen2, TUNE.yen3, TUNE.yen4][k] ?? 0;
+  var oreW = (k) => k;
+  var layerHard = (l) => [0, TUNE.hard1, TUNE.hard2, TUNE.hard3, TUNE.hard4][l] ?? 1;
+  var depthOf = (i) => [0, TUNE.depth1, TUNE.depth2, TUNE.depth3][i];
+  var rateOf = (day) => TUNE.flatRate ? 1 : [0, TUNE.rate1, TUNE.rate2, TUNE.rate3, TUNE.rate4][day] ?? 1;
+  var richMul = (r) => [0, TUNE.rich1, TUNE.rich2, TUNE.rich3][r] ?? 1;
+  var layerAt = (y) => {
+    const d = y - TUNE.surfY - 1;
+    return d < 8 ? 1 : d < 16 ? 2 : d < 24 ? 3 : 4;
+  };
+  var dens = (shaft, layer) => {
+    const t = TUNE;
+    return t[`d${shaft}${layer}`] ?? 0;
+  };
+  function nextQuotaAdd(n, j) {
+    return Math.round(TUNE.qa * (1 + n * n * TUNE.qn) * (1 + j));
+  }
+  function applyPreset(name) {
+    if (!name) return;
+    for (const kv of name.split(",")) {
+      const [k, v] = kv.split("=");
+      if (k in TUNE) TUNE[k] = Number(v ?? 1);
+    }
+  }
+  function emptyEvents() {
+    return { hits: [], deposits: [], sold: [], dayStart: null, dayEnd: null, judged: null, bought: null, bagFull: false, denied: null, dusk: 0 };
+  }
+  var Game = class {
+    constructor(seed) {
+      this.ev = emptyEvents();
+      this.dayBest = [0, 0, 0, 0];
+      /** 売る日の相場（状態には予報の幅だけを出す） */
+      this.market = 1;
+      this.fcC = [1, 1, 1, 1];
+      this.seed = seed;
+      this.rng = mulberry32(seed * 2654435761 + 12345);
+      this.mrng = mulberry32(seed * 40503 + 777);
+      const W = TUNE.w;
+      const H = TUNE.h;
+      const metrics = {
+        score: 0,
+        quotas: 0,
+        dug: 0,
+        sold: 0,
+        soldEarly: 0,
+        earlyLoss: 0,
+        hedgeGain: 0,
+        leftBehind: 0,
+        lostBag: 0,
+        yenByShaft: [0, 0, 0, 0],
+        shelfFull: 0,
+        stockEnd: 0,
+        spent: 0,
+        hits: 0,
+        steps: 0,
+        endTick: 0,
+        cycles: [],
+        days: []
+      };
+      this.s = {
+        seed,
+        tick: 0,
+        w: W,
+        h: H,
+        surfY: TUNE.surfY,
+        cell: new Array(W * H).fill(3),
+        ore: new Array(W * H).fill(0),
+        layer: new Array(W * H).fill(0),
+        hp: new Array(W * H).fill(0),
+        zone: new Array(W * H).fill(0),
+        shafts: [],
+        player: { x: HUT_X, y: TUNE.surfY, face: { dx: 1, dy: 0 }, cd: 0, bag: [] },
+        phase: "mine",
+        over: false,
+        cycle: 1,
+        day: 1,
+        dayTick: 0,
+        dayLen: TUNE.dayLen,
+        rate: rateOf(1),
+        quota: TUNE.quota0,
+        sold: 0,
+        stock: [0, 0, 0, 0, 0],
+        stockW: 0,
+        shelfCap: TUNE.shelfCap,
+        bagW: 0,
+        bagCap: TUNE.bagCap,
+        stepTicks: TUNE.step,
+        power: TUNE.power,
+        homeSteps: 0,
+        homeTicks: 0,
+        credits: 0,
+        upgrades: { pick: 0, bag: 0, frame: 0, shelf: 0, early: 0 },
+        shop: [],
+        lateStart: 0,
+        fcLo: 1,
+        fcHi: 1,
+        metrics
+      };
+      this.rollMarket();
+      this.cycleLog = this.newLog();
+      this.startDay();
+      this.ev = emptyEvents();
+      this.startDayEvent();
+    }
+    get over() {
+      return this.s.over;
+    }
+    /** 中身をそのまま返す（描画・ボット用、書き換えないこと） */
+    peek() {
+      return this.s;
+    }
+    getState() {
+      return JSON.parse(JSON.stringify(this.s));
+    }
+    newLog() {
+      return { cycle: this.s.cycle, quota: this.s.quota, sold: 0, early: 0, carry: 0, market: this.market, passed: false, shafts: [], credits: 0, bought: [] };
+    }
+    /** ノルマの始めに売る日の相場と、1〜3 日目の予報の中心を決める */
+    rollMarket() {
+      const r = this.mrng;
+      const m = TUNE.mktLo + (TUNE.mktHi - TUNE.mktLo) * r();
+      const fc = [0, TUNE.fc1, TUNE.fc2, TUNE.fc3];
+      const c = [1, 1, 1, 1];
+      for (let d = 1; d <= 3; d++) c[d] = m + (r() * 2 - 1) * fc[d];
+      if (TUNE.flatMkt) {
+        this.market = 1;
+        this.fcC = [1, 1, 1, 1];
+      } else {
+        this.market = Math.round(m * 100) / 100;
+        this.fcC = c;
+      }
+    }
+    setForecast() {
+      const s = this.s;
+      if (TUNE.flatMkt) {
+        s.fcLo = s.fcHi = 1;
+        return;
+      }
+      if (s.day >= 4) {
+        s.fcLo = s.fcHi = this.market;
+        return;
+      }
+      const h = [0, TUNE.fc1, TUNE.fc2, TUNE.fc3][s.day];
+      s.fcLo = Math.round(Math.max(TUNE.mktLo, this.fcC[s.day] - h) * 100) / 100;
+      s.fcHi = Math.round(Math.min(TUNE.mktHi, this.fcC[s.day] + h) * 100) / 100;
+    }
+    derive() {
+      const s = this.s;
+      const u = s.upgrades;
+      s.bagCap = TUNE.bagCap + TUNE.bagAdd * u.bag;
+      s.shelfCap = TUNE.noCap ? 99999 : TUNE.shelfCap + TUNE.shelfAdd * u.shelf;
+      s.power = TUNE.power * Math.pow(TUNE.pickMul, u.pick);
+      s.dayLen = TUNE.dayLen + TUNE.earlyAdd * u.early;
+      s.bagW = s.player.bag.reduce((a, k) => a + oreW(k), 0);
+      s.stockW = s.stock.reduce((a, n, k) => a + n * oreW(k), 0);
+      const carry = TUNE.carry * Math.pow(1 - TUNE.frameCut, u.frame);
+      s.stepTicks = TUNE.step * (1 + carry * s.bagW);
+      s.rate = s.phase === "sell" || s.phase === "shop" || s.phase === "over" ? rateOf(4) * this.market : rateOf(s.day);
+      s.metrics.score = s.metrics.quotas + (s.over && s.metrics.quotas >= TUNE.maxCycles ? 0 : Math.min(0.999, s.sold / Math.max(1, s.quota)));
+    }
+    /** 地上（surfY の列）までの歩数を、掘った道を通って数える */
+    computeHome() {
+      const s = this.s;
+      const { w, h } = s;
+      const p = s.player;
+      if (p.y <= s.surfY) {
+        s.homeSteps = 0;
+        s.homeTicks = 0;
+        return;
+      }
+      const dist = new Int16Array(w * h).fill(-1);
+      const q = [p.y * w + p.x];
+      dist[q[0]] = 0;
+      let found = -1;
+      for (let qi = 0; qi < q.length && found < 0; qi++) {
+        const i = q[qi];
+        const x = i % w;
+        const y = (i - x) / w;
+        for (const [dx, dy] of [[0, -1], [1, 0], [-1, 0], [0, 1]]) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < s.surfY || nx >= w || ny >= h) continue;
+          const j = ny * w + nx;
+          if (dist[j] >= 0) continue;
+          const c = s.cell[j];
+          if (c !== 0 && c !== 4) continue;
+          dist[j] = dist[i] + 1;
+          if (ny === s.surfY) {
+            found = dist[j];
+            break;
+          }
+          q.push(j);
+        }
+      }
+      s.homeSteps = found < 0 ? 99 : found;
+      s.homeTicks = s.homeSteps * s.stepTicks;
+    }
+    genMap() {
+      const s = this.s;
+      const { w, surfY } = s;
+      const rng = this.rng;
+      s.cell.fill(3);
+      s.ore.fill(0);
+      s.layer.fill(0);
+      s.hp.fill(0);
+      s.zone.fill(0);
+      for (let x = 0; x < w; x++) s.cell[surfY * w + x] = 0;
+      s.shafts = [];
+      for (let k = 1; k <= 3; k++) {
+        const rich = TUNE.norich ? 2 : 1 + randInt(rng, 3);
+        const [x0, x1] = ZONE_X[k];
+        const sx = SHAFT_X[k];
+        const bottom = surfY + depthOf(k);
+        let left = 0;
+        for (let y = surfY + 1; y <= bottom; y++)
+          for (let x = x0; x <= x1; x++) {
+            const i = y * w + x;
+            const l = layerAt(y);
+            s.layer[i] = l;
+            s.zone[i] = k;
+            if (x === sx) {
+              s.cell[i] = 4;
+              continue;
+            }
+            const dxn = Math.abs(x - sx) / Math.max(1, Math.max(sx - x0, x1 - sx));
+            const near = Math.max(0, 1 + TUNE.richNear * (rich - 2) * (1 - 2 * dxn));
+            const pOre = dens(k, l) * richMul(rich) * near;
+            if (rng() < pOre) {
+              s.cell[i] = 2;
+              s.ore[i] = l;
+              s.hp[i] = layerHard(l) * TUNE.oreHard * (k === 2 ? TUNE.midSoft : 1);
+              left += oreYen(l);
+            } else {
+              s.cell[i] = 1;
+              s.hp[i] = layerHard(l);
+            }
+          }
+        for (const dx of [-1, 1]) {
+          const i = bottom * w + sx + dx;
+          if (s.cell[i] === 2) left -= oreYen(s.ore[i]);
+          s.cell[i] = 0;
+          s.ore[i] = 0;
+          s.hp[i] = 0;
+        }
+        s.shafts.push({ x: sx, bottom, x0, x1, rich, left, steps: Math.abs(sx - STORE_X) + depthOf(k) });
+      }
+    }
+    startDay() {
+      const s = this.s;
+      this.genMap();
+      s.phase = "mine";
+      s.player.x = HUT_X;
+      s.player.y = s.surfY;
+      s.player.face = { dx: 1, dy: 0 };
+      s.player.cd = 0;
+      s.dayTick = s.lateStart;
+      this.dayBest = [0, 0, 0, 0];
+      this.setForecast();
+      this.derive();
+      this.computeHome();
+    }
+    startDayEvent() {
+      const s = this.s;
+      this.ev.dayStart = { day: s.day, cycle: s.cycle, rich: s.shafts.map((q) => q.rich), late: s.lateStart };
+      s.lateStart = 0;
+    }
+    /** 袋を倉庫へ（重さあたり高い物から、棚に入るだけ） */
+    deposit() {
+      const s = this.s;
+      const p = s.player;
+      if (!p.bag.length) return;
+      p.bag.sort((a, b) => oreYen(b) / oreW(b) - oreYen(a) / oreW(a));
+      const keep = [];
+      let n = 0;
+      let yen = 0;
+      let stockW = s.stockW;
+      for (const k of p.bag) {
+        if (stockW + oreW(k) <= s.shelfCap) {
+          s.stock[k]++;
+          stockW += oreW(k);
+          n++;
+          yen += oreYen(k);
+        } else keep.push(k);
+      }
+      p.bag = keep;
+      if (keep.length) s.metrics.shelfFull++;
+      if (n || keep.length) this.ev.deposits.push({ n, yen, full: keep.length > 0 });
+      this.derive();
+    }
+    sellOne(kind) {
+      const s = this.s;
+      if (kind < 1 || kind > 4 || s.stock[kind] <= 0) return false;
+      s.stock[kind]--;
+      const base = oreYen(kind);
+      const got = Math.round(base * s.rate * 100) / 100;
+      s.sold += got;
+      s.metrics.sold += got;
+      this.cycleLog.sold += got;
+      if (s.phase === "mine") {
+        s.metrics.soldEarly += got;
+        s.metrics.earlyLoss += base - got;
+        if (s.day === 3) s.metrics.hedgeGain += got - base * rateOf(4) * this.market;
+        this.cycleLog.early += got;
+      }
+      this.ev.sold.push({ kind, base, got, rate: s.rate });
+      return true;
+    }
+    canSell() {
+      const s = this.s;
+      if (s.phase === "sell") return true;
+      return s.phase === "mine" && s.player.y === s.surfY && s.player.x <= DEPOT_X;
+    }
+    endDay() {
+      const s = this.s;
+      const p = s.player;
+      const left = p.y > s.surfY;
+      let lost = 0;
+      if (left) {
+        lost = p.bag.reduce((a, k) => a + oreYen(k), 0);
+        s.metrics.leftBehind++;
+        s.metrics.lostBag += lost;
+        p.bag = [];
+        s.lateStart = TUNE.late;
+      } else this.deposit();
+      let best = 0;
+      for (let k = 1; k <= 3; k++) if (this.dayBest[k] > this.dayBest[best]) best = k;
+      this.cycleLog.shafts.push(best);
+      s.metrics.days.push([s.cycle, s.day, best, best ? s.shafts[best - 1].rich : 0, Math.round(this.dayBest[1] + this.dayBest[2] + this.dayBest[3])]);
+      this.ev.dayEnd = { day: s.day, left, lost };
+      if (s.day < 3) {
+        s.day++;
+        this.startDay();
+        this.startDayEvent();
+      } else {
+        s.day = 4;
+        s.phase = "sell";
+        this.setForecast();
+        p.x = COUNTER_X;
+        p.y = s.surfY;
+        this.derive();
+        this.computeHome();
+      }
+    }
+    judge() {
+      const s = this.s;
+      const m = s.metrics;
+      const passed = s.sold >= s.quota;
+      const log = this.cycleLog;
+      log.passed = passed;
+      log.carry = s.stock.reduce((a, n, k) => a + n * oreYen(k), 0);
+      m.cycles.push(log);
+      if (!passed) {
+        this.derive();
+        s.over = true;
+        s.phase = "over";
+        m.stockEnd = log.carry;
+        m.endTick = s.tick;
+        this.ev.judged = { passed, quota: s.quota, sold: s.sold, excess: 0, credits: 0, next: 0, items: 0 };
+        this.derive();
+        return;
+      }
+      const excess = s.sold - s.quota;
+      const credits = Math.floor(excess * TUNE.creditK) + TUNE.creditBase;
+      s.credits += credits;
+      log.credits = credits;
+      const add = nextQuotaAdd(m.quotas, (this.rng() * 2 - 1) * TUNE.qJit);
+      m.quotas++;
+      const items = Math.min(TUNE.itemsMax, TUNE.itemsBase + Math.floor(excess / TUNE.itemsPer));
+      this.ev.judged = { passed, quota: s.quota, sold: s.sold, excess, credits, next: s.quota + add, items };
+      s.quota += add;
+      s.sold = 0;
+      if (m.quotas >= TUNE.maxCycles) {
+        s.over = true;
+        s.phase = "over";
+        m.stockEnd = log.carry;
+        m.endTick = s.tick;
+        this.derive();
+        return;
+      }
+      const ids = Object.keys(UPG_COST).filter((id) => s.upgrades[id] < UPG_COST[id].length);
+      const shop = [];
+      while (shop.length < items && ids.length) {
+        const j = randInt(this.rng, ids.length);
+        const id = ids.splice(j, 1)[0];
+        shop.push({ id, cost: UPG_COST[id][s.upgrades[id]], lv: s.upgrades[id] + 1 });
+      }
+      s.shop = shop;
+      s.phase = "shop";
+      this.derive();
+    }
+    step(a = { type: "wait" }) {
+      this.ev = emptyEvents();
+      const s = this.s;
+      if (s.over) return;
+      s.tick++;
+      const p = s.player;
+      const m = s.metrics;
+      if (s.phase === "sell" || s.phase === "shop") {
+        if (s.phase === "sell") {
+          if (a.type === "sell") this.sellOne(a.kind);
+          else if (a.type === "sellTo") this.sellTo();
+          else if (a.type === "sellAll") for (let k = 1; k <= 4; k++) while (this.sellOne(k)) ;
+          else if (a.type === "sellRoom") this.sellRoom();
+          else if (a.type === "done") this.judge();
+          if (s.phase === "sell" && p.bag.length) this.deposit();
+        } else {
+          if (a.type === "buy") {
+            const it = s.shop[a.i];
+            if (it && s.credits >= it.cost) {
+              s.credits -= it.cost;
+              m.spent += it.cost;
+              s.upgrades[it.id] = it.lv;
+              s.shop.splice(a.i, 1);
+              this.cycleLog.bought.push(it.id);
+              this.ev.bought = { id: it.id, lv: it.lv, cost: it.cost };
+              this.derive();
+            } else this.ev.denied = it ? "\u30AF\u30EC\u30B8\u30C3\u30C8\u304C\u8DB3\u308A\u306A\u3044" : "\u54C1\u304C\u7121\u3044";
+          } else if (a.type === "done") {
+            s.cycle++;
+            s.day = 1;
+            s.shop = [];
+            this.rollMarket();
+            this.cycleLog = this.newLog();
+            this.startDay();
+            this.startDayEvent();
+          }
+        }
+        this.derive();
+        return;
+      }
+      s.dayTick++;
+      if (p.cd > 0) p.cd -= 1;
+      if (a.type === "sell" || a.type === "sellTo" || a.type === "sellAll" || a.type === "sellRoom") {
+        if (!this.canSell()) this.ev.denied = "\u58F2\u308A\u5834\u306E\u524D\uFF08\u5730\u4E0A\u306E\u5DE6\u7AEF\uFF09\u3067\u58F2\u308B";
+        else if (a.type === "sell") this.sellOne(a.kind);
+        else if (a.type === "sellTo") this.sellTo();
+        else if (a.type === "sellRoom") this.sellRoom();
+        else for (let k = 1; k <= 4; k++) while (this.sellOne(k)) ;
+        this.derive();
+        if (p.y === s.surfY && p.x <= DEPOT_X && p.bag.length) this.deposit();
+      } else if (a.type === "done") {
+        if (p.y === s.surfY) s.dayTick = s.dayLen;
+        else this.ev.denied = "\u5730\u4E0A\u3067\u4ECA\u65E5\u3092\u7D42\u3048\u308B";
+      } else if (a.type === "move" && p.cd <= 0) {
+        const dx = Math.sign(a.dx);
+        const dy = dx ? 0 : Math.sign(a.dy);
+        if (dx || dy) {
+          p.face = { dx, dy };
+          const nx = p.x + dx;
+          const ny = p.y + dy;
+          if (nx >= 0 && nx < s.w && ny >= s.surfY && ny < s.h) {
+            const i = ny * s.w + nx;
+            const c = s.cell[i];
+            if (c === 0 || c === 4) {
+              p.x = nx;
+              p.y = ny;
+              p.cd += s.stepTicks;
+              m.steps++;
+              if (p.y === s.surfY && p.x <= DEPOT_X && p.bag.length) this.deposit();
+            } else if (c === 1 || c === 2) {
+              const ore = s.ore[i];
+              if (c === 2 && s.bagW + oreW(ore) > s.bagCap) {
+                this.ev.bagFull = true;
+              } else {
+                s.hp[i] -= s.power;
+                p.cd += TUNE.hitTicks;
+                m.hits++;
+                const broke = s.hp[i] <= 1e-9;
+                if (broke) {
+                  s.hp[i] = 0;
+                  s.cell[i] = 0;
+                  if (ore) {
+                    p.bag.push(ore);
+                    s.ore[i] = 0;
+                    const z = s.zone[i];
+                    m.dug += oreYen(ore);
+                    m.yenByShaft[z] += oreYen(ore);
+                    this.dayBest[z] += oreYen(ore);
+                    const sh = s.shafts[z - 1];
+                    if (sh) sh.left -= oreYen(ore);
+                  }
+                }
+                this.ev.hits.push({ x: nx, y: ny, broke, ore, layer: s.layer[i], left: broke ? 0 : Math.ceil(s.hp[i] / s.power - 1e-9) });
+              }
+            } else this.ev.denied = "\u5CA9\u76E4\uFF08\u6398\u308C\u306A\u3044\uFF09";
+          }
+        }
+      }
+      this.derive();
+      this.computeHome();
+      const leftT = s.dayLen - s.dayTick;
+      if (leftT === 150 || leftT === 50) this.ev.dusk = leftT;
+      if (s.dayTick >= s.dayLen) {
+        this.endDay();
+        this.derive();
+        this.computeHome();
+      }
+    }
+    /** 袋の残りが棚に入るまで、在庫の重さあたり安い物（袋の物より安い物だけ）を売って空ける */
+    sellRoom() {
+      const s = this.s;
+      const p = s.player;
+      if (!p.bag.length) {
+        this.ev.denied = "\u888B\u304C\u7A7A\uFF08\u7A7A\u3051\u308B\u5FC5\u8981\u304C\u7121\u3044\uFF09";
+        return;
+      }
+      const best = Math.max(...p.bag.map((k) => oreYen(k) / oreW(k)));
+      const need = p.bag.reduce((a, k) => a + oreW(k), 0);
+      let free = s.shelfCap - s.stockW;
+      let n = 0;
+      for (let k = 1; k <= 4 && free < need; k++) {
+        if (oreYen(k) / oreW(k) > best) break;
+        while (s.stock[k] > 0 && free < need) {
+          this.sellOne(k);
+          free += oreW(k);
+          n++;
+        }
+      }
+      this.derive();
+      if (!n) this.ev.denied = "\u888B\u306E\u7269\u3088\u308A\u5B89\u3044\u5728\u5EAB\u304C\u7121\u3044";
+    }
+    /** ノルマに届くまで、重さあたり安い物から売る（最後の 1 つは越えすぎない物を選ぶ） */
+    sellTo() {
+      const s = this.s;
+      for (let guard = 0; guard < 500 && s.sold < s.quota; guard++) {
+        const need = s.quota - s.sold;
+        let pick = 0;
+        for (let k = 1; k <= 4; k++) if (s.stock[k] > 0 && oreYen(k) * s.rate >= need && (!pick || oreYen(k) < oreYen(pick))) pick = k;
+        if (!pick) {
+          for (let k = 1; k <= 4; k++) if (s.stock[k] > 0) {
+            pick = k;
+            break;
+          }
+        }
+        if (!pick || !this.sellOne(pick)) break;
+      }
+    }
+  };
+
+  // headless/simulate.ts
+  var DAY_TABLE = [
+    [0, 0, 0, 0],
+    [0, 105, 215, 345],
+    [0, 200, 315, 355],
+    [0, 240, 280, 310]
+  ];
+  var DEF = {
+    backK: 1.12,
+    backAdd: 16,
+    shafts: [1, 2, 3],
+    sell: "just",
+    carryMax: 40,
+    makeRoom: true,
+    buy: ["pick", "bag", "frame", "shelf", "early"],
+    bias: 1,
+    zoneTable: DAY_TABLE,
+    random: false,
+    riskK: 0.25,
+    evSell: true
+  };
+  var BOTS = {
+    /** おすすめ: 朝に ★ と坑の見込みの表で坑を決め、帰りは 1.12 倍の余裕、売る日にノルマを越えるまで売り、持ち越すのは倉庫の半分（重さ 40）まで */
+    hint: {},
+    /** 野望型: 深い鉱石が好き・帰りの余裕が薄い・つるはしから */
+    p01: { bias: 1.4, backK: 1, backAdd: 6, carryMax: 60, riskK: 0.5, buy: ["pick", "frame", "bag", "early", "shelf"] },
+    /** あき型: 余裕を厚く・3 日目に 77% で届くなら売って安心・倉庫と袋から */
+    p02: { backK: 1.45, backAdd: 60, sell: "safe", carryMax: 20, riskK: 0, buy: ["shelf", "bag", "pick", "frame", "early"] },
+    /** hint の売り方を p02 と同じ「3 日目に 77% で届くなら売って安心」に */
+    safe: { sell: "safe" },
+    /** 予報を見ない（売る日まで待つ、v1 の hint と同じ売り方） */
+    nofc: { riskK: 1, evSell: false },
+    /** 予報の中心だけ見る（危険は見ない） */
+    evonly: { riskK: 1 },
+    /** 危険だけ見る（中心で得かは見ない） */
+    riskonly: { evSell: false },
+    /** 慎重: 少しでも届かない見込みがあれば 3 日目に確定 */
+    risk10: { riskK: 0.1 },
+    risk50: { riskK: 0.5 },
+    /** 売る日に全部売る（持ち越さない） */
+    sellall: { sell: "all" },
+    /** 帰るたびにその日の率で全部売る */
+    early: { sell: "early" },
+    /** 倉庫が満ちても売って空けない */
+    noroom: { makeRoom: false },
+    shallow: { shafts: [1] },
+    mid: { shafts: [2] },
+    deep: { shafts: [3] },
+    /** 帰りの余裕を削る（置いていかれやすい） */
+    tight: { backK: 0.95, backAdd: 0 },
+    /** 帰りの余裕を厚く */
+    wide: { backK: 1.5, backAdd: 60 },
+    deepish: { bias: 1.4 },
+    flatpref: { bias: 0.7 },
+    /** 朝に坑を決めず、鉱石ごとに時間あたりで選ぶ */
+    greedy: { zoneTable: null },
+    /** ★ を見ない（いつも深い坑から） */
+    nostar: { zoneTable: [[0, 0, 0, 0], [0, 1, 1, 1], [0, 2, 2, 2], [0, 3, 3, 3]] },
+    c0: { carryMax: 0 },
+    c20: { carryMax: 20 },
+    c40: { carryMax: 40 },
+    c60: { carryMax: 60 },
+    /** 持ち越しの上限なし（売る日にノルマぎりぎりだけ売る） */
+    cmax: { carryMax: 9999 },
+    random: { random: true },
+    /** 店で何も買わない（店の値打ちの対照） */
+    noshop: { buy: [] }
+  };
+  var PERSONAS = Object.keys(BOTS);
+  var Heap = class {
+    constructor() {
+      this.k = [];
+      this.v = [];
+    }
+    push(key, val) {
+      const k = this.k;
+      const v = this.v;
+      k.push(key);
+      v.push(val);
+      let i = k.length - 1;
+      while (i > 0) {
+        const p = i - 1 >> 1;
+        if (k[p] <= k[i]) break;
+        [k[p], k[i]] = [k[i], k[p]];
+        [v[p], v[i]] = [v[i], v[p]];
+        i = p;
+      }
+    }
+    pop() {
+      const k = this.k;
+      const v = this.v;
+      const top = v[0];
+      const lk = k.pop();
+      const lv = v.pop();
+      if (k.length) {
+        k[0] = lk;
+        v[0] = lv;
+        let i = 0;
+        for (; ; ) {
+          const l = i * 2 + 1;
+          const r = l + 1;
+          let m = i;
+          if (l < k.length && k[l] < k[m]) m = l;
+          if (r < k.length && k[r] < k[m]) m = r;
+          if (m === i) break;
+          [k[m], k[i]] = [k[i], k[m]];
+          [v[m], v[i]] = [v[i], v[m]];
+          i = m;
+        }
+      }
+      return top;
+    }
+    get size() {
+      return this.k.length;
+    }
+  };
+  var Bot = class {
+    constructor(name = "hint", seed = 1) {
+      this.dist = null;
+      this.prev = null;
+      this.lastPhaseKey = "";
+      /** 今日の坑（0 なら決めない） */
+      this.today = 0;
+      const o = typeof name === "string" ? BOTS[name] ?? {} : name;
+      this.o = { ...DEF, ...o };
+      let a = seed * 7919 + 17 >>> 0;
+      this.rnd = () => {
+        a = a + 1831565813 | 0;
+        let t = Math.imul(a ^ a >>> 15, 1 | a);
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+      };
+    }
+    /** mobile-html.mjs は decide を呼ぶ */
+    decide(s) {
+      return this.act(s);
+    }
+    act(s) {
+      const o = this.o;
+      if (s.over) return { type: "wait" };
+      if (s.phase === "sell") {
+        if (o.random) return this.rnd() < 0.5 ? { type: "sellAll" } : { type: "done" };
+        if (o.sell === "all" || o.sell === "early") {
+          if (s.stock.some((n, k) => k > 0 && n > 0)) return { type: "sellAll" };
+          return { type: "done" };
+        }
+        if (s.sold < s.quota && s.stock.some((n, k) => k > 0 && n > 0)) {
+          const v = s.stock.reduce((a, n, k) => a + n * oreYen(k), 0) * s.rate;
+          if (s.sold + v < s.quota) return { type: "sellAll" };
+          return { type: "sellTo" };
+        }
+        if (s.sold >= s.quota && s.stockW > o.carryMax) {
+          for (let k = 1; k <= 4; k++) if (s.stock[k] > 0) return { type: "sell", kind: k };
+        }
+        return { type: "done" };
+      }
+      if (s.phase === "shop") {
+        if (o.random) {
+          if (s.shop.length && this.rnd() < 0.5) return { type: "buy", i: Math.floor(this.rnd() * s.shop.length) };
+          return { type: "done" };
+        }
+        for (const id of o.buy) {
+          const i = s.shop.findIndex((it) => it.id === id);
+          if (i >= 0 && s.shop[i].cost <= s.credits) return { type: "buy", i };
+        }
+        return { type: "done" };
+      }
+      const p = s.player;
+      if (o.random) {
+        if (p.cd > 0) return { type: "wait" };
+        const d = [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1]
+        ][Math.floor(this.rnd() * 4)];
+        return { type: "move", dx: d[0], dy: d[1] };
+      }
+      const atDepot = p.y === s.surfY && p.x <= DEPOT_X;
+      const key = `${s.cycle}.${s.day}`;
+      if (key !== this.lastPhaseKey) {
+        this.lastPhaseKey = key;
+        this.today = 0;
+        const tb = this.o.zoneTable;
+        if (tb) {
+          let bv = -1;
+          for (const k of this.o.shafts) {
+            const v = tb[k][s.shafts[k - 1].rich];
+            if (v > bv) {
+              bv = v;
+              this.today = k;
+            }
+          }
+        }
+      }
+      if (atDepot) {
+        const a = this.depotSell(s);
+        if (a) return a;
+      }
+      if (p.cd > 0) return { type: "wait" };
+      const timeLeft = s.dayLen - s.dayTick;
+      const backNow = s.homeTicks * o.backK + o.backAdd;
+      if (p.y > s.surfY && timeLeft <= backNow + s.stepTicks * 2) return this.goSurface(s);
+      let t = this.pick(s, timeLeft, this.today);
+      if (t < 0 && this.today) t = this.pick(s, timeLeft, 0);
+      if (t < 0) {
+        if (p.bag.length && !atDepot) return this.goDepot(s);
+        if (p.y === s.surfY) return { type: "done" };
+        return this.goSurface(s);
+      }
+      return this.stepToward(s, t);
+    }
+    /** 売り場の前での売り方 */
+    depotSell(s) {
+      const o = this.o;
+      const p = s.player;
+      if (o.sell === "early") {
+        for (let k = 1; k <= 4; k++) if (s.stock[k] > 0) return { type: "sell", kind: k };
+        return null;
+      }
+      if (s.day === 3 && s.sold < s.quota) {
+        const y = s.stock.reduce((a, n, k) => a + n * oreYen(k), 0);
+        const need = s.quota - s.sold;
+        if (y * rateOf(3) >= need) {
+          if (o.sell === "safe") return { type: "sellTo" };
+          if (o.sell === "just" || o.sell === "all") {
+            const lo = s.fcLo;
+            const hi = s.fcHi;
+            const mNeed = need / Math.max(1, y);
+            const pFail = hi - lo < 1e-6 ? mNeed > lo ? 1 : 0 : Math.max(0, Math.min(1, (mNeed - lo) / (hi - lo)));
+            if (o.riskK < 1 && pFail > o.riskK) return { type: "sellTo" };
+            if (o.evSell && (lo + hi) / 2 < rateOf(3)) return { type: "sellTo" };
+          }
+        }
+      }
+      if (o.makeRoom && p.bag.length) {
+        const best = Math.max(...p.bag.map((k) => oreYen(k) / oreW(k)));
+        for (let k = 1; k <= 4; k++) if (s.stock[k] > 0 && oreYen(k) / oreW(k) <= best) return { type: "sellRoom" };
+      }
+      return null;
+    }
+    dijkstra(s) {
+      const { w, h } = s;
+      const n = w * h;
+      if (!this.dist || this.dist.length !== n) {
+        this.dist = new Float64Array(n);
+        this.prev = new Int32Array(n);
+      }
+      const dist = this.dist;
+      const prev = this.prev;
+      dist.fill(Infinity);
+      prev.fill(-1);
+      const p = s.player;
+      const st = p.y * w + p.x;
+      dist[st] = 0;
+      const hp = new Heap();
+      hp.push(0, st);
+      const allowed = this.o.shafts;
+      while (hp.size) {
+        const i = hp.pop();
+        const di = dist[i];
+        const x = i % w;
+        const y = (i - x) / w;
+        if (i !== st && s.cell[i] === 2) continue;
+        for (let d = 0; d < 4; d++) {
+          const nx = x + (d === 0 ? 1 : d === 1 ? -1 : 0);
+          const ny = y + (d === 2 ? 1 : d === 3 ? -1 : 0);
+          if (nx < 0 || ny < s.surfY || nx >= w || ny >= h) continue;
+          const j = ny * w + nx;
+          const c = s.cell[j];
+          if (c === 3) continue;
+          if (s.zone[j] && !allowed.includes(s.zone[j])) continue;
+          let cost = s.stepTicks;
+          if (c === 1 || c === 2) cost += Math.ceil(s.hp[j] / s.power - 1e-9) * TUNE.hitTicks;
+          const nd = di + cost;
+          if (nd < dist[j]) {
+            dist[j] = nd;
+            prev[j] = i;
+            hp.push(nd, j);
+          }
+        }
+      }
+    }
+    pick(s, timeLeft, zone) {
+      this.dijkstra(s);
+      const dist = this.dist;
+      const o = this.o;
+      const { w } = s;
+      const room = s.bagCap - s.bagW;
+      const perW = (s.stepTicks / TUNE.step - 1) / Math.max(1e-9, s.bagW || 1);
+      let best = -1;
+      let bestV = 0;
+      const depotSteps = (x, y) => {
+        const sx = SHAFT_X[s.zone[y * w + x]] ?? x;
+        return Math.abs(x - sx) + (y - s.surfY) + Math.abs(sx - STORE_X);
+      };
+      for (let i = 0; i < s.cell.length; i++) {
+        if (s.cell[i] !== 2) continue;
+        if (zone && s.zone[i] !== zone) continue;
+        const d = dist[i];
+        if (d === Infinity) continue;
+        const k = s.ore[i];
+        if (oreW(k) > room) continue;
+        const x = i % w;
+        const y = (i - x) / w;
+        const sx = SHAFT_X[s.zone[i]];
+        const upSteps = Math.abs(x - sx) + (y - s.surfY);
+        const wAfter = s.bagW + oreW(k);
+        const stepAfter = TUNE.step * (1 + (s.bagW ? perW : TUNE.carry) * wAfter);
+        const back = upSteps * stepAfter * o.backK + o.backAdd;
+        if (d + back > timeLeft) continue;
+        const trip = depotSteps(x, y) * stepAfter * 2;
+        const share = trip * (oreW(k) / s.bagCap);
+        const v = Math.pow(oreYen(k), o.bias) / (d + share + 1);
+        if (v > bestV) {
+          bestV = v;
+          best = i;
+        }
+      }
+      return best;
+    }
+    stepToward(s, t) {
+      const prev = this.prev;
+      const p = s.player;
+      const start = p.y * s.w + p.x;
+      let c = t;
+      let guard = 0;
+      while (prev[c] !== start && prev[c] >= 0 && guard++ < 5e3) c = prev[c];
+      if (prev[c] !== start) return { type: "wait" };
+      const x = c % s.w;
+      const y = (c - x) / s.w;
+      return { type: "move", dx: x - p.x, dy: y - p.y };
+    }
+    /** 掘った道を通って地上へ（BFS） */
+    goSurface(s) {
+      const p = s.player;
+      if (p.y === s.surfY) return { type: "wait" };
+      const { w, h } = s;
+      const prev = new Int32Array(w * h).fill(-2);
+      const st = p.y * w + p.x;
+      prev[st] = -1;
+      const q = [st];
+      let goal = -1;
+      for (let qi = 0; qi < q.length && goal < 0; qi++) {
+        const i = q[qi];
+        const x2 = i % w;
+        const y2 = (i - x2) / w;
+        for (const [dx, dy] of [
+          [0, -1],
+          [1, 0],
+          [-1, 0],
+          [0, 1]
+        ]) {
+          const nx = x2 + dx;
+          const ny = y2 + dy;
+          if (nx < 0 || ny < s.surfY || nx >= w || ny >= h) continue;
+          const j = ny * w + nx;
+          if (prev[j] !== -2) continue;
+          const c2 = s.cell[j];
+          if (c2 !== 0 && c2 !== 4) continue;
+          prev[j] = i;
+          if (ny === s.surfY) {
+            goal = j;
+            break;
+          }
+          q.push(j);
+        }
+      }
+      if (goal < 0) return { type: "wait" };
+      let c = goal;
+      while (prev[c] !== st && prev[c] >= 0) c = prev[c];
+      const x = c % w;
+      const y = (c - x) / w;
+      return { type: "move", dx: x - p.x, dy: y - p.y };
+    }
+    goDepot(s) {
+      const p = s.player;
+      if (p.y > s.surfY) return this.goSurface(s);
+      return { type: "move", dx: p.x > STORE_X ? -1 : 1, dy: 0 };
+    }
+  };
+  function runOne(seed, bot) {
+    const g = new Game(seed);
+    const b = new Bot(bot, seed);
+    let guard = 0;
+    while (!g.over && guard++ < 4e5) g.step(b.act(g.peek()));
+    return g.getState();
+  }
+  function parseSeeds(s) {
+    const out = [];
+    for (const part of s.split(",")) {
+      const [a, b] = part.split("-").map(Number);
+      if (b === void 0) out.push(a);
+      else for (let i = a; i <= b; i++) out.push(i);
+    }
+    return out;
+  }
+  function summary(st) {
+    const m = st.metrics;
+    const cy = m.cycles;
+    const shaftDays = [0, 0, 0, 0];
+    for (const c of cy) for (const k of c.shafts) shaftDays[k]++;
+    const nd = Math.max(1, shaftDays.reduce((a, b) => a + b, 0));
+    return {
+      score: +m.score.toFixed(3),
+      quotas: m.quotas,
+      dug: Math.round(m.dug),
+      sold: Math.round(m.sold),
+      soldEarly: Math.round(m.soldEarly),
+      earlyLoss: Math.round(m.earlyLoss),
+      hedge: Math.round(m.hedgeGain),
+      left: m.leftBehind,
+      lost: Math.round(m.lostBag),
+      shelfFull: m.shelfFull,
+      stockEnd: Math.round(m.stockEnd),
+      spent: m.spent,
+      s1: +(m.yenByShaft[1] / Math.max(1, m.dug)).toFixed(3),
+      s2: +(m.yenByShaft[2] / Math.max(1, m.dug)).toFixed(3),
+      s3: +(m.yenByShaft[3] / Math.max(1, m.dug)).toFixed(3),
+      d3: +(shaftDays[3] / nd).toFixed(3),
+      carry1: Math.round(cy[0]?.carry ?? 0),
+      carryMean: Math.round(cy.filter((c) => c.passed).reduce((a, c) => a + c.carry, 0) / Math.max(1, cy.filter((c) => c.passed).length)),
+      q1: cy[0]?.passed ? 1 : 0,
+      q2: cy[1]?.passed ? 1 : 0,
+      q3: cy[2]?.passed ? 1 : 0,
+      r1: +(((cy[0]?.sold ?? 0) + (cy[0]?.carry ?? 0)) / Math.max(1, cy[0]?.quota ?? 1)).toFixed(3),
+      r2: +(((cy[1]?.sold ?? 0) + (cy[1]?.carry ?? 0)) / Math.max(1, cy[1]?.quota ?? 1)).toFixed(3),
+      lastQuota: cy.length ? cy[cy.length - 1].quota : 0,
+      lastSold: Math.round(cy.length ? cy[cy.length - 1].sold : 0),
+      endTick: m.endTick
+    };
+  }
+  if (typeof process !== "undefined" && process.argv[1] && /simulate\.ts$/.test(process.argv[1])) {
+    const args = process.argv.slice(2);
+    const get = (k, d) => {
+      const i = args.indexOf(k);
+      return i >= 0 ? args[i + 1] : d;
+    };
+    applyPreset(get("--preset", ""));
+    for (const kv of get("--tune", "").split(",").filter(Boolean)) {
+      const [k, v] = kv.split("=");
+      if (!(k in TUNE)) throw new Error("unknown tune " + k);
+      TUNE[k] = Number(v);
+    }
+    const bots = get("--bots", "hint,p01,p02,sellall,early,random").split(",");
+    const seeds = parseSeeds(get("--seeds", "1-6"));
+    const rows = args.includes("--rows");
+    const out = { seeds: `${seeds[0]}-${seeds[seeds.length - 1]}`, n: seeds.length, tune: get("--tune", "") };
+    for (const b of bots) {
+      const acc = {};
+      for (const sd of seeds) {
+        const sm = summary(runOne(sd, b));
+        if (rows) console.log(JSON.stringify({ bot: b, seed: sd, ...sm }));
+        for (const [k, v] of Object.entries(sm)) (acc[k] ??= []).push(v);
+      }
+      const res = {};
+      for (const [k, vs] of Object.entries(acc)) {
+        const mean = vs.reduce((a, c) => a + c, 0) / vs.length;
+        const sd = Math.sqrt(vs.reduce((a, c) => a + (c - mean) ** 2, 0) / Math.max(1, vs.length - 1));
+        res[k] = k === "score" ? `${mean.toFixed(2)}\xB1${(sd / Math.sqrt(vs.length)).toFixed(2)}` : mean.toFixed(1);
+      }
+      out[b] = res;
+    }
+    if (!rows) console.log(JSON.stringify(out, null, 1));
+  }
+  return __toCommonJS(simulate_exports);
+})();
+
+</script>
+<script>
+(() => {
+  const CFG = {"name":"073-mining-tallyshaft","title":"Tallyshaft (073)","version":"0.3.0","strategies":["hint","p01","p02","safe","nofc","c0","noroom","nostar","early","random"],"maxTicks":20000,"actions":[{"label":"銅を売る","key":"1","show":"s.phase === 'sell' || (s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= 6)","when":"s.stock[1] > 0","text":"'1 銅 ×' + s.stock[1] + ' ¥' + Math.round(10 * s.rate)"},{"label":"銀を売る","key":"2","show":"s.phase === 'sell' || (s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= 6)","when":"s.stock[2] > 0","text":"'2 銀 ×' + s.stock[2] + ' ¥' + Math.round(22 * s.rate)"},{"label":"金を売る","key":"3","show":"s.phase === 'sell' || (s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= 6)","when":"s.stock[3] > 0","text":"'3 金 ×' + s.stock[3] + ' ¥' + Math.round(42 * s.rate)"},{"label":"宝石を売る","key":"4","show":"s.phase === 'sell' || (s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= 6)","when":"s.stock[4] > 0","text":"'4 宝石 ×' + s.stock[4] + ' ¥' + Math.round(80 * s.rate)"},{"label":"棚を空ける","key":"r","show":"s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= 6","when":"s.bagW > 0 && s.stockW + s.bagW > s.shelfCap","text":"'R 棚を空ける'"},{"label":"ノルマまで売る","key":"t","show":"s.phase === 'sell' || (s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= 6)","when":"s.sold < s.quota && s.stockW > 0","text":"'T ノルマまで ¥' + Math.max(0, Math.ceil(s.quota - s.sold))"},{"label":"全部売る","key":"g","show":"s.phase === 'sell' || (s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= 6)","when":"s.stockW > 0","text":"(() => { const v = s.stock[1] * 10 + s.stock[2] * 22 + s.stock[3] * 42 + s.stock[4] * 80; return 'G 全部 ¥' + Math.round(v * s.rate); })()"},{"label":"品 1","key":"1","show":"s.phase === 'shop' && s.shop.length > 0","when":"s.shop[0] && s.credits >= s.shop[0].cost","text":"(() => { const n = { pick: 'つるはし', bag: '大きな袋', frame: '背負子', shelf: '倉庫の棚', early: '早起き' }; const it = s.shop[0]; return it ? '1 ' + n[it.id] + ' 段' + it.lv + ' ¥' + it.cost : '—'; })()"},{"label":"品 2","key":"2","show":"s.phase === 'shop' && s.shop.length > 1","when":"s.shop[1] && s.credits >= s.shop[1].cost","text":"(() => { const n = { pick: 'つるはし', bag: '大きな袋', frame: '背負子', shelf: '倉庫の棚', early: '早起き' }; const it = s.shop[1]; return it ? '2 ' + n[it.id] + ' 段' + it.lv + ' ¥' + it.cost : '—'; })()"},{"label":"品 3","key":"3","show":"s.phase === 'shop' && s.shop.length > 2","when":"s.shop[2] && s.credits >= s.shop[2].cost","text":"(() => { const n = { pick: 'つるはし', bag: '大きな袋', frame: '背負子', shelf: '倉庫の棚', early: '早起き' }; const it = s.shop[2]; return it ? '3 ' + n[it.id] + ' 段' + it.lv + ' ¥' + it.cost : '—'; })()"},{"label":"品 4","key":"4","show":"s.phase === 'shop' && s.shop.length > 3","when":"s.shop[3] && s.credits >= s.shop[3].cost","text":"(() => { const n = { pick: 'つるはし', bag: '大きな袋', frame: '背負子', shelf: '倉庫の棚', early: '早起き' }; const it = s.shop[3]; return it ? '4 ' + n[it.id] + ' 段' + it.lv + ' ¥' + it.cost : '—'; })()"},{"label":"決める","key":"Enter","show":"s.phase !== 'mine' || s.player.y === s.surfY","text":"s.phase === 'sell' ? 'Enter 締める' : s.phase === 'shop' ? 'Enter 次へ' : 'Enter 今日を終える'"}],"shop":[],"help":"横から見た 3 本の縦坑（浅い・中・深い、毎朝 ★1〜3 で豊かさが変わる）を掘り、鉱石（銅 ¥10・銀 ¥22・金 ¥42・宝石 ¥80、重さ 1〜4）を袋に詰めて地上の倉庫へ持ち帰る。1 日 90 秒、日暮れまでに地上へ上がらないと袋を失う。3 日掘ったら売る日。売り値は 1 日目 30%・2 日目 53%・3 日目 85%、売る日は相場 50〜150%（毎朝の予報の幅の中に必ず入り、日ごとに狭まる）。売った額でノルマを越えると、越えた額の 1/5＋40 がクレジットになり店で道具を買える。越えられなければ終わり。3 日目に売り場の前で「今 85% で確定させるか、売る日の相場に賭けるか」を予報で決めるのが芯。操作: 十字で歩く・掘る（押しっぱなしで打ち続ける）、売り場の前（地上の左端）と売る日に 1〜4 で 1 つ売る・T ノルマまで・G 全部・R 袋の分だけ棚を空ける、Enter で今日を終える／売る日を締める／店を出る、店では 1〜4 で買う。観戦: hint はおすすめ（予報の下限で届かなければ 3 日目に確定、倉庫の半分を持ち越す）、p01 は野望型（深い坑好き・帰りの余裕が薄い）、p02 はあき型（余裕を厚く・3 日目に届くならいつも確定）、safe はいつも確定、nofc は予報を見ずに売る日まで待つ、c0 は持ち越さない、noroom は棚を空けない、nostar は ★ を見ない、early は帰るたびに全部売る、random は対照。","hud":["(() => { if (s.over) return 'おしまい　越えたノルマ ' + s.metrics.quotas + ' 回　点 ' + s.metrics.score.toFixed(2); const dn = s.day <= 3 ? s.day + ' 日目' : '売る日'; return 'ノルマ ' + s.cycle + ' 回目 ¥' + s.quota + '　' + dn + (s.phase === 'mine' ? '　残り ' + Math.max(0, Math.ceil((s.dayLen - s.dayTick) / 10)) + ' 秒' : s.phase === 'shop' ? '　店' : ''); })()","(() => { const v = s.stock[1] * 10 + s.stock[2] * 22 + s.stock[3] * 42 + s.stock[4] * 80; return 'あと ¥' + Math.max(0, Math.ceil(s.quota - s.sold)) + '　在庫 ¥' + v + '（今 ' + Math.round(s.rate * 100) + '%）'; })()","(() => { const v = s.stock[1] * 10 + s.stock[2] * 22 + s.stock[3] * 42 + s.stock[4] * 80; const need = Math.max(0, s.quota - s.sold); const lo = v * s.fcLo, hi = v * s.fcHi; const mark = need <= 0 ? '越えた ✓' : lo >= need ? '下限でも届く ✓' : hi < need ? '届かない ✗' : '届かない見込み ' + Math.round(100 * (need - lo) / Math.max(1, hi - lo)) + '%'; return '相場 ' + Math.round(s.fcLo * 100) + '〜' + Math.round(s.fcHi * 100) + '%　' + mark; })()","'袋 ' + s.bagW + '/' + s.bagCap + '　棚 ' + s.stockW + '/' + s.shelfCap + '　帰り ' + Math.ceil(s.homeTicks / 10) + ' 秒　クレジット ¥' + s.credits"],"stick":false,"boardTouch":false,"padKeys":{"up":"ArrowUp","left":"ArrowLeft","down":"ArrowDown","right":"ArrowRight"},"wide":true,"hasBot":true,"botSeed":true,"botShadow":false,"preReset":"","portrait":true,"speeds":[1,4,16,32],"speed0":4};
+  const $ = (id) => document.getElementById(id);
+  // 055: 数字キーは code（Digit1 など）も付ける（e.code で数字を読むゲームがある）
+  const key = (type, k) => window.dispatchEvent(new KeyboardEvent(type, { key: k, code: /^[0-9]$/.test(k) ? 'Digit' + k : k === ' ' ? 'Space' : k === 'Enter' ? 'Enter' : '', bubbles: true }));
+  let mode = 'watch', running = false, speed = CFG.speed0, bot = null, last = 0, acc = 0, state = null, realRate = 0;
+
+  function aip() { return window.__AIP__; }
+  const preResetFn = CFG.preReset ? (() => { try { return new Function('st', 'B', 'mode', 'return (' + CFG.preReset + ');'); } catch { return null; } })() : null;
+  const hudFns = CFG.hud.map((e) => { try { return new Function('s', 'return (' + e + ');'); } catch { return () => ''; } });
+  const actFns = CFG.actions.map((a) => {
+    const mk = (e) => { if (!e) return null; try { return new Function('s', 'return (' + e + ');'); } catch { return null; } };
+    return { when: mk(a.when), text: mk(a.text), show: mk(a.show) };
+  });
+  const actBtns = [];
+  function acts(s) {
+    actBtns.forEach((b, i) => {
+      const f = actFns[i];
+      if (!f) return;
+      if (f.show) { let v = true; try { v = !!f.show(s); } catch { v = true; } if (b.hidden === v) b.hidden = !v; }
+      if (f.when) { let on = false; try { on = !!f.when(s); } catch { on = false; } b.classList.toggle('off', !on); b.classList.toggle('on', on); }
+      if (f.text) { let t = CFG.actions[i].label; try { t = String(f.text(s) ?? t); } catch { /* 字はそのまま */ } if (b.textContent !== t) b.textContent = t; }
+    });
+  }
+  function hud(s) {
+    if (!hudFns.length) return;
+    const box = $('hud');
+    box.hidden = false;
+    while (box.children.length < hudFns.length) box.appendChild(document.createElement('div'));
+    hudFns.forEach((f, i) => { let t = ''; try { t = String(f(s) ?? ''); } catch { t = ''; } if (box.children[i].textContent !== t) box.children[i].textContent = t; });
+  }
+  function status(s) {
+    if (!s) return;
+    hud(s);
+    acts(s);
+    const m = s.metrics || {}, p = s.player || {};
+    const parts = ['tick <b>' + s.tick + '</b>'];
+    if (m.score !== undefined) parts.push('score <b>' + Math.round(m.score) + '</b>');
+    if (p.hp !== undefined) parts.push('HP <b>' + Math.round(p.hp) + '</b>');
+    if (m.moneyEarned !== undefined) parts.push('稼ぎ <b>' + Math.round(m.moneyEarned) + '</b>');
+    if (m.rescues !== undefined) parts.push('救助 <b>' + m.rescues + '</b>');
+    if (mode === 'watch' && running) parts.push('実速 ×' + realRate.toFixed(1));
+    if (s.over) parts.push('<b>終了</b>');
+    else if (mode === 'watch' && s.tick >= CFG.maxTicks) parts.push('<b>' + CFG.maxTicks + 'tickで終了</b>');
+    $('status').innerHTML = parts.join('　');
+  }
+  function seed() { return Math.max(1, Number($('seed').value) || 1); }
+  function reset() {
+    if (preResetFn) { try { preResetFn($('strategy').value, CFG.hasBot ? __BOTLIB__ : null, mode); } catch {} }
+    state = aip().reset(seed());
+    // Bot の作り方はゲームで違う: 名前を渡す型（036など）と、PERSONAS／STRATEGIES の要素を渡す型（027〜037の戦闘・046 の採掘など）
+    // 046: PERSONAS に無い戦略（banker・prep など）は STRATEGIES の設定（BotConfig）から探す
+    // 050: STRATEGIES が名前→設定のオブジェクト（配列でない）のゲームもある。その時は名前の文字列で Bot を作る
+    const asList = (v) => (Array.isArray(v) ? v : []);
+    const pool = CFG.hasBot ? [...asList(__BOTLIB__.PERSONAS), ...asList(__BOTLIB__.STRATEGIES)] : [];
+    const per = pool.find((p) => p && typeof p === 'object' && p.name === $('strategy').value) ?? null;
+    // 055: botSeed=true のゲームは Bot の第2引数にシードを渡す（random の型がヘッドレスと同じ持ち込みを引く。054 final の残り#8）
+    if (CFG.hasBot && CFG.botShadow) {
+      const g = new __BOTLIB__.Game(seed());
+      const b = new __BOTLIB__.Bot(per ?? $('strategy').value, seed(), g);
+      bot = { decide: () => { const a = (b.decide ? b.decide(g.peek()) : b.act(g.peek())); g.step(a); return a; } };
+    } else bot = CFG.hasBot ? (CFG.botSeed ? new __BOTLIB__.Bot(per ?? $('strategy').value, seed()) : new __BOTLIB__.Bot(per ?? $('strategy').value)) : null;
+    status(state);
+  }
+  function setRunning(on) { running = on && !!bot; $('playpause').textContent = running ? '⏸ 一時停止' : '▶ 再生'; last = performance.now(); acc = 0; }
+  function frame(now) {
+    if (mode === 'watch' && running && state) {
+      acc += Math.min(250, now - last) / 100 * speed;
+      const t0 = performance.now();
+      // 049: 1フレームの step は 7ms まで（×16 でも描画の 60fps を保つ。追いつけない分は捨て、実際の速さを出す）
+      let n = 0;
+      while (acc >= 1 && !state.over && state.tick < CFG.maxTicks && performance.now() - t0 < 7) { state = aip().step(bot.decide ? bot.decide(state) : bot.act(state)); acc -= 1; n++; } // 069: Bot が act(s) の型にも
+      realRate = realRate * 0.95 + (n / Math.max(1, now - last) * 100) * 0.05;
+      if (acc > Math.max(2, 2 * speed)) acc = 0; // 端末が遅い時は追いつこうとしない
+      if (state.over || state.tick >= CFG.maxTicks) setRunning(false);
+      status(state);
+    } else if (mode === 'play') {
+      status(aip().getState());
+    }
+    last = now;
+    requestAnimationFrame(frame);
+  }
+  function setMode(m) {
+    mode = m;
+    $('tabWatch').setAttribute('aria-pressed', String(m === 'watch'));
+    $('tabPlay').setAttribute('aria-pressed', String(m === 'play'));
+    $('watch').hidden = m !== 'watch';
+    $('play').hidden = m !== 'play';
+    document.body.classList.toggle('padspace', m === 'play' && CFG.stick);
+    if (m === 'watch') { aip().takeControl(); } else { setRunning(false); aip().release(); }
+    layout();
+  }
+  // 070: 縦画面の並び（盤面を上・パッドを下）。画面の向きが変わるたびに引き直す
+  function layout() {
+    const on = CFG.portrait && window.innerHeight > window.innerWidth;
+    document.body.classList.toggle('portrait', on);
+    document.body.classList.toggle('playing', on && mode === 'play');
+    const pad = $('dpad').parentElement;
+    document.body.style.paddingBottom = on && mode === 'play' && !CFG.stick ? (pad.offsetHeight + 12) + 'px' : '';
+  }
+  window.addEventListener('resize', () => layout());
+  function holdButton(btn, k) {
+    const down = (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; btn.classList.add('down'); key('keydown', k); };
+    const up = (e) => { e.preventDefault(); if (!btn.classList.contains('down')) return; btn.classList.remove('down'); key('keyup', k); };
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+  }
+  function tapButton(btn, k) {
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (btn.classList.contains('off')) return; key('keydown', k); setTimeout(() => key('keyup', k), 120); });
+  }
+  function toggleButton(btn, k) {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const on = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', String(on));
+      key(on ? 'keydown' : 'keyup', k);
+    });
+  }
+  // 仮想スティック: 中心から 14px 以上離れたら 8方向に量子化し、必要な矢印キーだけ押し続ける（離すと全部離す）
+  function setupStick() {
+    $('dpad').hidden = true;
+    $('dpad').parentElement.classList.add('float');
+    const el = $('stick'), knob = $('knob');
+    el.hidden = false;
+    const held = new Set();
+    const R = 40;
+    const set = (want) => {
+      for (const k of [...held]) if (!want.has(k)) { held.delete(k); key('keyup', k); }
+      for (const k of want) if (!held.has(k)) { held.add(k); key('keydown', k); }
+    };
+    const move = (e) => {
+      const r = el.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
+      knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      const want = new Set();
+      if (d >= 14) {
+        const oct = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+        const ux = Math.round(Math.cos(oct * Math.PI / 4)), uy = Math.round(Math.sin(oct * Math.PI / 4));
+        if (ux > 0) want.add(CFG.padKeys.right); if (ux < 0) want.add(CFG.padKeys.left);
+        if (uy > 0) want.add(CFG.padKeys.down); if (uy < 0) want.add(CFG.padKeys.up);
+      }
+      set(want);
+    };
+    const end = (e) => { e.preventDefault(); el.classList.remove('on'); knob.style.transform = ''; set(new Set()); };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); move(e); });
+    el.addEventListener('pointermove', (e) => { if (el.classList.contains('on')) { e.preventDefault(); move(e); } });
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+  function build() {
+    for (const s of CFG.strategies) { const o = document.createElement('option'); o.value = o.textContent = s; $('strategy').appendChild(o); }
+    for (const v of CFG.speeds) {
+      const b = document.createElement('button'); b.textContent = '×' + v; b.setAttribute('aria-pressed', String(v === speed));
+      b.onclick = () => { speed = v; for (const x of $('speeds').children) x.setAttribute('aria-pressed', String(x === b)); };
+      $('speeds').appendChild(b);
+    }
+    const PK = { ArrowUp: CFG.padKeys.up, ArrowLeft: CFG.padKeys.left, ArrowDown: CFG.padKeys.down, ArrowRight: CFG.padKeys.right };
+    for (const b of $('dpad').querySelectorAll('button')) holdButton(b, PK[b.dataset.key] ?? b.dataset.key);
+    if (CFG.wide) $('dpad').parentElement.classList.add('wide');
+    if (CFG.stick) setupStick();
+    if (CFG.boardTouch) { $('game').style.touchAction = 'none'; $('game').addEventListener('contextmenu', (e) => e.preventDefault()); }
+    for (const a of CFG.actions) {
+      const b = document.createElement('button'); b.textContent = a.label; $('acts').appendChild(b); actBtns.push(b);
+      (a.toggle ? toggleButton : a.hold ? holdButton : tapButton)(b, a.key);
+    }
+    for (const a of CFG.shop) { const b = document.createElement('button'); b.textContent = a.label; $('shop').appendChild(b); tapButton(b, a.key); }
+    $('help').textContent = CFG.help;
+    if (!CFG.hasBot) { $('tabWatch').disabled = true; }
+    $('playpause').onclick = () => setRunning(!running);
+    $('reset').onclick = () => { reset(); if (mode === 'watch') setRunning(false); };
+    $('strategy').onchange = () => { reset(); setRunning(false); };
+    $('tabWatch').onclick = () => setMode('watch');
+    $('tabPlay').onclick = () => { setMode('play'); reset(); };
+  }
+  function start() {
+    if (!window.__AIP__) return setTimeout(start, 30);
+    build();
+    setMode(CFG.hasBot ? 'watch' : 'play');
+    reset();
+    requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame); });
+  }
+  start();
+})();
+</script>

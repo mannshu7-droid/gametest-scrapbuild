@@ -1,7 +1,7 @@
 # 仕様書: 073-mining-tallyshaft（タリーシャフト／ノルマの縦坑）
 
 - 作成日: 2026-12-31
-- ステータス: PLAYABLE（v0.1.0）
+- ステータス: FINAL（v0.3.0、サイクル79完了・判定PIVOT、[finalレビュー](../../reviews/073-mining-tallyshaft-final.md)）
 - 元になったレビュー: [072-combat-runevolley-final](../../reviews/072-combat-runevolley-final.md)（次に作るべきゲームの提案・サイクル79。同じ提案の連鎖は 1 つ目）
 - 要素: **採掘（mining）単体**（統合の後の単体の新しい題材 3 つ目。戦闘・建築は入れない）
 

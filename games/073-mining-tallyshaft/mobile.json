@@ -1,0 +1,118 @@
+{
+  "strategies": [
+    "hint",
+    "p01",
+    "p02",
+    "safe",
+    "nofc",
+    "c0",
+    "noroom",
+    "nostar",
+    "early",
+    "random"
+  ],
+  "maxTicks": 20000,
+  "botSeed": true,
+  "speeds": [
+    1,
+    4,
+    16,
+    32
+  ],
+  "speed0": 4,
+  "wide": true,
+  "actions": [
+    {
+      "label": "銅を売る",
+      "key": "1",
+      "show": "s.phase === 'sell' || (s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= 6)",
+      "when": "s.stock[1] > 0",
+      "text": "'1 銅 ×' + s.stock[1] + ' ¥' + Math.round(10 * s.rate)"
+    },
+    {
+      "label": "銀を売る",
+      "key": "2",
+      "show": "s.phase === 'sell' || (s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= 6)",
+      "when": "s.stock[2] > 0",
+      "text": "'2 銀 ×' + s.stock[2] + ' ¥' + Math.round(22 * s.rate)"
+    },
+    {
+      "label": "金を売る",
+      "key": "3",
+      "show": "s.phase === 'sell' || (s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= 6)",
+      "when": "s.stock[3] > 0",
+      "text": "'3 金 ×' + s.stock[3] + ' ¥' + Math.round(42 * s.rate)"
+    },
+    {
+      "label": "宝石を売る",
+      "key": "4",
+      "show": "s.phase === 'sell' || (s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= 6)",
+      "when": "s.stock[4] > 0",
+      "text": "'4 宝石 ×' + s.stock[4] + ' ¥' + Math.round(80 * s.rate)"
+    },
+    {
+      "label": "棚を空ける",
+      "key": "r",
+      "show": "s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= 6",
+      "when": "s.bagW > 0 && s.stockW + s.bagW > s.shelfCap",
+      "text": "'R 棚を空ける'"
+    },
+    {
+      "label": "ノルマまで売る",
+      "key": "t",
+      "show": "s.phase === 'sell' || (s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= 6)",
+      "when": "s.sold < s.quota && s.stockW > 0",
+      "text": "'T ノルマまで ¥' + Math.max(0, Math.ceil(s.quota - s.sold))"
+    },
+    {
+      "label": "全部売る",
+      "key": "g",
+      "show": "s.phase === 'sell' || (s.phase === 'mine' && s.player.y === s.surfY && s.player.x <= 6)",
+      "when": "s.stockW > 0",
+      "text": "(() => { const v = s.stock[1] * 10 + s.stock[2] * 22 + s.stock[3] * 42 + s.stock[4] * 80; return 'G 全部 ¥' + Math.round(v * s.rate); })()"
+    },
+    {
+      "label": "品 1",
+      "key": "1",
+      "show": "s.phase === 'shop' && s.shop.length > 0",
+      "when": "s.shop[0] && s.credits >= s.shop[0].cost",
+      "text": "(() => { const n = { pick: 'つるはし', bag: '大きな袋', frame: '背負子', shelf: '倉庫の棚', early: '早起き' }; const it = s.shop[0]; return it ? '1 ' + n[it.id] + ' 段' + it.lv + ' ¥' + it.cost : '—'; })()"
+    },
+    {
+      "label": "品 2",
+      "key": "2",
+      "show": "s.phase === 'shop' && s.shop.length > 1",
+      "when": "s.shop[1] && s.credits >= s.shop[1].cost",
+      "text": "(() => { const n = { pick: 'つるはし', bag: '大きな袋', frame: '背負子', shelf: '倉庫の棚', early: '早起き' }; const it = s.shop[1]; return it ? '2 ' + n[it.id] + ' 段' + it.lv + ' ¥' + it.cost : '—'; })()"
+    },
+    {
+      "label": "品 3",
+      "key": "3",
+      "show": "s.phase === 'shop' && s.shop.length > 2",
+      "when": "s.shop[2] && s.credits >= s.shop[2].cost",
+      "text": "(() => { const n = { pick: 'つるはし', bag: '大きな袋', frame: '背負子', shelf: '倉庫の棚', early: '早起き' }; const it = s.shop[2]; return it ? '3 ' + n[it.id] + ' 段' + it.lv + ' ¥' + it.cost : '—'; })()"
+    },
+    {
+      "label": "品 4",
+      "key": "4",
+      "show": "s.phase === 'shop' && s.shop.length > 3",
+      "when": "s.shop[3] && s.credits >= s.shop[3].cost",
+      "text": "(() => { const n = { pick: 'つるはし', bag: '大きな袋', frame: '背負子', shelf: '倉庫の棚', early: '早起き' }; const it = s.shop[3]; return it ? '4 ' + n[it.id] + ' 段' + it.lv + ' ¥' + it.cost : '—'; })()"
+    },
+    {
+      "label": "決める",
+      "key": "Enter",
+      "show": "s.phase !== 'mine' || s.player.y === s.surfY",
+      "text": "s.phase === 'sell' ? 'Enter 締める' : s.phase === 'shop' ? 'Enter 次へ' : 'Enter 今日を終える'"
+    }
+  ],
+  "shop": [],
+  "help": "横から見た 3 本の縦坑（浅い・中・深い、毎朝 ★1〜3 で豊かさが変わる）を掘り、鉱石（銅 ¥10・銀 ¥22・金 ¥42・宝石 ¥80、重さ 1〜4）を袋に詰めて地上の倉庫へ持ち帰る。1 日 90 秒、日暮れまでに地上へ上がらないと袋を失う。3 日掘ったら売る日。売り値は 1 日目 30%・2 日目 53%・3 日目 85%、売る日は相場 50〜150%（毎朝の予報の幅の中に必ず入り、日ごとに狭まる）。売った額でノルマを越えると、越えた額の 1/5＋40 がクレジットになり店で道具を買える。越えられなければ終わり。3 日目に売り場の前で「今 85% で確定させるか、売る日の相場に賭けるか」を予報で決めるのが芯。操作: 十字で歩く・掘る（押しっぱなしで打ち続ける）、売り場の前（地上の左端）と売る日に 1〜4 で 1 つ売る・T ノルマまで・G 全部・R 袋の分だけ棚を空ける、Enter で今日を終える／売る日を締める／店を出る、店では 1〜4 で買う。観戦: hint はおすすめ（予報の下限で届かなければ 3 日目に確定、倉庫の半分を持ち越す）、p01 は野望型（深い坑好き・帰りの余裕が薄い）、p02 はあき型（余裕を厚く・3 日目に届くならいつも確定）、safe はいつも確定、nofc は予報を見ずに売る日まで待つ、c0 は持ち越さない、noroom は棚を空けない、nostar は ★ を見ない、early は帰るたびに全部売る、random は対照。",
+  "hud": [
+    "(() => { if (s.over) return 'おしまい　越えたノルマ ' + s.metrics.quotas + ' 回　点 ' + s.metrics.score.toFixed(2); const dn = s.day <= 3 ? s.day + ' 日目' : '売る日'; return 'ノルマ ' + s.cycle + ' 回目 ¥' + s.quota + '　' + dn + (s.phase === 'mine' ? '　残り ' + Math.max(0, Math.ceil((s.dayLen - s.dayTick) / 10)) + ' 秒' : s.phase === 'shop' ? '　店' : ''); })()",
+    "(() => { const v = s.stock[1] * 10 + s.stock[2] * 22 + s.stock[3] * 42 + s.stock[4] * 80; return 'あと ¥' + Math.max(0, Math.ceil(s.quota - s.sold)) + '　在庫 ¥' + v + '（今 ' + Math.round(s.rate * 100) + '%）'; })()",
+    "(() => { const v = s.stock[1] * 10 + s.stock[2] * 22 + s.stock[3] * 42 + s.stock[4] * 80; const need = Math.max(0, s.quota - s.sold); const lo = v * s.fcLo, hi = v * s.fcHi; const mark = need <= 0 ? '越えた ✓' : lo >= need ? '下限でも届く ✓' : hi < need ? '届かない ✗' : '届かない見込み ' + Math.round(100 * (need - lo) / Math.max(1, hi - lo)) + '%'; return '相場 ' + Math.round(s.fcLo * 100) + '〜' + Math.round(s.fcHi * 100) + '%　' + mark; })()",
+    "'袋 ' + s.bagW + '/' + s.bagCap + '　棚 ' + s.stockW + '/' + s.shelfCap + '　帰り ' + Math.ceil(s.homeTicks / 10) + ' 秒　クレジット ¥' + s.credits"
+  ],
+  "search": "横から見た 3 本の縦坑を掘って鉱石を袋に詰めて持ち帰り、倉庫に貯めてノルマの締め切り（3 日＋売る日）までに売った額でノルマを越える採掘のプロトタイプ。売り値は遅いほど高いが、売る日の相場は 50〜150% で揺れ、毎朝の予報の幅（当たりは必ず中）を読んで 3 日目に確定させるか賭けるかを決める。2 次で上がるノルマを何回越えるか。検証ボットの観戦（×1〜×32）か、十字と売るボタンのタッチ操作で遊べる。人・岩・鉱石 4 種・はしご・小屋と倉庫と売り場の絵と大きな字の HUD つき。"
+}
