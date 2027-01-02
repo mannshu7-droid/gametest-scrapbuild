@@ -22,6 +22,8 @@ export interface Bug {
   cracked?: boolean;
   /** 074: 罠（杭の穴）に落ちて弱った */
   trapped?: boolean;
+  /** v0.2.0: 穴に溜まっている（向き 0〜3、動かない・噛まない）。undefined は自由 */
+  held?: number;
   /** 次に動ける・噛めるまでの tick */
   cd: number;
   /** 壁の中を掘り進んでいる */
@@ -125,7 +127,9 @@ export interface GameEvents {
   /** 波が来た */
   wave: { k: number; n: number; cracks: number[] } | null;
   /** 倒した虫（場所・¥・倒し方） */
-  kills: { x: number; y: number; yen: number; by: 'hit' | 'blast' | 'trap'; kind: number }[];
+  kills: { x: number; y: number; yen: number; by: 'hit' | 'blast' | 'trap' | 'pit'; kind: number }[];
+  /** v0.2.0: 穴がいっぱいになって穴ごと爆ぜた（割れ目の場所・向き・数・¥） */
+  pitBurst: { x: number; y: number; d: number; n: number; yen: number }[];
   /** 爆ぜ（場所・半径） */
   blasts: { x: number; y: number; r: number }[];
   /** 虫に当てた（場所・残り HP・強さ） */
@@ -223,6 +227,11 @@ export interface Metrics {
   /** 074: 炉から盗まれた ¥・盗んだ虫の数 */
   stolen: number;
   raiders: number;
+  /** v0.2.0: 穴が爆ぜた回数・穴で倒した数・溜まりきらずに出てきた数・穴が爆ぜた tick の最多の連鎖 */
+  pitBursts: number;
+  pitKills: number;
+  pitFreed: number;
+  pitChainMax?: number;
 }
 
 export interface GameState {
@@ -278,6 +287,13 @@ export interface GameState {
   /** 074: 今の罠 1 つの値段・段ごとの値段（朝・昼・夕） */
   trapPrice: number;
   trapPrices: number[];
+  /** v0.2.0: 続く夜か・穴か・次の組の穴・今の穴に溜まった数・予報が閉じる tick（続く夜）・無料で建てられる残り */
+  chain: boolean;
+  pit: boolean;
+  trapsNext: number[];
+  held: number[];
+  fcCloseTick: number;
+  trapFreeLeft: number;
   /** 今の波の番号（0 は来ていない） */
   wave: number;
   /** 爆ぜの半径と 1 発の強さ（今の火薬の実の数で。無ければ 0） */
@@ -330,7 +346,7 @@ export const ACTION_SPEC: ActionSpecEntry[] = [
   { type: 'move', params: { dx: '-1|0|1', dy: '-1|0|1（斜めは不可）' }, description: '隣へ歩く（体力 1 + 0.35×袋の数、2 tick）。壁・鉱石・晶に向かうと 1 打（体力 1、3 tick）。虫が居るマスに向かうと虫を 1 打（甲殻の 1 打目は殻割り ×3、割れた後は爆ぜが 70% 効く）。割れると床になり、鉱石は袋へ（袋がいっぱいなら割れない）、晶の中身は拾い物（重なる・失わない）。拠点・出張所の隣に立つと袋を預ける' },
   { type: 'forge', description: '拠点の隣で道具の段を上げる（預けた額から払う。¥20/¥60/¥180/¥900）' },
   { type: 'brew', description: '拠点の隣で火薬の実を 1 つ練る（預けた額から払う。¥60・¥120・¥180…と練るほど高い）' },
-  { type: 'trap', params: { dir: '0 北|1 東|2 南|3 西' }, description: '拠点の隣で、その向きの割れ目に罠（杭の穴）を 1 つ建てる（昼だけ、1 つで 3 体止める。値段は朝 ¥12・昼 ¥15・夕 ¥18＝予報が狭まるほど高い。使わなかった罠は次の夜へ持ち越す）' },
+  { type: 'trap', params: { dir: '0 北|1 東|2 南|3 西' }, description: 'v0.2.0: 次の夜のその向きの割れ目に穴を 1 つ掘る（どこからでも・夜の間も。第 3 夜の発表の後は無し）。割れ目から出た虫は穴に溜まり、6 体でいっぱいになると穴ごと爆ぜる（¥ × 3）。値段は朝 ¥10・昼 ¥14・夕 ¥20（予報が狭まるほど高い、第 1 夜は 1 つ無料）。夜が替わる時に溜まりきらなかった穴の虫は出てくる' },
   { type: 'outpost', description: '今いる床に出張所を置く（¥20/¥60/¥180、3 つまで。拠点から 6 マス以上）。隣に立つと預けられる' },
   { type: 'finish', description: '今ここでランを終える（袋の中身は拠点・出張所の隣でなければ失う）' },
 ];

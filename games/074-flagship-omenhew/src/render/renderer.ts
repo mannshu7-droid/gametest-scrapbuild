@@ -85,6 +85,8 @@ export class Renderer {
   private dawnCard: { log: NightLog & { fled: number }; at: number } | null = null;
   private stageAt = -1e9;
   private trapPulse = [-1e9, -1e9, -1e9, -1e9];
+  /** v0.2.0: 穴が爆ぜた（向きごと、画面の外なら縁を光らせる） */
+  private pitFlash: { at: number; n: number; yen: number }[] = [0, 1, 2, 3].map(() => ({ at: -1e9, n: 0, yen: 0 }));
 
   constructor(private canvas: HTMLCanvasElement) {
     canvas.width = VIEW_W * S;
@@ -288,12 +290,12 @@ export class Renderer {
     if (ev.stage) {
       this.stageAt = now;
       const st = ev.stage.stage;
-      this.push_(`予報が狭まった（${STAGE_NAME[st]}）　罠 1 つ ¥${s.trapPrices[st]}${st === 2 ? '＝今が最後、向きは確か' : ''}`, STAGE_COLOR[st], 'stage', now);
+      this.push_(`予報が狭まった（${STAGE_NAME[st]}）　${s.pit ? '穴' : '罠'} 1 つ ¥${s.trapPrices[st]}${st === 2 ? '＝今が最後、向きは確か' : ''}`, STAGE_COLOR[st], 'stage', now);
     }
     if (ev.trapBuilt) {
       const t = ev.trapBuilt;
       this.trapPulse[t.d] = now;
-      this.floats.addMerge(s.player.x * S + S / 2, s.player.y * S - 30, `罠 ${DIR4[t.d]} → ${t.cap} 体（−¥${t.cost}）`, '#8ae0ff', 13, 1, 40);
+      this.floats.addMerge(s.player.x * S + S / 2, s.player.y * S - 30, s.pit ? `穴 ${DIR4[t.d]} → ${t.cap / TUNE.trapCap} つ（${t.cost ? `−¥${t.cost}` : '無料'}）` : `罠 ${DIR4[t.d]} → ${t.cap} 体（−¥${t.cost}）`, '#8ae0ff', 13, 1, 40);
       const c = s.cracks.find((q) => q.d4 === t.d);
       if (c) this.parts.emit(c.x * S + S / 2, c.y * S + S / 2, { count: 14, colors: ['#8a6a4a', '#c9a46a', '#8ae0ff'], speed: [40, 140], life: [0.3, 0.7], size: [2, 4], drag: 3 });
     }
@@ -302,7 +304,32 @@ export class Renderer {
       const wy = t.y * S + S / 2;
       this.trapPulse[t.d] = now;
       this.parts.emit(wx, wy, { count: t.kind ? 20 : 10, colors: ['#8ae0ff', '#c9a46a', '#3a2a1a'], speed: [50, 170], life: [0.3, 0.7], size: [2, 4], drag: 3 });
-      this.floats.addSum(wx, wy - 26, 'trap' + t.d, 1, '#8ae0ff', 13, 0.9, 120, (v) => `罠 ${Math.round(v)} 体`);
+      if (s.pit) this.floats.addMerge(wx, wy - 26, `穴 ${s.held[t.d]}/${TUNE.trapCap}`, '#8ae0ff', 13, 0.9, 40);
+      else this.floats.addSum(wx, wy - 26, 'trap' + t.d, 1, '#8ae0ff', 13, 0.9, 120, (v) => `罠 ${Math.round(v)} 体`);
+    }
+    // v0.2.0: 穴がいっぱい＝穴ごと爆ぜる（割れ目で大きな火柱、画面の外なら縁が光る）
+    let pitN = 0;
+    let pitYen = 0;
+    for (const b of ev.pitBurst) {
+      const wx = b.x * S + S / 2;
+      const wy = b.y * S + S / 2;
+      const pf = this.pitFlash[b.d];
+      if (now - pf.at > 400) {
+        pf.n = 0;
+        pf.yen = 0;
+      }
+      pf.at = now;
+      pf.n += b.n;
+      pf.yen += b.yen;
+      pitN += b.n;
+      pitYen += b.yen;
+      this.parts.emit(wx, wy, { count: 46, colors: ['#8ae0ff', '#ffb040', '#ffe066', '#ffffff', '#3a2a1a'], shape: 'spark', speed: [120, 380], life: [0.4, 1.1], size: [2, 5], drag: 2 });
+      this.parts.emit(wx, wy, { count: 18, colors: ['#6a5a4a', '#8a7a6a'], speed: [30, 110], life: [0.6, 1.3], size: [4, 8], drag: 2.5 });
+      this.floats.addMerge(wx, wy - 40, `穴が爆ぜた ${pf.n} 体 +¥${pf.yen}`, '#ffe066', 16, 1.2, 60);
+    }
+    if (pitN) {
+      this.shake.add(Math.min(0.6, 0.2 + pitN * 0.03));
+      this.push_(`穴が爆ぜた！ ${pitN} 体 +¥${pitYen}`, '#8ae0ff', 'pit', now);
     }
     if (ev.dusk) {
       const d = ev.dusk;
@@ -310,14 +337,16 @@ export class Renderer {
       d.counts.forEach((v, i) => this.rolls[i].start(v, now, d.fc.dirs[i].lo, d.fc.dirs[i].hi, 900));
       this.rolls[4].start(d.total, now, d.fc.total.lo, d.fc.total.hi, 900);
       const main = d.counts.indexOf(Math.max(...d.counts));
-      this.push_(`夕暮れ 第${d.night}夜 ${d.total} 体　いちばん多いのは ${DIR4[main]}（${d.counts[main]}）`, '#ff6b6b', 'dusk', now, true);
+      const pits = s.pit ? `　穴 ${d.traps.reduce((a, c) => a + c, 0) / TUNE.trapCap} つ` : '';
+      this.push_(`${s.chain ? '発表' : '夕暮れ'} 第${d.night}夜 ${d.total} 体　いちばん多いのは ${DIR4[main]}（${d.counts[main]}）${pits}`, '#ff6b6b', 'dusk', now, true);
       this.shake.add(0.45);
     }
     if (ev.dawn) {
       this.dawnCard = { log: ev.dawn, at: now };
       const l = ev.dawn;
-      this.push_(`夜明け 第${l.night}夜を凌いだ　罠 ${l.trap}・手 ${l.hand}・爆ぜ ${l.blast}　+¥${l.yen}`, '#ffe066', 'dawn', now, true);
-      this.duskFc = null;
+      // v0.2.0: 戦績はカード（盤面の右下）だけ。帯と二重にしない
+      void l;
+      if (!ev.dusk) this.duskFc = null;
     }
     if (ev.ended) {
       const m = s.metrics;
@@ -399,13 +428,20 @@ export class Renderer {
           const Y = c.y * S;
           const pulse = Math.max(0, 1 - (now - this.trapPulse[d]) / 500);
           if (s.traps[d] > 0) {
-            drawSpike(ctx, X, Y, S, false, Math.min(1, s.traps[d] / (TUNE.trapCap * 3)), now / 1000);
+            drawSpike(ctx, X, Y, S, false, s.pit ? Math.min(1, s.held[d] / TUNE.trapCap + 0.25) : Math.min(1, s.traps[d] / (TUNE.trapCap * 3)), now / 1000);
             if (pulse > 0) {
               ctx.fillStyle = `rgba(138,224,255,${0.5 * pulse})`;
               ctx.fillRect(X, Y, S, S);
             }
           }
-          drawRingLabel(ctx, X + S / 2, Y - S * 0.35, s.traps[d] > 0 ? `${DIR4[d]} 罠 ${s.traps[d]} 体` : `${DIR4[d]} 罠なし`, s.traps[d] > 0 ? '#8ae0ff' : '#888');
+          const lab = s.pit
+            ? s.traps[d] > 0
+              ? `${DIR4[d]} 穴 ${s.held[d]}/${TUNE.trapCap}（残り ${Math.ceil(s.traps[d] / TUNE.trapCap)} つ）`
+              : `${DIR4[d]} 穴なし`
+            : s.traps[d] > 0
+              ? `${DIR4[d]} 罠 ${s.traps[d]} 体`
+              : `${DIR4[d]} 罠なし`;
+          drawRingLabel(ctx, X + S / 2, Y - S * 0.35, lab, s.traps[d] > 0 ? '#8ae0ff' : '#888');
         }
       }
     }
@@ -714,6 +750,7 @@ export class Renderer {
     this.floats.draw(ctx, 0, 0);
     ctx.restore();
     this.drawEdgeArrows(s, now, tx, ty);
+    this.drawPitEdges(s, now, tx, ty);
     if (this.chainPop && now - this.chainPop.at < 1300 && !s.over) {
       const k = (now - this.chainPop.at) / 1300;
       const pop = k < 0.15 ? easeOutBack(k / 0.15) : 1;
@@ -790,7 +827,13 @@ export class Renderer {
       ctx.fillText(`群れの戦績: 第${m.waves}波まで・倒した ${m.kills} 体（打って ${m.killsHit}・爆ぜで ${m.killsBlast}）・1 瞬の最多 ${m.maxChain} 体・+¥${m.bounty}`, W / 2, HUD_H + VIEW_H * S * 0.42 + 86);
       ctx.fillText(`噛まれた 体力 −${m.bitten}・吸い牙で +${m.healed.toFixed(0)}　拾い物: 火薬の実 ${m.items[0]}・研ぎ石 ${m.items[1]}・吸い牙 ${m.items[2]}`, W / 2, HUD_H + VIEW_H * S * 0.42 + 110);
       ctx.fillStyle = '#8ae0ff';
-      ctx.fillText(`罠: ${m.trapsBought} つ（−¥${m.trapSpent}、朝 ${m.buysByStage[0]}・昼 ${m.buysByStage[1]}・夕 ${m.buysByStage[2]}）・落とした ${m.trapKills + m.trapCracks} 体・使わずに壊れた ${m.trapWaste} 体分`, W / 2, HUD_H + VIEW_H * S * 0.42 + 134);
+      ctx.fillText(
+        s.pit
+          ? `穴: ${m.trapsBought} つ（−¥${m.trapSpent}、朝 ${m.buysByStage[0]}・昼 ${m.buysByStage[1]}・夕 ${m.buysByStage[2]}）・爆ぜた ${m.pitBursts} 回 ${m.pitKills} 体・溜まりきらずに出てきた ${m.pitFreed} 体`
+          : `罠: ${m.trapsBought} つ（−¥${m.trapSpent}、朝 ${m.buysByStage[0]}・昼 ${m.buysByStage[1]}・夕 ${m.buysByStage[2]}）・落とした ${m.trapKills + m.trapCracks} 体・使わずに壊れた ${m.trapWaste} 体分`,
+        W / 2,
+        HUD_H + VIEW_H * S * 0.42 + 134,
+      );
       ctx.fillStyle = '#e8e8e8';
       ctx.fillText('Enter でもう一度（次のシード）', W / 2, HUD_H + VIEW_H * S * 0.42 + 164);
       ctx.restore();
@@ -825,6 +868,51 @@ export class Renderer {
       ctx.textAlign = 'center';
       ctx.fillStyle = '#ffd0d0';
       ctx.fillText(`${c.dir}の割れ目`, ax - Math.cos(a) * 30, ay - Math.sin(a) * 22);
+      ctx.restore();
+    }
+  }
+
+  /** v0.2.0: 画面の外の割れ目で穴が爆ぜたら、その向きの縁を 1.4 秒光らせて「北の穴 12 体 +¥96」 */
+  private drawPitEdges(s: GameState, now: number, tx: number, ty: number): void {
+    if (s.over) return;
+    const ctx = this.ctx;
+    const W = this.canvas.width;
+    const H = VIEW_H * S;
+    for (let d = 0; d < 4; d++) {
+      const pf = this.pitFlash[d];
+      const k = (now - pf.at) / 1400;
+      if (k < 0 || k >= 1) continue;
+      const own = s.cracks.filter((c) => c.d4 === d);
+      const vis = own.some((c) => {
+        const sx = c.x * S + S / 2 - tx;
+        const sy = c.y * S + S / 2 - ty;
+        return sx > 0 && sx < W && sy > 0 && sy < H;
+      });
+      if (vis) continue;
+      const a = (1 - k) * (0.55 + 0.45 * Math.sin(k * 24));
+      ctx.save();
+      const g = 34;
+      const grad =
+        d === 0 ? ctx.createLinearGradient(0, HUD_H, 0, HUD_H + g) : d === 2 ? ctx.createLinearGradient(0, HUD_H + H, 0, HUD_H + H - g) : d === 1 ? ctx.createLinearGradient(W, 0, W - g, 0) : ctx.createLinearGradient(0, 0, g, 0);
+      grad.addColorStop(0, `rgba(138,224,255,${0.85 * a})`);
+      grad.addColorStop(1, 'rgba(138,224,255,0)');
+      ctx.fillStyle = grad;
+      if (d === 0) ctx.fillRect(0, HUD_H, W, g);
+      else if (d === 2) ctx.fillRect(0, HUD_H + H - g, W, g);
+      else if (d === 1) ctx.fillRect(W - g, HUD_H, g, H);
+      else ctx.fillRect(0, HUD_H, g, H);
+      ctx.font = 'bold 15px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(0,10,20,0.85)';
+      ctx.globalAlpha = Math.min(1, (1 - k) * 2);
+      const t = `${DIR4[d]}の穴が爆ぜた ${pf.n} 体 +¥${pf.yen}`;
+      const px = d === 1 ? W - 110 : d === 3 ? 110 : W / 2;
+      const py = d === 0 ? HUD_H + 22 : d === 2 ? HUD_H + H - 22 : HUD_H + H / 2;
+      ctx.strokeText(t, px, py);
+      ctx.fillStyle = '#c8f4ff';
+      ctx.fillText(t, px, py);
       ctx.restore();
     }
   }
@@ -1011,7 +1099,12 @@ export class Renderer {
       let ht: string;
       if (s.nights > 0) {
         const last = s.day >= s.nights && s.nightPhase > 0;
-        if (s.nightPhase === 0 && s.duskAt > 0) ht = `第${s.day}夜まで 体力あと ${Math.max(0, Math.ceil(p.stamina - s.duskAt))}（${STAGE_NAME[s.stage]}・罠 ¥${s.trapPrice}）`;
+        if (s.chain && s.nightPhase > 0) {
+          const sec = Math.max(0, Math.ceil((s.nextWaveTick - s.tick) / 10));
+          const nx = s.day <= s.nights ? `　第${s.day}夜の穴 ¥${s.trapPrice}（${STAGE_NAME[s.stage]}）` : '';
+          ht = `第${s.night}夜${s.night >= s.nights ? '（明けない）' : ''}・第${s.wave}波・虫 ${s.bugs.length}　次の波 ${sec}秒${nx}`;
+        } else if (s.chain && s.duskAt > 0) ht = `群れ（第1夜）まで 体力あと ${Math.max(0, Math.ceil(p.stamina - s.duskAt))}（${STAGE_NAME[s.stage]}・穴 ${s.trapFreeLeft ? '1 つ無料' : `¥${s.trapPrice}`}）`;
+        else if (s.nightPhase === 0 && s.duskAt > 0) ht = `第${s.day}夜まで 体力あと ${Math.max(0, Math.ceil(p.stamina - s.duskAt))}（${STAGE_NAME[s.stage]}・罠 ¥${s.trapPrice}）`;
         else if (s.nightPhase === 1) ht = `夕暮れ 第${s.night}夜　最初の波まで ${Math.max(0, Math.ceil((s.nextWaveTick - s.tick) / 10))}秒`;
         else {
           const sec = Math.max(0, Math.ceil((s.nextWaveTick - s.tick) / 10));
@@ -1050,11 +1143,11 @@ export class Renderer {
    */
   private drawForecast(s: GameState, now: number): void {
     if (s.nights <= 0 || s.over) return;
-    const dusk = this.duskFc && (s.nightPhase > 0 || now - this.duskFc.at < 2500) ? this.duskFc : null;
+    const dusk = this.duskFc && ((s.nightPhase > 0 && !s.chain) || now - this.duskFc.at < 2600) ? this.duskFc : null;
     const fc = dusk ? dusk.fc : s.fc;
     if (!fc) return;
     const ctx = this.ctx;
-    const w = 300;
+    const w = s.pit ? 340 : 300;
     const rowH = 22;
     const h = 40 + rowH * 4 + 6;
     const X = 8;
@@ -1075,18 +1168,21 @@ export class Renderer {
     ctx.fillText(dusk ? `第${dusk.night}夜 発表　${tot}` : `第${fc.night}夜の予報（${STAGE_NAME[fc.stage]}）　${tot}`, X + 8, Y + 12);
     ctx.font = '11px sans-serif';
     ctx.fillStyle = '#bbb';
-    const priceT = `罠 1 つ＝${TUNE.trapCap} 体　朝 ¥${s.trapPrices[0]}・昼 ¥${s.trapPrices[1]}・夕 ¥${s.trapPrices[2]}　1〜4 キーで建てる`;
-    ctx.fillText(dusk ? '罠が止める線（水色）と当たり' : priceT, X + 8, Y + 29);
+    const priceT = s.pit
+      ? `穴 1 つ＝${TUNE.trapCap} 体で爆ぜる（¥×${TUNE.trapYen}）　朝 ¥${s.trapPrices[0]}・昼 ¥${s.trapPrices[1]}・夕 ¥${s.trapPrices[2]}　1〜4`
+      : `罠 1 つ＝${TUNE.trapCap} 体　朝 ¥${s.trapPrices[0]}・昼 ¥${s.trapPrices[1]}・夕 ¥${s.trapPrices[2]}　1〜4 キーで建てる`;
+    ctx.fillText(dusk ? (s.pit ? '穴の線（水色）と当たり' : '罠が止める線（水色）と当たり') : priceT, X + 8, Y + 29);
+    const mine = s.chain ? s.trapsNext : s.traps;
     let maxV = 4;
     for (const r of fc.dirs) maxV = Math.max(maxV, r.hi);
-    for (let d = 0; d < 4; d++) maxV = Math.max(maxV, s.traps[d] + 1, dusk ? dusk.counts[d] : 0);
+    for (let d = 0; d < 4; d++) maxV = Math.max(maxV, mine[d] + 1, dusk ? dusk.counts[d] : 0);
     const bx = X + 44;
-    const bw = w - 44 - 78;
+    const bw = w - 44 - (s.pit ? 118 : 78);
     const Xv = (v: number) => bx + (Math.min(maxV, v) / maxV) * bw;
     for (let d = 0; d < 4; d++) {
       const yy = Y + 40 + d * rowH;
       const r = fc.dirs[d];
-      const cap = dusk ? dusk.traps[d] : s.traps[d];
+      const cap = dusk ? dusk.traps[d] : mine[d];
       ctx.font = 'bold 13px sans-serif';
       ctx.fillStyle = '#e8e8e8';
       ctx.fillText(DIR4[d], X + 10, yy + 8);
@@ -1118,6 +1214,23 @@ export class Renderer {
         ctx.fill();
         tag = `${v} 体`;
         col = this.rolls[d].active(now) ? '#ffffff' : v <= cap ? '#5fd27a' : '#ff9a8a';
+        if (s.pit && !this.rolls[d].active(now)) {
+          const k = Math.min(Math.floor(v / TUNE.trapCap), cap / TUNE.trapCap);
+          tag = `${v} 体 ${k}回`;
+          col = cap > v ? '#ffd34a' : '#5fd27a';
+        }
+      } else if (s.pit) {
+        // v0.2.0: 穴の線＝最後の穴がいっぱいになる見込み（緑 必ず爆ぜる・黄 n%・赤 溜まりきらない）。穴なしは灰色で「あと n つ入る」
+        const pits = cap / TUNE.trapCap;
+        const room = Math.floor(r.lo / TUNE.trapCap) - pits;
+        const p = cap <= 0 ? -1 : cap <= r.lo ? 1 : cap > r.hi ? 0 : (r.hi - cap + 1) / Math.max(1, r.hi - r.lo + 1);
+        tag = cap <= 0 ? (room > 0 ? `あと${room}つ` : '—') : p >= 1 ? (room > 0 ? `必ず+${room}` : `必ず`) : p <= 0 ? `余る` : `爆ぜ${Math.round(p * 100)}%`;
+        col = cap <= 0 ? '#999' : p >= 1 ? '#5fd27a' : p <= 0 ? '#ff6b6b' : '#ffd34a';
+        ctx.font = '10px sans-serif';
+        ctx.fillStyle = '#aaa';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${r.lo}〜${r.hi}`, (a + b) / 2, yy + 20);
+        ctx.textAlign = 'left';
       } else {
         const miss = cap >= r.hi ? 0 : cap < r.lo ? 1 : (r.hi - cap) / Math.max(1, r.hi - r.lo);
         tag = miss <= 0 ? `足りる` : miss >= 1 ? `足りない` : `溢れ ${Math.round(miss * 100)}%`;
@@ -1133,7 +1246,7 @@ export class Renderer {
       ctx.fillText(tag, bx + bw + 6, yy + 8);
       ctx.font = '10px sans-serif';
       ctx.fillStyle = '#8ae0ff';
-      ctx.fillText(`罠${cap}`, bx + bw + 52, yy + 8);
+      ctx.fillText(s.pit ? `穴 ${cap / TUNE.trapCap}` : `罠${cap}`, bx + bw + (s.pit ? 84 : 52), yy + 8);
     }
     ctx.restore();
   }
@@ -1149,10 +1262,11 @@ export class Renderer {
     const pop = k < 0.12 ? easeOutBack(k / 0.12) : 1;
     ctx.save();
     ctx.globalAlpha = k > 0.8 ? (1 - k) / 0.2 : 1;
-    ctx.translate(W / 2, HUD_H + VIEW_H * S * 0.36);
-    ctx.scale(pop, pop);
-    const w = 420;
-    const h = 118;
+    // v0.2.0: 盤面の真ん中にかぶせず、右下（予報のカードの反対側）に小さく
+    const w = 360;
+    const h = 100;
+    ctx.translate(W - w / 2 - 8, HUD_H + VIEW_H * S - h / 2 - 40);
+    ctx.scale(pop * 0.9, pop * 0.9);
     ctx.fillStyle = 'rgba(14,12,8,0.9)';
     ctx.fillRect(-w / 2, -h / 2, w, h);
     ctx.strokeStyle = '#ffe066';
@@ -1162,10 +1276,10 @@ export class Renderer {
     ctx.textBaseline = 'middle';
     ctx.font = 'bold 20px sans-serif';
     ctx.fillStyle = '#ffe066';
-    ctx.fillText(`夜明け　第${l.night}夜の戦績`, 0, -h / 2 + 20);
+    ctx.fillText(s.chain ? `第${l.night}夜の戦績` : `夜明け　第${l.night}夜の戦績`, 0, -h / 2 + 20);
     const tot = Math.max(1, l.trap + l.hand + l.blast);
     const parts: [string, number, string][] = [
-      ['罠', l.trap, '#8ae0ff'],
+      [s.pit ? '穴' : '罠', l.trap, '#8ae0ff'],
       ['手', l.hand, '#ffffff'],
       ['爆ぜ', l.blast, '#ffb040'],
     ];
@@ -1179,9 +1293,15 @@ export class Renderer {
     }
     ctx.font = 'bold 14px sans-serif';
     ctx.fillStyle = '#e8e8e8';
-    ctx.fillText(parts.map(([t, n]) => `${t} ${n}`).join('　') + `　残った虫 ${s.bugs.length}`, 0, 24);
+    ctx.fillText(parts.map(([t, n]) => `${t} ${n}`).join('　') + `　残った虫 ${s.bugs.length}`, 0, 20);
     ctx.fillStyle = '#ffcf9a';
-    ctx.fillText(`+¥${l.yen}　噛まれた −${l.bitten}　罠の残り ${l.trapLeft.reduce((a, c) => a + c, 0)} 体分${TUNE.trapCarry ? '（持ち越す）' : '（壊れた）'}`, 0, 46);
+    ctx.fillText(
+      s.pit
+        ? `+¥${l.yen}　噛まれた −${l.bitten}　空いたまま壊れた穴 ${Math.ceil(l.trapLeft.reduce((a, c) => a + c, 0) / TUNE.trapCap)} つ`
+        : `+¥${l.yen}　噛まれた −${l.bitten}　罠の残り ${l.trapLeft.reduce((a, c) => a + c, 0)} 体分${TUNE.trapCarry ? '（持ち越す）' : '（壊れた）'}`,
+      0,
+      42,
+    );
     ctx.restore();
   }
 
@@ -1208,7 +1328,7 @@ export class Renderer {
       { label: '割れ目（群れの出口）', draw: (c, x, yy, s) => drawBedrockCrack(c, x, yy, s, 0, 0) },
       { label: '小虫', draw: (c, x, yy, s) => drawCaveBug(c, x + s / 2, yy + s / 2, s * 0.9, 'mite', 1) },
       { label: '甲殻', draw: (c, x, yy, s) => drawCaveBug(c, x + s / 2, yy + s / 2, s, 'charger', 1) },
-      { label: '罠（杭の穴）', draw: (c, x, yy, s) => drawSpike(c, x, yy, s, false, 1, 0) },
+      { label: '穴（いっぱいで爆ぜる）', draw: (c, x, yy, s) => drawSpike(c, x, yy, s, false, 1, 0) },
       { label: '打数の札', draw: (c, x, yy, s) => drawHitTag(c, x + s / 2, yy + s / 2, 3) },
     ];
     drawLegend(ctx, 8, y, 20, items, this.canvas.width - 16);

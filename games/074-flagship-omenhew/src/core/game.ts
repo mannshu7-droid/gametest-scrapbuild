@@ -74,7 +74,7 @@ export const TUNE = {
    * 070 の「体力の半分からの群れ」を 3 つの夜に割り、夜の間に短い昼（掘る・罠を建てる）を挟む。最後の夜は明けない（lastEndless 1）
    */
   nights: 3,
-  firstDusk: 1000,
+  firstDusk: 900,
   duskGap: 300,
   dayLen: 150,
   dayMin: 60,
@@ -102,14 +102,14 @@ export const TUNE = {
   stageA: 0.6,
   stageB: 0.25,
   /** 罠（杭の穴）: 1 つで trapCap 体を止める、値段 trapCost × 段の倍率（朝 ×1・昼 ×rush1・夕 ×rush2）。0 で罠が無い */
-  trapCost: 6,
-  trapCap: 3,
-  rush1: 1.25,
-  rush2: 1.5,
+  trapCost: 10,
+  trapCap: 6,
+  rush1: 1.4,
+  rush2: 2,
   /** 1 つの向きに置ける罠の数（止める数は trapCap × これまで、0 で無制限） */
   trapMax: 0,
   /** 1 つの夜に備えられる罠の合計（4 方向の合わせて、0 で無制限）。足りない罠をどの向きに回すかを予報で決める */
-  trapTotal: 4,
+  trapTotal: 0,
   /** 罠は拠点の隣でしか建てられない（1）か、どこからでも札で頼める（0） */
   trapAtCore: 0,
   /** 罠で小虫を倒す（1）か、弱らせるだけ（0、HP × (1 − trapWeak)） */
@@ -118,7 +118,7 @@ export const TUNE = {
   /** 甲殻が罠に落ちると最大の HP × trapShell を失い殻が割れる（止める数を 1 つ使う） */
   trapShell: 0.5,
   /** 罠に落ちた虫の ¥ × trapYen */
-  trapYen: 4,
+  trapYen: 3,
   /** 夜の虫は拠点の炉を狙う（1）。自分から aggro マス（縦横の歩数）より近い虫は自分へ向かう。炉に着いた虫は ¥steal(夜) を盗んで割れ目へ帰る */
   raid: 0,
   aggro: 4,
@@ -190,6 +190,24 @@ export const TUNE = {
   bigEvery: 2,
   /** 噛む強さ＝biteDmg ×（1 + biteGrow × 波）を丸める。v0.1.0 は 0 */
   biteGrow: 0,
+  // ── 074 v0.2.0: 続く群れ・穴に溜めて爆ぜる ──
+  /**
+   * 夜を続ける（1）: 070 と同じく体力 firstDusk で群れが始まり、11 秒ごとの波が途切れずに続く。夜＝nightWaves 波の組（1 組目 28・2 組目 60・3 組目 92 体のめやす、
+   * 3 組目の後は 070 の波が続く）。次の組の予報は今の組の間に出て、組の最後の波で発表。0 で v0.1.0（夜の間に短い昼）
+   */
+  nightChain: 1,
+  /**
+   * 穴（1）: 罠は「止める」でなく「溜める」。割れ目から出た虫は穴（1 つ trapCap 体）に落ちて溜まり、穴がいっぱいになると穴ごと爆ぜる（溜まった虫は ¥ × trapYen、
+   * 割れ目の周り pitR マスの虫にも爆ぜが届く）。組が替わる時にいっぱいにならなかった穴の虫は出てきて自分へ向かう（燃料は失わない）。0 で v0.1.0 の杭
+   */
+  pit: 1,
+  /** 穴の爆ぜの半径（割れ目の周り）と強さ（虫への 1 打 × これ） */
+  pitR: 0,
+  pitDmg: 4,
+  /** 穴の爆ぜで倒れた虫にも火薬の実が効く（1）＝割れ目で連鎖する */
+  pitChain: 1,
+  /** 1 組目の穴は trapFree つまで無料（第 1 夜の前は手持ちが少ない＝確実に 1 つ） */
+  trapFree: 1,
 };
 export type Tune = typeof TUNE;
 const TUNE0 = { ...TUNE };
@@ -207,6 +225,13 @@ export function applyPreset(name: string | null | undefined): void {
   if (name === 'nohorde') Object.assign(TUNE, { nights: 0, hordeFrac: 0 });
   // 074 の対照: 070 と同じ群れ（体力の半分で予告、夜も予報も罠も無い）・罠が無い・予報がいつも狭い・夕の値段が朝と同じ・罠を持ち越さない
   if (name === 'v070') Object.assign(TUNE, { nights: 0, hordeFrac: 0.5, trapCost: 0 });
+  // 074 v0.1.0（夜の間に短い昼・杭の罠 3 体×1 夜 4 つ）
+  if (name === 'o010') Object.assign(TUNE, { nightChain: 0, pit: 0, firstDusk: 1000, trapCap: 3, trapTotal: 4, trapFree: 0, trapCost: 6, rush1: 1.25, rush2: 1.5, trapYen: 4 });
+  // 074 v0.2.0 の対照: 夜の間に昼を挟む（穴はそのまま）・杭の罠（続く群れはそのまま）
+  if (name === 'day') Object.assign(TUNE, { nightChain: 0, firstDusk: 1000 });
+  if (name === 'spike') Object.assign(TUNE, { pit: 0, trapCap: 3, trapTotal: 4, trapCost: 6, rush1: 1.25, rush2: 1.5, trapYen: 4 });
+  if (name === 'pitr') Object.assign(TUNE, { pitR: 2.5 });
+  if (name === 'nofree') Object.assign(TUNE, { trapFree: 0 });
   if (name === 'notrap') Object.assign(TUNE, { trapCost: 0 });
   if (name === 'sharp') Object.assign(TUNE, { fcW0: 0.08, fcW1: 0.08 });
   if (name === 'norush') Object.assign(TUNE, { rush1: 1, rush2: 1 });
@@ -359,6 +384,7 @@ function emptyEv(): GameEvents {
     trapBuilt: null,
     trapped: [],
     stage: null,
+    pitBurst: [],
     stolen: [],
   };
 }
@@ -417,8 +443,18 @@ export class Game {
   /** 昼が始まった時の体力・tick（段は tick で決める） */
   dawnSta: number;
 
-  /** 向きごとの罠が止められる残りの数 */
+  /** 向きごとの罠が止められる残りの数（穴なら今の組の穴の残りの枠） */
   traps = [0, 0, 0, 0];
+  /** v0.2.0: 次の組のために建てた穴（続く夜）・今の穴に溜まっている数・今の組の当たりと並び */
+  trapsNext = [0, 0, 0, 0];
+  held = [0, 0, 0, 0];
+  private curCounts = [0, 0, 0, 0];
+  private curList: number[] = [];
+  private fcOpen = 0;
+  private fcClose = 0;
+  private pitBlasts: { x: number; y: number }[] = [];
+  /** 最後の組の穴を閉じた（その後の夜の戦績は終わりに書かない） */
+  pitsClosed = false;
   private fcTrue: { night: number; total: number; counts: number[] } = { night: 0, total: 0, counts: [0, 0, 0, 0] };
   private fcAll: Forecast[] = [];
   private fcStageSeen = 0;
@@ -502,6 +538,9 @@ export class Game {
       nightLog: [],
       stolen: 0,
       raiders: 0,
+      pitBursts: 0,
+      pitKills: 0,
+      pitFreed: 0,
     };
     if (TUNE.nights > 0 && TUNE.hordeFrac <= 0) this.planNight(1);
     this.recalcHome();
@@ -731,7 +770,7 @@ export class Game {
     }
     this.deposit();
     this.horde();
-    if (TUNE.nights > 0 && TUNE.hordeFrac <= 0 && this.nightPhase === 0 && this.day <= TUNE.nights) {
+    if (TUNE.nights > 0 && TUNE.hordeFrac <= 0 && (this.nightPhase === 0 || TUNE.nightChain) && this.day <= TUNE.nights) {
       const st = this.stage();
       if (st > this.fcStageSeen) {
         this.fcStageSeen = st;
@@ -858,12 +897,17 @@ export class Game {
     this.skillCheck();
   }
 
-  private kill(b: Bug, by: 'hit' | 'blast' | 'trap'): void {
+  private kill(b: Bug, by: 'hit' | 'blast' | 'trap' | 'pit'): void {
     if (b.hp > 1e-9 && by === 'hit') return;
     const i = this.bugs.indexOf(b);
     if (i < 0) return;
     this.bugs.splice(i, 1);
-    const yen = (TUNE.bugYen + Math.floor(b.wave / TUNE.bugYenStep)) * (b.kind ? TUNE.bigYen : 1) * (by === 'trap' ? TUNE.trapYen : 1);
+    if (b.held !== undefined && by !== 'pit') this.held[b.held] = Math.max(0, this.held[b.held] - 1);
+    const yen = (TUNE.bugYen + Math.floor(b.wave / TUNE.bugYenStep)) * (b.kind ? TUNE.bigYen : 1) * (by === 'trap' || by === 'pit' ? TUNE.trapYen : 1);
+    if (by === 'pit') {
+      this.m.pitKills++;
+      if (this.nightPhase > 0) this.nightStat.trap++;
+    }
     this.m.banked += yen;
     this.m.bounty += yen;
     this.m.kills++;
@@ -877,6 +921,10 @@ export class Game {
     this.ev.kills.push({ x: b.x, y: b.y, yen, by, kind: b.kind });
     // 罠に落ちた虫は爆ぜない・牙も効かない（穴の底）
     if (by === 'trap') return;
+    if (by === 'pit') {
+      if (TUNE.pitChain && this.items[0] > 0) this.blastQ.push({ x: b.x, y: b.y });
+      return;
+    }
     const p = this.player;
     if (this.items[2] > 0) {
       // 吸い牙は噛まれた分だけを取り返す（群れで体力が増え続ける回り方にしない）
@@ -906,6 +954,7 @@ export class Game {
   private horde(): void {
     if (!this.cracks.length) return;
     if (TUNE.hordeFrac > 0) this.horde070();
+    else if (TUNE.nights > 0 && TUNE.nightChain) this.chainTick();
     else if (TUNE.nights > 0) this.nightsTick();
     this.bugsTick();
   }
@@ -944,7 +993,17 @@ export class Game {
     const hp = bugHpOf(k, kind);
     const b: Bug = { id: ++this.bugSeq, x: c.x, y: c.y, hp, maxHp: hp, kind, cd, burrow: false, wave: k };
     const d = c.d4;
-    if (this.traps[d] > 0) {
+    if (TUNE.pit && this.traps[d] > 0) {
+      // 穴に落ちて溜まる（動かない・噛まない）。穴がいっぱいになると穴ごと爆ぜる
+      b.held = d;
+      b.trapped = true;
+      this.held[d]++;
+      this.bugs.push(b);
+      this.ev.trapped.push({ x: c.x, y: c.y, kind, killed: false, d });
+      if (this.held[d] >= Math.min(TUNE.trapCap, this.traps[d])) this.burstPit(d);
+      return;
+    }
+    if (!TUNE.pit && this.traps[d] > 0) {
       this.traps[d]--;
       this.nightStat.trap++;
       if (TUNE.trapKill && kind === 0) {
@@ -965,6 +1024,151 @@ export class Game {
       this.ev.trapped.push({ x: c.x, y: c.y, kind, killed: false, d });
     }
     this.bugs.push(b);
+  }
+
+  /** v0.2.0: 向き d の穴がいっぱい＝溜まった虫が穴ごと爆ぜる（¥ × trapYen、割れ目の周りにも爆ぜ） */
+  private burstPit(d: number): void {
+    const inPit = this.bugs.filter((b) => b.held === d);
+    const spots = new Map<string, { x: number; y: number; n: number }>();
+    const yen0 = this.m.bounty;
+    for (const b of inPit) {
+      const k = `${b.x},${b.y}`;
+      const sp = spots.get(k) ?? { x: b.x, y: b.y, n: 0 };
+      sp.n++;
+      spots.set(k, sp);
+      b.hp = 0;
+      this.kill(b, 'pit');
+    }
+    this.traps[d] = Math.max(0, this.traps[d] - TUNE.trapCap);
+    this.held[d] = 0;
+    this.m.pitBursts++;
+    const yen = this.m.bounty - yen0;
+    for (const sp of spots.values()) {
+      this.ev.pitBurst.push({ x: sp.x, y: sp.y, d, n: sp.n, yen: Math.round((yen * sp.n) / Math.max(1, inPit.length)) });
+      if (TUNE.pitR > 0) this.pitBlasts.push({ x: sp.x, y: sp.y });
+    }
+  }
+
+  /** v0.2.0: 穴の爆ぜが割れ目の周りの虫に届く（波を出し終えてから） */
+  private pitBlastTick(): void {
+    if (!this.pitBlasts.length) return;
+    const r = TUNE.pitR;
+    const dmg = this.bugDmg() * TUNE.pitDmg;
+    for (const o of this.pitBlasts.splice(0)) {
+      this.ev.blasts.push({ x: o.x, y: o.y, r });
+      for (const b of this.bugs.filter((q) => q.held === undefined && (q.x - o.x) ** 2 + (q.y - o.y) ** 2 <= r * r)) {
+        b.hp -= dmg * (b.kind ? (b.cracked ? TUNE.shellCrack : TUNE.shellBlast) : 1);
+        if (b.hp <= 1e-9) this.kill(b, 'blast');
+      }
+    }
+  }
+
+  /** v0.2.0: 組（夜）が替わる。前の組の戦績・溜まりきらなかった穴の虫を出す・次の組の穴を据える・当たりの発表・その次の組の予報 */
+  private chainDusk(first: boolean): void {
+    const lead = first ? TUNE.warnTicks : TUNE.waveGap;
+    if (this.night > 0) {
+      this.nightStat.trapLeft = [...this.traps];
+      this.m.nightLog.push({ ...this.nightStat });
+      this.ev.dawn = { ...this.nightStat, fled: 0 };
+    }
+    // 溜まりきらなかった穴の虫は出てきて自分へ向かう（燃料は失わない）、空いた枠は壊れる
+    let freed = 0;
+    for (const b of this.bugs)
+      if (b.held !== undefined) {
+        b.held = undefined;
+        b.cd = 2 + (freed++ >> 1);
+      }
+    this.m.pitFreed += freed;
+    this.m.trapWaste += this.traps.reduce((a, c) => a + c, 0);
+    this.traps = [...this.trapsNext];
+    this.trapsNext = [0, 0, 0, 0];
+    this.held = [0, 0, 0, 0];
+    this.night = this.day;
+    this.nightWave = 0;
+    this.nightPhase = first ? 1 : 2;
+    if (!this.hordeWarnTick) {
+      this.hordeWarnTick = this.tick;
+      this.m.hordeTick = this.tick;
+    }
+    this.curCounts = [...this.fcTrue.counts];
+    this.curList = [...this.nightList];
+    this.nightStat = { night: this.night, spawned: 0, trap: 0, hand: 0, blast: 0, bitten: 0, trapLeft: [0, 0, 0, 0], trapsHad: [...this.traps], yen: 0, stolen: 0, raiders: 0 };
+    this.nextWaveCracks = this.cracks.map((c, i) => (this.curCounts[c.d4] > 0 ? i : -1)).filter((i) => i >= 0);
+    this.ev.dusk = { night: this.night, total: this.fcTrue.total, counts: [...this.curCounts], fc: this.fcAll[this.fcStageSeen] ?? this.fcAll[0], traps: [...this.traps] };
+    this.ev.hordeWarn = { inTicks: lead, cracks: this.nextWaveCracks, n: this.fcTrue.total };
+    this.revealed = { night: this.night, total: this.fcTrue.total, counts: [...this.curCounts] };
+    this.day++;
+    this.fcStageSeen = 0;
+    this.fcOpen = this.tick;
+    this.fcClose = this.tick + lead + (TUNE.nightWaves - 1) * TUNE.waveGap;
+    if (this.day <= TUNE.nights) this.planNight(this.day);
+  }
+
+  /** v0.2.0: 続く夜。体力 firstDusk で第 1 夜の発表、その後は 070 と同じく waveGap ごとに波が続き、nightWaves 波ごとに組が替わる（最後の組は明けない） */
+  private chainTick(): void {
+    const p = this.player;
+    if (this.night === 0) {
+      if (p.stamina > TUNE.firstDusk) return;
+      this.chainDusk(true);
+      this.nextWaveTick = this.tick + TUNE.warnTicks;
+      return;
+    }
+    if (this.tick < this.nextWaveTick) return;
+    const k = this.wave;
+    const shells = shellsOf(k);
+    const cracksUsed = new Set<number>();
+    let made = 0;
+    if (this.nightWave < TUNE.nightWaves) {
+      const perWave = Math.ceil((this.curList.length + 0) / Math.max(1, TUNE.nightWaves - this.nightWave));
+      const part = this.curList.splice(0, this.nightWave === TUNE.nightWaves - 1 ? this.curList.length : perWave);
+      for (let q = 0; q < part.length && this.bugs.length < TUNE.maxBugs + 40; q++) {
+        const ci = this.crackOf(part[q], q);
+        cracksUsed.add(ci);
+        this.spawnBug(this.cracks[ci], q < shells ? 1 : 0, k, 2 + (q >> 1) * 2);
+        made++;
+      }
+    } else {
+      const n = waveSize(k);
+      const tot = this.curCounts.reduce((a, c) => a + c, 0) || 1;
+      for (let q = 0; q < n && this.bugs.length < TUNE.maxBugs; q++) {
+        let u = this.rng() * tot;
+        let d = 0;
+        while (d < 3 && u >= this.curCounts[d]) u -= this.curCounts[d++];
+        const ci = this.crackOf(d, q);
+        cracksUsed.add(ci);
+        this.spawnBug(this.cracks[ci], q < shells ? 1 : 0, k, 2 + (q >> 1) * 2);
+        made++;
+      }
+    }
+    this.pitBlastTick();
+    this.nightStat.spawned += made;
+    this.ev.wave = { k: k + 1, n: made, cracks: [...cracksUsed].sort((a, b) => a - b) };
+    this.wave++;
+    this.nightWave++;
+    this.m.waves = this.wave;
+    this.nightPhase = 2;
+    this.nextWaveTick = this.tick + TUNE.waveGap;
+    if (this.nightWave === TUNE.nightWaves && this.night < TUNE.nights) this.chainDusk(false);
+    else if (this.nightWave === TUNE.nightWaves && this.night >= TUNE.nights) this.closePits();
+  }
+
+  /** v0.2.0: 最後の組の波を出し終えた＝穴は閉じる（溜まりきらなかった虫は出てくる）。その後の 070 の波に穴は無い（買い過ぎを最後に吸い込ませない） */
+  private closePits(): void {
+    this.nightStat.trapLeft = [...this.traps];
+    this.m.nightLog.push({ ...this.nightStat });
+    this.ev.dawn = { ...this.nightStat, fled: 0 };
+    let freed = 0;
+    for (const b of this.bugs)
+      if (b.held !== undefined) {
+        b.held = undefined;
+        b.cd = 2 + (freed++ >> 1);
+      }
+    this.m.pitFreed += freed;
+    this.m.trapWaste += this.traps.reduce((a, c) => a + c, 0);
+    this.traps = [0, 0, 0, 0];
+    this.held = [0, 0, 0, 0];
+    this.nightStat = { night: this.night + 1, spawned: 0, trap: 0, hand: 0, blast: 0, bitten: 0, trapLeft: [0, 0, 0, 0], trapsHad: [0, 0, 0, 0], yen: 0, stolen: 0, raiders: 0 };
+    this.pitsClosed = true;
   }
 
   /** 074: 次の夜 d の中身（当たり）と予報の幅（朝・昼・夕の 3 段、入れ子、当たりは必ず中）を決める */
@@ -1011,6 +1215,11 @@ export class Game {
 
   /** 今の段（0 朝・1 昼・2 夕）。昼の残りの体力の割合で決まる。夜の間は 2 */
   stage(): number {
+    if (TUNE.nightChain && TUNE.nights > 0 && TUNE.hordeFrac <= 0) {
+      if (this.day > TUNE.nights) return 2;
+      const f = this.night === 0 ? (this.player.stamina - TUNE.firstDusk) / Math.max(1, TUNE.stamina - TUNE.firstDusk) : (this.fcClose - this.tick) / Math.max(1, this.fcClose - this.fcOpen);
+      return f > TUNE.stageA ? 0 : f > TUNE.stageB ? 1 : 2;
+    }
     if (this.nightPhase > 0) return 2;
     const du = this.duskAt(this.day);
     const f = (this.player.stamina - du) / Math.max(1, this.dawnSta - du);
@@ -1113,20 +1322,23 @@ export class Game {
   private buyTrap(d: number): void {
     const p = this.player;
     const st = this.stage();
-    const cost = trapPrice(st);
-    if (!cost || TUNE.nights <= 0 || this.day > TUNE.nights) return void (this.ev.denied = { what: 'trap', why: 'max', need: 0 });
-    if (this.nightPhase > 0) return void (this.ev.denied = { what: 'trap', why: 'night', need: 0 });
+    const chain = TUNE.nightChain > 0;
+    const free1 = TUNE.trapFree > 0 && this.day === 1 && this.m.trapsBought < TUNE.trapFree;
+    const cost = free1 && trapPrice(st) ? 0 : trapPrice(st);
+    if (!trapPrice(st) || TUNE.nights <= 0 || this.day > TUNE.nights) return void (this.ev.denied = { what: 'trap', why: 'max', need: 0 });
+    if (this.nightPhase > 0 && !chain) return void (this.ev.denied = { what: 'trap', why: 'night', need: 0 });
     if (TUNE.trapAtCore && this.atDepot(p.x, p.y) !== 'core') return void (this.ev.denied = { what: 'trap', why: 'far', need: 0 });
     if (this.free() < cost) return void (this.ev.denied = { what: 'trap', why: 'money', need: cost - this.free() });
     const dd = ((d | 0) % 4 + 4) % 4;
-    if (TUNE.trapMax > 0 && this.traps[dd] + TUNE.trapCap > TUNE.trapCap * TUNE.trapMax) return void (this.ev.denied = { what: 'trap', why: 'max', need: 0 });
-    if (TUNE.trapTotal > 0 && this.traps.reduce((a, c) => a + c, 0) + TUNE.trapCap > TUNE.trapCap * TUNE.trapTotal) return void (this.ev.denied = { what: 'trap', why: 'max', need: 0 });
+    const tr = chain ? this.trapsNext : this.traps;
+    if (TUNE.trapMax > 0 && tr[dd] + TUNE.trapCap > TUNE.trapCap * TUNE.trapMax) return void (this.ev.denied = { what: 'trap', why: 'max', need: 0 });
+    if (TUNE.trapTotal > 0 && tr.reduce((a, c) => a + c, 0) + TUNE.trapCap > TUNE.trapCap * TUNE.trapTotal) return void (this.ev.denied = { what: 'trap', why: 'max', need: 0 });
     this.m.spent += cost;
     this.m.trapSpent += cost;
     this.m.trapsBought++;
     this.m.buysByStage[st]++;
-    this.traps[dd] += TUNE.trapCap;
-    this.ev.trapBuilt = { d: dd, cost, stage: st, cap: this.traps[dd] };
+    tr[dd] += TUNE.trapCap;
+    this.ev.trapBuilt = { d: dd, cost, stage: st, cap: tr[dd] };
   }
 
   /** 虫の動き・噛む・爆ぜの連鎖（070 と同じ） */
@@ -1138,6 +1350,7 @@ export class Game {
     if (raid) this.calcCoreField();
     const gone: Bug[] = [];
     for (const b of this.bugs) {
+      if (b.held !== undefined) continue;
       if (b.cd > 0) {
         b.cd--;
         continue;
@@ -1214,6 +1427,7 @@ export class Game {
     }
     // 罠で倒した虫は連鎖に数えない（割れ目で同じ tick に落ちるため）
     const chain = this.ev.kills.filter((k) => k.by !== 'trap').length;
+    if (this.ev.pitBurst.length) this.m.pitChainMax = Math.max(this.m.pitChainMax ?? 0, chain);
     if (chain > this.m.maxChain) this.m.maxChain = chain;
     if (chain >= 10) this.m.bigChains++;
   }
@@ -1331,8 +1545,8 @@ export class Game {
     this.deposit();
     const lost = this.bagYen();
     this.m.lostBag = lost;
-    this.m.trapWaste += this.traps.reduce((a, c) => a + c, 0);
-    if (this.nightPhase > 0 && this.nightStat.night) this.m.nightLog.push({ ...this.nightStat, trapLeft: [...this.traps] });
+    this.m.trapWaste += this.traps.reduce((a, c) => a + c, 0) + this.trapsNext.reduce((a, c) => a + c, 0);
+    if (this.nightPhase > 0 && this.nightStat.night && !this.pitsClosed) this.m.nightLog.push({ ...this.nightStat, trapLeft: [...this.traps] });
     p.bag = [];
     this.over = true;
     this.m.endTick = this.tick;
@@ -1382,11 +1596,17 @@ export class Game {
       night: this.night,
       nightPhase: this.nightPhase,
       nights: TUNE.nights > 0 && TUNE.hordeFrac <= 0 ? TUNE.nights : 0,
-      duskAt: TUNE.nights > 0 && TUNE.hordeFrac <= 0 && this.day <= TUNE.nights && this.nightPhase === 0 ? this.duskAt(this.day) : 0,
-      hordeAt: TUNE.hordeFrac > 0 ? this.hordeAt : TUNE.nights > 0 && this.day <= TUNE.nights && this.nightPhase === 0 ? this.duskAt(this.day) : 0,
+      duskAt: TUNE.nights > 0 && TUNE.hordeFrac <= 0 && this.day <= TUNE.nights && this.nightPhase === 0 ? (TUNE.nightChain ? TUNE.firstDusk : this.duskAt(this.day)) : 0,
+      hordeAt: TUNE.hordeFrac > 0 ? this.hordeAt : TUNE.nights > 0 && TUNE.nightChain ? TUNE.firstDusk : TUNE.nights > 0 && this.day <= TUNE.nights && this.nightPhase === 0 ? this.duskAt(this.day) : 0,
       dawnSta: this.dawnSta,
       stage: this.stage(),
-      fc: TUNE.nights > 0 && TUNE.hordeFrac <= 0 && this.day <= TUNE.nights && this.nightPhase === 0 ? this.fcAll[this.stage()] ?? null : null,
+      fc: TUNE.nights > 0 && TUNE.hordeFrac <= 0 && this.day <= TUNE.nights && (this.nightPhase === 0 || TUNE.nightChain > 0) ? this.fcAll[this.stage()] ?? null : null,
+      chain: TUNE.nights > 0 && TUNE.hordeFrac <= 0 && TUNE.nightChain > 0,
+      pit: TUNE.pit > 0,
+      trapsNext: this.trapsNext,
+      held: this.held,
+      fcCloseTick: this.fcClose,
+      trapFreeLeft: TUNE.trapFree > 0 && this.day === 1 ? Math.max(0, TUNE.trapFree - this.m.trapsBought) : 0,
       revealed: this.revealed,
       traps: this.traps,
       trapPrice: trapPrice(this.stage()),

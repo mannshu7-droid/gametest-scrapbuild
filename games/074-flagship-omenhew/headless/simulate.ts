@@ -62,6 +62,8 @@ export interface BotOpts {
   guard: boolean;
   /** 罠を鍛えるより先に買う */
   trapFirst: boolean;
+  /** v0.2.0: 穴を建てる目標との差（穴の大きさ × これ以上足りない時に建てる） */
+  pitThr: number;
 }
 
 export const BOTS: Record<string, Partial<BotOpts>> = {
@@ -175,6 +177,7 @@ const DEF: BotOpts = {
   trapShare: 1,
   guard: false,
   trapFirst: false,
+  pitThr: 1,
 };
 
 export function botOpts(name: string): BotOpts {
@@ -318,8 +321,13 @@ export class Bot {
 
   act(s: GameState): Action {
     const p = s.player;
-    if (s.over || p.cd > 0) return { type: 'wait' };
     const o = this.o;
+    // v0.2.0: 穴は札で頼む（体は要らない）＝振りの間でも建てる
+    if (!s.over && s.chain && !o.random) {
+      const tw = this.trapWant(s);
+      if (tw >= 0) return { type: 'trap', dir: tw };
+    }
+    if (s.over || p.cd > 0) return { type: 'wait' };
     if (o.random) {
       const d = DIRS[Math.floor(this.rand() * 4)];
       if (this.rand() < 0.01) return { type: 'forge' };
@@ -380,7 +388,7 @@ export class Bot {
       }
     }
     // v0.2.0: 群れの前に炉で火薬の実を練る（火薬が足りない時だけ。袋を空にしてから炉へ）
-    const wantBrew = o.brewTo > 0 && s.nextBrewCost > 0 && s.items[0] < o.brewTo && free >= s.nextBrewCost && s.hordeAt > 0 && p.stamina <= s.hordeAt + o.brewLead && (s.nights === 0 || s.day >= s.nights) && !wantForge;
+    const wantBrew = o.brewTo > 0 && s.nextBrewCost > 0 && s.items[0] < o.brewTo && free >= s.nextBrewCost && s.hordeAt > 0 && p.stamina <= s.hordeAt + o.brewLead && (s.nights === 0 || s.day >= s.nights || s.chain) && !wantForge;
     if (wantBrew) {
       const nearCore = Math.abs(p.x - s.cx) <= 2 && Math.abs(p.y - s.cy) <= 2;
       if (hd === 0 && nearCore) return { type: 'brew' };
@@ -465,11 +473,12 @@ export class Bot {
   private trapWant(s: GameState): number {
     const o = this.o;
     const fc = s.fc;
-    if (o.trapMode === 'none' || !fc || !s.trapPrice || s.nightPhase > 0) return -1;
+    if (o.trapMode === 'none' || !fc || !s.trapPrice || (s.nightPhase > 0 && !s.chain)) return -1;
     const free = s.metrics.banked - s.metrics.spent - s.metrics.stolen;
-    if (free < s.trapPrice) return -1;
+    if (free < s.trapPrice && !s.trapFreeLeft) return -1;
+    const have = s.chain ? s.trapsNext : s.traps;
     // 鍛える分を残す（次の段の値段が払える見込みの時は罠に回さない）
-    if (o.trapShare < 1 && s.nextForgeCost && free - s.trapPrice < s.nextForgeCost * (1 - o.trapShare)) return -1;
+    if (!s.trapFreeLeft && o.trapShare < 1 && s.nextForgeCost && free - s.trapPrice < s.nextForgeCost * (1 - o.trapShare)) return -1;
     const cap = TUNE.trapCap;
     let target: number[] | null = null;
     const q = (r: { lo: number; hi: number }, k: number) => r.lo + (r.hi - r.lo) * k;
@@ -483,15 +492,19 @@ export class Bot {
     } else if (o.trapMode === 'nofc') {
       if (s.stage === 0) target = [0, 1, 2, 3].map(() => nightBase(s.day) / 4);
     }
+    // 無料の穴（第 1 夜の 1 つ目）は予報を読まない型も一番ありそうな向きへ（nofc は北）
+    if (!target && s.trapFreeLeft && s.stage === 0) target = o.trapMode === 'nofc' ? [nightBase(s.day) / 4, 0, 0, 0] : fc.dirs.map((r) => q(r, o.trapQ0));
     if (!target) return -1;
     let best = -1;
     let bestGap = 0;
     for (let d = 0; d < 4; d++) {
       // 1 つで cap 体。目標に cap の半分以上足りなければ 1 つ建てる
-      const gap = target[d] - s.traps[d];
-      if (TUNE.trapMax > 0 && s.traps[d] + cap > cap * TUNE.trapMax) continue;
-      if (TUNE.trapTotal > 0 && s.traps.reduce((a, c) => a + c, 0) + cap > cap * TUNE.trapTotal) continue;
-      if (gap >= cap * 0.5 && gap > bestGap) {
+      const gap = target[d] - have[d];
+      if (TUNE.trapMax > 0 && have[d] + cap > cap * TUNE.trapMax) continue;
+      if (TUNE.trapTotal > 0 && have.reduce((a, c) => a + c, 0) + cap > cap * TUNE.trapTotal) continue;
+      // 穴はいっぱいにならないと爆ぜない＝目標に穴 1 つ分（× pitThr）以上足りない時だけ
+      const need = s.pit ? cap * o.pitThr : cap * 0.5;
+      if (gap >= need && gap > bestGap) {
         bestGap = gap;
         best = d;
       }
@@ -676,6 +689,10 @@ export function summary(st: GameState): Record<string, number> {
     trapWaste: m.trapWaste,
     stolen: m.stolen,
     raiders: m.raiders,
+    pitBursts: m.pitBursts,
+    pitKills: m.pitKills,
+    pitFreed: m.pitFreed,
+    pitChain: m.pitChainMax ?? 0,
     buy0: m.buysByStage[0],
     buy1: m.buysByStage[1],
     buy2: m.buysByStage[2],
