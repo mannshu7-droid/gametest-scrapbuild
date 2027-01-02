@@ -82,7 +82,9 @@ export class Renderer {
   /** 074: 夕暮れの発表の溜め（向きごと・合計）、発表した予報、夜明けの戦績のカード、狭まった瞬間 */
   private rolls = [new RollReveal(), new RollReveal(), new RollReveal(), new RollReveal(), new RollReveal()];
   private duskFc: { fc: Forecast; counts: number[]; total: number; night: number; at: number; traps: number[] } | null = null;
-  private dawnCard: { log: NightLog & { fled: number }; at: number } | null = null;
+  private dawnCard: { log: NightLog & { fled: number }; at: number; bursts: number[] } | null = null;
+  /** v0.3.0: 今の夜に向きごとに穴が爆ぜた回数（夜明けの戦績のカードへ） */
+  private nightBursts = [0, 0, 0, 0];
   private stageAt = -1e9;
   private trapPulse = [-1e9, -1e9, -1e9, -1e9];
   /** v0.2.0: 穴が爆ぜた（向きごと、画面の外なら縁を光らせる） */
@@ -102,6 +104,7 @@ export class Renderer {
     this.chainPop = null;
     this.duskFc = null;
     this.dawnCard = null;
+    this.nightBursts = [0, 0, 0, 0];
     for (const r of this.rolls) r.cancel();
     this.parts.clear();
     this.floats.clear();
@@ -222,7 +225,8 @@ export class Renderer {
       // v0.3.0: 帯は短く（流れる字にしない）。向きは HUD・縁の矢印、火薬 0 の案内は HUD と炉の上の札
       void dirs;
       const pw = s.items[0] ? `火薬 ×${s.items[0]}` : '火薬 0';
-      this.push_(`群れの予告！ ${Math.round(ev.hordeWarn.inTicks / 10)} 秒後 ${ev.hordeWarn.n} 体　${pw}`, '#ff6b6b', 'hwarn', now, true);
+      // v0.3.0: 続く夜では「群れの予告！」と「発表」を 1 本の帯「第 n 夜 発表」にまとめる（下の ev.dusk で出す）
+      if (!s.chain) this.push_(`群れの予告！ ${Math.round(ev.hordeWarn.inTicks / 10)} 秒後 ${ev.hordeWarn.n} 体　${pw}`, '#ff6b6b', 'hwarn', now, true);
       this.shake.add(0.4);
     }
     if (ev.wave) {
@@ -319,6 +323,7 @@ export class Renderer {
         pf.yen = 0;
       }
       pf.at = now;
+      this.nightBursts[b.d] += b.n / TUNE.trapCap;
       pf.n += b.n;
       pf.yen += b.yen;
       pitN += b.n;
@@ -338,11 +343,16 @@ export class Renderer {
       this.rolls[4].start(d.total, now, d.fc.total.lo, d.fc.total.hi, 900);
       const main = d.counts.indexOf(Math.max(...d.counts));
       const pits = s.pit ? `　穴 ${d.traps.reduce((a, c) => a + c, 0) / TUNE.trapCap} つ` : '';
-      this.push_(`${s.chain ? '発表' : '夕暮れ'} 第${d.night}夜 ${d.total} 体　いちばん多いのは ${DIR4[main]}（${d.counts[main]}）${pits}`, '#ff6b6b', 'dusk', now, true);
+      if (s.chain) {
+        const sec = ev.hordeWarn ? `${Math.round(ev.hordeWarn.inTicks / 10)} 秒後　` : '';
+        const pw = s.items[0] ? `火薬 ×${s.items[0]}` : '火薬 0';
+        this.push_(`第${d.night}夜 発表　${sec}${d.total} 体・いちばん多いのは ${DIR4[main]}（${d.counts[main]}）${pits}　${pw}`, '#ff6b6b', 'dusk', now, true);
+      } else this.push_(`夕暮れ 第${d.night}夜 ${d.total} 体　いちばん多いのは ${DIR4[main]}（${d.counts[main]}）${pits}`, '#ff6b6b', 'dusk', now, true);
       this.shake.add(0.45);
     }
     if (ev.dawn) {
-      this.dawnCard = { log: ev.dawn, at: now };
+      this.dawnCard = { log: ev.dawn, at: now, bursts: this.nightBursts.map((v) => Math.round(v)) };
+      this.nightBursts = [0, 0, 0, 0];
       const l = ev.dawn;
       // v0.2.0: 戦績はカード（盤面の右下）だけ。帯と二重にしない
       void l;
@@ -419,6 +429,7 @@ export class Renderer {
         }
       }
     // 074: 割れ目の罠（杭の穴）。向きごとに、割れ目の内側のマスに杭と「罠 n 体」
+    const freeLeft = this.freeLeft(s);
     if (s.nights > 0) {
       for (let d = 0; d < 4; d++) {
         const own = s.cracks.filter((c) => c.d4 === d);
@@ -441,7 +452,15 @@ export class Renderer {
             : s.traps[d] > 0
               ? `${DIR4[d]} 罠 ${s.traps[d]} 体`
               : `${DIR4[d]} 罠なし`;
-          drawRingLabel(ctx, X + S / 2, Y - S * 0.35, lab, s.traps[d] > 0 ? '#8ae0ff' : '#888');
+          const freeing = freeLeft > 0 && s.held[d] > 0;
+          drawRingLabel(ctx, X + S / 2, Y - S * 0.35, freeing ? `${DIR4[d]} 穴 ${s.held[d]} 体が出てくる ${Math.ceil(freeLeft / 10)}` : lab, freeing ? '#ff9a6a' : s.traps[d] > 0 ? '#8ae0ff' : '#888');
+          // v0.3.0: 次の夜の穴（今の夜の後に据わる）は上に薄く「次の夜 +n」
+          if (s.pit && s.chain && s.night > 0 && s.trapsNext[d] > 0) {
+            ctx.save();
+            ctx.globalAlpha = 0.6;
+            drawRingLabel(ctx, X + S / 2, Y - S * 1.0, `次の夜 +${s.trapsNext[d] / TUNE.trapCap}`, '#b8e8ff');
+            ctx.restore();
+          }
         }
       }
     }
@@ -560,13 +579,33 @@ export class Renderer {
     }
     // 070: 虫（壁の中は土の盛り上がりと半透明の体、甲殻は HP の棒）
     const keys: number[] = [];
+    // v0.3.0: 穴に溜まった虫は 1 マスに重ねず、小さく 3×2 に並べる（何体溜まったかが数えられる）
+    const heldSlot = new Map<string, number>();
     for (const b of s.bugs) {
       keys.push(b.id);
       if (b.x < x0 - 1 || b.x > x1 + 1 || b.y < y0 - 1 || b.y > y1 + 1) continue;
       const bi = this.bugInterp.get(b.id, b.x, b.y, now);
-      const X = bi.x * S + S / 2;
-      const Y = bi.y * S + S / 2;
-      const size = b.kind ? S * 1.6 : S * 1.25;
+      let X = bi.x * S + S / 2;
+      let Y = bi.y * S + S / 2;
+      let size = b.kind ? S * 1.6 : S * 1.25;
+      if (b.held !== undefined) {
+        const hk = `${b.x},${b.y}`;
+        const i = heldSlot.get(hk) ?? 0;
+        heldSlot.set(hk, i + 1);
+        X = b.x * S + S / 2 + ((i % 3) - 1) * S * 0.32;
+        Y = b.y * S + S / 2 + ((Math.floor(i / 3) % 2) - 0.5) * S * 0.36;
+        size *= 0.5;
+        const fl = this.flash.level(`bc${b.x},${b.y}`, now, 140);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(138,224,255,0.8)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.ellipse(X, Y + size * 0.2, size * 0.42, size * 0.24, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        drawCaveBug(ctx, X, Y, size, b.kind ? 'charger' : 'mite', i % 2 ? 1 : -1, { walk: 0, flash: fl, t: now + b.id * 97, bite: 0 });
+        ctx.restore();
+        continue;
+      }
       const fl = this.flash.level(`bc${b.x},${b.y}`, now, 140);
       const near = Math.abs(b.x - p.x) + Math.abs(b.y - p.y) <= 1;
       if (b.burrow) drawBurrowMound(ctx, X, Y, S, (now / 400 + b.id * 0.13) % 1);
@@ -776,6 +815,7 @@ export class Renderer {
     this.drawMinimap(s);
     this.drawForecast(s, now);
     this.drawDawnCard(s, now);
+    this.drawFreeWarn(s, now);
     this.drawHud(s, now);
     this.drawLegend(s);
     // 帯の文字
@@ -1147,7 +1187,7 @@ export class Renderer {
     const fc = dusk ? dusk.fc : s.fc;
     if (!fc) return;
     const ctx = this.ctx;
-    const w = s.pit ? 340 : 300;
+    const w = s.pit ? 356 : 300;
     const rowH = 22;
     const h = 40 + rowH * 4 + 6;
     const X = 8;
@@ -1165,7 +1205,13 @@ export class Renderer {
     ctx.font = 'bold 14px sans-serif';
     ctx.fillStyle = dusk ? '#ff8a8a' : sc;
     const tot = dusk ? `${Math.round(this.rolls[4].value(now, dusk.total))} 体` : `${fc.total.lo}〜${fc.total.hi} 体`;
-    ctx.fillText(dusk ? `第${dusk.night}夜 発表　${tot}` : `第${fc.night}夜の予報（${STAGE_NAME[fc.stage]}）　${tot}`, X + 8, Y + 12);
+    // v0.3.0: 続く夜の間に出る予報は「次の夜」の分。今の夜の穴と混ぜないよう題に「第 n 夜の穴（今の夜の後）」
+    const nextOf = s.chain && s.night > 0 && fc.night > s.night;
+    ctx.fillText(
+      dusk ? `第${dusk.night}夜 発表　${tot}` : nextOf ? `第${fc.night}夜の穴（今の夜の後）${STAGE_NAME[fc.stage]}　${tot}` : `第${fc.night}夜の予報（${STAGE_NAME[fc.stage]}）　${tot}`,
+      X + 8,
+      Y + 12,
+    );
     ctx.font = '11px sans-serif';
     ctx.fillStyle = '#bbb';
     const priceT = s.pit
@@ -1264,7 +1310,7 @@ export class Renderer {
     ctx.globalAlpha = k > 0.8 ? (1 - k) / 0.2 : 1;
     // v0.2.0: 盤面の真ん中にかぶせず、右下（予報のカードの反対側）に小さく
     const w = 360;
-    const h = 100;
+    const h = s.pit ? 144 : 100;
     ctx.translate(W - w / 2 - 8, HUD_H + VIEW_H * S - h / 2 - 40);
     ctx.scale(pop * 0.9, pop * 0.9);
     ctx.fillStyle = 'rgba(14,12,8,0.9)';
@@ -1302,6 +1348,58 @@ export class Renderer {
       0,
       42,
     );
+    if (s.pit) {
+      // v0.3.0: 向きごとの穴の回数（爆ぜた／据えた）。どの向きに置いた穴が働いたかを次の夜の買い方へ
+      const bs = this.dawnCard.bursts;
+      const had = l.trapsHad ?? [0, 0, 0, 0];
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillStyle = '#8ae0ff';
+      ctx.fillText(
+        '穴が爆ぜた: ' + [0, 1, 2, 3].map((d) => `${DIR4[d]} ${had[d] > 0 ? `${bs[d]}/${had[d] / TUNE.trapCap}` : bs[d] ? `${bs[d]}` : '—'}`).join('・'),
+        0,
+        60,
+      );
+    }
+    ctx.restore();
+  }
+
+  /** v0.3.0: 夜が替わるまでの tick（続く夜で、穴に虫が溜まっている時だけ。3 秒より前は 0） */
+  private freeLeft(s: GameState): number {
+    if (!s.pit || !s.chain || s.night <= 0 || s.over) return 0;
+    if (s.held.reduce((a, c) => a + c, 0) <= 0) return 0;
+    const left = s.fcCloseTick - s.tick;
+    return left > 0 && left <= 30 ? left : 0;
+  }
+
+  /** v0.3.0: 夜が替わる 3 秒前に「溜まりきらない穴の虫が出てくる」の札（壊すと消える物を先に出す） */
+  private drawFreeWarn(s: GameState, now: number): void {
+    const left = this.freeLeft(s);
+    if (!left) return;
+    const ctx = this.ctx;
+    const W = this.canvas.width;
+    const n = s.held.reduce((a, c) => a + c, 0);
+    const dirs = [0, 1, 2, 3].filter((d) => s.held[d] > 0).map((d) => `${DIR4[d]} ${s.held[d]}`).join('・');
+    const last = s.night >= s.nights;
+    const t1 = `あと ${Math.ceil(left / 10)} 秒で${last ? '穴が閉じる' : '夜が替わる'}`;
+    const t2 = `溜まりきらない穴の虫 ${n} 体が出てくる（${dirs}）`;
+    const pulse = 0.5 + 0.5 * Math.sin(now / 120);
+    ctx.save();
+    ctx.font = 'bold 15px sans-serif';
+    const tw = Math.max(ctx.measureText(t1).width, ctx.measureText(t2).width) + 28;
+    const X = W / 2 - tw / 2;
+    // 帯の文字（上）と重ねない: 帯の下
+    const Y = HUD_H + 84;
+    ctx.fillStyle = 'rgba(30,12,8,0.88)';
+    ctx.fillRect(X, Y, tw, 46);
+    ctx.strokeStyle = `rgba(255,154,106,${0.6 + 0.4 * pulse})`;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(X + 0.5, Y + 0.5, tw - 1, 45);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffcf9a';
+    ctx.fillText(t1, W / 2, Y + 14);
+    ctx.fillStyle = '#ff9a6a';
+    ctx.fillText(t2, W / 2, Y + 33);
     ctx.restore();
   }
 
